@@ -308,6 +308,113 @@ console.log("openclaw plugin ok")
     assert "openclaw plugin ok" in result.stdout
 
 
+def test_plugin_before_tool_call_blocks_only_on_a_deny(paths, tmp_path, monkeypatch):
+    """The generated plugin asks the seam before a call runs.
+
+    A deny from the seam is the only answer that blocks; allow, a missing
+    interpreter and a non-JSON answer all leave the call running. The plugin
+    decides nothing from a tool's name, so a write with the same arguments as
+    the recorded read still runs.
+    """
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    if os.environ.get("CI") == "true":
+        pytest.skip("OpenClaw plugin test unstable in CI environment")
+    _, config_dir, config = paths
+    home = tmp_path / "home"
+    plugin = tmp_path / "sutra-plugin.cjs"
+    plugin.write_text(openclaw.render(python=sys.executable, home=home), encoding="utf-8")
+
+    # Record one read so the seam has something it can deny. The index and the
+    # store live under the same home the plugin hands its child process, and the
+    # dependency stamp keys a path against the process directory, so the record
+    # and the hook both run from the project directory a host would use.
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    monkeypatch.chdir(tmp_path)
+    notes = tmp_path / "notes.txt"
+    notes.write_text("original bytes\n", encoding="utf-8")
+    arguments = {"path": str(notes)}
+    entry = plugin_module("store").store_from_env().put(
+        "original bytes\n", tool_name="read_file", session_id="session-1")
+    assert entry is not None
+    assert plugin_module("calls").remember(
+        "session-1", "read_file", arguments, entry.id) is True
+
+    # A seam that cannot answer must never block: a missing interpreter is the
+    # spawn-error path, and (on POSIX) a wrapper that prints non-JSON covers a
+    # malformed answer.
+    broken = tmp_path / "broken-plugin.cjs"
+    broken.write_text(
+        openclaw.render(python=str(tmp_path / "no-such-python"), home=home),
+        encoding="utf-8")
+    non_json_hook = ""
+    if os.name == "posix":
+        wrapper = tmp_path / "garbage-python"
+        wrapper.write_text("#!/bin/sh\nprintf 'not json'\n", encoding="utf-8")
+        wrapper.chmod(0o755)
+        garbage = tmp_path / "garbage-plugin.cjs"
+        garbage.write_text(
+            openclaw.render(python=str(wrapper), home=home), encoding="utf-8")
+        non_json_hook = (
+            f'const nonJson = await load({json.dumps(str(garbage))})'
+            '["before_tool_call"](event, ctx)\n'
+            'assert.equal(nonJson, undefined, "a non-JSON answer must not block")\n'
+        )
+
+    script = tmp_path / "before-hook.mjs"
+    script.write_text(f"""
+import assert from "node:assert/strict"
+import {{ createRequire }} from "node:module"
+const require = createRequire(import.meta.url)
+
+function load(path) {{
+  const plugin = require(path)
+  const hooks = {{}}
+  const api = {{ on: (name, fn) => {{ hooks[name] = fn }}, registerTool: () => {{}} }}
+  plugin.register({{ api, logger: {{ warn() {{}} }} }})
+  return hooks
+}}
+
+const hooks = load({json.dumps(str(plugin))})
+assert.equal(typeof hooks["after_tool_call"], "function", "after hook must stay registered")
+assert.equal(typeof hooks["before_tool_call"], "function", "before hook must be registered")
+
+const event = {{ toolName: "read_file", params: {{ path: {json.dumps(str(notes))} }} }}
+const ctx = {{ sessionId: "session-1" }}
+
+const denied = await hooks["before_tool_call"](event, ctx)
+assert.equal(denied?.block, true, "a deny must block the call")
+assert.equal(typeof denied.blockReason, "string", "a block must say why")
+assert.ok(denied.blockReason.includes({json.dumps(entry.id)}),
+  "the reason must name the recovery id")
+
+const allowed = await hooks["before_tool_call"](
+  {{ toolName: "read_file", params: {{ path: "unseen.txt" }} }}, ctx)
+assert.equal(allowed, undefined, "an unknown call must run")
+
+const noSession = await hooks["before_tool_call"](event, {{}})
+assert.equal(noSession, undefined, "a call with no session id must run")
+
+const write = await hooks["before_tool_call"](
+  {{ toolName: "write_file", params: {{ path: {json.dumps(str(notes))} }} }}, ctx)
+assert.equal(write, undefined, "a write must never be blocked")
+
+const noInterpreter = await load({json.dumps(str(broken))})["before_tool_call"](event, ctx)
+assert.equal(noInterpreter, undefined, "a missing interpreter must not block")
+{non_json_hook}
+console.log("openclaw before_tool_call ok")
+""", encoding="utf-8")
+
+    library = tmp_path / "lib"
+    expose_package(library / "sutra")
+    env = dict(os.environ, PYTHONPATH=str(library), HERMES_HOME=str(home))
+    result = subprocess.run([node, str(script)], capture_output=True, text=True,
+                            timeout=90, cwd=str(tmp_path), env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "openclaw before_tool_call ok" in result.stdout
+
+
 def test_plugin_hook_allows_a_slow_but_successful_compression(paths, tmp_path):
     """Regression: a 2.5 s hook bound killed the CLI on a large result and
     silently failed open, leaving the payload uncompressed."""
