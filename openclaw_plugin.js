@@ -130,20 +130,31 @@ function toolNameOf(hookCtx, result) {
   return typeof tool === "string" ? tool : String(tool ?? "")
 }
 
-// The payload the pre-execution seam reads. `session_id` is the host's id when
-// it supplies one and an empty string otherwise; the seam answers "allow" for
-// an empty session, because the call index only exists per session.
+// The payload the pre-execution seam reads. The names come from the installed
+// 2026.11.x contract: `PluginHookBeforeToolCallEvent` carries `toolName` and
+// `params`; `PluginHookToolContext` carries `sessionId` and `sessionKey`, plus
+// the same `toolName`. The context copy is the fallback when the event omits
+// one. An empty session, an empty tool name or absent params cannot be matched
+// by a per-session index, so the hook returns before spawning anything.
 function beforeToolCallPayload(event, hookCtx) {
   const source = event ?? {}
   const context = hookCtx ?? {}
-  const toolName = typeof source.toolName === "string" ? source.toolName : ""
+  const toolName =
+    typeof source.toolName === "string" && source.toolName
+      ? source.toolName
+      : typeof context.toolName === "string" && context.toolName
+        ? context.toolName
+        : ""
   const session =
     typeof context.sessionId === "string" && context.sessionId
       ? context.sessionId
       : typeof context.sessionKey === "string"
         ? context.sessionKey
         : ""
-  return { session_id: session, tool_name: toolName, arguments: source.params }
+  const params = source.params
+  const argumentsValue =
+    params !== null && typeof params === "object" ? params : undefined
+  return { session_id: session, tool_name: toolName, arguments: argumentsValue }
 }
 
 // The block a deny answer produces, or nothing for "let the call run". The
@@ -155,12 +166,14 @@ function blockFor(answer, toolName) {
     return { block: true, blockReason: answer.reason }
   }
   const id = typeof answer.id === "string" && answer.id ? answer.id : ""
-  const stored = id ? `its result is stored as ${id}` : "its result is already stored"
+  // A block that cannot name the stored result leaves the agent no way back,
+  // which is worse than the repeat it would prevent: let the call run.
+  if (!id) return
   return {
     block: true,
     blockReason:
       `sutra: this exact ${toolName} call already ran in this session and ` +
-      `${stored}. Continue with sutra_restore.`,
+      `its result is stored as ${id}. Continue with sutra_restore ${id}.`,
   }
 }
 
@@ -260,8 +273,11 @@ const entry = {
     // nothing from a tool's name, so a write, a command or a verification call
     // is never stopped unless the index proves an exact repeat of a read.
     api.on("before_tool_call", async (event, hookCtx) => {
+      const payload = beforeToolCallPayload(event, hookCtx)
+      // The seam answers "allow" for a call it cannot identify, so a process
+      // would only be spent to learn nothing.
+      if (!payload.session_id || !payload.tool_name || !payload.arguments) return
       try {
-        const payload = beforeToolCallPayload(event, hookCtx)
         const answer = parse(await run(["pre-execute"], JSON.stringify(payload)))
         return blockFor(answer, payload.tool_name)
       } catch {
