@@ -243,7 +243,10 @@ def default_strategies() -> tuple[Strategy, ...]:
     )
 
 
-_Memo = dict[tuple[int, str], str]
+# One search's shared cache. The caller owns the memo and normally drops it
+# when the search ends; entries are never evicted, so a memo reused across
+# searches keeps one full output text per distinct (strategy, text) pair.
+_Memo = dict[tuple[Strategy, str], str]
 
 
 def _apply(strategy: Strategy, text: str, memo: _Memo | None = None) -> str:
@@ -252,16 +255,24 @@ def _apply(strategy: Strategy, text: str, memo: _Memo | None = None) -> str:
     The cache is keyed by the strategy object and the exact input text, so it
     can only answer for the same strategy: two strategies that share an apply
     function but carry different state get separate entries, and a caller's
-    own strategy never receives another's result. Sharing across the plans of
-    one search therefore requires those plans to use the same objects, which
+    own strategy never receives another's result. The key holds the object
+    itself, not its address, so a freed strategy's memory cannot be recycled
+    into an entry for a new one. Sharing across the plans of one search
+    therefore requires those plans to use the same objects, which
     ``orchestrator._strategy_registry`` arranges. Only text is cached: a
     strategy that raises still raises for the pass that asked, and a result
-    that is not text is returned by the pass that asked and asked again next
+    that is not text is returned by the pass that asked and recomputed next
     time.
+
+    The memo is owned by its caller and is intended for one search: the
+    orchestrator creates it, passes it to the plans and drops it afterwards.
+    Nothing is evicted, so a caller that keeps one across searches keeps every
+    distinct pair it has seen and the full text each pair produced; that is
+    the caller's choice, and dropping the memo releases all of it.
     """
     if memo is None:
         return strategy.apply(text)
-    key = (id(strategy), text)
+    key = (strategy, text)
     cached = memo.get(key)
     if cached is not None:
         return cached
