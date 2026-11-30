@@ -452,9 +452,12 @@ def _evaluate_chain(
     final text against the text at the start of the run keeps the cumulative
     guarantee the single-strategy path has.
 
-    ``seen`` works as in ``_evaluate``: an ordered chain whose output bytes
-    another chain of the same phase already produced is recorded as a
-    duplicate and not validated.
+    ``seen`` works as in ``_evaluate``, with one difference: a chain is
+    remembered only once it is accepted. A chain rejected for its bytes,
+    its savings or by the validator is re-evaluated when a later chain
+    produces the same output, so a rejected chain can never suppress a
+    distinct chain's evaluation and ``combinations_evaluated`` counts the
+    chains that actually ran.
     """
     name = "+".join(item.name for item in strategies)
     started = time.monotonic()
@@ -465,9 +468,7 @@ def _evaluate_chain(
     elapsed = (time.monotonic() - started) * 1000.0
     if seen is not None and candidate != base:
         first = seen.get(candidate)
-        if first is None:
-            seen[candidate] = name
-        else:
+        if first is not None:
             return Evaluation(
                 name, 0, elapsed, False,
                 f"{_DUPLICATE_PREFIX}{first} chain", True,
@@ -487,6 +488,8 @@ def _evaluate_chain(
             name, saved, elapsed, False,
             f"saved {saved} bytes, below the {min_saved_bytes}-byte minimum",
         ), None
+    if seen is not None and candidate != base:
+        seen[candidate] = name
     return Evaluation(name, saved, elapsed, True), candidate
 
 

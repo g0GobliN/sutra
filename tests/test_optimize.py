@@ -702,51 +702,50 @@ def test_an_unchanged_candidate_is_not_a_duplicate():
     ]
     assert [item.duplicate for item in report.evaluations] == [False, False]
 
-
-def test_a_distinct_chain_after_a_duplicate_is_still_evaluated():
-    """Only the repeated bytes are skipped; a distinct chain still runs.
-
-    The pair phase walks ordered chains, so several of them can converge on one
-    text. The duplicate is recorded once and a chain with different output is
-    still validated and counted, which is what ``combinations_evaluated``
-    reports.
-    """
-    validator = lambda original, candidate: (True, [])  # noqa: E731
-    strategies = (
-        optimize.Strategy("upper", lambda value: value.upper()),
-        optimize.Strategy("bang", lambda value: value + "!"),
-        optimize.Strategy("query", lambda value: value + "?"),
-    )
-    report = optimize.optimize("alpha beta", strategies=strategies, max_passes=1,
-                               min_saved_bytes=1, combine=True,
-                               validator=validator)
-    chains = [item for item in report.evaluations if "+" in item.name]
-    by_name = {item.name: item for item in chains}
-    # ``upper+bang`` and ``upper+query`` run first; the two chains that reach
-    # the same text through the other order repeat their bytes.
-    assert by_name["bang+upper"].duplicate is True
-    assert by_name["query+upper"].duplicate is True
-    assert by_name["bang+query"].duplicate is False
-    assert report.combinations_evaluated == sum(
-        1 for item in chains if not item.duplicate)
-
-
 def test_combination_duplicates_are_skipped():
-    """Two ordered pairs with the same output are evaluated once."""
+    """Two ordered pairs with the same accepted output are evaluated once."""
     validator = lambda original, candidate: (True, [])  # noqa: E731
     strategies = (
-        optimize.Strategy("left", lambda value: value.upper()),
-        optimize.Strategy("right", lambda value: value.upper()),
+        optimize.Strategy("one", lambda value: value.replace("1", "")),
+        optimize.Strategy("two", lambda value: value.replace("2", "")),
     )
-    report = optimize.optimize("alpha beta", strategies=strategies, max_passes=1,
-                               min_saved_bytes=1, combine=True,
+    report = optimize.optimize("12 x", strategies=strategies, max_passes=1,
+                               min_saved_bytes=2, combine=True,
                                validator=validator)
-    # Uppercasing changes the text but saves nothing, so the pair phase opens.
-    assert report.applied == ()
+    # Each single saves one byte, below the two-byte minimum, so the pair
+    # phase opens; both orders then produce the same three bytes.
+    assert report.applied == ("one+two",)
     pairs = [item for item in report.evaluations if "+" in item.name]
-    assert [item.name for item in pairs] == ["left+right", "right+left"]
-    assert pairs[0].reason.startswith("saved 0 bytes")
-    assert pairs[1].reason.startswith(
-        "skipped: same bytes as the left+right chain")
+    assert [item.name for item in pairs] == ["one+two", "two+one"]
+    assert pairs[0].accepted is True
+    assert pairs[1].duplicate is True
+    assert pairs[1].reason == "skipped: same bytes as the one+two chain"
     assert report.combinations_evaluated == 1
+    assert report.duplicates_removed == 1
     assert report.as_dict()["combinations_evaluated"] == 1
+
+
+def test_a_rejected_chain_does_not_suppress_a_later_one():
+    """A chain the validator rejects leaves its bytes free for the next one.
+
+    Only an accepted chain is worth remembering: a later chain that produced
+    the same rejected bytes must still be validated and counted, otherwise
+    ``combinations_evaluated`` would understate the work the search did.
+    """
+    def reject_bad(original, candidate):
+        if "BAD" in candidate:
+            return False, ["bad bytes"]
+        return True, []
+
+    strategies = (
+        optimize.Strategy("poison", lambda value: value.replace("12", "BAD")),
+        optimize.Strategy("keep", lambda value: value),
+    )
+    report = optimize.optimize("12 x", strategies=strategies, max_passes=1,
+                               min_saved_bytes=1, combine=True,
+                               validator=reject_bad)
+    pairs = [item for item in report.evaluations if "+" in item.name]
+    assert [item.name for item in pairs] == ["poison+keep", "keep+poison"]
+    assert all(not item.accepted and not item.duplicate for item in pairs)
+    assert report.combinations_evaluated == 2
+    assert report.duplicates_removed == 0
