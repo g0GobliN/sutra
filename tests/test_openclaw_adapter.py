@@ -308,6 +308,192 @@ console.log("openclaw plugin ok")
     assert "openclaw plugin ok" in result.stdout
 
 
+NODE_HOOK_PRELUDE = """
+import assert from "node:assert/strict"
+import fs from "node:fs"
+import { createRequire } from "node:module"
+const require = createRequire(import.meta.url)
+const data = JSON.parse(process.env.SUTRA_TEST_DATA)
+function load(path) {
+  const plugin = require(path)
+  const hooks = {}
+  const api = { on: (name, fn) => { hooks[name] = fn }, registerTool: () => {} }
+  plugin.register({ api, logger: { warn() {} } })
+  return hooks
+}
+"""
+
+
+def _node_for_plugin_hooks():
+    """The node binary, or a skip where the hook tests cannot run.
+
+    The rest of this file's node tests are skipped on every CI leg; these run
+    on Linux and macOS CI, and only skip on the Windows runner, whose node
+    tests are already excluded from this file.
+    """
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    if os.environ.get("CI") == "true" and os.name == "nt":
+        pytest.skip("node-driven OpenClaw hooks are unstable on the Windows runner")
+    return node
+
+
+def _record_a_read(tmp_path, monkeypatch):
+    """Record one read_file call so the seam has an entry it can deny."""
+    home = tmp_path / "home"
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    monkeypatch.chdir(tmp_path)
+    notes = tmp_path / "notes.txt"
+    notes.write_text("original bytes\n", encoding="utf-8")
+    arguments = {"path": str(notes)}
+    entry = plugin_module("store").store_from_env().put(
+        "original bytes\n", tool_name="read_file", session_id="session-1")
+    assert entry is not None
+    assert plugin_module("calls").remember(
+        "session-1", "read_file", arguments, entry.id) is True
+    return home, notes, entry
+
+
+def _run_plugin_script(tmp_path, home, body, data):
+    """Run a node script that loads a rendered plugin and calls its hooks."""
+    script = tmp_path / "hook.mjs"
+    script.write_text(NODE_HOOK_PRELUDE + body, encoding="utf-8")
+    library = tmp_path / "lib"
+    expose_package(library / "sutra")
+    env = dict(os.environ, PYTHONPATH=str(library), HERMES_HOME=str(home),
+               SUTRA_TEST_DATA=json.dumps(data))
+    return subprocess.run(
+        [_node_for_plugin_hooks(), str(script)], capture_output=True,
+        text=True, timeout=90, cwd=str(tmp_path), env=env)
+
+
+def test_plugin_before_tool_call_blocks_a_recorded_repeat(paths, tmp_path, monkeypatch):
+    """The generated plugin asks the seam before a call runs.
+
+    The recorded read is blocked with a reason naming the recovery id; an
+    unknown call, a call with no session and a write with the same arguments
+    all run. The plugin decides nothing from a tool's name, so only the index
+    can produce a deny. The script's assertions run at the top level, so a
+    failed one exits node non-zero and the run below fails.
+    """
+    home, notes, entry = _record_a_read(tmp_path, monkeypatch)
+    plugin = tmp_path / "sutra-plugin.cjs"
+    plugin.write_text(
+        openclaw.render(python=sys.executable, home=home), encoding="utf-8")
+    body = """
+const hooks = load(data.plugin)
+assert.equal(typeof hooks["after_tool_call"], "function",
+  "after hook must stay registered")
+assert.equal(typeof hooks["before_tool_call"], "function",
+  "before hook must be registered")
+
+const event = { toolName: "read_file", params: { path: data.notes } }
+const ctx = { sessionId: "session-1" }
+
+const denied = await hooks["before_tool_call"](event, ctx)
+assert.equal(denied?.block, true, "a deny must block the call")
+assert.equal(typeof denied.blockReason, "string", "a block must say why")
+assert.ok(denied.blockReason.includes(data.id),
+  "the reason must name the recovery id")
+
+assert.equal(
+  await hooks["before_tool_call"](
+    { toolName: "read_file", params: { path: "unseen.txt" } }, ctx),
+  undefined, "an unknown call must run")
+assert.equal(await hooks["before_tool_call"](event, {}), undefined,
+  "a call with no session id must run")
+assert.equal(
+  await hooks["before_tool_call"](
+    { toolName: "write_file", params: { path: data.notes } }, ctx),
+  undefined, "a write must never be blocked")
+"""
+    result = _run_plugin_script(
+        tmp_path, home, body,
+        {"plugin": str(plugin), "notes": str(notes), "id": entry.id})
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_plugin_before_tool_call_fails_open(paths, tmp_path, monkeypatch):
+    """A seam that cannot answer never costs the agent a call.
+
+    A missing interpreter and a non-JSON answer let the call run. A call with
+    no identity is not even sent to the seam: the marker file the wrapper would
+    append to stays absent. The script's assertions run at the top level, so a
+    failed one exits node non-zero and the run below fails.
+    """
+    home, notes, _ = _record_a_read(tmp_path, monkeypatch)
+    event = {"toolName": "read_file", "params": {"path": str(notes)}}
+    ctx = {"sessionId": "session-1"}
+    broken = tmp_path / "broken-plugin.cjs"
+    broken.write_text(
+        openclaw.render(python=str(tmp_path / "no-such-python"), home=home),
+        encoding="utf-8")
+    data = {"broken": str(broken), "event": event, "ctx": ctx, "posix": False}
+    body = """
+const broken = load(data.broken)
+assert.equal(
+  await broken["before_tool_call"](data.event, data.ctx), undefined,
+  "a missing interpreter must not block")
+if (data.posix) {
+  const garbage = load(data.garbage)
+  assert.equal(
+    await garbage["before_tool_call"](data.event, data.ctx), undefined,
+    "a non-JSON answer must not block")
+  const allow = load(data.allow)
+  assert.equal(
+    await allow["before_tool_call"](data.event, data.ctx), undefined,
+    "an allow must not block")
+  assert.equal(fs.existsSync(data.marker), true,
+    "the seam runs for an identified call")
+  fs.unlinkSync(data.marker)
+  assert.equal(
+    await allow["before_tool_call"](data.event, {}), undefined,
+    "a call with no session id must run")
+  assert.equal(fs.existsSync(data.marker), false,
+    "a call with no identity must not spawn the seam")
+}
+"""
+    if os.name == "posix":
+        marker = tmp_path / "spawned.txt"
+        wrapper = tmp_path / "allow-python"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f"printf x >> {shlex.quote(str(marker))}\n"
+            "printf '{\"decision\": \"allow\"}'\n",
+            encoding="utf-8")
+        wrapper.chmod(0o755)
+        garbage_python = tmp_path / "garbage-python"
+        garbage_python.write_text("#!/bin/sh\nprintf 'not json'\n", encoding="utf-8")
+        garbage_python.chmod(0o755)
+        allow = tmp_path / "allow-plugin.cjs"
+        allow.write_text(
+            openclaw.render(python=str(wrapper), home=home), encoding="utf-8")
+        garbage = tmp_path / "garbage-plugin.cjs"
+        garbage.write_text(
+            openclaw.render(python=str(garbage_python), home=home),
+            encoding="utf-8")
+        data.update({"posix": True, "marker": str(marker), "allow": str(allow),
+                     "garbage": str(garbage)})
+    result = _run_plugin_script(tmp_path, home, body, data)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_rendered_plugin_wires_the_pre_call_hook(paths, tmp_path):
+    """The CI-safe invariant behind the node tests.
+
+    A rename of the registered hook, of the payload fields or of the block
+    fields would otherwise only fail where node runs.
+    """
+    source = openclaw.render(python=sys.executable, home=tmp_path / "home")
+    assert 'api.on("before_tool_call"' in source
+    assert '"pre-execute"' in source
+    for field in ("session_id", "tool_name", "arguments"):
+        assert f"{field}:" in source
+    assert "block: true" in source
+    assert "blockReason" in source
+
+
 def test_plugin_hook_allows_a_slow_but_successful_compression(paths, tmp_path):
     """Regression: a 2.5 s hook bound killed the CLI on a large result and
     silently failed open, leaving the payload uncompressed."""

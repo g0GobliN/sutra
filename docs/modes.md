@@ -63,13 +63,14 @@ path is not an optimization engine and is not disabled by `off`.
 - **Ponytail** runs where a host asks before dispatching. `redundancy.py`
   classifies a repeated call as `SAFE_TO_REUSE`, `REQUIRES_REVALIDATION`,
   `MUST_EXECUTE` or `UNKNOWN` from dependency snapshots, and `replay.py` serves
-  the recorded result in the Hermes `tool_execution` middleware, which is the
-  one shipped frame that sees a call before it runs. Reuse is limited to
+  the recorded result in the Hermes `tool_execution` middleware, the one shipped
+  frame that can hand back a stored result instead of re-running the call. Reuse is limited to
   structured read-only tools naming a regular file in the same session, with
   the dependency stamp still matching. Tests, lint, type checks, security scans,
   writes, commands, directory listings and remote fetches are never reused, in
   any mode. A host with a pre-execution stage asks `sutra pre-execute` about
-  the call: the answer is `allow`, or `deny` quoting the recovery id of the
+  the call — the DSH plugin on `tools/pre-execute`, the generated OpenClaw
+  plugin on `before_tool_call` — and the answer is `allow`, or `deny` quoting the recovery id of the
   result that identical call already produced, which the agent exchanges for
   the exact bytes with `sutra_restore`. The index is keyed on the tool name and
   the canonical JSON of its arguments inside one session, keeps a bounded
