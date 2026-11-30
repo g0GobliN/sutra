@@ -678,6 +678,57 @@ def test_a_duplicate_candidate_is_skipped_and_counted():
                if item.reason.startswith("skipped: same bytes as the ")]
     assert [item.name for item in skipped] == ["second"]
     assert skipped[0].reason == "skipped: same bytes as the first candidate"
+    assert skipped[0].duplicate is True
+    assert skipped[0].as_dict()["duplicate"] is True
+
+
+def test_an_unchanged_candidate_is_not_a_duplicate():
+    """A candidate equal to the current text is a no-op, not a repeat.
+
+    The ordinary no-savings rejection stays in place and the counter does not
+    move, so ``duplicates_removed`` reports repeated work rather than every
+    strategy that produced nothing.
+    """
+    strategies = (
+        optimize.Strategy("first", lambda value: value),
+        optimize.Strategy("second", lambda value: value),
+    )
+    report = optimize.optimize("alpha beta", strategies=strategies,
+                               max_passes=1, min_saved_bytes=1)
+    assert report.duplicates_removed == 0
+    assert [item.reason for item in report.evaluations] == [
+        "saved 0 bytes, below the 1-byte minimum",
+        "saved 0 bytes, below the 1-byte minimum",
+    ]
+    assert [item.duplicate for item in report.evaluations] == [False, False]
+
+
+def test_a_distinct_chain_after_a_duplicate_is_still_evaluated():
+    """Only the repeated bytes are skipped; a distinct chain still runs.
+
+    The pair phase walks ordered chains, so several of them can converge on one
+    text. The duplicate is recorded once and a chain with different output is
+    still validated and counted, which is what ``combinations_evaluated``
+    reports.
+    """
+    validator = lambda original, candidate: (True, [])  # noqa: E731
+    strategies = (
+        optimize.Strategy("upper", lambda value: value.upper()),
+        optimize.Strategy("bang", lambda value: value + "!"),
+        optimize.Strategy("query", lambda value: value + "?"),
+    )
+    report = optimize.optimize("alpha beta", strategies=strategies, max_passes=1,
+                               min_saved_bytes=1, combine=True,
+                               validator=validator)
+    chains = [item for item in report.evaluations if "+" in item.name]
+    by_name = {item.name: item for item in chains}
+    # ``upper+bang`` and ``upper+query`` run first; the two chains that reach
+    # the same text through the other order repeat their bytes.
+    assert by_name["bang+upper"].duplicate is True
+    assert by_name["query+upper"].duplicate is True
+    assert by_name["bang+query"].duplicate is False
+    assert report.combinations_evaluated == sum(
+        1 for item in chains if not item.duplicate)
 
 
 def test_combination_duplicates_are_skipped():

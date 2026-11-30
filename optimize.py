@@ -115,6 +115,7 @@ class Evaluation:
     elapsed_ms: float
     accepted: bool
     reason: str = ""
+    duplicate: bool = False
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -123,6 +124,7 @@ class Evaluation:
             "elapsed_ms": round(self.elapsed_ms, 6),
             "accepted": self.accepted,
             "reason": self.reason,
+            "duplicate": self.duplicate,
         }
 
 
@@ -336,7 +338,7 @@ def _evaluate(
         else:
             return Evaluation(
                 strategy.name, 0, elapsed, False,
-                f"{_DUPLICATE_PREFIX}{first} candidate",
+                f"{_DUPLICATE_PREFIX}{first} candidate", True,
             ), None, candidate
     saved = _size(text) - _size(candidate)
     try:
@@ -468,7 +470,7 @@ def _evaluate_chain(
         else:
             return Evaluation(
                 name, 0, elapsed, False,
-                f"{_DUPLICATE_PREFIX}{first} chain",
+                f"{_DUPLICATE_PREFIX}{first} chain", True,
             ), None
     saved = _size(base) - _size(candidate)
     try:
@@ -635,8 +637,7 @@ def optimize(
 
     elapsed_ms = (time.monotonic() - started) * 1000.0
     failure.record_attempts(ledger, text, evaluations)
-    duplicates_removed = sum(
-        1 for item in evaluations if item.reason.startswith(_DUPLICATE_PREFIX))
+    duplicates_removed = sum(1 for item in evaluations if item.duplicate)
     return Report(
         text=current,
         evaluations=tuple(evaluations),

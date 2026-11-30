@@ -224,7 +224,10 @@ same rule with a fresh seen-set per phase. `Report.duplicates_removed` and
 `Report.combinations_evaluated` record the outcome, so a host can tell how much
 of a search was repetition instead of new work. The orchestrator carries both
 counters on `PlanResult` and sums them into the search `decision`, so the
-observable answer covers every plan it ran, not only the winner.
+observable answer covers every plan it ran, not only the winner. Each
+`Evaluation` also carries a `duplicate` flag, which is what the counter reads;
+an unchanged candidate is a no-op with its ordinary rejection reason, not a
+duplicate.
 
 `aggressive` and `beast` run three plans over the same payload: `format`,
 `caveman` and `format+caveman`. The combination plan begins with the strategies
