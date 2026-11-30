@@ -53,6 +53,12 @@ logger = logging.getLogger(__name__)
 _FENCES = ("```", "~~~")
 _MARKER_PREFIX = "[sutra:"
 _MAX_REASON_CHARS = 200
+# A candidate whose bytes another candidate of the same phase already produced
+# cannot change the decision: the validator sees the same bytes and the ranking
+# compares the same text, so only the name would differ. The first producer
+# keeps its evaluation; later ones are recorded with this prefix and skipped
+# before the validator runs.
+_DUPLICATE_PREFIX = "skipped: same bytes as the "
 
 # Ranking uses a fixed nominal overhead, not the measured elapsed time: with
 # real timings two identical runs can rank two similarly sized candidates
@@ -109,6 +115,7 @@ class Evaluation:
     elapsed_ms: float
     accepted: bool
     reason: str = ""
+    duplicate: bool = False
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -117,6 +124,7 @@ class Evaluation:
             "elapsed_ms": round(self.elapsed_ms, 6),
             "accepted": self.accepted,
             "reason": self.reason,
+            "duplicate": self.duplicate,
         }
 
 
@@ -129,6 +137,11 @@ class Report:
     applied: tuple[str, ...]
     elapsed_ms: float
     saved_bytes: int
+    # Candidates skipped because another candidate of the same phase already
+    # produced their exact bytes, and ordered chains the combination phase
+    # actually evaluated. Both are deterministic functions of the input.
+    duplicates_removed: int = 0
+    combinations_evaluated: int = 0
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -136,6 +149,8 @@ class Report:
             "passes": len(self.applied),
             "saved_bytes": self.saved_bytes,
             "elapsed_ms": round(self.elapsed_ms, 6),
+            "duplicates_removed": self.duplicates_removed,
+            "combinations_evaluated": self.combinations_evaluated,
             "evaluations": [item.as_dict() for item in self.evaluations],
         }
 
@@ -288,6 +303,7 @@ def _evaluate(
     validator: Callable[[str, str], tuple[bool, list[str]]],
     min_saved_bytes: int,
     memo: _Memo | None = None,
+    seen: dict[str, str] | None = None,
 ) -> tuple[Evaluation, str | None, str | None]:
     """Try one strategy.
 
@@ -295,6 +311,13 @@ def _evaluate(
     the strategy produced even when something later rejected it. The last
     value is what tells the caller whether a combination phase has anything
     to explore, without applying the strategy a second time.
+
+    ``seen`` maps the bytes of an accepted candidate to the name of the
+    strategy that produced them in this phase. Only an accepted candidate is
+    remembered: validation and ranking depend only on the bytes, so skipping
+    a repeat of accepted bytes cannot change the decision, while a candidate
+    the validator or the savings floor rejected must still be evaluated under
+    its own name so its rejection reason survives.
     """
     started = time.monotonic()
     try:
@@ -310,6 +333,13 @@ def _evaluate(
     if not candidate:
         return Evaluation(strategy.name, 0, elapsed, False,
                           "candidate is empty"), None, candidate
+    if seen is not None and candidate != text:
+        first = seen.get(candidate)
+        if first is not None:
+            return Evaluation(
+                strategy.name, 0, elapsed, False,
+                f"{_DUPLICATE_PREFIX}{first} candidate", True,
+            ), None, candidate
     saved = _size(text) - _size(candidate)
     try:
         ok, reasons = validator(text, candidate)
@@ -325,6 +355,8 @@ def _evaluate(
             strategy.name, saved, elapsed, False,
             f"saved {saved} bytes, below the {min_saved_bytes}-byte minimum",
         ), None, candidate
+    if seen is not None and candidate != text:
+        seen[candidate] = strategy.name
     return Evaluation(strategy.name, saved, elapsed, True), candidate, candidate
 
 
@@ -413,6 +445,7 @@ def _evaluate_chain(
     validator: Callable[[str, str], tuple[bool, list[str]]],
     min_saved_bytes: int,
     applied: _Applied,
+    seen: dict[str, str] | None = None,
 ) -> tuple[Evaluation, str | None]:
     """Apply an ordered strategy chain, validating against the run's original.
 
@@ -420,6 +453,13 @@ def _evaluate_chain(
     nothing alone while the pair still shrinks the payload. Validating the
     final text against the text at the start of the run keeps the cumulative
     guarantee the single-strategy path has.
+
+    ``seen`` works as in ``_evaluate``, with one difference: a chain is
+    remembered only once it is accepted. A chain rejected for its bytes,
+    its savings or by the validator is re-evaluated when a later chain
+    produces the same output, so a rejected chain can never suppress a
+    distinct chain's evaluation and ``combinations_evaluated`` counts the
+    chains that actually ran.
     """
     name = "+".join(item.name for item in strategies)
     started = time.monotonic()
@@ -428,6 +468,13 @@ def _evaluate_chain(
         elapsed = (time.monotonic() - started) * 1000.0
         return Evaluation(name, 0, elapsed, False, reason), None
     elapsed = (time.monotonic() - started) * 1000.0
+    if seen is not None and candidate != base:
+        first = seen.get(candidate)
+        if first is not None:
+            return Evaluation(
+                name, 0, elapsed, False,
+                f"{_DUPLICATE_PREFIX}{first} chain", True,
+            ), None
     saved = _size(base) - _size(candidate)
     try:
         ok, reasons = validator(original, candidate)
@@ -443,6 +490,8 @@ def _evaluate_chain(
             name, saved, elapsed, False,
             f"saved {saved} bytes, below the {min_saved_bytes}-byte minimum",
         ), None
+    if seen is not None and candidate != base:
+        seen[candidate] = name
     return Evaluation(name, saved, elapsed, True), candidate
 
 
@@ -484,10 +533,12 @@ def optimize(
     current = text
     evaluations: list[Evaluation] = []
     applied: list[str] = []
+    combinations_evaluated = 0
 
     for _ in range(max_passes):
         accepted: list[tuple[Evaluation, str]] = []
         moved = False
+        seen: dict[str, str] = {}
         for strategy in candidates:
             if ledger is not None and ledger.is_disabled(strategy.name, scope):
                 evaluations.append(Evaluation(
@@ -495,7 +546,7 @@ def optimize(
                     "skipped: disabled for this payload shape after repeated failures"))
                 continue
             evaluation, candidate, produced = _evaluate(
-                current, strategy, check, min_saved_bytes, memo)
+                current, strategy, check, min_saved_bytes, memo, seen)
             evaluations.append(evaluation)
             if produced is not None and produced != current:
                 moved = True
@@ -523,18 +574,22 @@ def optimize(
                 # have moved between them.
                 prefixes = _Applied(current, memo)
                 pairs: list[tuple[Evaluation, str]] = []
+                pair_seen: dict[str, str] = {}
                 for first in candidates:
                     for second in candidates:
                         if first is second:
                             continue
                         pair_evaluation, pair_text = _evaluate_chain(
                             current, text, (first, second), check,
-                            min_saved_bytes, prefixes)
+                            min_saved_bytes, prefixes, pair_seen)
                         evaluations.append(pair_evaluation)
+                        if not pair_evaluation.reason.startswith(_DUPLICATE_PREFIX):
+                            combinations_evaluated += 1
                         if pair_text is not None:
                             pairs.append((pair_evaluation, pair_text))
                 if not pairs and triple and _size(current) <= TRIPLE_MAX_BYTES:
                     triples: list[tuple[Evaluation, str]] = []
+                    triple_seen: dict[str, str] = {}
                     for first in candidates:
                         for second in candidates:
                             if second is first:
@@ -544,8 +599,12 @@ def optimize(
                                     continue
                                 combo_evaluation, combo_text = _evaluate_chain(
                                     current, text, (first, second, third),
-                                    check, min_saved_bytes, prefixes)
+                                    check, min_saved_bytes, prefixes,
+                                    triple_seen)
                                 evaluations.append(combo_evaluation)
+                                if not combo_evaluation.reason.startswith(
+                                        _DUPLICATE_PREFIX):
+                                    combinations_evaluated += 1
                                 if combo_text is not None:
                                     triples.append((combo_evaluation, combo_text))
                     if triples:
@@ -583,10 +642,13 @@ def optimize(
 
     elapsed_ms = (time.monotonic() - started) * 1000.0
     failure.record_attempts(ledger, text, evaluations)
+    duplicates_removed = sum(1 for item in evaluations if item.duplicate)
     return Report(
         text=current,
         evaluations=tuple(evaluations),
         applied=tuple(applied),
         elapsed_ms=elapsed_ms,
         saved_bytes=max(0, _size(text) - _size(current)),
+        duplicates_removed=duplicates_removed,
+        combinations_evaluated=combinations_evaluated,
     )

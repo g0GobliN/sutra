@@ -349,6 +349,24 @@ def test_no_saving_plan_is_selected(monkeypatch):
     assert all(not item["admitted"] for item in report.decision["trace"])
 
 
+def test_the_decision_records_how_much_of_the_search_was_repetition(monkeypatch):
+    cfg = _cfg(monkeypatch, SUTRA_MODE="aggressive")
+    prose = ("In order to make use of the system, it is important to note "
+             "that a number of checks are performed on a regular basis.\n")
+    report = orchestrator.optimize_text(prose, cfg=cfg)
+    assert report.decision["duplicates_removed"] == sum(
+        plan.duplicates_removed for plan in report.plans)
+    assert report.decision["combinations_evaluated"] == sum(
+        plan.combinations_evaluated for plan in report.plans)
+    for plan in report.plans:
+        assert plan.as_dict()["duplicates_removed"] == plan.duplicates_removed
+        assert plan.as_dict()["combinations_evaluated"] == plan.combinations_evaluated
+    admitted = [item for item in report.decision["trace"] if item["admitted"]]
+    assert admitted
+    assert all("duplicates_removed" in item for item in admitted)
+    assert all("combinations_evaluated" in item for item in admitted)
+
+
 def test_caveman_wins_alone_and_combination_adds_savings(monkeypatch):
     cfg = _cfg(monkeypatch, SUTRA_MODE="aggressive")
     prose = ("In order to make use of the system, it is important to note "
