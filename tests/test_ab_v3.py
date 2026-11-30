@@ -45,11 +45,11 @@ V1_NAMES = (
 )
 
 
-def _build(task_name):
+def _build(task_name, seed=9_000):
     for name, _prompt, setup, _scorer in run.V3_TASKS:
         if name == task_name:
             workspace = pathlib.Path(tempfile.mkdtemp(prefix=f"v3-{name}-"))
-            evidence = setup(workspace, random.Random(9_000))
+            evidence = setup(workspace, random.Random(seed))
             return workspace, evidence
     raise AssertionError(f"no v3 task named {task_name}")
 
@@ -76,8 +76,8 @@ def test_the_frozen_v1_and_v2_task_names_are_unchanged():
 
 def test_every_v3_fixture_is_deterministic_and_large_enough():
     for name in V3_NAMES:
-        first, _ = _build(name)
-        second, _ = _build(name)
+        first, _ = _build(name, seed=9_000)
+        second, _ = _build(name, seed=12_345)
         try:
             assert _digest(first) == _digest(second), name
             size = run.fixture_bytes(first, name)
@@ -106,6 +106,16 @@ def test_every_v3_scorer_accepts_its_planted_answer_and_rejects_a_wrong_one():
             assert bad is False, f"{name} accepts an unrelated answer"
         finally:
             shutil.rmtree(workspace, ignore_errors=True)
+
+
+def test_the_v1_selfcheck_still_passes_with_its_original_evidence():
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "ab" / "run.py"),
+         "--protocol", "v1", "--selfcheck"],
+        capture_output=True, text=True, timeout=300,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "v1/patch: scorer OK" in proc.stdout
 
 
 def test_the_v3_selfcheck_passes():

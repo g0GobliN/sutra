@@ -494,53 +494,55 @@ EXTRA_TASKS = [
 # That is the condition a whole-task API-cost comparison needs.
 
 def setup_v3_json(workspace: pathlib.Path, rng: random.Random) -> dict:
-    email = f"user1337@{rng.randint(1000, 9999)}.example.com"
+    email = "user137@example.com"
     records = [
         {"id": i,
-         "email": email if i == 1337 else f"user{i}@example.com",
+         "email": email if i == 137 else f"user{i}@example.com",
          "status": "active" if i % 3 else "paused",
          "note": "routine account record, no action pending",
          "created": f"2026-0{1 + i % 9}-{10 + i % 18}"}
         for i in range(300)
     ]
     _w(workspace, "response.json", json.dumps({"records": records}))
-    return {"planted": email, "record_id": 1337}
+    return {"planted": email, "record_id": 137}
 
 
 def setup_v3_testlog(workspace: pathlib.Path, rng: random.Random) -> dict:
-    case = rng.randint(600, 950)
-    failed = f"tests/test_module_{rng.randint(100, 999)}.py::test_case_{case}"
     lines = [f"tests/test_module_{i % 40:03d}.py::test_case_{i} PASSED"
              for i in range(820)]
-    lines[430] = f"FAILED {failed} - AssertionError: expected 42"
+    passed = lines[430]
+    failed = passed.split(" ")[0]
+    lines[430] = passed.replace(" PASSED", " FAILED - AssertionError: expected 42")
     _w(workspace, "pytest-full.out", "\n".join(lines) + "\n")
     return {"planted": failed}
 
 
 def setup_v3_patch(workspace: pathlib.Path, rng: random.Random) -> dict:
-    token = f"EXPORTED_LIMIT_{rng.randint(1000, 9999)}"
-    name = f"pkg/module_{rng.randint(100, 999)}.py"
+    token = "EXPORTED_LIMIT_4096"
+    name = "pkg/module_204.py"
+    context = [" import os", " import sys", ""]
+    added = []
+    for i in range(800):
+        added.append(f"+def helper_{i}(value):")
+        added.append(f"+    return value + {i}")
+    added.append(f"+{token} = 32")
     lines = [
         f"--- a/{name}",
         f"+++ b/{name}",
-        "@@ -1,6 +1,3000 @@",
-        " import os",
-        " import sys",
-        "",
+        f"@@ -1,{len(context)} +1,{len(context) + len(added)} @@",
+        *context,
+        *added,
     ]
-    for i in range(800):
-        lines.append(f"+def helper_{i}(value):")
-        lines.append(f"+    return value + {i}")
-    lines.append(f"+{token} = 32")
     _w(workspace, "change.patch", "\n".join(lines) + "\n")
     return {"planted_file": name, "planted": token}
 
 
 def setup_v3_trace(workspace: pathlib.Path, rng: random.Random) -> dict:
-    token = f"ctx-{rng.randint(100000, 999999)}"
+    token = "ctx-314159"
     lines = ["Traceback (most recent call last):"]
     for i in range(800):
         lines.append(f'  File "/srv/app/worker_{i}.py", line {10 + i}, in run')
+    lines.append('  File "/srv/app/final.py", line 1, in main')
     lines.append("PermissionError: [Errno 13] Permission denied: "
                  f"/var/data/{token}")
     _w(workspace, "crash.txt", "\n".join(lines) + "\n")
@@ -548,7 +550,7 @@ def setup_v3_trace(workspace: pathlib.Path, rng: random.Random) -> dict:
 
 
 def setup_v3_mixed(workspace: pathlib.Path, rng: random.Random) -> dict:
-    token = f"resolve_payload_{rng.randint(1000, 9999)}"
+    token = "resolve_payload_2048"
     blocks = []
     for i in range(380):
         blocks.append(f"The handler {i} reads the queued item and forwards it.")
@@ -559,7 +561,7 @@ def setup_v3_mixed(workspace: pathlib.Path, rng: random.Random) -> dict:
 
 
 def setup_v3_canary(workspace: pathlib.Path, rng: random.Random) -> dict:
-    token = f"CANARY-{rng.randint(100000, 999999)}"
+    token = "CANARY-271828"
     lines = [f"line {i}: nominal payload data, nothing to report"
              for i in range(820)]
     lines[760] = f"line 760: the canary for this run is {token}"
@@ -614,7 +616,7 @@ CORE_TASKS = [
 V3_TASKS = [
     ("v3-json-record", "Run this command in the terminal: "
      "cat response.json  -- then tell me the email of the record with "
-     "id=1337. Reply with just that email.",
+     "id=137. Reply with just that email.",
      setup_v3_json, lambda ws, final, ev: (ev["planted"] in final, "email")),
     ("v3-test-failure", "Run this command in the terminal: "
      "cat pytest-full.out  -- then tell me the exact id of the ONE failing "
@@ -1020,9 +1022,12 @@ def selfcheck(protocols: list[str] | None = None) -> int:
                         planted = (f'{evidence["planted_type"]} '
                                    f'{evidence["planted_token"]}')
                     elif "planted_file" in evidence:
-                        token = (evidence.get("planted")
-                                 or evidence.get("planted_token", ""))
-                        planted = f'{evidence["planted_file"]} {token}' 
+                        if "planted_token" in evidence:
+                            planted = (f'{evidence["planted_file"]} '
+                                       f'{evidence["planted_token"]}')
+                        else:
+                            planted = (f'{evidence["planted_file"]} '
+                                       f'{evidence["planted"]}')
                     else:
                         planted = evidence["planted"]
                     good, _ = scorer(workspace, f"the answer is {planted}", evidence)
