@@ -304,6 +304,48 @@ prompt was sent even though each individual request was shorter. Removing text
 a task still needs does not save tokens; it moves them into a second read. This
 is a property of the mode, and the report now shows it.
 
+### Measured pairs on protocol v3 (2026-11-30)
+
+Protocol v3 exists because the v1 and v2 tasks keep their tool results under the
+compression floor: the agents narrow with `grep`, `wc` or a Python one-liner, so
+results stay at 0.3–2 KB. Each v3 task asks the agent to `cat` a 38–43 KB
+fixture, so a real host tool result reaches the model and, in the treatment arm,
+SUTRA compresses it.
+
+The run used Hermes Agent 0.23.5 with plugin 0.6.3 and
+`deepseek/deepseek-v4.1-flash` through the Command Code route, in ABBA order
+(`off → on → on → off`), one six-task pass per block and twelve sessions per
+arm. Every session in both arms finished and scored PASS.
+
+| block | arm | input | cache read | cache write | output | prompt total | model requests | calculated cost | wall |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | off | 237,390 | 379,776 | 0 | 3,127 | 617,166 | 17 | $0.03862 | 174 s |
+| 2 | on | 194,852 | 302,848 | 0 | 2,705 | 497,700 | 16 | $0.03176 | 180 s |
+| 3 | on | 185,051 | 288,640 | 0 | 2,552 | 473,691 | 15 | $0.03015 | 171 s |
+| 4 | off | 229,934 | 311,552 | 0 | 2,168 | 541,486 | 16 | $0.03673 | 165 s |
+| both | off | 467,324 | 691,328 | 0 | 5,295 | 1,158,652 | 33 | $0.07535 | 339 s |
+| both | on | 379,903 | 591,488 | 0 | 5,257 | 971,391 | 31 | $0.06191 | 351 s |
+
+Across the two blocks the treatment arm sent 16.2% less prompt (971,391 against
+1,158,652), with 18.7% less uncached input, 14.4% less cache read and 0.7% less
+output, in two fewer model requests, for a calculated 17.8% lower cost. Both
+treatment blocks sit below both control blocks, and a SUTRA marker appeared in
+8 of the 12 treatment sessions and in none of the control sessions, so the
+compression ran inside the measured sessions rather than somewhere else.
+
+What the design does not settle: two passes per arm cannot separate the
+treatment from drift — the second control block is already 12.3% cheaper than
+the first — and the fixtures ask for one planted fact each, so this measures task
+completion, not the quality of a long agent task. A larger repetition count is
+the next step, not a stronger claim about this one.
+
+The cost column is **calculated, not billed**. The route reports tokens only
+(`estimated_cost_usd` and `actual_cost_usd` stay `0.0` with
+`cost_status: unknown`), so cost uses the models.dev `commandcode` entry for
+`deepseek/deepseek-v4.1-flash` recorded on 2026-11-30: 0.15 USD per million
+uncached input, 0.6 per million output and 0.003 per million cache-read tokens.
+Per-session raw records stay outside the repository with the operator.
+
 ### Failure lines and the removed middle (2026-11-22)
 
 Three pairs on protocol v2 with the failure-line preview in place, same seed,
