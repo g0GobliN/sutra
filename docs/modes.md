@@ -72,7 +72,10 @@ path is not an optimization engine and is not disabled by `off`.
   the call — the DSH plugin on `tools/pre-execute`, the generated OpenClaw
   plugin on `before_tool_call` — and the answer is `allow`, or `deny` quoting the recovery id of the
   result that identical call already produced, which the agent exchanges for
-  the exact bytes with `sutra_restore`. The index is keyed on the tool name and
+  the exact bytes with `sutra_restore`. The post-call compression forwards the
+  session and the arguments to `sutra compress`, so the entry carries the same
+  identity the pre-call lookup uses; a compression that omits them stores a
+  result no repeat can match. The index is keyed on the tool name and
   the canonical JSON of its arguments inside one session, keeps a bounded
   number of calls, and verifies the store before it suggests one, so a pruned
   or expired entry is never offered. Only a tool whose effect is its output can

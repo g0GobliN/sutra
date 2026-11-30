@@ -9,6 +9,8 @@ Tool contract (shared with the MCP adapter; see docs/integrations.md):
 
     compress  stdin (or --file) -> one JSON object on stdout
               {changed, output, marker, id, original_bytes, compressed_bytes}
+              --session-id and --arguments give the call an identity, so the
+              ``pre-execute`` seam can later answer a repeat of it
     restore   --id + recovery arguments -> the sutra_restore JSON envelope
               verbatim (status: ok | not_found | expired | too_large |
               unavailable | error)
@@ -28,7 +30,8 @@ isolated per ``HERMES_HOME`` (or ``SUTRA_STORE_DIR``), exactly like the
 Hermes plugin.
 
 Usage:
-    python3 scripts/sutra-cli.py compress [--tool NAME] [--file PATH] < payload
+    python3 scripts/sutra-cli.py compress [--tool NAME] [--session-id ID] \
+        [--arguments JSON] [--file PATH] < payload
     python3 scripts/sutra-cli.py restore --id su_... [--mode bytes|lines|search|full] \
         [--field /output] [--start N] [--end N] [--query Q] [--context N] \
         [--case-sensitive | --ignore-case] [--max-bytes N]
@@ -92,7 +95,19 @@ def cmd_compress(args: argparse.Namespace) -> int:
             text = _read_input(MAX_INPUT_BYTES)
     except (OSError, ValueError) as exc:
         return _fail(f"could not read input: {exc}", 1)
-    outcome = sutra.core.process_text(text, tool_name=args.tool or "")
+    arguments = None
+    if args.arguments is not None:
+        # A call identity is only meaningful when it is the host's own JSON;
+        # anything else would make the seam answer about a call that never ran.
+        try:
+            arguments = json.loads(args.arguments)
+        except ValueError:
+            return _fail("--arguments is not valid JSON", 2)
+        if not isinstance(arguments, dict):
+            return _fail("--arguments must be a JSON object", 2)
+    outcome = sutra.core.process_text(
+        text, tool_name=args.tool or "", session_id=args.session_id or "",
+        arguments=arguments)
     return _emit(sutra.core.outcome_json(outcome), 0)
 
 
@@ -129,6 +144,13 @@ def main(argv: list[str] | None = None) -> int:
 
     compress = sub.add_parser("compress", help="compress a tool output read from stdin")
     compress.add_argument("--tool", default="", help="tool name recorded with the entry (max 64 chars)")
+    compress.add_argument(
+        "--session-id", default="",
+        help="session the call belongs to; with --arguments it makes the call "
+             "recognisable to `sutra pre-execute`")
+    compress.add_argument(
+        "--arguments", default=None,
+        help="the call's arguments as JSON, so the seam can answer a repeat")
     compress.add_argument("--file", default=None, help="read from this file instead of stdin")
     compress.set_defaults(func=cmd_compress)
 

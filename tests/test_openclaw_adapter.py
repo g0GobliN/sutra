@@ -479,6 +479,94 @@ if (data.posix) {
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_plugin_records_the_call_it_compressed_so_a_repeat_can_be_denied(
+        paths, tmp_path, monkeypatch):
+    """The loop the pre-call seam needs: compress, record, then deny.
+
+    `after_tool_call` receives the 2026.11.x contract shape (`event` with
+    `toolName`, `params` and `result`, then `ctx`). The compression stores the
+    call identity, so the next identical call is denied with the recovery id.
+    A plugin that wrote to the wrong argument, or compressed without the
+    session and arguments, would leave the seam answering allow and this test
+    red. The script's assertions run at the top level, so a failed one exits
+    node non-zero and the run below fails.
+    """
+    home = tmp_path / "home"
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    monkeypatch.chdir(tmp_path)
+    notes = tmp_path / "notes.txt"
+    notes.write_text("original bytes\n", encoding="utf-8")
+    plugin = tmp_path / "sutra-plugin.cjs"
+    plugin.write_text(
+        openclaw.render(python=sys.executable, home=home), encoding="utf-8")
+    body = """
+const hooks = load(data.plugin)
+let text = ""
+for (let i = 0; i < 4000; i += 1) {
+  text += "build line " + i + "   with    filler\\n"
+}
+const event = { toolName: "read_file", params: { path: data.notes }, result: text }
+const ctx = { sessionId: "session-1" }
+await hooks["after_tool_call"](event, ctx)
+assert.notEqual(event.result, text, "the result must be rewritten in place")
+assert.ok(event.result.includes("[sutra: "), "the rewrite must carry a marker")
+
+const denied = await hooks["before_tool_call"](
+  { toolName: "read_file", params: { path: data.notes } }, ctx)
+assert.equal(denied?.block, true, "the repeat must be denied")
+assert.ok(denied.blockReason.includes("su_"),
+  "the reason must name the stored result")
+
+assert.equal(
+  await hooks["before_tool_call"](
+    { toolName: "read_file", params: { path: "another.txt" } }, ctx),
+  undefined, "a different read must run")
+"""
+    result = _run_plugin_script(
+        tmp_path, home, body, {"plugin": str(plugin), "notes": str(notes)})
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_plugin_serves_the_content_and_string_message_shapes(paths, tmp_path,
+                                                            monkeypatch):
+    """Both documented payload shapes are compressed, not just the string one.
+
+    `resultText` reads a result carried under `content`, so the writer must
+    write it back; a host that hands `message_sending` a plain string must
+    still get `{content}` back rather than the original text.
+    """
+    home = tmp_path / "home"
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    monkeypatch.chdir(tmp_path)
+    plugin = tmp_path / "sutra-plugin.cjs"
+    plugin.write_text(
+        openclaw.render(python=sys.executable, home=home), encoding="utf-8")
+    body = """
+const hooks = load(data.plugin)
+let text = ""
+for (let i = 0; i < 4000; i += 1) {
+  text += "report row " + i + "   with    padding\\n"
+}
+const event = { toolName: "read_file", params: { path: "/notes.txt" },
+                result: { content: text } }
+await hooks["after_tool_call"](event, { sessionId: "session-1" })
+assert.notEqual(event.result.content, text, "the content shape must be rewritten")
+assert.ok(event.result.content.includes("[sutra: "),
+
+  "the rewritten content must carry a marker")
+const objectReply = await hooks["message_sending"](
+  { to: "user", content: text }, { sessionId: "session-1" })
+assert.ok(objectReply && objectReply.content.includes("[sutra: "),
+  "an object message must answer with {content}")
+const stringReply = await hooks["message_sending"](text, { sessionId: "session-1" })
+assert.ok(stringReply && stringReply.content.includes("[sutra: "),
+  "a string message must answer with {content}")
+"""
+    result = _run_plugin_script(
+        tmp_path, home, body, {"plugin": str(plugin)})
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_rendered_plugin_wires_the_pre_call_hook(paths, tmp_path):
     """The CI-safe invariant behind the node tests.
 
@@ -492,6 +580,10 @@ def test_rendered_plugin_wires_the_pre_call_hook(paths, tmp_path):
         assert f"{field}:" in source
     assert "block: true" in source
     assert "blockReason" in source
+    # The compression hook must pass the identity the seam later looks up.
+    assert '"--session-id"' in source
+    assert '"--arguments"' in source
+    assert 'api.on("after_tool_call", async (event, hookCtx)' in source
 
 
 def test_plugin_hook_allows_a_slow_but_successful_compression(paths, tmp_path):
