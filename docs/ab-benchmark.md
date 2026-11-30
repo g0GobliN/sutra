@@ -304,7 +304,7 @@ prompt was sent even though each individual request was shorter. Removing text
 a task still needs does not save tokens; it moves them into a second read. This
 is a property of the mode, and the report now shows it.
 
-### Measured pairs on protocol v3 (2026-11-30)
+### Measured pairs on protocol v3 (2026-11-30 and 2026-12-01)
 
 Protocol v3 exists because the v1 and v2 tasks keep their tool results under the
 compression floor: the agents narrow with `grep`, `wc` or a Python one-liner, so
@@ -312,46 +312,59 @@ results stay at 0.3–2 KB. Each v3 task asks the agent to `cat` a 38–43 KB
 fixture, so a real host tool result reaches the model and, in the treatment arm,
 SUTRA compresses it.
 
-The run used Hermes Agent 0.23.5 with plugin 0.6.3 and
-`deepseek/deepseek-v4.1-flash` through the Command Code route, in ABBA order
-(`off → on → on → off`), one six-task pass per block and twelve sessions per
-arm. Every session in both arms finished and scored PASS.
+Both runs used Hermes Agent 0.23.5 with `deepseek/deepseek-v4.1-flash` through
+the Command Code route, in ABBA order (`off → on → on → off`), one six-task pass
+per block and twelve sessions per arm. Every session in both runs finished and
+scored PASS, 24 of 24 each.
 
-| block | arm | input | cache read | cache write | output | prompt total | model requests | estimated cost | wall |
+Run A on 2026-11-30 measured the **installed 0.6.3 release**, because the
+editable install then resolved `sutra` to an older checkout. Run B on 2026-12-01
+measured the current tree after that install was pointed at it. The second run is
+the one that describes this repository; the first is kept because the two
+disagree in an instructive way.
+
+| run | arm | uncached | cache read | cache write | output | prompt total | requests | estimated cost | wall |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | off | 237,390 | 379,776 | 0 | 3,127 | 617,166 | 17 | $0.03862 | 174 s |
-| 2 | on | 194,852 | 302,848 | 0 | 2,705 | 497,700 | 16 | $0.03176 | 180 s |
-| 3 | on | 185,051 | 288,640 | 0 | 2,552 | 473,691 | 15 | $0.03015 | 171 s |
-| 4 | off | 229,934 | 311,552 | 0 | 2,168 | 541,486 | 16 | $0.03673 | 165 s |
-| both | off | 467,324 | 691,328 | 0 | 5,295 | 1,158,652 | 33 | $0.07535 | 339 s |
-| both | on | 379,903 | 591,488 | 0 | 5,257 | 971,391 | 31 | $0.06191 | 351 s |
+| A | off | 467,324 | 691,328 | 0 | 5,295 | 1,158,652 | 33 | $0.07535 | 339 s |
+| A | on | 379,903 | 591,488 | 0 | 5,257 | 971,391 | 31 | $0.06191 | 351 s |
+| B | off | 454,137 | 577,152 | 0 | 3,903 | 1,031,289 | 30 | $0.07219 | 310 s |
+| B | on | 372,217 | 847,232 | 0 | 6,912 | 1,219,449 | 39 | $0.06252 | 361 s |
 
-Across the two blocks the control arm sent 1,158,652 prompt tokens and the
-treatment arm 971,391 (467,324 against 379,903 uncached input, 691,328 against
-591,488 cache read, 5,295 against 5,257 output), in 33 model requests against
-31. The 17.8% lower **estimated** cost uses the models.dev `commandcode`
-price recorded 2026-11-30 (see the method note below), because this route does
-not report currency. Both treatment blocks sit below both control blocks, and a
-SUTRA marker (the `[sutra: su_...]` prefix returned by the compression stage)
-appeared in 8 of the 12 treatment sessions and in none of the control sessions,
-counted by searching the session records written under `/tmp/ab-v3/`, so the
-compression ran inside the measured sessions rather than somewhere else.
+Run B per block (arm-block, prompt tokens, estimated cost): off-1 544,837 /
+$0.03680, on-1 599,248 / $0.03290, on-2 620,201 / $0.02960, off-2 486,452 /
+$0.03540. Run A per block: off-1 617,166 / $0.03862, on-1 497,700 / $0.03176,
+on-2 473,691 / $0.03015, off-2 541,486 / $0.03673.
 
-What the design does not settle: two passes per arm cannot separate the
-treatment from drift — the second control block is already 12.3% cheaper than
-the first — and the fixtures ask for one planted fact each, so this measures task
-completion, not the quality of a long agent task. A larger repetition count is
-the next step, not a stronger claim about this one.
+The uncached input column falls in both runs (18.7% and 18.0%), and the
+estimated cost falls in both (17.8% and 13.4%), because uncached input is the
+expensive column. The total prompt column does not agree: it fell 16.2% in run A
+and rose 18.2% in run B. In run B the treatment sessions served 46.8% more
+tokens from the prefix cache and emitted 77.1% more output in five more
+requests: the agents re-read compressed results and answered at greater length,
+which the aggregate records show.
+
+So the reproducible part of this measurement is the uncached column and the
+estimated cost computed from it; the total-prompt direction depends on how much
+the agent chooses to explore after the trim, and two passes per arm cannot
+separate that from drift: run B's four blocks, which the per-block rows record
+as 544,837, 599,248, 620,201 and 486,452 prompt tokens. A SUTRA marker (the
+`[sutra: su_...]` prefix returned by the compression stage) appeared in 8 of the
+12 treatment sessions of run A and in
+none of the control sessions, counted by searching the session records written
+under `/tmp/ab-v3/`. For run B the compression log at
+`~/.hermes/cache/sutra-stats.jsonl` recorded seven rewrites inside the two
+treatment windows (05:30–05:33 and 05:41–05:44) and none inside the two control
+windows (05:21–05:23 and 05:52–05:54), so the trim ran in that run too.
 
 The cost column is **calculated, not billed**. The route reports tokens only
 (`estimated_cost_usd` and `actual_cost_usd` stay `0.0` with
 `cost_status: unknown`), so cost uses the models.dev `commandcode` entry for
 `deepseek/deepseek-v4.1-flash` recorded on 2026-11-30: 0.15 USD per million
 uncached input, 0.6 per million output and 0.003 per million cache-read tokens.
-A block's cost is `input × 0.15 + output × 0.6 + cache_read × 0.003` in
-USD-millions, so block 1 is `237,390 × 0.15 + 3,127 × 0.6 + 379,776 × 0.003 =
-38.62`, or $0.03862. Per-session raw records stay outside the repository with the
-operator.
+An arm's cost is `input × 0.15 + output × 0.6 + cache_read × 0.003` in
+USD-millions, so run B's control arm is
+`454,137 × 0.15 + 3,903 × 0.6 + 577,152 × 0.003 = 72.19`, or $0.07219.
+Per-session raw records stay outside the repository with the operator.
 
 ### Failure lines and the removed middle (2026-11-22)
 
