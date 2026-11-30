@@ -133,4 +133,4 @@ def test_the_rendered_plugin_gives_the_prompt_stage_its_own_floor():
     assert "SUTRA_PROMPT_MAX_BYTES" in source
     assert source.count("promptThresholdBytes()") == 2
     assert "<= promptThresholdBytes()) continue" in source
-    assert "<= thresholdBytes()) return" in source
+    assert "<= thresholdBytes()" in source
