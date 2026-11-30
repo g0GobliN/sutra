@@ -124,3 +124,13 @@ def test_an_unreadable_payload_is_an_error(monkeypatch, capsys):
 
     assert cli.main(["shorten-results"]) == 1
     assert "cannot read the request" in capsys.readouterr().err.lower()
+
+
+def test_the_rendered_plugin_gives_the_prompt_stage_its_own_floor():
+    """The tool stage shrinks a result below its own floor, so the prompt stage
+    cannot share that floor: it would never see a result large enough."""
+    source = (ROOT / "opencode_plugin.js").read_text(encoding="utf-8")
+    assert "SUTRA_PROMPT_MAX_BYTES" in source
+    assert source.count("promptThresholdBytes()") == 2
+    assert "<= promptThresholdBytes()) continue" in source
+    assert "<= thresholdBytes()) return" in source
