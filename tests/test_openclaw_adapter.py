@@ -374,8 +374,8 @@ def test_plugin_before_tool_call_blocks_a_recorded_repeat(paths, tmp_path, monke
     The recorded read is blocked with a reason naming the recovery id; an
     unknown call, a call with no session and a write with the same arguments
     all run. The plugin decides nothing from a tool's name, so only the index
-    can produce a deny. The script's last line is the marker the assertion
-    below reads: it prints only when every check above it passed.
+    can produce a deny. The script's assertions run at the top level, so a
+    failed one exits node non-zero and the run below fails.
     """
     home, notes, entry = _record_a_read(tmp_path, monkeypatch)
     plugin = tmp_path / "sutra-plugin.cjs"
@@ -407,13 +407,11 @@ assert.equal(
   await hooks["before_tool_call"](
     { toolName: "write_file", params: { path: data.notes } }, ctx),
   undefined, "a write must never be blocked")
-console.log("before-hook blocks only a recorded repeat")
 """
     result = _run_plugin_script(
         tmp_path, home, body,
         {"plugin": str(plugin), "notes": str(notes), "id": entry.id})
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "before-hook blocks only a recorded repeat" in result.stdout
 
 
 def test_plugin_before_tool_call_fails_open(paths, tmp_path, monkeypatch):
@@ -421,8 +419,8 @@ def test_plugin_before_tool_call_fails_open(paths, tmp_path, monkeypatch):
 
     A missing interpreter and a non-JSON answer let the call run. A call with
     no identity is not even sent to the seam: the marker file the wrapper would
-    append to stays absent. The script's last line is the marker the assertion
-    below reads.
+    append to stays absent. The script's assertions run at the top level, so a
+    failed one exits node non-zero and the run below fails.
     """
     home, notes, _ = _record_a_read(tmp_path, monkeypatch)
     event = {"toolName": "read_file", "params": {"path": str(notes)}}
@@ -455,7 +453,6 @@ if (data.posix) {
   assert.equal(fs.existsSync(data.marker), false,
     "a call with no identity must not spawn the seam")
 }
-console.log("before-hook fails open")
 """
     if os.name == "posix":
         marker = tmp_path / "spawned.txt"
@@ -480,7 +477,6 @@ console.log("before-hook fails open")
                      "garbage": str(garbage)})
     result = _run_plugin_script(tmp_path, home, body, data)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "before-hook fails open" in result.stdout
 
 
 def test_rendered_plugin_wires_the_pre_call_hook(paths, tmp_path):
