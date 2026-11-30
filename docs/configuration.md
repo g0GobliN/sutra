@@ -7,6 +7,7 @@ the process. Defaults are a disk and context commitment, not just tuning knobs.
 |---|---|---|
 | `SUTRA_ENABLED` | `1` | `0` disables compression entirely, and retention with it |
 | `SUTRA_MAX_BYTES` | `24576` | results at or below this are untouched; larger results are rewritten to fit |
+| `SUTRA_PROMPT_MAX_BYTES` | `SUTRA_MAX_BYTES` | the prompt stage's own floor in the OpenCode transform: a result the tool stage already shrank below `SUTRA_MAX_BYTES` can still be trimmed from an older turn, so the two stages do not share one threshold |
 | `SUTRA_HEAD_BYTES` | `12288` | bytes kept from the start |
 | `SUTRA_TAIL_BYTES` | `6144` | bytes kept from the end (scaled down proportionally if head and tail exceed the cap) |
 | `SUTRA_STATS_FILE` | `$HERMES_HOME/cache/sutra-stats.jsonl` | where savings are recorded |

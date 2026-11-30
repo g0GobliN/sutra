@@ -30,6 +30,15 @@ function thresholdBytes() {
   return Number.isFinite(configured) && configured > 0 ? configured : 24576
 }
 
+function promptThresholdBytes() {
+  // The prompt stage has its own floor: a result the tool stage already shrank
+  // below `SUTRA_MAX_BYTES` is still worth trimming once it sits in an older
+  // turn, so the two stages must not share one threshold.
+  const configured = Number(process.env.SUTRA_PROMPT_MAX_BYTES)
+  if (Number.isFinite(configured) && configured > 0) return configured
+  return thresholdBytes()
+}
+
 function run(args, input) {
   return new Promise((resolve, reject) => {
     let child
@@ -158,7 +167,7 @@ export const Sutra = async () => ({
         if (!part || part.type !== "tool") continue
         const state = part.state
         if (!state || typeof state.output !== "string" || state.output.length === 0) continue
-        if (Buffer.byteLength(state.output, "utf8") <= thresholdBytes()) continue
+        if (Buffer.byteLength(state.output, "utf8") <= promptThresholdBytes()) continue
         targets.push(state)
       }
     }
