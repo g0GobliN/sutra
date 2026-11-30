@@ -31,9 +31,9 @@ function thresholdBytes() {
 }
 
 function promptThresholdBytes() {
- // The prompt stage has its own floor: a result the tool stage already shrank
+  // The prompt stage has its own floor: a result the tool stage already shrank
   // below `SUTRA_MAX_BYTES` is still worth trimming once it sits in an older
- // turn, so the two stages must not share one threshold.
+  // turn, so the two stages must not share one threshold.
   const configured = Number(process.env.SUTRA_PROMPT_MAX_BYTES)
   if (Number.isFinite(configured) && configured > 0) return configured
   return thresholdBytes()
