@@ -1,4 +1,4 @@
-# The A/B task benchmark — protocols v1 and v2
+# The A/B task benchmark — protocols v1, v2 and v3
 
 Each protocol version is fixed **before** the first live-model run, so the
 experiment cannot be tuned around its results. Changing any part of a protocol
@@ -32,6 +32,7 @@ is the expanded 30-task corpus and must be selected explicitly.
 |---|---|---:|
 | v1 (default) | original eight tasks, including recovery and boundary | 8 × 2 arms = 16 |
 | v2 (opt-in) | v1 plus 22 representative repository tasks | 30 × 2 arms = 60 |
+| v3 (opt-in) | six tasks that each force one large tool result | 6 × 2 arms = 12 |
 
 ### Protocol v1 (frozen, eight tasks)
 
@@ -73,6 +74,28 @@ tasks, then adds 22 tasks under the same objective-scoring contract:
 Every added task scores its final answer programmatically; the three `py-fix-*`
 tasks use the same test-command scorer as `coding`. v2 is a larger, slower,
 more expensive experiment: one pass is 60 sessions.
+
+### Protocol v3 (large results, six tasks)
+
+The v1 and v2 corpus measures tasks whose agents narrow with shell commands, so
+the tool results that reach the model are usually 0.3-2 KB — below SUTRA's
+compression floor. A whole-task cost comparison on that corpus measures model
+variance, not SUTRA. v3 covers that gap: every prompt names the file and the
+`cat` command, so one 26-49 KB result lands in the conversation and the
+compression path runs.
+
+| # | Task | Fixture | Scorer |
+|---|---|---|---|
+| 1 | read one record out of a JSON array | ~42.7 KB, 300 records | final answer names the planted email |
+| 2 | find the failing line in a test log | ~38.5 KB, one `FAILED` line | final answer names the failing test and the line number |
+| 3 | name the constant a patch adds | ~38.3 KB unified diff | final answer names the exported constant |
+| 4 | report the final token of a traceback chain | ~39.9 KB, 800 frames | final answer names the context token |
+| 5 | find the resolver in a mixed handbook | ~40.9 KB prose and code | final answer names the resolver function |
+| 6 | find the canary in an archive listing | ~40.9 KB, 820 lines | final answer contains the canary string |
+
+Every fixture is inside `MIN_PAYLOAD_BYTES`/`MAX_PAYLOAD_BYTES` (26,000-49,000
+bytes), because Hermes truncates a terminal result at 50,000 bytes. One pass is
+12 sessions; the same arm, gateway and model rules apply as for v1 and v2.
 
 ## Execution order and repetitions
 

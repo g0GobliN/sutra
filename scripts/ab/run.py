@@ -485,6 +485,87 @@ EXTRA_TASKS = [
 ]
 
 
+
+# --- Phase Five: large-result protocol (v3) --------------------------------
+# The v1/v2 tasks are answered by narrowing with shell commands, so the tool
+# results reaching the model are a few hundred bytes and SUTRA never rewrites
+# them. These six tasks state the file and the command in the prompt, so the
+# model pulls one 26-49 KB result into the conversation and answers from it.
+# That is the condition a whole-task API-cost comparison needs.
+
+def setup_v3_json(workspace: pathlib.Path, rng: random.Random) -> dict:
+    email = f"user1337@{rng.randint(1000, 9999)}.example.com"
+    records = [
+        {"id": i,
+         "email": email if i == 1337 else f"user{i}@example.com",
+         "status": "active" if i % 3 else "paused",
+         "note": "routine account record, no action pending",
+         "created": f"2026-0{1 + i % 9}-{10 + i % 18}"}
+        for i in range(300)
+    ]
+    _w(workspace, "response.json", json.dumps({"records": records}))
+    return {"planted": email, "record_id": 1337}
+
+
+def setup_v3_testlog(workspace: pathlib.Path, rng: random.Random) -> dict:
+    case = rng.randint(600, 950)
+    failed = f"tests/test_module_{rng.randint(100, 999)}.py::test_case_{case}"
+    lines = [f"tests/test_module_{i % 40:03d}.py::test_case_{i} PASSED"
+             for i in range(820)]
+    lines[430] = f"FAILED {failed} - AssertionError: expected 42"
+    _w(workspace, "pytest-full.out", "\n".join(lines) + "\n")
+    return {"planted": failed}
+
+
+def setup_v3_patch(workspace: pathlib.Path, rng: random.Random) -> dict:
+    token = f"EXPORTED_LIMIT_{rng.randint(1000, 9999)}"
+    name = f"pkg/module_{rng.randint(100, 999)}.py"
+    lines = [
+        f"--- a/{name}",
+        f"+++ b/{name}",
+        "@@ -1,6 +1,3000 @@",
+        " import os",
+        " import sys",
+        "",
+    ]
+    for i in range(800):
+        lines.append(f"+def helper_{i}(value):")
+        lines.append(f"+    return value + {i}")
+    lines.append(f"+{token} = 32")
+    _w(workspace, "change.patch", "\n".join(lines) + "\n")
+    return {"planted_file": name, "planted": token}
+
+
+def setup_v3_trace(workspace: pathlib.Path, rng: random.Random) -> dict:
+    token = f"ctx-{rng.randint(100000, 999999)}"
+    lines = ["Traceback (most recent call last):"]
+    for i in range(800):
+        lines.append(f'  File "/srv/app/worker_{i}.py", line {10 + i}, in run')
+    lines.append("PermissionError: [Errno 13] Permission denied: "
+                 f"/var/data/{token}")
+    _w(workspace, "crash.txt", "\n".join(lines) + "\n")
+    return {"planted_type": "PermissionError", "planted_token": token}
+
+
+def setup_v3_mixed(workspace: pathlib.Path, rng: random.Random) -> dict:
+    token = f"resolve_payload_{rng.randint(1000, 9999)}"
+    blocks = []
+    for i in range(380):
+        blocks.append(f"The handler {i} reads the queued item and forwards it.")
+        blocks.append(f"```python\ndef stage_{i}(item):\n    return item\n```")
+    blocks.insert(150, f"```python\ndef {token}(item):\n    return item\n```")
+    _w(workspace, "handbook.md", "\n\n".join(blocks) + "\n")
+    return {"planted": token}
+
+
+def setup_v3_canary(workspace: pathlib.Path, rng: random.Random) -> dict:
+    token = f"CANARY-{rng.randint(100000, 999999)}"
+    lines = [f"line {i}: nominal payload data, nothing to report"
+             for i in range(820)]
+    lines[760] = f"line 760: the canary for this run is {token}"
+    _w(workspace, "archive.txt", "\n".join(lines) + "\n")
+    return {"planted": token}
+
 CORE_TASKS = [
     ("log-failure", "The file run.log in this directory is a test-run log. "
      "Use the terminal to inspect it and tell me the exact name of the ONE "
@@ -527,9 +608,42 @@ CORE_TASKS = [
 # Protocol v1 is the original frozen eight-task experiment. Protocol v2 is the
 # expanded 30-task corpus; it is opt-in so the first live experiment remains the
 # documented, cheaper protocol rather than silently using every added task.
+
+# Protocol v3 is the large-result corpus: one 26-49 KB tool result per task, so
+# a whole-task run actually exercises SUTRA's compression and recovery path.
+V3_TASKS = [
+    ("v3-json-record", "Run this command in the terminal: "
+     "cat response.json  -- then tell me the email of the record with "
+     "id=1337. Reply with just that email.",
+     setup_v3_json, lambda ws, final, ev: (ev["planted"] in final, "email")),
+    ("v3-test-failure", "Run this command in the terminal: "
+     "cat pytest-full.out  -- then tell me the exact id of the ONE failing "
+     "test. Reply with just that id.",
+     setup_v3_testlog, lambda ws, final, ev: (ev["planted"] in final, "test id")),
+    ("v3-patch-constant", "Run this command in the terminal: cat change.patch "
+     " -- then tell me which file the patch modifies and the exact exported "
+     "constant name it adds. Reply with the file and the name.",
+     setup_v3_patch, lambda ws, final, ev: (
+         ev["planted_file"] in final and ev["planted"] in final, "file+constant")),
+    ("v3-traceback", "Run this command in the terminal: cat crash.txt  -- then "
+     "tell me the exception type and the context token in the final line. "
+     "Reply with the type and the token.",
+     setup_v3_trace, lambda ws, final, ev: (
+         ev["planted_type"] in final and ev["planted_token"] in final,
+         "type+token")),
+    ("v3-mixed-file", "Run this command in the terminal: cat handbook.md  -- "
+     "then tell me the exact name of the function that resolves the payload. "
+     "Reply with just that name.",
+     setup_v3_mixed, lambda ws, final, ev: (ev["planted"] in final, "function")),
+    ("v3-canary", "Run this command in the terminal: cat archive.txt  -- then "
+     "tell me the canary token the file states. Reply with just the token.",
+     setup_v3_canary, lambda ws, final, ev: (ev["planted"] in final, "canary")),
+]
+
 PROTOCOLS = {
     "v1": CORE_TASKS,
     "v2": CORE_TASKS + EXTRA_TASKS,
+    "v3": V3_TASKS,
 }
 DEFAULT_PROTOCOL = "v1"
 
@@ -902,10 +1016,15 @@ def selfcheck(protocols: list[str] | None = None) -> int:
                         "    return price * (100 - percent_off) / 100\n")
                     good, _ = scorer(workspace, "", evidence)
                 else:
-                    planted = evidence.get("planted") or (
-                        f'{evidence["planted_type"]} {evidence["planted_token"]}'
-                        if "planted_type" in evidence
-                        else f'{evidence["planted_file"]} {evidence["planted_token"]}')
+                    if "planted_type" in evidence:
+                        planted = (f'{evidence["planted_type"]} '
+                                   f'{evidence["planted_token"]}')
+                    elif "planted_file" in evidence:
+                        token = (evidence.get("planted")
+                                 or evidence.get("planted_token", ""))
+                        planted = f'{evidence["planted_file"]} {token}' 
+                    else:
+                        planted = evidence["planted"]
                     good, _ = scorer(workspace, f"the answer is {planted}", evidence)
                     bad, _ = scorer(workspace, "I do not know", evidence)
                 ok = good and not bad
