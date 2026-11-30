@@ -304,7 +304,7 @@ prompt was sent even though each individual request was shorter. Removing text
 a task still needs does not save tokens; it moves them into a second read. This
 is a property of the mode, and the report now shows it.
 
-### Measured pairs on protocol v3 (2026-12-01)
+### Measured pairs on protocol v3 (2026-11-30 and 2026-12-01)
 
 Protocol v3 exists because the v1 and v2 tasks keep their tool results under the
 compression floor: the agents narrow with `grep`, `wc` or a Python one-liner, so
@@ -330,29 +330,38 @@ disagree in an instructive way.
 | B | off | 454,137 | 577,152 | 0 | 3,903 | 1,031,289 | 30 | $0.07219 | 310 s |
 | B | on | 372,217 | 847,232 | 0 | 6,912 | 1,219,449 | 39 | $0.06252 | 361 s |
 
+Run B per block (arm-block, prompt tokens, estimated cost): off-1 544,837 /
+$0.03680, on-1 599,248 / $0.03290, on-2 620,201 / $0.02960, off-2 486,452 /
+$0.03540. Run A per block: off-1 617,166 / $0.03862, on-1 497,700 / $0.03176,
+on-2 473,691 / $0.03015, off-2 541,486 / $0.03673.
+
 The uncached input column falls in both runs (18.7% and 18.0%), and the
 estimated cost falls in both (17.8% and 13.4%), because uncached input is the
 expensive column. The total prompt column does not agree: it fell 16.2% in run A
 and rose 18.2% in run B. In run B the treatment sessions served 46.8% more
 tokens from the prefix cache and emitted 77.1% more output in five more
 requests: the agents re-read compressed results and answered at greater length,
-which the per-task records show for every one of the six tasks.
+which the aggregate records show.
 
 So the reproducible part of this measurement is the uncached column and the
 estimated cost computed from it; the total-prompt direction depends on how much
 the agent chooses to explore after the trim, and two passes per arm cannot
-separate that from drift (in run B the four blocks range from 486k to 620k
-prompt tokens). A SUTRA marker (the `[sutra: su_...]` prefix returned by the
-compression stage) appeared in 8 of the 12 treatment sessions of run A and in
+separate that from drift: run B's four blocks, which the per-block rows record
+as 544,837, 599,248, 620,201 and 486,452 prompt tokens. A SUTRA marker (the
+`[sutra: su_...]` prefix returned by the compression stage) appeared in 8 of the
+12 treatment sessions of run A and in
 none of the control sessions, counted by searching the session records written
-under `/tmp/ab-v3/`. Run B's records are under `/tmp/ab-v3b/`.
+under `/tmp/ab-v3/`. For run B the compression log at
+`~/.hermes/cache/sutra-stats.jsonl` recorded seven rewrites inside the two
+treatment windows (05:30–05:33 and 05:41–05:44) and none inside the two control
+windows (05:21–05:23 and 05:52–05:54), so the trim ran in that run too.
 
 The cost column is **calculated, not billed**. The route reports tokens only
 (`estimated_cost_usd` and `actual_cost_usd` stay `0.0` with
 `cost_status: unknown`), so cost uses the models.dev `commandcode` entry for
 `deepseek/deepseek-v4.1-flash` recorded on 2026-11-30: 0.15 USD per million
 uncached input, 0.6 per million output and 0.003 per million cache-read tokens.
-A run's cost is `input × 0.15 + output × 0.6 + cache_read × 0.003` in
+An arm's cost is `input × 0.15 + output × 0.6 + cache_read × 0.003` in
 USD-millions, so run B's control arm is
 `454,137 × 0.15 + 3,903 × 0.6 + 577,152 × 0.003 = 72.19`, or $0.07219.
 Per-session raw records stay outside the repository with the operator.
