@@ -303,6 +303,8 @@ class PlanResult:
     accepted: int
     rejected: int
     error: str = ""
+    duplicates_removed: int = 0
+    combinations_evaluated: int = 0
 
     @property
     def saved_fraction(self) -> float:
@@ -319,6 +321,8 @@ class PlanResult:
             "applied": list(self.applied),
             "accepted": self.accepted,
             "rejected": self.rejected,
+            "duplicates_removed": self.duplicates_removed,
+            "combinations_evaluated": self.combinations_evaluated,
             "error": self.error,
         }
 
@@ -429,6 +433,8 @@ def _run_plan(text: str, plan: Plan, policy: ModePolicy,
         applied=report.applied,
         accepted=accepted,
         rejected=len(report.evaluations) - accepted,
+        duplicates_removed=report.duplicates_removed,
+        combinations_evaluated=report.combinations_evaluated,
     )
 
 
@@ -495,6 +501,8 @@ def _decide(results: Sequence[PlanResult], policy: ModePolicy,
             "seof": round(scoring.seof(fraction, overhead,
                                        quality=quality, risk=0.0), 6),
             "sace_cost": round(max(0.0, plan_cost), 6),
+            "duplicates_removed": result.duplicates_removed,
+            "combinations_evaluated": result.combinations_evaluated,
         })
     if not candidates:
         return None, {"trace": trace, "sace": None,
@@ -571,6 +579,12 @@ def optimize_text(text: str, *, cfg: config.Config | None = None,
     decision = dict(decision)
     decision["budget_ms"] = policy.budget_ms
     decision["plans_evaluated"] = [item.plan for item in results]
+    # Search accounting: how much of the work was repetition. The chosen plan
+    # carries its own counters in ``PlanResult``; these totals cover the search.
+    decision["duplicates_removed"] = sum(
+        item.duplicates_removed for item in results)
+    decision["combinations_evaluated"] = sum(
+        item.combinations_evaluated for item in results)
     if chosen is None:
         return Report(text=text, original_text=text, mode=policy.mode, policy=policy,
                       plans=tuple(results), chosen="", saved_bytes=0,

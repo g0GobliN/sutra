@@ -655,3 +655,121 @@ def test_a_recycled_strategy_address_does_not_reuse_another_memo_entry():
     # output assertion above would not run either, and this is what fails.
     assert first_ref() is not None, (
         "the memo must keep the strategy it keyed on alive")
+
+
+def test_a_duplicate_candidate_is_skipped_and_counted():
+    """Two strategies that converge produce one candidate, not two.
+
+    The second candidate has the same bytes as the first, so validating and
+    ranking it again could not change the decision; it is recorded as a
+    duplicate and the first strategy still wins the name tie-break.
+    """
+    strategies = (
+        optimize.Strategy("first", lambda value: value.replace("alpha", "a")),
+        optimize.Strategy("second", lambda value: value.replace("alpha", "a")),
+    )
+    report = optimize.optimize("alpha beta", strategies=strategies,
+                               max_passes=1, min_saved_bytes=1)
+    assert report.text == "a beta"
+    assert report.applied == ("first",)
+    assert report.duplicates_removed == 1
+    assert report.as_dict()["duplicates_removed"] == 1
+    skipped = [item for item in report.evaluations
+               if item.reason.startswith("skipped: same bytes as the ")]
+    assert [item.name for item in skipped] == ["second"]
+    assert skipped[0].reason == "skipped: same bytes as the first candidate"
+    assert skipped[0].duplicate is True
+    assert skipped[0].as_dict()["duplicate"] is True
+
+
+def test_an_unchanged_candidate_is_not_a_duplicate():
+    """A candidate equal to the current text is a no-op, not a repeat.
+
+    The ordinary no-savings rejection stays in place and the counter does not
+    move, so ``duplicates_removed`` reports repeated work rather than every
+    strategy that produced nothing.
+    """
+    strategies = (
+        optimize.Strategy("first", lambda value: value),
+        optimize.Strategy("second", lambda value: value),
+    )
+    report = optimize.optimize("alpha beta", strategies=strategies,
+                               max_passes=1, min_saved_bytes=1)
+    assert report.duplicates_removed == 0
+    assert [item.reason for item in report.evaluations] == [
+        "saved 0 bytes, below the 1-byte minimum",
+        "saved 0 bytes, below the 1-byte minimum",
+    ]
+    assert [item.duplicate for item in report.evaluations] == [False, False]
+
+def test_a_rejected_candidate_does_not_suppress_a_later_strategy():
+    """A single the validator rejects leaves its bytes free for the next one.
+
+    Only accepted bytes are worth remembering, so the second strategy still
+    runs, still reports its own rejection and is still counted.
+    """
+    def reject_bad(original, candidate):
+        if "BAD" in candidate:
+            return False, ["bad bytes"]
+        return True, []
+
+    strategies = (
+        optimize.Strategy("first", lambda value: value.replace("12", "BAD")),
+        optimize.Strategy("second", lambda value: value.replace("12", "BAD")),
+    )
+    report = optimize.optimize("12 x", strategies=strategies, max_passes=1,
+                               min_saved_bytes=1, validator=reject_bad)
+    assert [item.reason for item in report.evaluations] == [
+        "bad bytes", "bad bytes",
+    ]
+    assert [item.duplicate for item in report.evaluations] == [False, False]
+    assert report.duplicates_removed == 0
+
+
+def test_combination_duplicates_are_skipped():
+    """Two ordered pairs with the same accepted output are evaluated once."""
+    validator = lambda original, candidate: (True, [])  # noqa: E731
+    strategies = (
+        optimize.Strategy("one", lambda value: value.replace("1", "")),
+        optimize.Strategy("two", lambda value: value.replace("2", "")),
+    )
+    report = optimize.optimize("12 x", strategies=strategies, max_passes=1,
+                               min_saved_bytes=2, combine=True,
+                               validator=validator)
+    # Each single saves one byte, below the two-byte minimum, so the pair
+    # phase opens; both orders then produce the same three bytes.
+    assert report.applied == ("one+two",)
+    pairs = [item for item in report.evaluations if "+" in item.name]
+    assert [item.name for item in pairs] == ["one+two", "two+one"]
+    assert pairs[0].accepted is True
+    assert pairs[1].duplicate is True
+    assert pairs[1].reason == "skipped: same bytes as the one+two chain"
+    assert report.combinations_evaluated == 1
+    assert report.duplicates_removed == 1
+    assert report.as_dict()["combinations_evaluated"] == 1
+
+
+def test_a_rejected_chain_does_not_suppress_a_later_one():
+    """A chain the validator rejects leaves its bytes free for the next one.
+
+    Only an accepted chain is worth remembering: a later chain that produced
+    the same rejected bytes must still be validated and counted, otherwise
+    ``combinations_evaluated`` would understate the work the search did.
+    """
+    def reject_bad(original, candidate):
+        if "BAD" in candidate:
+            return False, ["bad bytes"]
+        return True, []
+
+    strategies = (
+        optimize.Strategy("poison", lambda value: value.replace("12", "BAD")),
+        optimize.Strategy("keep", lambda value: value),
+    )
+    report = optimize.optimize("12 x", strategies=strategies, max_passes=1,
+                               min_saved_bytes=1, combine=True,
+                               validator=reject_bad)
+    pairs = [item for item in report.evaluations if "+" in item.name]
+    assert [item.name for item in pairs] == ["poison+keep", "keep+poison"]
+    assert all(not item.accepted and not item.duplicate for item in pairs)
+    assert report.combinations_evaluated == 2
+    assert report.duplicates_removed == 0
