@@ -180,7 +180,7 @@ The loop below is what the code runs, in the order it runs it:
 | Reject and try next | a rejected candidate returns an `Evaluation(accepted=False, reason=…)` and changes nothing |
 | Estimate net benefit | `scoring.net_benefit(fraction_saved, overhead)`; below `min_saved_bytes` is rejected |
 | Apply validated optimization | `Report.applied` records the winning name; the text is replaced only after acceptance |
-| Measure actual result | `Report.saved_bytes`, `Report.elapsed_ms`, per-candidate evaluations |
+| Measure actual result | `Report.saved_bytes`, `Report.elapsed_ms`, `Report.duplicates_removed`, `Report.combinations_evaluated`, per-candidate evaluations |
 | Search again for remaining opportunities | the next pass re-evaluates every strategy against the new text; `aggressive` also tries ordered pairs and `beast` tries triples when nothing shorter was accepted |
 | Final validation | the loop re-runs `preservation_ok` on the final text and `engine.compress` re-checks the JSON invariant before returning |
 | Update adaptive policy | `failure.Ledger` disables a strategy for one payload shape after three consecutive hard failures and re-enables it on success; `SUTRA_MODE` selects the effort level. Learned policies are still deferred — see the limits below |
@@ -214,6 +214,17 @@ that rewrites the text without saving enough still opens the phase, so a pair
 that only shrinks the payload after a rejected rewrite is still found; with
 `min_saved_bytes=0` the skip is not taken, because an unchanged candidate
 counts as accepted there and the recorded `applied` list would change.
+
+Within one phase, a candidate whose bytes another candidate already produced is
+recorded as `skipped: same bytes as the … candidate` and is not validated: the
+validator and the ranking read only those bytes, so the accepted set and the
+chosen text cannot differ, while the second strategy still appears in the
+report as a rejection with that reason. The pair and triple phases apply the
+same rule with a fresh seen-set per phase. `Report.duplicates_removed` and
+`Report.combinations_evaluated` record the outcome, so a host can tell how much
+of a search was repetition instead of new work. The orchestrator carries both
+counters on `PlanResult` and sums them into the search `decision`, so the
+observable answer covers every plan it ran, not only the winner.
 
 `aggressive` and `beast` run three plans over the same payload: `format`,
 `caveman` and `format+caveman`. The combination plan begins with the strategies

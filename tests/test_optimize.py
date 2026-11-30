@@ -655,3 +655,47 @@ def test_a_recycled_strategy_address_does_not_reuse_another_memo_entry():
     # output assertion above would not run either, and this is what fails.
     assert first_ref() is not None, (
         "the memo must keep the strategy it keyed on alive")
+
+
+def test_a_duplicate_candidate_is_skipped_and_counted():
+    """Two strategies that converge produce one candidate, not two.
+
+    The second candidate has the same bytes as the first, so validating and
+    ranking it again could not change the decision; it is recorded as a
+    duplicate and the first strategy still wins the name tie-break.
+    """
+    strategies = (
+        optimize.Strategy("first", lambda value: value.replace("alpha", "a")),
+        optimize.Strategy("second", lambda value: value.replace("alpha", "a")),
+    )
+    report = optimize.optimize("alpha beta", strategies=strategies,
+                               max_passes=1, min_saved_bytes=1)
+    assert report.text == "a beta"
+    assert report.applied == ("first",)
+    assert report.duplicates_removed == 1
+    assert report.as_dict()["duplicates_removed"] == 1
+    skipped = [item for item in report.evaluations
+               if item.reason.startswith("skipped: same bytes as the ")]
+    assert [item.name for item in skipped] == ["second"]
+    assert skipped[0].reason == "skipped: same bytes as the first candidate"
+
+
+def test_combination_duplicates_are_skipped():
+    """Two ordered pairs with the same output are evaluated once."""
+    validator = lambda original, candidate: (True, [])  # noqa: E731
+    strategies = (
+        optimize.Strategy("left", lambda value: value.upper()),
+        optimize.Strategy("right", lambda value: value.upper()),
+    )
+    report = optimize.optimize("alpha beta", strategies=strategies, max_passes=1,
+                               min_saved_bytes=1, combine=True,
+                               validator=validator)
+    # Uppercasing changes the text but saves nothing, so the pair phase opens.
+    assert report.applied == ()
+    pairs = [item for item in report.evaluations if "+" in item.name]
+    assert [item.name for item in pairs] == ["left+right", "right+left"]
+    assert pairs[0].reason.startswith("saved 0 bytes")
+    assert pairs[1].reason.startswith(
+        "skipped: same bytes as the left+right chain")
+    assert report.combinations_evaluated == 1
+    assert report.as_dict()["combinations_evaluated"] == 1
