@@ -312,10 +312,12 @@ def _evaluate(
     value is what tells the caller whether a combination phase has anything
     to explore, without applying the strategy a second time.
 
-    ``seen`` maps candidate bytes to the name of the strategy that produced
-    them in this phase. A later candidate with the same bytes is recorded as a
-    duplicate and not validated: validation and ranking depend only on the
-    bytes, so the decision is unchanged while the work is not repeated.
+    ``seen`` maps the bytes of an accepted candidate to the name of the
+    strategy that produced them in this phase. Only an accepted candidate is
+    remembered: validation and ranking depend only on the bytes, so skipping
+    a repeat of accepted bytes cannot change the decision, while a candidate
+    the validator or the savings floor rejected must still be evaluated under
+    its own name so its rejection reason survives.
     """
     started = time.monotonic()
     try:
@@ -333,9 +335,7 @@ def _evaluate(
                           "candidate is empty"), None, candidate
     if seen is not None and candidate != text:
         first = seen.get(candidate)
-        if first is None:
-            seen[candidate] = strategy.name
-        else:
+        if first is not None:
             return Evaluation(
                 strategy.name, 0, elapsed, False,
                 f"{_DUPLICATE_PREFIX}{first} candidate", True,
@@ -355,6 +355,8 @@ def _evaluate(
             strategy.name, saved, elapsed, False,
             f"saved {saved} bytes, below the {min_saved_bytes}-byte minimum",
         ), None, candidate
+    if seen is not None and candidate != text:
+        seen[candidate] = strategy.name
     return Evaluation(strategy.name, saved, elapsed, True), candidate, candidate
 
 

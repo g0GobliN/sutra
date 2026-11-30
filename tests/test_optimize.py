@@ -702,6 +702,30 @@ def test_an_unchanged_candidate_is_not_a_duplicate():
     ]
     assert [item.duplicate for item in report.evaluations] == [False, False]
 
+def test_a_rejected_candidate_does_not_suppress_a_later_strategy():
+    """A single the validator rejects leaves its bytes free for the next one.
+
+    Only accepted bytes are worth remembering, so the second strategy still
+    runs, still reports its own rejection and is still counted.
+    """
+    def reject_bad(original, candidate):
+        if "BAD" in candidate:
+            return False, ["bad bytes"]
+        return True, []
+
+    strategies = (
+        optimize.Strategy("first", lambda value: value.replace("12", "BAD")),
+        optimize.Strategy("second", lambda value: value.replace("12", "BAD")),
+    )
+    report = optimize.optimize("12 x", strategies=strategies, max_passes=1,
+                               min_saved_bytes=1, validator=reject_bad)
+    assert [item.reason for item in report.evaluations] == [
+        "bad bytes", "bad bytes",
+    ]
+    assert [item.duplicate for item in report.evaluations] == [False, False]
+    assert report.duplicates_removed == 0
+
+
 def test_combination_duplicates_are_skipped():
     """Two ordered pairs with the same accepted output are evaluated once."""
     validator = lambda original, candidate: (True, [])  # noqa: E731

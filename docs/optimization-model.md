@@ -220,10 +220,11 @@ recorded as `skipped: same bytes as the … candidate` and is not validated: the
 validator and the ranking read only those bytes, so the accepted set and the
 chosen text cannot differ, while the second strategy still appears in the
 report as a rejection with that reason. The pair and triple phases apply the
-same rule with a fresh seen-set per phase, and a chain joins the seen-set only
-once it is accepted: a chain the validator or the savings floor rejected leaves
-its bytes free, so a later chain that reaches the same text is still validated
-and still counted. `Report.duplicates_removed` and
+same rule with a fresh seen-set per phase. Only accepted bytes join a seen-set:
+a candidate or chain the validator or the savings floor rejected leaves its
+bytes free, so a later strategy or chain that reaches the same text is still
+validated, still reports its own rejection and is still counted.
+`Report.duplicates_removed` and
 `Report.combinations_evaluated` record the outcome, so a host can tell how much
 of a search was repetition instead of new work. The orchestrator carries both
 counters on `PlanResult` and sums them into the search `decision`, so the
