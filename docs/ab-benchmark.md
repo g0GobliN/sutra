@@ -326,10 +326,10 @@ arm. Every session in both arms finished and scored PASS.
 | both | off | 467,324 | 691,328 | 0 | 5,295 | 1,158,652 | 33 | $0.07535 | 339 s |
 | both | on | 379,903 | 591,488 | 0 | 5,257 | 971,391 | 31 | $0.06191 | 351 s |
 
-Across the two blocks the treatment arm sent 1,158,652 prompt tokens as control
-and 971,391 as treatment (467,324 against 379,903 uncached input, 691,328
-against 591,488 cache read, 5,295 against 5,257 output), in 33 model requests
-against 31. The 17.8% lower **estimated** cost uses the models.dev `commandcode`
+Across the two blocks the control arm sent 1,158,652 prompt tokens and the
+treatment arm 971,391 (467,324 against 379,903 uncached input, 691,328 against
+591,488 cache read, 5,295 against 5,257 output), in 33 model requests against
+31. The 17.8% lower **estimated** cost uses the models.dev `commandcode`
 price recorded 2026-11-30 (see the method note below), because this route does
 not report currency. Both treatment blocks sit below both control blocks, and a
 SUTRA marker (the `[sutra: su_...]` prefix returned by the compression stage)
@@ -348,7 +348,10 @@ The cost column is **calculated, not billed**. The route reports tokens only
 `cost_status: unknown`), so cost uses the models.dev `commandcode` entry for
 `deepseek/deepseek-v4.1-flash` recorded on 2026-11-30: 0.15 USD per million
 uncached input, 0.6 per million output and 0.003 per million cache-read tokens.
-Per-session raw records stay outside the repository with the operator.
+A block's cost is `input × 0.15 + output × 0.6 + cache_read × 0.003` in
+USD-millions, so block 1 is `237,390 × 0.15 + 3,127 × 0.6 + 379,776 × 0.003 =
+38.62`, or $0.03862. Per-session raw records stay outside the repository with the
+operator.
 
 ### Failure lines and the removed middle (2026-11-22)
 
