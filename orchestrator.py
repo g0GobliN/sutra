@@ -232,17 +232,29 @@ def engines() -> tuple[Engine, ...]:
     return _ENGINES
 
 
-def _format_strategies() -> list[optimize.Strategy]:
-    return list(optimize.default_strategies())
-
-
 def _caveman_strategy() -> optimize.Strategy:
     return optimize.Strategy(
         "language", language.compress_text,
         "remove filler, verbosity and duplicate prose; SPC-validated")
 
 
-def _strategy_registry() -> dict[str, optimize.Strategy]:
+@dataclass(frozen=True)
+class _StrategyRegistry:
+    """The strategy instances of one search, by name and in formatting order.
+
+    The formatting sequence is stored beside the name index so a plan takes
+    those instances directly instead of rebuilding the list from the factory
+    and looking every name up again.
+    """
+
+    by_name: dict[str, optimize.Strategy]
+    formatting: tuple[optimize.Strategy, ...]
+
+    def __getitem__(self, name: str) -> optimize.Strategy:
+        return self.by_name[name]
+
+
+def _strategy_registry() -> _StrategyRegistry:
     """One instance per built-in strategy, built once for one search.
 
     The plans of a search share these objects, which is what lets the search
@@ -251,17 +263,16 @@ def _strategy_registry() -> dict[str, optimize.Strategy]:
     registry per search also keeps the memo from ever conflating two distinct
     strategies that happen to share an apply function.
     """
-    registry: dict[str, optimize.Strategy] = {
-        item.name: item for item in optimize.default_strategies()}
-    registry["language"] = _caveman_strategy()
-    return registry
+    formatting = optimize.default_strategies()
+    by_name = {item.name: item for item in formatting}
+    by_name["language"] = _caveman_strategy()
+    return _StrategyRegistry(by_name, formatting)
 
 
-def _plan_strategies(plan: str,
-                     registry: dict[str, optimize.Strategy]) -> list[optimize.Strategy]:
+def _plan_strategies(plan: str, registry: _StrategyRegistry) -> list[optimize.Strategy]:
     strategies: list[optimize.Strategy] = []
     if "format" in plan:
-        strategies.extend(registry[item.name] for item in optimize.default_strategies())
+        strategies.extend(registry.formatting)
     if "caveman" in plan:
         strategies.append(registry["language"])
     return strategies

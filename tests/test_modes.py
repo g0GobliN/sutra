@@ -416,6 +416,24 @@ def test_the_plans_of_one_search_apply_each_strategy_once(monkeypatch):
     assert duplicates == 0, f"{duplicates} (strategy, text) pairs ran twice"
 
 
+def test_a_plan_takes_the_registry_strategies_without_rebuilding_them(monkeypatch):
+    optimize = plugin_module("optimize")
+    registry = orchestrator._strategy_registry()
+    formatting = orchestrator._plan_strategies("format", registry)
+    assert [item.name for item in formatting] == [
+        item.name for item in optimize.default_strategies()]
+    assert all(item is registry[item.name] for item in formatting)
+
+    def refuse():
+        raise AssertionError("the plan rebuilt the strategy list")
+
+    monkeypatch.setattr(optimize, "default_strategies", refuse)
+    assert orchestrator._plan_strategies("format", registry) == formatting
+    combined = orchestrator._plan_strategies("format+caveman", registry)
+    assert combined[:-1] == formatting
+    assert combined[-1] is registry["language"]
+
+
 def test_the_shared_memo_does_not_change_a_beast_search(monkeypatch):
     optimize = plugin_module("optimize")
     text = _search_payload()

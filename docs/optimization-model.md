@@ -228,7 +228,9 @@ built-in's result. Holding the object in the key also keeps it alive, so a
 freed strategy's memory cannot be recycled into a new strategy that then
 inherits its entries. Sharing across plans therefore requires those plans to
 hold the same strategy objects, which `orchestrator._strategy_registry()`
-arranges by building one instance per built-in strategy for one search. Only
+arranges by building one instance per built-in strategy for one search and
+keeping their fixed ordering beside the name index, so a plan takes those
+instances rather than building a second list. Only
 text is cached: a strategy that raises still raises for the pass that asked,
 and a result that is not text is answered by that pass and computed again next
 time.
