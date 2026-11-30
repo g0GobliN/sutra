@@ -84,6 +84,15 @@ def test_compress_without_the_identity_records_no_call(tmp_path, monkeypatch):
         "session-1", "read_file", {"path": "/notes.txt"}) is None
 
 
+def test_compress_rejects_arguments_that_are_not_an_object():
+    """The seam keys on an object identity; an array can never match one."""
+    result = run_cli(
+        ["compress", "--tool", "read_file", "--arguments", "[1, 2]"],
+        stdin_text=SHARED_PAYLOAD)
+    assert result.returncode == 2
+    assert "must be a JSON object" in json.loads(result.stdout)["error"]
+
+
 def test_compress_rejects_arguments_that_are_not_json():
     result = run_cli(["compress", "--tool", "read_file", "--arguments", "{"],
                      stdin_text=SHARED_PAYLOAD)

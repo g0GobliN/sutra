@@ -103,8 +103,8 @@ def cmd_compress(args: argparse.Namespace) -> int:
             arguments = json.loads(args.arguments)
         except ValueError:
             return _fail("--arguments is not valid JSON", 2)
-        if arguments is None:
-            return _fail("--arguments must not be null", 2)
+        if not isinstance(arguments, dict):
+            return _fail("--arguments must be a JSON object", 2)
     outcome = sutra.core.process_text(
         text, tool_name=args.tool or "", session_id=args.session_id or "",
         arguments=arguments)

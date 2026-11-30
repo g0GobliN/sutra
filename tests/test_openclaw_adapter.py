@@ -527,6 +527,46 @@ assert.equal(
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_plugin_serves_the_content_and_string_message_shapes(paths, tmp_path,
+                                                            monkeypatch):
+    """Both documented payload shapes are compressed, not just the string one.
+
+    `resultText` reads a result carried under `content`, so the writer must
+    write it back; a host that hands `message_sending` a plain string must
+    still get `{content}` back rather than the original text.
+    """
+    home = tmp_path / "home"
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    monkeypatch.chdir(tmp_path)
+    plugin = tmp_path / "sutra-plugin.cjs"
+    plugin.write_text(
+        openclaw.render(python=sys.executable, home=home), encoding="utf-8")
+    body = """
+const hooks = load(data.plugin)
+let text = ""
+for (let i = 0; i < 4000; i += 1) {
+  text += "report row " + i + "   with    padding\\n"
+}
+const event = { toolName: "read_file", params: { path: "/notes.txt" },
+                result: { content: text } }
+await hooks["after_tool_call"](event, { sessionId: "session-1" })
+assert.notEqual(event.result.content, text, "the content shape must be rewritten")
+assert.ok(event.result.content.includes("[sutra: "),
+
+  "the rewritten content must carry a marker")
+const objectReply = await hooks["message_sending"](
+  { to: "user", content: text }, { sessionId: "session-1" })
+assert.ok(objectReply && objectReply.content.includes("[sutra: "),
+  "an object message must answer with {content}")
+const stringReply = await hooks["message_sending"](text, { sessionId: "session-1" })
+assert.ok(stringReply && stringReply.content.includes("[sutra: "),
+  "a string message must answer with {content}")
+"""
+    result = _run_plugin_script(
+        tmp_path, home, body, {"plugin": str(plugin)})
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_rendered_plugin_wires_the_pre_call_hook(paths, tmp_path):
     """The CI-safe invariant behind the node tests.
 

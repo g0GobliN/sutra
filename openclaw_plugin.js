@@ -240,6 +240,10 @@ function replaceResultText(event, text) {
     value.result.output = text
     return true
   }
+  if (value && typeof value.content === "string") {
+    value.content = text
+    return true
+  }
   return false
 }
 
@@ -360,9 +364,15 @@ const entry = {
     })
 
     api.on("message_sending", async (event, hookCtx) => {
-      if (!event || typeof event.content !== "string") return
-      const text = event.content
-      if (text.length === 0) return
+      // `PluginHookMessageSendingEvent.content` is the documented shape; a
+      // host that hands the payload over as a plain string is still served.
+      const text =
+        typeof event === "string"
+          ? event
+          : event && typeof event.content === "string"
+            ? event.content
+            : null
+      if (!text || text.length === 0) return
       if (Buffer.byteLength(text, "utf8") <= thresholdBytes()) return
       try {
         const outcome = parse(
