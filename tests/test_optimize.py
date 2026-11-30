@@ -1,5 +1,8 @@
 """Tests for the optimize module: bounded maximum-effort post-compression optimization."""
 
+import gc
+import weakref
+
 from conftest import load_plugin, plugin_module
 
 
@@ -539,3 +542,116 @@ def test_a_zero_minimum_keeps_the_combination_phase():
     names = [item.name for item in result.evaluations]
     assert "no-text-0+no-text-1" in names, names
     assert "combination" not in names, names
+
+
+def _counting_memo_test() -> tuple[str, str]:
+    """A payload and a marker that a shared memo keeps out of the text."""
+    return ("row one  \r\nrow two  \r\n\r\n\r\nrow three\n" * 40, "row one")
+
+
+def test_a_shared_memo_applies_each_strategy_once_per_input_text():
+    text, _ = _counting_memo_test()
+    seen: list[tuple[object, str]] = []
+
+    class Counter:
+        def __init__(self, name, inner):
+            self.name = name
+            self.inner = inner
+
+        def __call__(self, value):
+            seen.append((self.inner, value))
+            return self.inner(value)
+
+    strategies = [
+        optimize.Strategy(item.name, Counter(item.name, item.apply), item.note)
+        for item in optimize.default_strategies()
+    ]
+    memo = {}
+    first = optimize.optimize(text, max_passes=2, strategies=strategies, memo=memo)
+    applied_first = len(seen)
+    second = optimize.optimize(text, max_passes=2, strategies=strategies, memo=memo)
+    assert len(seen) == applied_first, "the second run reused every result"
+    assert first.text == second.text
+    assert first.applied == second.applied
+
+
+def test_the_memo_does_not_change_the_report():
+    text, _ = _counting_memo_test()
+    plain = optimize.optimize(text, max_passes=4, combine=True, triple=True)
+    memoised = optimize.optimize(
+        text, max_passes=4, combine=True, triple=True, memo={})
+    assert plain.text == memoised.text
+    assert plain.applied == memoised.applied
+    assert [(e.name, e.saved_bytes, e.accepted, e.reason)
+            for e in plain.evaluations] == [
+        (e.name, e.saved_bytes, e.accepted, e.reason)
+        for e in memoised.evaluations]
+
+
+def test_two_strategies_that_share_one_function_are_not_conflated():
+    seen: list[str] = []
+
+    def rewrite(value):
+        seen.append(value)
+        return value + "!"
+
+    first = optimize.Strategy("first", rewrite)
+    second = optimize.Strategy("second", rewrite)
+    memo: dict = {}
+    optimize.optimize("body", max_passes=1, strategies=[first], memo=memo)
+    optimize.optimize("body", max_passes=1, strategies=[second], memo=memo)
+    assert seen == ["body", "body"], "each strategy ran on its own"
+    assert len(memo) == 2, "one entry per strategy, not one per function"
+    optimize.optimize("body", max_passes=1, strategies=[first], memo=memo)
+    assert seen == ["body", "body"], "the repeat came from the memo"
+
+
+def test_a_recycled_strategy_address_does_not_reuse_another_memo_entry():
+    """A memo entry belongs to the strategy object, not to its address.
+
+    CPython recycles the memory of a freed object. If the memo were keyed by
+    ``id(strategy)``, a new strategy allocated at a freed strategy's address
+    would inherit its entry and silently return the old strategy's text. This
+    loop keeps one strategy alive at a time and reuses one memo, so it reaches
+    that case; with an object key the second strategy always gets its own
+    result.
+    """
+    text = "alpha   be"
+    memo: dict = {}
+    validator = lambda original, candidate: (True, [])  # noqa: E731
+
+    def run(strategy):
+        return optimize.optimize(
+            text, strategies=[strategy], max_passes=1, min_saved_bytes=0,
+            validator=validator, memo=memo)
+
+    # Hold a pool of strategies alive so the freed strategy's arena is not
+    # returned to the OS; otherwise CPython can unmap the block and the address
+    # is never reusable on that run.
+    kept = [optimize.Strategy("anchor", lambda value: value)
+            for _ in range(500)]
+
+    first = optimize.Strategy(
+        "probe", lambda value: value.replace("alpha", "A"))
+    assert run(first).text == "A   be"
+    freed = id(first)
+    first_ref = weakref.ref(first)
+    del first
+    gc.collect()
+
+    for _ in range(3000):
+        second = optimize.Strategy(
+            "probe", lambda value: value.replace("alpha", "B"))
+        if id(second) == freed:
+            assert run(second).text == "B   be", (
+                "a new strategy was served a freed strategy's memo entry")
+            return
+        kept.append(second)
+
+    # With an object key the memo holds the strategy it keyed on, so its address
+    # is never free to recycle and the loop above cannot match. The weak
+    # reference proves that strong reference exists: with an id key the strategy
+    # is freed and this is None. If the allocator never reused the address the
+    # output assertion above would not run either, and this is what fails.
+    assert first_ref() is not None, (
+        "the memo must keep the strategy it keyed on alive")
