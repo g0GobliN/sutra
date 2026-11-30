@@ -91,9 +91,13 @@ def test_unknown_command_exits_two(capsys):
 
 
 def test_install_with_no_detected_client_exits_one_and_explains(
-    monkeypatch, capsys,
+    monkeypatch, capsys, tmp_path,
 ):
     _install_fakes(monkeypatch)
+    # ``_install_fakes`` leaves every real binary visible except ``dsh``, so the
+    # test would fail on any machine that happens to have a host installed. Hide
+    # them all by pointing PATH at an empty directory.
+    monkeypatch.setenv("PATH", str(tmp_path))
     assert cli.main(["install", "--dry-run"]) == 1
     err = capsys.readouterr().err
     assert "no supported client detected" in err
