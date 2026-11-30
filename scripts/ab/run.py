@@ -518,14 +518,14 @@ def setup_v3_testlog(workspace: pathlib.Path, rng: random.Random) -> dict:
 
 
 def setup_v3_patch(workspace: pathlib.Path, rng: random.Random) -> dict:
-    token = "EXPORTED_LIMIT_4096"
+    exported = "EXPORTED_LIMIT_4096"
     name = "pkg/module_204.py"
     context = [" import os", " import sys", ""]
     added = []
     for i in range(800):
         added.append(f"+def helper_{i}(value):")
         added.append(f"+    return value + {i}")
-    added.append(f"+{token} = 32")
+    added.append(f"+{exported} = 32")
     lines = [
         f"--- a/{name}",
         f"+++ b/{name}",
@@ -534,39 +534,39 @@ def setup_v3_patch(workspace: pathlib.Path, rng: random.Random) -> dict:
         *added,
     ]
     _w(workspace, "change.patch", "\n".join(lines) + "\n")
-    return {"planted_file": name, "planted": token}
+    return {"planted_file": name, "planted": exported}
 
 
 def setup_v3_trace(workspace: pathlib.Path, rng: random.Random) -> dict:
-    token = "ctx-314159"
+    context_value = "ctx-314159"
     lines = ["Traceback (most recent call last):"]
     for i in range(800):
         lines.append(f'  File "/srv/app/worker_{i}.py", line {10 + i}, in run')
     lines.append('  File "/srv/app/final.py", line 1, in main')
     lines.append("PermissionError: [Errno 13] Permission denied: "
-                 f"/var/data/{token}")
+                 f"/var/data/{context_value}")
     _w(workspace, "crash.txt", "\n".join(lines) + "\n")
-    return {"planted_type": "PermissionError", "planted_token": token}
+    return {"planted_type": "PermissionError", "planted_token": context_value}
 
 
 def setup_v3_mixed(workspace: pathlib.Path, rng: random.Random) -> dict:
-    token = "resolve_payload_2048"
+    resolver = "resolve_payload"
     blocks = []
     for i in range(380):
         blocks.append(f"The handler {i} reads the queued item and forwards it.")
         blocks.append(f"```python\ndef stage_{i}(item):\n    return item\n```")
-    blocks.insert(150, f"```python\ndef {token}(item):\n    return item\n```")
+    blocks.insert(150, f"```python\ndef {resolver}(item):\n    return item\n```")
     _w(workspace, "handbook.md", "\n\n".join(blocks) + "\n")
-    return {"planted": token}
+    return {"planted": resolver}
 
 
 def setup_v3_canary(workspace: pathlib.Path, rng: random.Random) -> dict:
-    token = "CANARY-271828"
+    canary = "CANARY-271828"
     lines = [f"line {i}: nominal payload data, nothing to report"
              for i in range(820)]
-    lines[760] = f"line 760: the canary for this run is {token}"
+    lines[760] = f"line 760: the canary for this run is {canary}"
     _w(workspace, "archive.txt", "\n".join(lines) + "\n")
-    return {"planted": token}
+    return {"planted": canary}
 
 CORE_TASKS = [
     ("log-failure", "The file run.log in this directory is a test-run log. "
@@ -991,6 +991,20 @@ def execute(args: argparse.Namespace) -> int:
     return 0
 
 
+def planted_answer(evidence: dict) -> str:
+    """Compose the answer a passing session has to contain for one fixture."""
+    value = evidence.get("planted_token")
+    if value is not None:
+        if "planted_file" in evidence:
+            return f'{evidence["planted_file"]} {value}'
+        if "planted_type" in evidence:
+            return f'{evidence["planted_type"]} {value}'
+        return value
+    if "planted_file" in evidence:
+        return f'{evidence["planted_file"]} {evidence["planted"]}'
+    return evidence["planted"]
+
+
 def selfcheck(protocols: list[str] | None = None) -> int:
     """Feed every scorer its own fixture's expected answer; all must pass, and a
     wrong answer must fail. Validates the frozen scoring without any model."""
@@ -1018,18 +1032,7 @@ def selfcheck(protocols: list[str] | None = None) -> int:
                         "    return price * (100 - percent_off) / 100\n")
                     good, _ = scorer(workspace, "", evidence)
                 else:
-                    if "planted_type" in evidence:
-                        planted = (f'{evidence["planted_type"]} '
-                                   f'{evidence["planted_token"]}')
-                    elif "planted_file" in evidence:
-                        if "planted_token" in evidence:
-                            planted = (f'{evidence["planted_file"]} '
-                                       f'{evidence["planted_token"]}')
-                        else:
-                            planted = (f'{evidence["planted_file"]} '
-                                       f'{evidence["planted"]}')
-                    else:
-                        planted = evidence["planted"]
+                    planted = planted_answer(evidence)
                     good, _ = scorer(workspace, f"the answer is {planted}", evidence)
                     bad, _ = scorer(workspace, "I do not know", evidence)
                 ok = good and not bad

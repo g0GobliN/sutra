@@ -108,6 +108,23 @@ def test_every_v3_scorer_accepts_its_planted_answer_and_rejects_a_wrong_one():
             shutil.rmtree(workspace, ignore_errors=True)
 
 
+def test_the_v1_patch_answer_keeps_its_file_and_token_shape():
+    for name, _prompt, setup, _scorer in run.PROTOCOLS["v1"]:
+        if name != "patch":
+            continue
+        workspace = pathlib.Path(tempfile.mkdtemp(prefix="v1-patch-"))
+        try:
+            evidence = setup(workspace, random.Random(9_000))
+            answer = run.planted_answer(evidence)
+            assert answer == (f'{evidence["planted_file"]} '
+                               f'{evidence["planted_token"]}')
+        finally:
+            shutil.rmtree(workspace, ignore_errors=True)
+        break
+    else:
+        raise AssertionError("protocol v1 has no patch task")
+
+
 def test_the_v1_selfcheck_still_passes_with_its_original_evidence():
     proc = subprocess.run(
         [sys.executable, str(ROOT / "scripts" / "ab" / "run.py"),
