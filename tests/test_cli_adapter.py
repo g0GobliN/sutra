@@ -12,6 +12,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from conftest import plugin_module
+
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "scripts" / "sutra-cli.py"
@@ -39,6 +41,54 @@ def run_cli_bytes(args, stdin_bytes=b"", timeout=60, env=None):
     return subprocess.run(
         [sys.executable, str(CLI), *args], input=stdin_bytes, capture_output=True,
         timeout=timeout, cwd=str(ROOT), env=env)
+
+
+def test_compress_records_the_call_identity_for_the_pre_execute_seam(
+        tmp_path, monkeypatch):
+    """A compression that knows its call lets the seam deny the repeat.
+
+    The identity is the host's own: a session id and the arguments as JSON.
+    Without them the entry is still stored but no repeat can be recognised,
+    which is the state the OpenClaw plugin was in before #186.
+    """
+    home = tmp_path / "home"
+    env = dict(os.environ, HERMES_HOME=str(home), PYTHONPATH=str(ROOT))
+    args = ["compress", "--tool", "read_file", "--session-id", "session-1",
+            "--arguments", '{"path": "/notes.txt"}']
+    compressed = run_cli(args, stdin_text=SHARED_PAYLOAD, env=env)
+    assert compressed.returncode == 0, compressed.stderr
+    body = json.loads(compressed.stdout)
+    assert body["changed"] is True
+    assert body["marker"]
+
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    calls = plugin_module("calls")
+    assert calls.lookup("session-1", "read_file",
+                        {"path": "/notes.txt"}) == body["id"]
+    assert calls.lookup("session-1", "read_file", {"path": "/other"}) is None
+    assert calls.lookup("session-2", "read_file", {"path": "/notes.txt"}) is None
+
+
+def test_compress_without_the_identity_records_no_call(tmp_path, monkeypatch):
+    """The old call shape cannot be denied, and must not pretend otherwise."""
+    home = tmp_path / "home"
+    env = dict(os.environ, HERMES_HOME=str(home), PYTHONPATH=str(ROOT))
+    compressed = run_cli(["compress", "--tool", "read_file", "--session-id",
+                          "session-1"], stdin_text=SHARED_PAYLOAD, env=env)
+    assert compressed.returncode == 0, compressed.stderr
+    body = json.loads(compressed.stdout)
+    assert body["changed"] is True
+
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    assert plugin_module("calls").lookup(
+        "session-1", "read_file", {"path": "/notes.txt"}) is None
+
+
+def test_compress_rejects_arguments_that_are_not_json():
+    result = run_cli(["compress", "--tool", "read_file", "--arguments", "{"],
+                     stdin_text=SHARED_PAYLOAD)
+    assert result.returncode == 2
+    assert "not valid JSON" in json.loads(result.stdout)["error"]
 
 
 def test_compress_round_trip_restores_the_buried_clue():

@@ -9,8 +9,9 @@
 //      result here, so a block is an *avoidance* answer, never a fake result.
 //   2. `after_tool_call`: for a string tool result above SUTRA's threshold,
 //      run the installed Python core as a short-lived subprocess and replace
-//      the tool result's string `output` in place. OpenClaw passes the result
-//      object on to the model/context; hooks fail open.
+//      the result text in place on the hook event (`event.result`). The call's
+//      session and arguments travel with it, so the compressed result is
+//      recorded under the same identity the pre-call seam looks up later.
 //   3. `sutra_restore`: a registered tool backed by the same Python core, so
 //      the model can retrieve the omitted bytes by the id in the marker.
 //
@@ -115,19 +116,53 @@ function errorEnvelope(message) {
   })
 }
 
-function firstDefined(a, b) {
-  return b !== undefined ? b : a
+// Both hooks receive `(event, ctx)` (AsyncPluginHook in the 2026.11.x
+// contract): `PluginHookAfterToolCallEvent` carries `toolName`, `params` and
+// `result`; `PluginHookToolContext` carries `sessionId`/`sessionKey` and the
+// tool name. A host that omits either copy falls back to the other.
+function sessionOf(hookCtx) {
+  const context = hookCtx ?? {}
+  if (typeof context.sessionId === "string" && context.sessionId) {
+    return context.sessionId
+  }
+  if (typeof context.sessionKey === "string" && context.sessionKey) {
+    return context.sessionKey
+  }
+  return ""
 }
 
-function toolNameOf(hookCtx, result) {
-  const ctx = hookCtx ?? {}
+function toolNameOf(event, hookCtx) {
+  const source = event ?? {}
+  const context = hookCtx ?? {}
   const tool =
-    ctx.tool ||
-    ctx.toolName ||
-    (result && result.tool) ||
-    (result && result.name) ||
-    ""
-  return typeof tool === "string" ? tool : String(tool ?? "")
+    typeof source.toolName === "string" && source.toolName
+      ? source.toolName
+      : typeof source.tool === "string" && source.tool
+        ? source.tool
+        : typeof context.toolName === "string"
+          ? context.toolName
+          : ""
+  return tool
+}
+
+function argumentsOf(event) {
+  const params = event && typeof event === "object" ? event.params : undefined
+  if (params !== null && typeof params === "object" && !Array.isArray(params)) {
+    return params
+  }
+  return undefined
+}
+
+// The arguments the compress call carries. A call identity the seam can match
+// later needs both the session and the arguments; without either the entry is
+// still stored, but no repeat can be denied.
+function compressArgs(toolName, sessionId, argumentsValue) {
+  const args = ["compress", "--tool", String(toolName ?? "").slice(0, 64)]
+  if (sessionId) args.push("--session-id", sessionId)
+  if (argumentsValue !== undefined && argumentsValue !== null) {
+    args.push("--arguments", JSON.stringify(argumentsValue))
+  }
+  return args
 }
 
 // The payload the pre-execution seam reads. The names come from the installed
@@ -177,25 +212,35 @@ function blockFor(answer, toolName) {
   }
 }
 
-function outputOf(result) {
-  if (!result) return null
-  if (typeof result.output === "string") return result.output
-  if (result.result && typeof result.result.output === "string")
-    return result.result.output
-  if (typeof result.content === "string") return result.content
+// The text a tool call produced. `PluginHookAfterToolCallEvent.result` is
+// `unknown`: a string result is replaced directly, an object result that
+// carries the text under `output` is replaced in place.
+function resultText(event) {
+  const value = event && typeof event === "object" ? event.result : undefined
+  if (typeof value === "string") return value
+  if (value && typeof value.output === "string") return value.output
+  if (value && value.result && typeof value.result.output === "string")
+    return value.result.output
+  if (value && typeof value.content === "string") return value.content
   return null
 }
 
-function setOutput(result, value) {
-  if (!result) return
-  if (typeof result.output === "string") {
-    result.output = value
-    return
+function replaceResultText(event, text) {
+  if (!event || typeof event !== "object") return false
+  const value = event.result
+  if (typeof value === "string") {
+    event.result = text
+    return true
   }
-  if (result.result && typeof result.result.output === "string") {
-    result.result.output = value
-    return
+  if (value && typeof value.output === "string") {
+    value.output = text
+    return true
   }
+  if (value && value.result && typeof value.result.output === "string") {
+    value.result.output = text
+    return true
+  }
+  return false
 }
 
 // Sutra export for testing and doctor probe - mirrors the OpenCode adapter interface
@@ -286,28 +331,27 @@ const entry = {
       }
     })
 
-    api.on("after_tool_call", async (hookCtx, result) => {
-      const target = firstDefined(hookCtx, result)
-      const output = outputOf(target)
+    api.on("after_tool_call", async (event, hookCtx) => {
+      const output = resultText(event)
       if (!output || output.length === 0) return
       if (Buffer.byteLength(output, "utf8") <= thresholdBytes()) return
-      const tool = toolNameOf(hookCtx, target)
-      if (
-        tool.includes("sutra_restore") ||
-        tool.includes("sutra_compress")
-      ) {
+      const tool = toolNameOf(event, hookCtx)
+      if (tool.includes("sutra_restore") || tool.includes("sutra_compress")) {
         return
       }
       try {
         const outcome = parse(
-          await run(["compress", "--tool", tool.slice(0, 64)], output),
+          await run(
+            compressArgs(tool, sessionOf(hookCtx), argumentsOf(event)),
+            output,
+          ),
         )
         if (
           outcome.changed === true &&
           typeof outcome.output === "string" &&
           outcome.output !== output
         ) {
-          setOutput(target, outcome.output)
+          replaceResultText(event, outcome.output)
         }
       } catch {
         // Fail open: a missing interpreter, timeout or malformed response
@@ -315,28 +359,22 @@ const entry = {
       }
     })
 
-    api.on("message_sending", async (hookCtx, payload) => {
-      const target = firstDefined(hookCtx, payload)
-      const text =
-        target && typeof target.text === "string"
-          ? target.text
-          : typeof target === "string"
-            ? target
-            : null
-      if (!text || text.length === 0) return
+    api.on("message_sending", async (event, hookCtx) => {
+      if (!event || typeof event.content !== "string") return
+      const text = event.content
+      if (text.length === 0) return
       if (Buffer.byteLength(text, "utf8") <= thresholdBytes()) return
       try {
-        const outcome = parse(await run(["compress", "--tool", "message"], text))
+        const outcome = parse(
+          await run(compressArgs("message", sessionOf(hookCtx)), text),
+        )
         if (
           outcome.changed === true &&
           typeof outcome.output === "string" &&
           outcome.output !== text
         ) {
-          if (typeof target.text === "string") target.text = outcome.output
-          else if (typeof target === "string") {
-            // Strings are immutable; OpenClaw must read the return.
-            return outcome.output
-          }
+          // `PluginHookMessageSendingResult.content` is what the host sends.
+          return { content: outcome.output }
         }
       } catch {
         // Fail open.
