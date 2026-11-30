@@ -317,7 +317,7 @@ The run used Hermes Agent 0.23.5 with plugin 0.6.3 and
 (`off → on → on → off`), one six-task pass per block and twelve sessions per
 arm. Every session in both arms finished and scored PASS.
 
-| block | arm | input | cache read | cache write | output | prompt total | model requests | calculated cost | wall |
+| block | arm | input | cache read | cache write | output | prompt total | model requests | estimated cost | wall |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
 | 1 | off | 237,390 | 379,776 | 0 | 3,127 | 617,166 | 17 | $0.03862 | 174 s |
 | 2 | on | 194,852 | 302,848 | 0 | 2,705 | 497,700 | 16 | $0.03176 | 180 s |
@@ -328,10 +328,14 @@ arm. Every session in both arms finished and scored PASS.
 
 Across the two blocks the treatment arm sent 16.2% less prompt (971,391 against
 1,158,652), with 18.7% less uncached input, 14.4% less cache read and 0.7% less
-output, in two fewer model requests, for a calculated 17.8% lower cost. Both
-treatment blocks sit below both control blocks, and a SUTRA marker appeared in
-8 of the 12 treatment sessions and in none of the control sessions, so the
-compression ran inside the measured sessions rather than somewhere else.
+output, in two fewer model requests. The 17.8% lower **estimated** cost uses the
+models.dev `commandcode` price recorded 2026-11-30 (see the method note below),
+because this route does not report currency. Both treatment blocks sit below
+both control blocks, and a SUTRA marker (the `[sutra: su_...]` prefix returned by
+the compression stage) appeared in 8 of the 12 treatment sessions and in none of
+the control sessions, counted by searching the session records written under
+`/tmp/ab-v3/`, so the compression ran inside the measured sessions rather than
+somewhere else.
 
 What the design does not settle: two passes per arm cannot separate the
 treatment from drift — the second control block is already 12.3% cheaper than
