@@ -326,16 +326,16 @@ arm. Every session in both arms finished and scored PASS.
 | both | off | 467,324 | 691,328 | 0 | 5,295 | 1,158,652 | 33 | $0.07535 | 339 s |
 | both | on | 379,903 | 591,488 | 0 | 5,257 | 971,391 | 31 | $0.06191 | 351 s |
 
-Across the two blocks the treatment arm sent 16.2% less prompt (971,391 against
-1,158,652), with 18.7% less uncached input, 14.4% less cache read and 0.7% less
-output, in two fewer model requests. The 17.8% lower **estimated** cost uses the
-models.dev `commandcode` price recorded 2026-11-30 (see the method note below),
-because this route does not report currency. Both treatment blocks sit below
-both control blocks, and a SUTRA marker (the `[sutra: su_...]` prefix returned by
-the compression stage) appeared in 8 of the 12 treatment sessions and in none of
-the control sessions, counted by searching the session records written under
-`/tmp/ab-v3/`, so the compression ran inside the measured sessions rather than
-somewhere else.
+Across the two blocks the treatment arm sent 1,158,652 prompt tokens as control
+and 971,391 as treatment (467,324 against 379,903 uncached input, 691,328
+against 591,488 cache read, 5,295 against 5,257 output), in 33 model requests
+against 31. The 17.8% lower **estimated** cost uses the models.dev `commandcode`
+price recorded 2026-11-30 (see the method note below), because this route does
+not report currency. Both treatment blocks sit below both control blocks, and a
+SUTRA marker (the `[sutra: su_...]` prefix returned by the compression stage)
+appeared in 8 of the 12 treatment sessions and in none of the control sessions,
+counted by searching the session records written under `/tmp/ab-v3/`, so the
+compression ran inside the measured sessions rather than somewhere else.
 
 What the design does not settle: two passes per arm cannot separate the
 treatment from drift — the second control block is already 12.3% cheaper than
