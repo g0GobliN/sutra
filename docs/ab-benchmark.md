@@ -205,10 +205,10 @@ python scripts/ab/run.py --protocol v3 --host dsh --dry-run
 ```
 
 Before a live DSH measurement means anything, `sutra-verify` has to link the
-tree under test: it reads `/tmp/sutra-bundle`, and `/tmp/sutra-dsh-lib` is a
-symlink to the main checkout. Both must point at this worktree, and the
-provider key must be in the environment (`set -a; . ~/.hermes/.env; set +a`).
-The dry run prints both requirements instead of checking them.
+tree under test: its bundle directory and its Python library link both have to
+point at that tree, not at another checkout. The provider key must be in the
+environment as well. The dry run prints both requirements instead of checking
+them.
 
 ## The cost of the request stage
 
