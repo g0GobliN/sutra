@@ -70,8 +70,9 @@ _SHAPE_RE = re.compile(r"\d+")
 # What counts as a failure-locating line outside a traceback: a quoted line is
 # only worth the bytes when it tells the caller something broke.
 _FAILURE_LINE_RE = re.compile(
-    r"(?:\b(?:FAILED|ERROR|FATAL|CRITICAL|PANIC)\b"
-    r"|AssertionError|Traceback \(most recent call last\))")
+    r"^\s*(?:(?:FAILED|ERROR|FATAL|CRITICAL|PANIC)\b"
+    r"|(?:E\s+)?AssertionError\b|Traceback \(most recent call last\))",
+    re.MULTILINE)
 _TRACEBACK_LINE_RE = re.compile(
     r'(?:File "[^"\n]{1,256}", line \d{1,7}|^\s*at .*\(.*:\d+\)$)',
 

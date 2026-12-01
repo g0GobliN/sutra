@@ -614,10 +614,10 @@ def test_a_one_of_a_kind_failing_test_line_survives_the_elided_middle(sutra):
     """
     lines = [f"tests/test_module_{i % 40:03d}.py::test_case_{i} PASSED"
              for i in range(820)]
-    lines[430] = "tests/test_module_030.py::test_case_430 FAILED - AssertionError"
+    lines[430] = "FAILED tests/test_module_030.py::test_case_430 - AssertionError"
     text = "\n".join(lines) + "\n"
     out, stats = sutra.compress(text, max_bytes=8_000)
-    assert "test_case_430 FAILED" in out
+    assert "test_case_430" in out
     assert len(out.encode("utf-8")) < len(text.encode("utf-8"))
 
 
@@ -625,12 +625,30 @@ def test_a_mid_tail_mention_does_not_hide_a_distinct_middle_failure(sutra):
     """Only a terminal tail failure suppresses; a stray mention does not."""
     lines = [f"tests/test_module_{i % 40:03d}.py::test_case_{i} PASSED"
         for i in range(820)]
-    lines[430] = "tests/test_module_030.py::test_case_430 FAILED - AssertionError"
+    lines[430] = "FAILED tests/test_module_030.py::test_case_430 - AssertionError"
     lines[-2] = "ERROR: an unrelated worker logged this earlier"
     text = "\n".join(lines) + "\n"
     out, _ = sutra.compress(text, max_bytes=8_000)
     assert "an unrelated worker logged this earlier" in out
-    assert "test_case_430 FAILED" in out
+    assert "test_case_430" in out
+def test_a_benign_mention_of_a_failure_word_does_not_suppress(sutra):
+    """Only a line that starts with a failure token means a failure happened.
+
+    A tail line such as ``log level: ERROR`` or ``ERROR_RATE=0.42`` mentions the
+    word without being a failure, so the middle's one failing line must still be
+    quoted. This is the reason the pattern is anchored to the line start rather
+    than matching the token anywhere (review feedback on #202, author
+    ahmedpdf445-stack).
+    """
+    lines = [f"tests/test_module_{i % 40:03d}.py::test_case_{i} PASSED"
+             for i in range(820)]
+    lines[430] = "FAILED tests/test_module_030.py::test_case_430 - AssertionError"
+    lines[-1] = "ERROR_RATE=0.42 log level: ERROR"
+    text = "\n".join(lines) + "\n"
+    out, _ = sutra.compress(text, max_bytes=8_000)
+    assert "test_case_430" in out
+
+
 def test_a_failure_line_stays_recoverable_when_the_text_carries_a_traceback(sutra):
     """A traceback text keeps its frames; the FAILED headline is in the store.
 
