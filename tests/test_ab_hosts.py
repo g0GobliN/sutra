@@ -563,9 +563,10 @@ def test_opencode_command_names_the_usage_db_and_the_model(tmp_path):
     config = write_oc_config(tmp_path)
     build = oc_args(opencode_db=str(tmp_path / "oc.db"),
                     opencode_config=str(config))
-    command = opencode.command("say hi", pathlib.Path("/tmp/w"), build, "on")
+    workspace = tmp_path / "w"
+    command = opencode.command("say hi", workspace, build, "on")
     assert command == ["env", f"OPENCODE_DB={tmp_path / 'oc.db'}", "opencode",
-                       "run", "--dir", "/tmp/w",
+                       "run", "--dir", str(workspace),
                        "-m", "commandcode/deepseek/deepseek-v4.1-flash",
                        "--print-logs", "say hi"]
     override = opencode.command("t", pathlib.Path("/tmp/w"),
@@ -574,7 +575,7 @@ def test_opencode_command_names_the_usage_db_and_the_model(tmp_path):
     assert "sutra" not in " ".join(command)
     # The session must run in the task workspace: OpenCode otherwise answers
     # from its own project directory and never sees the fixture file.
-    assert command[command.index("--dir") + 1] == "/tmp/w"
+    assert command[command.index("--dir") + 1] == str(workspace)
 
 
 def test_opencode_model_is_required_when_the_config_names_none(tmp_path):
