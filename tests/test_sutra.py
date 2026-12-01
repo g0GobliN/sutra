@@ -603,3 +603,52 @@ def test_multiple_distinct_errors_keep_the_last_visible(sutra):
         {"id": entry.group(1), "mode": "search", "query": "EARLIER-ERR", "context": 1}))
     assert restored["status"] == "ok"
     assert "EARLIER-ERR" in restored["content"]
+
+
+def test_a_one_of_a_kind_failing_test_line_survives_the_elided_middle(sutra):
+    """A unique FAILED line is the fact a caller asks for; it must be quoted.
+
+    The middle of a pytest log is one shape repeated, so the single failing
+    line is the only line whose blanked shape occurs once. Ranking by shape
+    keeps it beside the marker instead of eliding it with its neighbours.
+    """
+    lines = [f"tests/test_module_{i % 40:03d}.py::test_case_{i} PASSED"
+             for i in range(820)]
+    lines[430] = "tests/test_module_030.py::test_case_430 FAILED - AssertionError"
+    text = "\n".join(lines) + "\n"
+    out, stats = sutra.compress(text, max_bytes=8_000)
+    assert "test_case_430 FAILED" in out
+    assert len(out.encode("utf-8")) < len(text.encode("utf-8"))
+
+
+def test_a_mid_tail_mention_does_not_hide_a_distinct_middle_failure(sutra):
+    """Only a terminal tail failure suppresses; a stray mention does not."""
+    lines = [f"tests/test_module_{i % 40:03d}.py::test_case_{i} PASSED"
+        for i in range(820)]
+    lines[430] = "tests/test_module_030.py::test_case_430 FAILED - AssertionError"
+    lines[-2] = "ERROR: an unrelated worker logged this earlier"
+    text = "\n".join(lines) + "\n"
+    out, _ = sutra.compress(text, max_bytes=8_000)
+    assert "an unrelated worker logged this earlier" in out
+    assert "test_case_430 FAILED" in out
+def test_a_failure_line_stays_recoverable_when_the_text_carries_a_traceback(sutra):
+    """A traceback text keeps its frames; the FAILED headline is in the store.
+
+    The traceback path quotes traceback-shaped lines rather than test-failure
+    lines, so the failing test name may be elided with the middle. That is
+    acceptable only because the marker still resolves to it, which is what
+    this test pins.
+    """
+    lines = [f"tests/test_module_{i % 40:03d}.py::test_case_{i} PASSED"
+        for i in range(820)]
+    lines[430] = "tests/test_module_030.py::test_case_430 FAILED - AssertionError"
+    lines[-1] = "Traceback (most recent call last):"
+    text = "\n".join(lines) + "\n"
+    out = sutra.compress_result(text)
+    entry = ID_RE.search(out)
+    assert entry, "the elided failure must carry a recovery id"
+    restored = json.loads(sutra.recovery.restore(
+        {"id": entry.group(1), "mode": "search",
+         "query": "test_case_430 FAILED", "context": 1}))
+    assert restored["status"] == "ok"
+    assert "test_case_430 FAILED" in restored["content"]

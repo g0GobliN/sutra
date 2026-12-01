@@ -167,6 +167,49 @@ therefore prints both columns rather than one total: a run that claims a
 saving from `total_prompt_tokens` alone is claiming something the billing does
 not confirm.
 
+## Hosts
+
+`--host` selects the agent under test. The protocol, the fixtures, the scorers
+and the record shape are the same for every host, and each row carries `host`
+so rows from different hosts cannot be read as one experiment.
+
+| host | one session | arm | usage source |
+|---|---|---|---|
+| `hermes` | `hermes chat -q <task> --oneshot -Q --yolo --max-turns 12 --in <workdir>` | live plugin state (`hermes plugins list`) | `~/.hermes/state.db`, table `session_model_usage` |
+| `dsh` | `dsh --profile <profile> headless <task>` | the profile's `package.json` dependency on `dsh-sutra-host` | `~/.dsh/sessions/<encoded-cwd>/<uuid>/session.v4.jsonl.zstd`, `assistant/message` → `data.usage` |
+| `opencode` | not yet supported | — | — |
+
+DSH has no plugin toggle to read, so the arm is a profile. `--arm on` boots
+`sutra-verify`, which loads the sutra bundle through a `link:` dependency;
+`--arm off` boots `headless`, the shipped profile without it. Override either
+with `--dsh-profile-on` / `--dsh-profile-off`, and point `--dsh-home` at
+another harness home (default `$DSH_HOME`, then `~/.dsh`). A profile whose
+manifest cannot be read aborts the run: the runner records the arm, it never
+guesses one.
+
+`headless` prints the final answer but not the id of the session it created, so
+the store is the authority: the newest session directory whose file was
+written after the launch started, with two seconds of slack for the
+same-second case. Usage comes from the `assistant/message` events'
+`data.usage` — `inputTokens`, `outputTokens` and `cacheReadTokens`, which are
+per-step deltas and are summed — and the model from
+`data.message.source.model`. A store with no usage event leaves `usage: null`
+and `usage_status: "unreported"`; the reason is in the host adapter's
+`usage_reason`, not in the record.
+
+A dry run prints the host, the arm check, the exact command and the store the
+live run would read, and executes nothing:
+
+```bash
+python scripts/ab/run.py --protocol v3 --host dsh --dry-run
+```
+
+Before a live DSH measurement means anything, `sutra-verify` has to link the
+tree under test: its bundle directory and its Python library link both have to
+point at that tree, not at another checkout. The provider key must be in the
+environment as well. The dry run prints both requirements instead of checking
+them.
+
 ## The cost of the request stage
 
 A 2×2 trial on `trace-deep` (protocol v2, seeds `20261041` and `20261042`,
@@ -235,13 +278,15 @@ experiment.
 
 ## Measurements (per session, written to `results-<protocol>-<arm>-pass<n>.jsonl`)
 
-- protocol, arm, task, seed, pass index, session id, start/end timestamps;
-- provider-reported usage from `session_model_usage` in the Hermes state DB:
-  the **sum of every row recorded for the session** (that is what the provider
-  billed), kept alongside the main-task row alone so Hermes' own auxiliary
-  calls (title generation) remain visible instead of silently mixed in.
-  Usage is recorded exactly as reported or marked `null` — never estimated
-  from bytes;
+- protocol, host, arm, task, seed, pass index, session id, start/end
+  timestamps, and the host-state snapshot the arm check read;
+- provider-reported usage plus `usage_source` (which store it came from) and
+  `usage_status` (`reported` / `unreported` / `dry-run`). For Hermes that is
+  `session_model_usage` in the state DB: the **sum of every row recorded for
+  the session** (that is what the provider billed), kept alongside the
+  main-task row alone so Hermes' own auxiliary calls (title generation) remain
+  visible instead of silently mixed in. Usage is recorded exactly as reported
+  or marked `null` — never estimated from bytes;
 - the final assistant answer;
 - the objective score (pass/fail + the detail the scorer matched);
 - treatment arm only: whether a SUTRA marker appeared in any tool result, how

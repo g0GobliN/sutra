@@ -8,6 +8,7 @@ small enough to survive Hermes' own 50,000-byte terminal cap.
 """
 
 import importlib.util
+import json
 import os
 import pathlib
 import random
@@ -23,6 +24,11 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("sutra_ab", ROOT / "scripts" / "ab" / "run.py")
 ab = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ab)
+
+report_spec = importlib.util.spec_from_file_location(
+    "sutra_ab_report_v3", ROOT / "scripts" / "ab" / "report.py")
+report = importlib.util.module_from_spec(report_spec)
+report_spec.loader.exec_module(report)
 
 
 def test_every_scorer_accepts_its_own_answer_and_rejects_a_wrong_one():
@@ -168,3 +174,139 @@ def test_probe_timeout_rejects_nonpositive_values(tmp_path, monkeypatch, capsys)
         assert excinfo.value.code == 2
     assert capsys.readouterr().err.count("must be greater than zero") == 2
     assert not (tmp_path / "v5").exists()
+
+
+# ---------------------------------------------------------------------------
+# Protocol v3: one file per arm, several passes in it.
+
+def _usage(input_tokens, cache_read, output_tokens, api_calls=2):
+    return {
+        "input_tokens": input_tokens,
+        "cache_read_tokens": cache_read,
+        "output_tokens": output_tokens,
+        "cache_write_tokens": 0,
+        "total_prompt_tokens": input_tokens + cache_read,
+        "api_call_count": api_calls,
+    }
+
+
+def _v3_record(arm, pass_index, task, usage=None, scored=True):
+    return {
+        "protocol": "v3",
+        "host": "hermes",
+        "arm": arm,
+        "paired": True,
+        "task": task,
+        "seed": 1,
+        "pass_index": pass_index,
+        "dry_run": False,
+        "plugin_state": {"sutra_installed": True, "sutra_enabled": arm == "on"},
+        "fixture_bytes": 30_000,
+        "evidence": {"planted": "x"},
+        "started_at": "2026-12-01T00:00:00+0900",
+        "final_answer": "x",
+        "session_id": f"{arm}-{pass_index}-{task}",
+        "scored": scored,
+        "score_detail": "planted",
+        "usage": {"total": usage} if usage is not None else None,
+        "usage_source": "hermes-session-store" if usage is not None else None,
+        "usage_status": "reported" if usage is not None else "unreported",
+        "tool_calls": 1,
+        "runner_tokens": {"input": 10, "output": 5},
+        "sutra_evidence": None,
+        "duration_s": 1.0,
+        "exit_code": 0,
+    }
+
+
+def _write_jsonl(path, records):
+    path.write_text("".join(json.dumps(r) + "\n" for r in records),
+                    encoding="utf-8")
+
+
+def test_report_aggregates_v3_arms_deltas_and_unreported_sessions(tmp_path):
+    """One file per arm, two passes each: the report groups the records
+    itself, prices only reported usage, and names the session it could not
+    price. The unreported row is still a session that failed."""
+
+    off = [
+        _v3_record("off", 1, "v3-json-record", _usage(1000, 3000, 500)),
+        _v3_record("off", 1, "v3-test-failure", _usage(1000, 3000, 500)),
+        _v3_record("off", 2, "v3-json-record", _usage(1000, 3000, 500)),
+        _v3_record("off", 2, "v3-test-failure", None, scored=False),
+    ]
+    on = [
+        _v3_record("on", 1, "v3-json-record", _usage(600, 3400, 400)),
+        _v3_record("on", 1, "v3-test-failure", _usage(600, 3400, 400)),
+        _v3_record("on", 2, "v3-json-record", _usage(600, 3400, 400)),
+        _v3_record("on", 2, "v3-test-failure", _usage(600, 3400, 400)),
+    ]
+    path_off = tmp_path / "results-v3-off.jsonl"
+    path_on = tmp_path / "results-v3-on.jsonl"
+    _write_jsonl(path_off, off)
+    _write_jsonl(path_on, on)
+    out = tmp_path / "report.md"
+
+    assert report.main([str(path_on), str(path_off), "--out", str(out)]) == 0
+    text = out.read_text(encoding="utf-8")
+
+    assert "## Protocol v3 — per-arm aggregates" in text
+    # Sessions and passes cover every record, the unreported row included;
+    # input/cache/output/cost cover the reported ones only.
+    assert "| off | 4 | 3/4 | 3,000 | 9,000 | 1,500 | 12,000 | 0.0225 | 0.0075 | 6 |" in text
+    assert "| on | 4 | 4/4 | 2,400 | 13,600 | 1,600 | 16,000 | 0.0220 | 0.0055 | 8 |" in text
+    # The unreported session is named, never priced.
+    assert "- off: 1 session(s) have unreported usage" in text
+    assert "- off: api_calls is summed over 3 of 4 session(s)" in text
+
+    # Treatment-vs-control deltas, absolute and percent.
+    assert "| sessions | 4 | 4 | +0 | +0.0% |" in text
+    assert "| passed | 3 | 4 | +1 | +33.3% |" in text
+    assert "| pass rate | 75.0% | 100.0% | +25.0 pp | +33.3% |" in text
+    assert "| input | 3,000 | 2,400 | -600 | -20.0% |" in text
+    assert "| cache_read | 9,000 | 13,600 | +4,600 | +51.1% |" in text
+    assert "| output | 1,500 | 1,600 | +100 | +6.7% |" in text
+    assert "| total_prompt | 12,000 | 16,000 | +4,000 | +33.3% |" in text
+    assert "| cost_usd | 0.0225 | 0.0220 | -0.0005 | -2.2% |" in text
+    assert "| cost_per_success | 0.0075 | 0.0055 | -0.0020 | -26.7% |" in text
+    assert "| api_calls | 6 | 8 | +2 | +33.3% |" in text
+
+    # Drift between the two passes stays visible.
+    assert "### Per-pass breakpoint (drift between passes)" in text
+    assert "| 2 | off | 2 | 1/2 | 1,000 | 3,000 | 500 | 4,000 | 0.0075 | 0.0075 | 2 |" in text
+
+
+def test_the_v3_aggregate_leaves_the_v1_output_alone(tmp_path):
+    """v1 keeps its frozen output; only v3 grows the aggregate section."""
+    records = [
+        {"protocol": "v1", "arm": arm, "task": "log-failure", "seed": 1,
+         "pass_index": 1, "scored": True, "timed_out": False, "duration_s": 1.0,
+         "usage": None, "runner_tokens": None, "tool_calls": 0,
+         "sutra_evidence": None, "exit_code": 0, "stderr_tail": ""}
+        for arm in ("off", "on")
+    ]
+    path = tmp_path / "results-v1.jsonl"
+    _write_jsonl(path, records)
+    out = tmp_path / "report.md"
+
+    assert report.main([str(path), "--out", str(out)]) == 0
+    text = out.read_text(encoding="utf-8")
+    assert "- protocol: v1" in text
+    assert "## 1. Task completion (objective scorers)" in text
+    assert "per-arm aggregates" not in text
+    assert "Treatment vs control" not in text
+    assert "Per-pass breakpoint" not in text
+
+
+def test_report_exits_nonzero_for_an_unsupported_protocol(tmp_path):
+    """A typo in the protocol field is an error, not a silent empty table."""
+    path = tmp_path / "results-v9.jsonl"
+    _write_jsonl(path, [{"protocol": "v9", "arm": "on", "task": "log-failure"}])
+
+    done = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "ab" / "report.py"), str(path)],
+        capture_output=True, text=True, timeout=60, cwd=str(ROOT))
+
+    assert done.returncode != 0
+    assert "unsupported protocol `v9`" in done.stdout
+    assert "v1, v2, v3" in done.stdout

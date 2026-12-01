@@ -33,6 +33,19 @@ report = _load("sutra_ab_report", ROOT / "scripts" / "ab" / "report.py")
 def _report_module():
     return report
 
+
+def test_the_tool_call_seam_accepts_the_runner_arity():
+    """The runner dispatches every host as `tool_calls(session_id, args)`.
+
+    The Hermes adapter used to accept only the session id, so a live v3 run
+    died with `TypeError: session_tool_calls() takes 1 positional argument but
+    2 were given` before writing a single record. A missing session is a
+    best-effort zero, which keeps the assertion hermetic.
+    """
+    adapter = run.host_module("hermes")
+    assert adapter.tool_calls("no-such-session", object()) == 0
+    assert adapter.evidence("no-such-session", object())["tool_results_with_marker"] == 0
+
 BUILTIN = ("log-failure", "traceback", "assertion", "patch", "json-record",
            "buried", "boundary", "coding")
 EXTRA = ("eslint", "mypy", "pytest-fail", "cargo-fail", "go-fail",

@@ -13,6 +13,10 @@ markdown report that keeps the three evidence classes apart:
 
 Deviations (timeouts, errors, dry runs) are listed, never dropped. The report
 states its own limits: a single pass is not a conclusion.
+
+Protocol v3 is the whole-task, multi-pass protocol: for it the report also
+renders per-arm aggregates, treatment-vs-control deltas and a per-pass
+breakpoint, so a live ABBA run can be read without hand-written analysis.
 """
 
 from __future__ import annotations
@@ -32,7 +36,7 @@ for _stream in (sys.stdout, sys.stderr):
 
 
 ARMS = ("off", "on")
-SUPPORTED_PROTOCOLS = ("v1", "v2")
+SUPPORTED_PROTOCOLS = ("v1", "v2", "v3")
 
 
 def load(paths: list[str]) -> list[dict]:
@@ -143,18 +147,270 @@ def prompt_tokens(total_usage: dict | None) -> int | None:
     summed here for records written before the runner stated the total."""
     if not total_usage:
         return None
-    stated = total_usage.get("total_prompt_tokens")
+    stated = usage_number(total_usage, "total_prompt_tokens")
     if stated is not None:
-        return int(stated)
-    return int(total_usage.get("input_tokens") or 0) + \
-        int(total_usage.get("cache_read_tokens") or 0) + \
-        int(total_usage.get("cache_write_tokens") or 0)
+        return stated
+    return (usage_number(total_usage, "input_tokens", "inputTokens") or 0) + \
+        (usage_number(total_usage, "cache_read_tokens", "cacheReadTokens") or 0) + \
+        (usage_number(total_usage, "cache_write_tokens", "cacheWriteTokens") or 0)
 
 
 def fmt_usd(value) -> str:
     if value is None:
         return "unreported"
     return f"{value:,.4f}"
+
+
+# --- Protocol v3: multi-pass arm aggregates ------------------------------
+# v3 runs are whole-task, multi-pass ABBA experiments: one results file per
+# arm and pass. The aggregates below group the records by arm themselves
+# instead of trusting a file name, and they price only provider-reported
+# usage: a session with no reported usage is counted and named, never priced.
+
+def usage_total(record: dict) -> dict | None:
+    """The provider's own total for one session, or None when it reported none.
+
+    The runner writes ``usage: {"total": {...}}``; a flat usage dict is also
+    accepted so hand-written or older records stay readable.
+    """
+    usage = record.get("usage")
+    if not isinstance(usage, dict) or not usage:
+        return None
+    total = usage.get("total")
+    if isinstance(total, dict):
+        return total or None
+    return usage
+
+
+def usage_number(total: dict | None, *names: str) -> int | None:
+    """The first present integer field among ``names``, or None.
+
+    Both the normalized snake_case keys and the provider's camelCase keys are
+    accepted, because an unmapped provider payload may reach a record.
+    """
+    if not total:
+        return None
+    for name in names:
+        value = total.get(name)
+        if value is None or isinstance(value, bool):
+            continue
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def reported_usage(record: dict) -> dict | None:
+    """Usage only when the provider reported it — never an imputed total.
+
+    A record whose usage is absent, whose ``usage_status`` says
+    ``unreported``, or whose usage carries no token counts is counted as a
+    session but contributes no token, cost or call number.
+    """
+    if str(record.get("usage_status") or "").strip().lower() == "unreported":
+        return None
+    total = usage_total(record)
+    if total is None:
+        return None
+    known = (usage_number(total, "input_tokens", "inputTokens"),
+             usage_number(total, "output_tokens", "outputTokens"),
+             usage_number(total, "cache_read_tokens", "cacheReadTokens"))
+    return total if any(value is not None for value in known) else None
+
+
+def arm_aggregate(records: list[dict]) -> dict:
+    """One arm's totals, split into all sessions and usage-reporting ones.
+
+    ``sessions`` and ``passed`` cover every record. ``unreported`` counts the
+    sessions with no provider usage; token, cost and call totals cover the
+    reported subset only. ``cost_per_success`` divides the reported cost by
+    the passed sessions and stays None when either side is missing.
+    """
+    aggregate = {
+        "sessions": len(records),
+        "passed": sum(1 for r in records if r.get("scored") is True
+                      and not r.get("timed_out")),
+        "input": None, "cache_read": None, "output": None, "total_prompt": None,
+        "api_calls": None, "api_calls_reported": 0,
+        "usage_reported": 0, "unreported": 0,
+        "cost": None, "cost_per_success": None,
+    }
+    for record in records:
+        usage = reported_usage(record)
+        if usage is None:
+            aggregate["unreported"] += 1
+            continue
+        aggregate["usage_reported"] += 1
+        for key, field, camel in (
+                ("input", "input_tokens", "inputTokens"),
+                ("cache_read", "cache_read_tokens", "cacheReadTokens"),
+                ("output", "output_tokens", "outputTokens"),
+        ):
+            value = usage_number(usage, field, camel)
+            if value is not None:
+                aggregate[key] = (aggregate[key] or 0) + value
+        prompt = prompt_tokens(usage)
+        if prompt is not None:
+            aggregate["total_prompt"] = (aggregate["total_prompt"] or 0) + prompt
+        calls = usage_number(usage, "api_call_count", "api_calls")
+        if calls is not None:
+            aggregate["api_calls"] = (aggregate["api_calls"] or 0) + calls
+            aggregate["api_calls_reported"] += 1
+    if aggregate["usage_reported"] and (
+            aggregate["input"] is not None or aggregate["output"] is not None):
+        cost = cost_usd(aggregate["input"] or 0, aggregate["output"] or 0)
+        if cost is not None:
+            aggregate["cost"] = cost
+            if aggregate["passed"]:
+                aggregate["cost_per_success"] = cost / aggregate["passed"]
+    return aggregate
+
+
+def api_calls_number(aggregate: dict) -> int | None:
+    """Tool calls are not API calls: a missing count stays None."""
+    return aggregate["api_calls"] if aggregate["api_calls_reported"] else None
+
+
+def api_calls_text(aggregate: dict) -> str:
+    value = api_calls_number(aggregate)
+    return "unreported" if value is None else fmt_int(value)
+
+
+def aggregate_cells(aggregate: dict) -> str:
+    return (
+        f"{aggregate['sessions']} | {aggregate['passed']}/{aggregate['sessions']} | "
+        f"{fmt_int(aggregate['input'])} | {fmt_int(aggregate['cache_read'])} | "
+        f"{fmt_int(aggregate['output'])} | {fmt_int(aggregate['total_prompt'])} | "
+        f"{fmt_usd(aggregate['cost'])} | {fmt_usd(aggregate['cost_per_success'])} | "
+        f"{api_calls_text(aggregate)}")
+
+
+def fmt_metric(value, kind: str = "int") -> str:
+    if value is None:
+        return "unreported"
+    if kind == "usd":
+        return fmt_usd(value)
+    if kind == "rate":
+        return f"{value:.1f}%"
+    return fmt_int(value)
+
+
+def delta_cells(control, treatment, kind: str = "int") -> tuple[str, str]:
+    """Absolute and percent change for treatment − control.
+
+    A missing side or a zero control leaves the delta undefined; the report
+    prints ``n/a`` rather than a fabricated ratio.
+    """
+    if control is None or treatment is None:
+        return "n/a", "n/a"
+    change = treatment - control
+    percent = None if not control else change / control * 100
+    if kind == "usd":
+        absolute = f"{change:+,.4f}"
+    elif kind == "rate":
+        absolute = f"{change:+.1f} pp"
+    else:
+        absolute = f"{change:+,.0f}"
+    return absolute, "n/a" if percent is None else f"{percent:+.1f}%"
+
+
+def render_aggregates(protocol: str, records: list[dict],
+                      lines: list[str]) -> None:
+    """Append per-arm totals, the treatment-vs-control delta and the passes.
+
+    Only protocol v3 uses the multi-pass whole-task shape, so the v1/v2
+    markdown keeps its historical form. Arms are read from the records: a
+    live ABBA run writes one file per arm and pass, and the file name is not
+    evidence of what a record contains.
+    """
+    present = {str(record.get("arm")) for record in records}
+    arms = [arm for arm in ARMS if arm in present]
+    arms += sorted(present - set(ARMS))
+    aggregates = {arm: arm_aggregate(
+        [r for r in records if str(r.get("arm")) == arm]) for arm in arms}
+
+    lines.append(f"### Protocol {protocol} — per-arm aggregates\n")
+    lines.append("| arm | sessions | passed/total | input | cache_read | output | "
+                 "total_prompt | cost_usd | cost_per_success | api_calls |")
+    lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+    for arm in arms:
+        lines.append(f"| {arm} | {aggregate_cells(aggregates[arm])} |")
+    lines.append("")
+    lines.append("`input` is the provider's uncached remainder; `total_prompt` is "
+                 "uncached + cache read + cache write. `cost_usd` prices the "
+                 "reported input/output at the documented default rates and "
+                 "`cost_per_success` divides it by the sessions that passed — "
+                 "estimates, not provider bills.")
+    for arm in arms:
+        if aggregates[arm]["unreported"]:
+            lines.append(
+                f"- {arm}: {aggregates[arm]['unreported']} session(s) have "
+                "unreported usage; they are counted in `sessions` and "
+                "`passed/total` but excluded from input, cache_read, output, "
+                "total_prompt, cost_usd and cost_per_success.")
+        reported_calls = aggregates[arm]["api_calls_reported"]
+        if 0 < reported_calls < aggregates[arm]["sessions"]:
+            lines.append(
+                f"- {arm}: api_calls is summed over {reported_calls} of "
+                f"{aggregates[arm]['sessions']} session(s); the usage record "
+                "states `api_call_count` only for those.")
+    if any(not aggregates[arm]["api_calls_reported"] for arm in arms):
+        lines.append("- api_calls is `unreported` where the usage record states "
+                     "no `api_call_count`; tool calls are never substituted.")
+    lines.append("")
+
+    lines.append("### Treatment vs control (on − off)\n")
+    control = aggregates.get("off")
+    treatment = aggregates.get("on")
+    if control is None or treatment is None:
+        lines.append("Delta unavailable: both a control (`off`) and a treatment "
+                     "(`on`) arm are required.\n")
+    else:
+        def pass_rate(aggregate: dict) -> float | None:
+            if not aggregate["sessions"]:
+                return None
+            return aggregate["passed"] / aggregate["sessions"] * 100
+
+        metrics = (
+            ("sessions", control["sessions"], treatment["sessions"], "int"),
+            ("passed", control["passed"], treatment["passed"], "int"),
+            ("pass rate", pass_rate(control), pass_rate(treatment), "rate"),
+            ("input", control["input"], treatment["input"], "int"),
+            ("cache_read", control["cache_read"], treatment["cache_read"], "int"),
+            ("output", control["output"], treatment["output"], "int"),
+            ("total_prompt", control["total_prompt"],
+             treatment["total_prompt"], "int"),
+            ("cost_usd", control["cost"], treatment["cost"], "usd"),
+            ("cost_per_success", control["cost_per_success"],
+             treatment["cost_per_success"], "usd"),
+            ("api_calls", api_calls_number(control),
+             api_calls_number(treatment), "int"),
+        )
+        lines.append("| metric | control (off) | treatment (on) | delta | delta % |")
+        lines.append("|---|---:|---:|---:|---:|")
+        for name, left, right, kind in metrics:
+            absolute, percent = delta_cells(left, right, kind)
+            lines.append(f"| {name} | {fmt_metric(left, kind)} | "
+                         f"{fmt_metric(right, kind)} | {absolute} | {percent} |")
+        lines.append("")
+
+    passes = sorted({r.get("pass_index") for r in records
+                     if r.get("pass_index") is not None}, key=str)
+    if len(passes) > 1:
+        lines.append("### Per-pass breakpoint (drift between passes)\n")
+        lines.append("| pass | arm | sessions | passed/total | input | cache_read | "
+                     "output | total_prompt | cost_usd | cost_per_success | api_calls |")
+        lines.append("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+        for pass_index in passes:
+            for arm in arms:
+                subset = [r for r in records if str(r.get("arm")) == arm
+                          and r.get("pass_index") == pass_index]
+                if not subset:
+                    continue
+                lines.append(f"| {pass_index} | {arm} | "
+                             f"{aggregate_cells(arm_aggregate(subset))} |")
+        lines.append("")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -193,6 +449,9 @@ def main(argv: list[str] | None = None) -> int:
                      "not model results, and must not be read as either arm**")
     lines.append("- one pass per arm is not a conclusion; per docs/ab-benchmark.md, "
                  "report sample sizes and prefer the reversed-order second pass.\n")
+
+    if protocol == "v3":
+        render_aggregates(protocol, records, lines)
 
     lines.append("## 1. Task completion (objective scorers)\n")
     lines.append("| task | off pass/total | on pass/total | timeouts (off/on) |")
