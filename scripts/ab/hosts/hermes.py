@@ -95,7 +95,8 @@ def session_usage(session_id: str) -> dict | None:
 
     main = [row for row in rows if not row[0]] or rows
     return {"total": total(rows), "main_task": total(main),
-            "rows": [dict(zip(keys, row)) for row in rows]}
+            "rows": [dict(zip(keys, row)) for row in rows],
+            "source": USAGE_SOURCE}
 
 def _restore_status(content: str) -> str:
     """The status of one sutra_restore tool result; the Tool Search bridge may

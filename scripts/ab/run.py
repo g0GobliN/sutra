@@ -65,23 +65,45 @@ def host_module(host: str):
 # runner tests read them here, and `plugin_state` is the function those tests
 # replace to prove the probe is bounded, so the live path has to call this
 # module-level name rather than the adapter's.
-try:
-    _HERMES = host_module("hermes")
-    _HERMES_ERROR: Exception | None = None
-except Exception as exc:  # noqa: BLE001 - reported when the host is selected
-    _HERMES = None
-    _HERMES_ERROR = exc
+_HERMES = None
+_HERMES_ERROR: Exception | None = None
 
 
 def _hermes_or_abort():
-    """The reference host, or a clear abort once a run actually needs it."""
+    """The reference host, loaded on first use, or a clear abort.
+
+    Importing this module must not execute a host adapter: every alias below
+    is lazy, so ``--host dsh`` works even when the Hermes adapter cannot be
+    imported at all.
+    """
+    global _HERMES, _HERMES_ERROR
+    if _HERMES is None:
+        try:
+            _HERMES = host_module("hermes")
+        except Exception as exc:  # noqa: BLE001 - reported when needed
+            _HERMES_ERROR = exc
     if _HERMES is None:
         raise SystemExit(f"ABORT: the hermes host adapter is unavailable: {_HERMES_ERROR}")
     return _HERMES
 
 
-HOST_PROBE_TIMEOUT_S = getattr(_HERMES, "HOST_PROBE_TIMEOUT_S", 30.0)
-SESSION_RE = getattr(_HERMES, "SESSION_RE", None)
+# Mirrors the reference adapter's probe budget; the value is only used when a
+# caller asks for the Hermes probe without naming a timeout. It is a literal so
+# importing this module does not import a host adapter.
+HOST_PROBE_TIMEOUT_S = 120.0
+
+
+class _LazySessionPattern:
+    """``SESSION_RE`` without importing the adapter at module import time."""
+
+    def search(self, text, *args, **kwargs):
+        return _hermes_or_abort().SESSION_RE.search(text, *args, **kwargs)
+
+    def __getattr__(self, item):
+        return getattr(_hermes_or_abort().SESSION_RE, item)
+
+
+SESSION_RE = _LazySessionPattern()
 
 
 def _seam(name: str, session_id: str | None, args=None):
@@ -111,9 +133,10 @@ def session_tool_calls(session_id, args=None):
     return _seam("session_tool_calls", session_id, args)
 
 
-def plugin_state(timeout: float = HOST_PROBE_TIMEOUT_S) -> dict:
+def plugin_state(timeout: float | None = None) -> dict:
     """The live Hermes plugin state, through the adapter that owns the probe."""
-    return host_module("hermes").plugin_state(timeout)
+    resolved = HOST_PROBE_TIMEOUT_S if timeout is None else timeout
+    return _hermes_or_abort().plugin_state(resolved)
 
 # --- fixtures (deterministic; identical bytes for both arms) ----------------
 
