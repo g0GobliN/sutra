@@ -72,7 +72,7 @@ _SHAPE_RE = re.compile(r"\d+")
 _FAILURE_LINE_RE = re.compile(
     r"^\s*(?:(?:FAILED|ERROR|FATAL|CRITICAL|PANIC)\b"
     r"|(?:E\s{1,4})?AssertionError\b|Traceback \(most recent call last\))"
-    r"|^\S+::\S+\s+FAILED\b.*$",
+    r"|^\S+::\S+\s+FAILED\b.*$|^-\s*AssertionError\b",
     re.MULTILINE)
 _TRACEBACK_LINE_RE = re.compile(
     r'(?:File "[^"\n]{1,256}", line \d{1,7}|^\s*at .*\(.*:\d+\)$)',

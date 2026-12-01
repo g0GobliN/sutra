@@ -648,6 +648,21 @@ def test_a_pytest_short_summary_line_is_still_a_failure(sutra):
     assert "tests/test_module_030.py::test_case_430 FAILED" in out
 
 
+def test_a_short_summary_detail_line_is_still_a_failure(sutra):
+    """pytest's one-line short summary ends with the assertion detail.
+
+    ``tests/test_x.py::test_y FAILED - AssertionError: assert 1 == 2`` starts
+    with FAILED, but pytest also renders ``… - AssertionError: …`` as the detail
+    of an assertion failure, so the detail form must count as well.
+    """
+    lines = [f"tests/test_module_{i % 40:03d}.py::test_case_{i} PASSED"
+        for i in range(820)]
+    lines[430] = "short summary - AssertionError: assert 1 == 2"
+    text = "\n".join(lines) + "\n"
+    out, stats = sutra.compress(text, max_bytes=8_000)
+    assert "short summary - AssertionError" in out
+
+
 def test_a_benign_mention_of_a_failure_word_does_not_suppress(sutra):
     """Only a line that starts with a failure token means a failure happened.
 
