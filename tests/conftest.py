@@ -150,6 +150,14 @@ def _alias_root_package_for_pytest() -> None:
     # "__init__". Register both so either path finds the real module.
     sys.modules.setdefault(".".join(reversed(parts)), module)
     sys.modules.setdefault("__init__", module)
+    # Tests import the package by its distribution name ("sutra"). The derived
+    # name above is the checkout directory, which is not "sutra", so without
+    # this alias those imports resolve to the editable install and the suite
+    # silently exercises a different checkout. Rebind only when the module
+    # currently registered is not this checkout.
+    installed = sys.modules.get("sutra")
+    if installed is None or not str(getattr(installed, "__file__", "")).startswith(str(ROOT)):
+        sys.modules["sutra"] = module
 
 
 _alias_root_package_for_pytest()

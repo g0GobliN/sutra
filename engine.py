@@ -65,11 +65,16 @@ _SALIENT_MAX_BYTES = 1_024
 _SALIENT_LINE_BYTES = 400
 _SALIENT_LABEL = "[sutra: lines from the elided middle that differ from their neighbours]"
 _SHAPE_RE = re.compile(r"\d+")
-# A line is worth quoting from an elided middle only when it locates a failure:
-# a frame, a traceback header or an error. Arbitrary prose stays elided, so a
-# unique line does not leak merely because it is unique.
-_SALIENT_LINE_RE = re.compile(
+# Inside a traceback only a frame is quotable: the first cause of a chained
+# traceback is deliberately elided, so arbitrary prose must not leak back in.
+# What counts as a failure-locating line outside a traceback: a quoted line is
+# only worth the bytes when it tells the caller something broke.
+_FAILURE_LINE_RE = re.compile(
+    r"(?:\b(?:FAILED|ERROR|FATAL|CRITICAL|PANIC)\b"
+    r"|AssertionError|Traceback \(most recent call last\))")
+_TRACEBACK_LINE_RE = re.compile(
     r'(?:File "[^"\n]{1,256}", line \d{1,7}|^\s*at .*\(.*:\d+\)$)',
+
 )
 _MAX_FIELD_PATH = config.MAX_FIELD_POINTER  # UTF-8 bytes, shared with recovery
 # Characters that cannot be quoted in a marker attribute or the suggested call
@@ -463,17 +468,48 @@ def _shape(line: str) -> str:
     return _SHAPE_RE.sub("#", line.strip())[:160]
 
 
-def _salient_middle(body: str, *, limit: int) -> str:
+def _is_structured_data(text: str) -> bool:
+    """True for a JSON document that holds a collection of records.
+
+    Every record of such a document is a distinct value, so a head/tail cut
+    drops records that may be the answer; there is no "noise" to elide, unlike
+    log text whose repeated shapes make rarity a signal. Documents that do not
+    parse (including pathological nesting) keep the old elision path.
+    """
+    stripped = text.lstrip()
+    if not stripped.startswith(("{", "[")) or len(text) > 8 * 1024 * 1024:
+        return False
+    try:
+        value = json.loads(text)
+    except Exception:
+        return False
+    if isinstance(value, list):
+        return len(value) >= 20
+    if isinstance(value, dict):
+        return any(isinstance(item, list) and len(item) >= 20
+                   for item in value.values())
+    return False
+
+
+def _salient_middle(body: str, *, limit: int,
+                    pattern: re.Pattern[str] | None = None,
+                    visible: str = "") -> str:
     """Lines from an elided middle whose shape occurs nowhere else, best first.
 
-    Only lines that look like a frame or a failure are candidates; a middle made
-    of prose stays unquoted. The caller pays for these bytes out of the head, so
-    the rewrite keeps the size it would have had.
+    Outside a traceback only failure-shaped lines are candidates, and only
+    while the visible head and tail show no failure of their own: the first
+    cause of a chained failure stays elided, while a failing test line whose
+    log tail is all PASSED survives the cut. The caller pays for these bytes
+    out of the head, so the rewrite keeps its size.
     """
     if limit <= 0 or not body:
         return ""
+    if pattern is None:
+        pattern = _FAILURE_LINE_RE
+        if _FAILURE_LINE_RE.search(visible):
+            return ""
     matched = [line[:_SALIENT_LINE_BYTES] for line in body.splitlines()
-               if line.strip() and _SALIENT_LINE_RE.search(line)]
+               if line.strip() and pattern.search(line)]
     if not matched:
         return ""
     counts: dict[str, int] = {}
@@ -495,7 +531,8 @@ def _salient_middle(body: str, *, limit: int) -> str:
 
 
 def _elide_middle(text: str, head_bytes: int, tail_bytes: int, reason: str,
-                  ref: Ref | None = None) -> tuple[str, int, bool]:
+                  ref: Ref | None = None, *,
+                  pattern: re.Pattern[str] | None = None) -> tuple[str, int, bool]:
     """Keep the start and the end, replace the middle with an explicit marker.
 
     The slicing happens on ``text`` itself, so the byte offsets in the marker
@@ -524,10 +561,17 @@ def _elide_middle(text: str, head_bytes: int, tail_bytes: int, reason: str,
         first_newline = tail_raw.find(b"\n")
         if 0 < first_newline <= len(tail_raw) // 2:
             tail_raw = tail_raw[first_newline + 1:]
+    if _is_structured_data(text):
+        return text, 0, False
+    middle_text = raw[len(head_raw):len(raw) - len(tail_raw)
+        if tail_raw else len(raw)].decode("utf-8", "replace")
+    visible = head_raw.decode("utf-8", "replace") + \
+        tail_raw.decode("utf-8", "replace")
     salient = _salient_middle(
-        raw[len(head_raw):len(raw) - len(tail_raw) if tail_raw else len(raw)].decode(
-            "utf-8", "replace"),
+        middle_text,
         limit=min(_SALIENT_MAX_BYTES, max(0, len(head_raw) // 2)),
+        pattern=pattern,
+        visible=visible,
     )
     salient_part = ""
     if salient:
@@ -785,7 +829,8 @@ def _compress_impl(text: str, *, max_bytes: int | None = None, head_bytes: int |
             stats["rule"] = "budget-too-small"
             return text, stats
         out, omitted, deduped = _elide_middle(
-            text, tb_head, tb_tail, "traceback: error end kept", ref)
+            text, tb_head, tb_tail, "traceback: error end kept", ref,
+            pattern=_TRACEBACK_LINE_RE)
         if out == text:
             return text, stats
         stats.update(compressed_bytes=len(out.encode("utf-8")), changed=True,
