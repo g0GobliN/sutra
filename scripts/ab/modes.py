@@ -176,7 +176,7 @@ def render_plan(plan: list[Step], out_dir: pathlib.Path,
     lines = [f"out: {out_dir}",
              f"mode file: {mode_file_path()}",
              f"restore on exit: {'remove the file (it did not exist)' if original is None else repr(original)}",
-             "restore on exit: hermes plugins enable sutra"]
+             "restore on exit: the sutra plugin's enabled state from before the run"]
     for step in plan:
         if step.kind == "mode-file":
             lines.append(
@@ -275,6 +275,21 @@ def _execute(command: tuple[str, ...], timeout: float,
                   returncode=0, duration_s=duration, detail=detail)
 
 
+def plugin_enabled() -> bool | None:
+    """Whether the sutra plugin is enabled now, or None when that is unreadable."""
+    try:
+        proc = run_command(["hermes", "plugins", "info", "sutra"],
+                           timeout=RESTART_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    output = ((proc.stdout or "") + "\n" + (proc.stderr or "")).lower()
+    if "status: enabled" in output:
+        return True
+    if "status: disabled" in output:
+        return False
+    return None
+
+
 def wait_ready() -> tuple[bool, str]:
     """Probe the restarted host with the ABBA budget; True once it says READY."""
     detail = "probe budget exhausted"
@@ -288,33 +303,39 @@ def wait_ready() -> tuple[bool, str]:
         except OSError as exc:
             detail = f"attempt {attempt}/{PROBE_ATTEMPTS}: {exc}"
         else:
-            output = (proc.stdout or "") + "\n" + (proc.stderr or "")
-            if "READY" in output:
+            answer = ""
+            for line in reversed((proc.stdout or "").splitlines()):
+                if line.strip():
+                    answer = line.strip()
+                    break
+            if answer == "READY":
                 return True, f"ready on attempt {attempt}/{PROBE_ATTEMPTS}"
             detail = (f"attempt {attempt}/{PROBE_ATTEMPTS}: exit "
-                      f"{proc.returncode}, READY not in the answer")
+                      f"{proc.returncode}, the answer was {answer!r}, not READY")
         if attempt < PROBE_ATTEMPTS:
             time.sleep(PROBE_RETRY_DELAY_S)
     return False, detail
 
 
-def _cleanup(path: pathlib.Path,
-             original: str | None) -> tuple[str | None, str | None]:
-    """Restore the mode file and re-enable the plugin; return any failures."""
+def _cleanup(path: pathlib.Path, original: str | None,
+             plugin_was_enabled: bool | None = True
+             ) -> tuple[str | None, str | None]:
+    """Restore the mode file and the recorded plugin state; return failures."""
     restore_error = None
     try:
         restore_mode_file(path, original)
     except OSError as exc:
         restore_error = f"could not restore {path}: {exc}"
     enable_error = None
+    action = "disable" if plugin_was_enabled is False else "enable"
     try:
-        proc = run_command(["hermes", "plugins", "enable", "sutra"],
+        proc = run_command(["hermes", "plugins", action, "sutra"],
                            timeout=RESTART_TIMEOUT_S)
         if proc.returncode != 0:
-            enable_error = (f"`hermes plugins enable sutra` exited "
+            enable_error = (f"`hermes plugins {action} sutra` exited "
                             f"{proc.returncode}: {_tail(proc.stderr)}")
     except (OSError, subprocess.TimeoutExpired) as exc:
-        enable_error = f"`hermes plugins enable sutra` failed: {exc}"
+        enable_error = f"`hermes plugins {action} sutra` failed: {exc}"
     return restore_error, enable_error
 
 
@@ -326,7 +347,13 @@ def run_harness(modes: tuple[str, ...], passes: int, protocol: str,
                 out_dir: pathlib.Path, timeout: float) -> Report:
     """Execute the plan, always restoring the operator's state on the way out."""
     path = mode_file_path()
-    original = read_mode_file(path)
+    try:
+        original = read_mode_file(path)
+    except OSError as exc:
+        _say(f"ABORT: could not read {path} before changing it: {exc}")
+        return Report(results=[Result("", "mode-file", "failed",
+            detail=f"could not read {path}: {exc}")], original_mode=None)
+    plugin_was_enabled = plugin_enabled()
     report = Report(results=[], original_mode=original)
     try:
         for mode in modes:
@@ -363,7 +390,8 @@ def run_harness(modes: tuple[str, ...], passes: int, protocol: str,
                 _say(f"mode {mode}: pass {pass_index} {result.status} "
                      f"({result.duration_s:g}s) {result.detail}")
     finally:
-        report.restore_error, report.enable_error = _cleanup(path, original)
+        report.restore_error, report.enable_error = _cleanup(
+            path, original, plugin_was_enabled)
         restored = ("removed (it did not exist before)" if original is None
                     else f"restored {original!r}")
         _say(f"cleanup: {path} {restored}")

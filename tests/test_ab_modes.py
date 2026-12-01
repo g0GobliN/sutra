@@ -149,6 +149,8 @@ def test_a_failed_pass_is_recorded_and_later_state_survives(
                 return _completed(command, returncode=1,
                                   stderr="runner refused the pass\n")
             return _completed(command, stdout="wrote results file\n")
+        if command[:3] == ["hermes", "plugins", "info"]:
+            return _completed(command, stdout="Status: enabled\n")
         if command[:3] == ["hermes", "plugins", "enable"]:
             return _completed(command)
         raise AssertionError(f"unexpected command {command!r}")
@@ -214,3 +216,30 @@ def test_a_mode_that_never_becomes_ready_is_recorded_and_the_next_runs(
     assert [(r.mode, r.status) for r in passes] == [("aggressive", "ok")]
     assert report.failures == 1
     assert not mode_file.exists()
+
+
+def test_cleanup_restores_a_plugin_that_was_disabled(mode_file, tmp_path,
+        monkeypatch):
+    """A run must not enable a plugin the operator had switched off."""
+    mode_file.parent.mkdir(parents=True)
+    mode_file.write_text("off\n", encoding="utf-8")
+    calls = []
+
+    def fake(command, *, timeout):
+        calls.append(list(command))
+        if command[:3] == ["hermes", "plugins", "info"]:
+            return _completed(command, stdout="Status: disabled\n")
+        if command[:3] == ["hermes", "plugins", "disable"]:
+            return _completed(command)
+        if command[:3] == ["hermes", "gateway", "restart"]:
+            return _completed(command)
+        if command[:2] == ["hermes", "chat"]:
+            return _completed(command, stdout="READY\n")
+        if "--pass-index" in command:
+            return _completed(command, stdout="wrote results file\n")
+        raise AssertionError(f"unexpected command {command!r}")
+
+    monkeypatch.setattr(modes, "run_command", fake)
+    modes.run_harness(("off",), 1, "v3", tmp_path / "out", 60.0)
+    assert ["hermes", "plugins", "disable", "sutra"] in calls
+    assert ["hermes", "plugins", "enable", "sutra"] not in calls
