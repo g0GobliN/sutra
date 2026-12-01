@@ -248,16 +248,24 @@ def test_dsh_session_discovery_refuses_stores_from_before_the_launch(tmp_path):
     assert found == "session-new"
 
 
+def test_dsh_group_encoding_matches_the_harness_naming():
+    # The harness names a session group after the workspace path, with the
+    # separators turned into hyphens and the token fenced by two of them.
+    assert dsh._encoded(pathlib.PurePosixPath("/tmp/work")) == "--tmp-work--"
+
+
 def test_dsh_session_discovery_prefers_the_workspace_group(tmp_path):
-    workspace = pathlib.Path("/tmp/work")
+    workspace = tmp_path / "work"
+    workspace.mkdir()
     build = args(dsh_home=str(tmp_path))
-    mine = write_store(tmp_path, "session-mine", assistant(1, 1, 0) + "\n")
     other = write_store(tmp_path, "session-other", assistant(1, 1, 0) + "\n",
                         group="--some-other-cwd--")
     # The other cwd's store is newer; the workspace's own group still wins.
     now = time.time()
-    os.utime(mine, (now - 5, now - 5))
     os.utime(other, (now - 1, now - 1))
+    mine = write_store(tmp_path, "session-mine", assistant(1, 1, 0) + "\n",
+                       group=dsh._encoded(workspace))
+    assert mine.is_file()
     assert dsh.session_id("", "", workspace, now - 10, build) == "session-mine"
 
 
