@@ -18,6 +18,10 @@ served part of the prompt from its cache, ``cacheReadTokens``. Those are
 the store, ``totalTokens`` is that step's prompt buckets plus its output
 (``inputTokens + cacheReadTokens + outputTokens``), which is why it is not
 summed here: ``total_prompt_tokens`` is derived from the same three buckets.
+``cacheWriteTokens`` is added when the payload reports it, because a provider
+that bills the write separately reports it as its own bucket; a provider that
+folds it into ``inputTokens`` does not report the field, so the sum stays
+honest either way.
 The model is at ``data.message.source.model`` (``data.model`` is null).
 
 The credential is not exported by default: the operator supplies it through
@@ -234,7 +238,7 @@ def _fresh_sessions(group: pathlib.Path, started_at: float) -> list[tuple[float,
             modified = max(store.stat().st_mtime for store in stores)
         except OSError:
             continue
-        if modified + _START_SLACK_S < started_at:
+        if modified <= started_at:
             continue
         found.append((modified, entry.name))
     return found
@@ -245,11 +249,12 @@ def session_id(stdout: str, stderr: str, workspace: pathlib.Path,
     """The session this launch created.
 
     A ``--json`` run names it in the final event. A plain headless run does not
-    print a fresh id, so the store is the authority: the newest session
-    directory written after the launch started in the workspace's own cwd
-    group. Another group is never searched: a session started at the same time
-    under a different cwd would be attributed to this run and silently corrupt
-    the measurement, so an unknown id stays unknown.
+    print a fresh id, so the store is the authority: exactly one session
+    directory in the workspace's own cwd group must have been modified after
+    the launch started. Two candidates are ambiguous (a retry or the
+    neighbouring arm) and no candidate means the store did not record the run;
+    both return None rather than attributing another session's usage to this
+    record.
     """
     match = SESSION_ID_RE.search((stdout or "") + "\n" + (stderr or ""))
     if match:
@@ -261,7 +266,9 @@ def session_id(stdout: str, stderr: str, workspace: pathlib.Path,
     if not preferred.is_dir():
         return None
     found = _fresh_sessions(preferred, started_at)
-    return max(found)[1] if found else None
+    if len(found) != 1:
+        return None
+    return found[0][1]
 
 
 def session_path(session_id: str | None, args) -> pathlib.Path | None:

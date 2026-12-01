@@ -65,12 +65,50 @@ def host_module(host: str):
 # runner tests read them here, and `plugin_state` is the function those tests
 # replace to prove the probe is bounded, so the live path has to call this
 # module-level name rather than the adapter's.
-HOST_PROBE_TIMEOUT_S = host_module("hermes").HOST_PROBE_TIMEOUT_S
-session_usage = host_module("hermes").session_usage
-session_request_evidence = host_module("hermes").session_request_evidence
-session_sutra_evidence = host_module("hermes").session_sutra_evidence
-session_tool_calls = host_module("hermes").session_tool_calls
-SESSION_RE = host_module("hermes").SESSION_RE
+try:
+    _HERMES = host_module("hermes")
+    _HERMES_ERROR: Exception | None = None
+except Exception as exc:  # noqa: BLE001 - reported when the host is selected
+    _HERMES = None
+    _HERMES_ERROR = exc
+
+
+def _hermes_or_abort():
+    """The reference host, or a clear abort once a run actually needs it."""
+    if _HERMES is None:
+        raise SystemExit(f"ABORT: the hermes host adapter is unavailable: {_HERMES_ERROR}")
+    return _HERMES
+
+
+HOST_PROBE_TIMEOUT_S = getattr(_HERMES, "HOST_PROBE_TIMEOUT_S", 30.0)
+SESSION_RE = getattr(_HERMES, "SESSION_RE", None)
+
+
+def _seam(name: str, session_id: str | None, args=None):
+    """Call one adapter seam with or without the runner's argument bundle.
+
+    The runner dispatches every seam as ``seam(session_id, args)``; the
+    adapter functions that do not need the bundle take only the session. The
+    call is forwarded unchanged so a test can call a seam with one argument.
+    """
+    function = getattr(_hermes_or_abort(), name)
+    return function(session_id) if args is None else function(session_id, args)
+
+
+def session_usage(session_id, args=None):
+    return _seam("session_usage", session_id, args)
+
+
+def session_request_evidence(session_id, args=None):
+    return _seam("session_request_evidence", session_id, args)
+
+
+def session_sutra_evidence(session_id, args=None):
+    return _seam("session_sutra_evidence", session_id, args)
+
+
+def session_tool_calls(session_id, args=None):
+    return _seam("session_tool_calls", session_id, args)
 
 
 def plugin_state(timeout: float = HOST_PROBE_TIMEOUT_S) -> dict:

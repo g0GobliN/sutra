@@ -621,18 +621,16 @@ def test_a_one_of_a_kind_failing_test_line_survives_the_elided_middle(sutra):
     assert len(out.encode("utf-8")) < len(text.encode("utf-8"))
 
 
-def test_a_failure_already_visible_in_the_tail_is_not_quoted_again(sutra):
-    """The tail names the failure, so the middle's copy would only repeat it."""
+def test_a_mid_tail_mention_does_not_hide_a_distinct_middle_failure(sutra):
+    """Only a terminal tail failure suppresses; a stray mention does not."""
     lines = [f"tests/test_module_{i % 40:03d}.py::test_case_{i} PASSED"
         for i in range(820)]
     lines[430] = "tests/test_module_030.py::test_case_430 FAILED - AssertionError"
-    lines[-1] = "ERROR: the failure is already visible in the tail"
+    lines[-2] = "ERROR: an unrelated worker logged this earlier"
     text = "\n".join(lines) + "\n"
     out, _ = sutra.compress(text, max_bytes=8_000)
-    assert "the failure is already visible in the tail" in out
-    assert "test_case_430" not in out
-
-
+    assert "an unrelated worker logged this earlier" in out
+    assert "test_case_430 FAILED" in out
 def test_a_failure_line_stays_recoverable_when_the_text_carries_a_traceback(sutra):
     """A traceback text keeps its frames; the FAILED headline is in the store.
 

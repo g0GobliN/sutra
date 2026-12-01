@@ -468,41 +468,23 @@ def _shape(line: str) -> str:
     return _SHAPE_RE.sub("#", line.strip())[:160]
 
 
-def _tail_shows_failure(tail: str) -> bool:
-    """True when the kept tail already names a failure the reader can see.
-
-    A bare traceback header does not count: it announces a traceback whose
-    frames were cut, so suppressing the middle's ``FAILED`` line would leave
-    the reader with the cause missing. Any other failure-shaped line means the
-    tail already carries the fact, and quoting the middle would only repeat it.
-    """
-    for line in tail.splitlines():
-        if line.strip().startswith("Traceback (most recent call last)"):
-            continue
-        if _FAILURE_LINE_RE.search(line):
-            return True
-    return False
-
-
 def _salient_middle(body: str, *, limit: int,
-                    pattern: re.Pattern[str] | None = None,
-                    visible_tail: str = "") -> str:
+        pattern: re.Pattern[str] | None = None,
+        suppressed: bool = False) -> str:
     """Lines from an elided middle whose shape occurs nowhere else, best first.
 
-    Outside a traceback only failure-shaped lines are candidates, and only
-    while the visible tail names no other failure: the first cause of a
-    chained failure stays elided, while a failing test line whose log tail is
-    all PASSED survives the cut. A bare traceback header in the tail does not
-    suppress anything, because its frames were elided with the middle and the
-    headline is then the only cause the reader can still see. The caller pays
-    for these bytes out of the head, so the rewrite keeps its size.
+    Outside a traceback only failure-shaped lines are candidates. ``suppressed``
+    says the visible tail already ends in a failure line, the terminal error a
+    reader would look for; quoting a second one would spend head bytes on what
+    is already on screen, and the elided copy stays recoverable through the
+    marker. A tail that merely mentions a failure somewhere inside it is not
+    that case. The caller pays for these bytes out of the head, so the rewrite
+    keeps its size.
     """
-    if limit <= 0 or not body:
+    if limit <= 0 or not body or suppressed:
         return ""
     if pattern is None:
         pattern = _FAILURE_LINE_RE
-        if _tail_shows_failure(visible_tail):
-            return ""
     matched = [line[:_SALIENT_LINE_BYTES] for line in body.splitlines()
                if line.strip() and pattern.search(line)]
     if not matched:
@@ -558,12 +540,18 @@ def _elide_middle(text: str, head_bytes: int, tail_bytes: int, reason: str,
             tail_raw = tail_raw[first_newline + 1:]
     middle_text = raw[len(head_raw):len(raw) - len(tail_raw)
         if tail_raw else len(raw)].decode("utf-8", "replace")
-    visible_tail = tail_raw.decode("utf-8", "replace")
+    suppressed = False
+    if pattern is None and tail_raw:
+        tail_lines = [line for line in strip_ansi(
+            tail_raw.decode("utf-8", "replace")).splitlines() if line.strip()]
+        last = tail_lines[-1].strip() if tail_lines else ""
+        suppressed = bool(last) and bool(_FAILURE_LINE_RE.search(last)) and not (
+            last.startswith("Traceback (most recent call last)"))
     salient = _salient_middle(
         middle_text,
         limit=min(_SALIENT_MAX_BYTES, max(0, len(head_raw) // 2)),
         pattern=pattern,
-        visible_tail=visible_tail,
+        suppressed=suppressed,
     )
     salient_part = ""
     if salient:
