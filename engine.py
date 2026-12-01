@@ -75,7 +75,8 @@ _SALIENT_LINE_RE = re.compile(
 # failing test or crashed service. Quoted only when the visible tail shows no
 # failure of its own, so a failure already in view is not repeated.
 _FAILURE_LINE_RE = re.compile(
-    r"(?:\bFAILED\b|\bERROR\b|\bFATAL\b|\bCRITICAL\b|\bPANIC\b|\bAssertionError\b)",
+    r"^\s*(?:(?:FAILED|ERROR|FATAL|CRITICAL|PANIC)\b|(?:E\s+)?AssertionError\b)",
+    re.MULTILINE,
 )
 _MAX_FIELD_PATH = config.MAX_FIELD_POINTER  # UTF-8 bytes, shared with recovery
 # Characters that cannot be quoted in a marker attribute or the suggested call

@@ -67,3 +67,15 @@ def test_failure_lines_that_all_share_one_shape_stay_elided():
     assert stats.changed
     assert "FAILED tests/test_app.py::test_200 - boom" not in out, \
         "a failure shape that occurs many times is not the one line to quote"
+
+
+def test_benign_error_words_in_tail_do_not_suppress_middle_failure():
+    from sutra import engine
+    assert not engine._FAILURE_LINE_RE.search("PASSED tests/test_x.py::test_error_handling\nlog level: ERROR\nERROR_RATE=0\nno errors")
+    assert engine._FAILURE_LINE_RE.search("ok\nFAILED tests/test_x.py::test_a - assert 1 == 2")
+    assert engine._FAILURE_LINE_RE.search("E   AssertionError: boom")
+
+
+def test_prose_with_error_words_in_middle_is_not_a_failure_line():
+    from sutra import engine
+    assert not engine._FAILURE_LINE_RE.search("retrying after error\ncritical section entered")
