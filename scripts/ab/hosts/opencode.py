@@ -126,12 +126,44 @@ def stats_path(args) -> pathlib.Path:
     override = os.environ.get("SUTRA_STATS_FILE")
     if override:
         return pathlib.Path(override).expanduser()
-    home = pathlib.Path(os.environ.get("SUTRA_HOME") or "~/.sutra").expanduser()
+    home = pathlib.Path(
+        os.environ.get("SUTRA_HOME") or os.environ.get("HERMES_HOME")
+        or "~/.sutra").expanduser()
     return home / "cache" / "sutra-stats.jsonl"
 
 
+def _config_provider(config: dict) -> tuple[str, dict]:
+    """The one provider block the config declares, with its key."""
+    provider = config.get("provider")
+    if not isinstance(provider, dict) or len(provider) != 1:
+        raise ValueError("the config must declare exactly one provider")
+    name, block = next(iter(provider.items()))
+    if not isinstance(block, dict):
+        raise ValueError(f"provider {name!r} is not an object")
+    return name, block
+
+
 def model(args) -> str:
-    return getattr(args, "opencode_model", None) or DEFAULT_MODEL
+    """The ``<provider>/<model>`` id, from the flag or from the config."""
+    explicit = getattr(args, "opencode_model", None)
+    if explicit:
+        return explicit
+    try:
+        with config_path(args).open("r", encoding="utf-8") as handle:
+            config = json.loads(_strip_jsonc(handle.read()))
+    except (OSError, ValueError) as exc:
+        raise ValueError(
+            "no --opencode-model and no readable config to name one "
+            f"({exc}); pass --opencode-model <provider>/<model>") from exc
+    if not isinstance(config, dict):
+        raise ValueError("no --opencode-model and the config is not an object")
+    name, block = _config_provider(config)
+    models = block.get("models")
+    if not isinstance(models, dict) or len(models) != 1:
+        raise ValueError(
+            "no --opencode-model and the config declares no single model; "
+            "pass --opencode-model <provider>/<model>")
+    return f"{name}/{next(iter(models))}"
 
 
 # --- the config is JSONC ----------------------------------------------------
@@ -409,6 +441,14 @@ def set_arm(arm: str, args) -> dict:
     if arm == "on":
         entries.append(plugin_path(args).as_uri())
     updated = _replace_plugin_array(raw, entries)
+    rewritten = json.loads(_strip_jsonc(updated))
+    expected = dict(config)
+    expected["plugin"] = entries
+    if "plugin" not in config and not entries:
+        expected.pop("plugin", None)
+    if rewritten != expected:
+        raise ValueError(
+            f"{path}: the rewritten config does not parse to the expected object")
     if updated != raw:
         descriptor, temporary = tempfile.mkstemp(
             dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
@@ -742,6 +782,9 @@ def _stats_evidence(db: sqlite3.Connection, session_id: str,
                 "stats_saved_bytes": 0}
     window = _session_window(db, session_id)
     if window is None or not path.is_file():
+        evidence["stats_note"] = (
+            f"no compression log at {path}"
+            if not path.is_file() else "the session window is unreadable")
         return evidence
     low = window[0] - _STATS_HEAD_MS
     high = window[1] + _STATS_TAIL_MS
