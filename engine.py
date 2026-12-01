@@ -545,7 +545,10 @@ def _elide_middle(text: str, head_bytes: int, tail_bytes: int, reason: str,
         tail_lines = [line for line in strip_ansi(
             tail_raw.decode("utf-8", "replace")).splitlines() if line.strip()]
         last = tail_lines[-1].strip() if tail_lines else ""
-        suppressed = bool(last) and bool(_FAILURE_LINE_RE.search(last)) and not (
+        # A one-line tail may be the fragment of a longer line cut by the byte
+        # budget, not a complete terminal error, so it never suppresses.
+        suppressed = len(tail_lines) >= 2 and bool(last) and bool(
+            _FAILURE_LINE_RE.search(last)) and not (
             last.startswith("Traceback (most recent call last)"))
     salient = _salient_middle(
         middle_text,

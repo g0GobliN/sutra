@@ -203,8 +203,11 @@ def dry_run_note(args) -> str:
 def _encoded(workspace: pathlib.Path) -> str:
     """The harness' per-cwd session directory name.
 
-    The harness strips a leading separator and the Windows drive, then turns
-    every separator into a dash, so both path flavours map to the same group.
+    The store on disk names a group ``--<path with separators as dashes>--``
+    (verified against ``~/.dsh/sessions/--home-goblin01-…--``). A literal dash
+    in the path is indistinguishable from a separator under that scheme, so a
+    mismatch is possible; callers treat a missing group as "scan every group"
+    instead of assuming the encoding is exact.
     """
     text = str(workspace)
     _, sep, rest = text.partition(":")
@@ -263,12 +266,21 @@ def session_id(stdout: str, stderr: str, workspace: pathlib.Path,
     if not root.is_dir():
         return None
     preferred = root / _encoded(pathlib.Path(workspace))
-    if not preferred.is_dir():
+    found = _fresh_sessions(preferred, started_at) if preferred.is_dir() else []
+    if len(found) == 1:
+        return found[0][1]
+    # The encoded name is the harness' own scheme, not a documented contract; a
+    # path whose literal dashes collide with separators can miss its group. One
+    # fresh session anywhere in the store is still this launch; two are
+    # ambiguous (a retry, a neighbouring arm) and none means nothing was
+    # recorded, so only the unique case falls back.
+    everywhere: list[tuple[float, str]] = []
+    for group in root.iterdir():
+        if group.is_dir():
+            everywhere.extend(_fresh_sessions(group, started_at))
+    if len(everywhere) != 1:
         return None
-    found = _fresh_sessions(preferred, started_at)
-    if len(found) != 1:
-        return None
-    return found[0][1]
+    return everywhere[0][1]
 
 
 def session_path(session_id: str | None, args) -> pathlib.Path | None:

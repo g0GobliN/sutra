@@ -254,6 +254,24 @@ def test_dsh_group_encoding_matches_the_harness_naming():
     assert dsh._encoded(pathlib.PurePosixPath("/tmp/work")) == "--tmp-work--"
 
 
+def test_dsh_encoding_keeps_a_hyphenated_path_predictable():
+    # A literal dash is indistinguishable from a separator under the harness'
+    # naming scheme, so the pin documents the name and the discovery fallback
+    # covers the collision.
+    assert dsh._encoded(pathlib.PurePosixPath("/tmp/ab-run-1")) == "--tmp-ab-run-1--"
+
+
+def test_dsh_session_discovery_falls_back_to_a_unique_fresh_session(tmp_path):
+    workspace = pathlib.Path("/tmp/ab-run-1")
+    build = args(dsh_home=str(tmp_path))
+    write_store(tmp_path, "session-only", assistant(1, 1, 0) + "\n",
+                group="--some-other-cwd--")
+    assert dsh.session_id("", "", workspace, time.time() - 1, build) == "session-only"
+    write_store(tmp_path, "session-second", assistant(1, 1, 0) + "\n",
+                group="--third-cwd--")
+    assert dsh.session_id("", "", workspace, time.time() - 1, build) is None
+
+
 def test_dsh_session_discovery_prefers_the_workspace_group(tmp_path):
     workspace = tmp_path / "work"
     workspace.mkdir()
