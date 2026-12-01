@@ -216,10 +216,7 @@ def write_mode_file(path: pathlib.Path, mode: str) -> None:
         temporary.write_text(value + "\n", encoding="utf-8")
         os.replace(temporary, path)
     finally:
-        try:
-            temporary.unlink()
-        except FileNotFoundError:
-            pass
+        temporary.unlink(missing_ok=True)
 
 
 def restore_mode_file(path: pathlib.Path, original: str | None) -> None:
@@ -236,10 +233,7 @@ def restore_mode_file(path: pathlib.Path, original: str | None) -> None:
         temporary.write_text(original, encoding="utf-8")
         os.replace(temporary, path)
     finally:
-        try:
-            temporary.unlink()
-        except FileNotFoundError:
-            pass
+        temporary.unlink(missing_ok=True)
 
 
 # --- execution --------------------------------------------------------------
