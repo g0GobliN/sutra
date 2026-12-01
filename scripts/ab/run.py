@@ -18,13 +18,12 @@ or a test command exiting 0. No plausibility judgements anywhere.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
-import os
 import pathlib
 import random
-import re
+import shlex
 import shutil
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -36,11 +35,47 @@ for _stream in (sys.stdout, sys.stderr):
     except (AttributeError, ValueError):
         pass
 
-HERMES_STATE = pathlib.Path.home() / ".hermes/state.db"
-# ``hermes chat -q`` prints ``session_id: local-...``; the older
-# interactive form prints ``Session: ...``. Both name the same row.
-SESSION_RE = re.compile(r"(?:session_id|Session):\s+(\S+)")
+# --- hosts ------------------------------------------------------------------
+# One adapter per host under ``hosts/``: it builds the launch command, finds the
+# session id, reads that host's provider-reported usage and reports the arm. The
+# modules are loaded by path because this file runs as a script and is imported
+# by tests without putting ``scripts/ab`` on sys.path.
+HOSTS_DIR = pathlib.Path(__file__).resolve().parent / "hosts"
+HOSTS = ("hermes", "dsh")
+_HOST_MODULES: dict = {}
 
+
+def host_module(host: str):
+    """The adapter module for one host, loaded once per process."""
+    module = _HOST_MODULES.get(host)
+    if module is None:
+        path = HOSTS_DIR / f"{host}.py"
+        if not path.is_file():
+            raise SystemExit(f"ABORT: unknown host {host!r}; known hosts: "
+                             f"{', '.join(HOSTS)}")
+        spec = importlib.util.spec_from_file_location(f"sutra_ab_host_{host}", path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        _HOST_MODULES[host] = module
+    return module
+
+
+# The reference host's helpers stay importable from this module: the existing
+# runner tests read them here, and `plugin_state` is the function those tests
+# replace to prove the probe is bounded, so the live path has to call this
+# module-level name rather than the adapter's.
+HOST_PROBE_TIMEOUT_S = host_module("hermes").HOST_PROBE_TIMEOUT_S
+session_usage = host_module("hermes").session_usage
+session_request_evidence = host_module("hermes").session_request_evidence
+session_sutra_evidence = host_module("hermes").session_sutra_evidence
+session_tool_calls = host_module("hermes").session_tool_calls
+SESSION_RE = host_module("hermes").SESSION_RE
+
+
+def plugin_state(timeout: float = HOST_PROBE_TIMEOUT_S) -> dict:
+    """The live Hermes plugin state, through the adapter that owns the probe."""
+    return host_module("hermes").plugin_state(timeout)
 
 # --- fixtures (deterministic; identical bytes for both arms) ----------------
 
@@ -664,13 +699,6 @@ def fixture_bytes(workspace: pathlib.Path, name: str) -> int:
 
 # --- session execution ------------------------------------------------------
 
-# The host probe is a full CLI start. `hermes plugins list` measured 26.6 s on
-# one run and 44.5 s on a later loaded one, so 120 s leaves over 2x headroom over
-# the slowest observed while still bounding a hung CLI. A dry run never probes;
-# `plugin_state()` accepts a tighter timeout for callers that need one.
-HOST_PROBE_TIMEOUT_S = 120.0
-
-
 def _positive_seconds(value: str) -> float:
     seconds = float(value)
     if seconds <= 0:
@@ -678,180 +706,12 @@ def _positive_seconds(value: str) -> float:
     return seconds
 
 
-def plugin_state(timeout: float = HOST_PROBE_TIMEOUT_S) -> dict:
-    """The operator-set arm, read from Hermes itself, within `timeout`."""
-    try:
-        out = subprocess.run(["hermes", "plugins", "list"], capture_output=True,
-                             text=True, timeout=timeout).stdout
-    except (OSError, subprocess.SubprocessError):
-        return {"sutra_installed": None, "sutra_enabled": None}
-    row = next((line for line in out.splitlines()
-                if line.strip().startswith("│ sutra")), "")
-    cells = [c.strip() for c in row.split("│")]
-    status = cells[2] if len(cells) > 2 else ""
-    if status not in ("enabled", "disabled"):
-        return {"sutra_installed": bool(row), "sutra_enabled": None}
-    return {"sutra_installed": True, "sutra_enabled": status == "enabled"}
 
 
-def session_usage(session_id: str) -> dict | None:
-    """Provider-reported usage for the session: the total over every recorded
-    row (that is what the provider billed) plus the main-task row on its own,
-    so auxiliary calls (title generation) are visible rather than hidden."""
-    if not HERMES_STATE.exists() or not session_id:
-        return None
-    try:
-        db = sqlite3.connect(f"file:{HERMES_STATE}?mode=ro", uri=True)
-        rows = db.execute(
-            "SELECT task, model, input_tokens, output_tokens, cache_read_tokens, "
-            "cache_write_tokens, api_call_count, estimated_cost_usd, "
-            "actual_cost_usd, cost_status FROM session_model_usage "
-            "WHERE session_id = ?", (session_id,)).fetchall()
-        db.close()
-    except sqlite3.Error:
-        return None
-    if not rows:
-        return None
-    keys = ("task", "model", "input_tokens", "output_tokens", "cache_read_tokens",
-            "cache_write_tokens", "api_call_count", "estimated_cost_usd",
-            "actual_cost_usd", "cost_status")
-
-    def total(selected):
-        out = {"model": selected[0][1] if selected else None,
-               "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0,
-               "cache_write_tokens": 0, "api_call_count": 0,
-               "estimated_cost_usd": 0.0, "actual_cost_usd": 0.0}
-        for row in selected:
-            for key in out:
-                if key == "model":
-                    continue
-                if isinstance(out[key], float):
-                    out[key] += float(row[keys.index(key)] or 0)
-                else:
-                    out[key] += int(row[keys.index(key)] or 0)
-        # A prompt is paid for in three buckets, and ``input_tokens`` counts
-        # only the part the provider could not serve from its cache. Reporting
-        # that number alone lets a smaller uncached remainder look like a
-        # smaller prompt, so the total is stated explicitly.
-        out["total_prompt_tokens"] = int(out["input_tokens"]
-                                         + out["cache_read_tokens"]
-                                         + out["cache_write_tokens"])
-        return out
-
-    main = [row for row in rows if not row[0]] or rows
-    return {"total": total(rows), "main_task": total(main),
-            "rows": [dict(zip(keys, row)) for row in rows]}
 
 
-def _restore_status(content: str) -> str:
-    """The status of one sutra_restore tool result; the Tool Search bridge may
-    deliver it bare or wrapped in a batch array."""
-    if content.lstrip().startswith("[hermes note:"):
-        return "deduplicated-by-host"
-    try:
-        parsed = json.loads(content)
-    except ValueError:
-        return "unparseable"
-    if isinstance(parsed, list):
-        parsed = next((entry.get("result", entry) for entry in parsed
-                       if isinstance(entry, dict)
-                       and entry.get("name") in ("sutra_restore", "tool_call")),
-                      None)
-    if isinstance(parsed, dict):
-        return str(parsed.get("status") or "no-status")
-    return "unparseable"
 
 
-def _request_log_path() -> pathlib.Path:
-    """The request-stage log beside the configured savings log."""
-    stats = pathlib.Path(os.environ.get("SUTRA_STATS_FILE")
-                         or pathlib.Path.home() / ".hermes" / "cache" / "sutra-stats.jsonl")
-    return stats.with_name(stats.stem + "-request.jsonl")
-
-
-def _same_session(recorded, session: str) -> bool:
-    """A record's session id, tolerating ids an older writer shortened to 64 characters."""
-    if not recorded:
-        return False
-    recorded = str(recorded)
-    return recorded == session or (len(recorded) >= 64 and session.startswith(recorded))
-
-
-def session_request_evidence(session_id: str) -> dict:
-    """Request-stage rewrites the durable log attributes to this session."""
-    evidence = {"request_rewrites": 0, "request_saved_bytes": 0, "request_modes": []}
-    if not session_id:
-        return evidence
-    path = _request_log_path()
-    for candidate in (path.with_name(path.name + ".1"), path):
-        try:
-            lines = candidate.read_bytes().splitlines()
-        except OSError:
-            continue
-        for raw in lines:
-            try:
-                record = json.loads(raw)
-            except (ValueError, UnicodeDecodeError):
-                continue
-            if not isinstance(record, dict) or not _same_session(record.get("session"), session_id):
-                continue
-            evidence["request_rewrites"] += 1
-            evidence["request_saved_bytes"] += max(0, int(record.get("saved") or 0))
-            mode = str(record.get("mode") or "")
-            if mode and mode not in evidence["request_modes"]:
-                evidence["request_modes"].append(mode)
-    return evidence
-
-
-def session_sutra_evidence(session_id: str) -> dict:
-    """Markers seen by the model, sutra_restore calls and request rewrites.
-
-    The messages table records the serving tool in ``tool_name``; assistant
-    ``content`` does not carry the tool call, so the tool rows are the source.
-    The request log is where a rewrite appears, because a trimmed request never
-    reaches the session store: the transcript keeps the full tool result.
-    """
-    evidence = {"tool_results_with_marker": 0, "restore_calls": 0,
-                "restore_statuses": []}
-    if not HERMES_STATE.exists() or not session_id:
-        return evidence
-    try:
-        db = sqlite3.connect(f"file:{HERMES_STATE}?mode=ro", uri=True)
-        for tool_name, content in db.execute(
-                "SELECT tool_name, content FROM messages "
-                "WHERE session_id = ? AND role = 'tool'", (session_id,)):
-            if not isinstance(content, str):
-                continue
-            if tool_name == "sutra_restore":
-                evidence["restore_calls"] += 1
-                evidence["restore_statuses"].append(_restore_status(content))
-            elif "[sutra:" in content:
-                evidence["tool_results_with_marker"] += 1
-        db.close()
-    except sqlite3.Error:
-        pass
-    evidence.update(session_request_evidence(session_id))
-    return evidence
-
-
-def session_tool_calls(session_id: str) -> int:
-    """Best-effort count of tool-calling assistant messages for the session.
-
-    Hermes records the served tool in ``tool_name`` on tool rows; a nonzero
-    ``tool_name`` on an assistant row marks a tool-calling turn. Returns 0 when
-    the store is unavailable so a missing provider never fails a run.
-    """
-    if not HERMES_STATE.exists() or not session_id:
-        return 0
-    try:
-        db = sqlite3.connect(f"file:{HERMES_STATE}?mode=ro", uri=True)
-        row = db.execute(
-            "SELECT COUNT(*) FROM messages WHERE session_id = ? AND role = 'assistant' "
-            "AND tool_name IS NOT NULL AND tool_name != ''", (session_id,)).fetchone()
-        db.close()
-        return int(row[0] or 0)
-    except sqlite3.Error:
-        return 0
 
 
 def _count_tokens(text: str) -> int:
@@ -870,14 +730,14 @@ def _text(value: object) -> str:
     return value or ""
 
 
-def run_session(task_name: str, prompt: str, workspace: pathlib.Path,
-                timeout: int) -> dict:
-    """One real `hermes chat` session in the workspace; returns its record."""
+def run_session(host: str, prompt: str, workspace: pathlib.Path, timeout: int,
+                args) -> dict:
+    """One real session on ``host`` in the workspace; returns its record."""
+    adapter = host_module(host)
     started = time.time()
     try:
         proc = subprocess.run(
-            ["hermes", "chat", "-q", prompt, "--oneshot", "-Q", "--yolo",
-             "--max-turns", "12", "--in", str(workspace)],
+            adapter.command(prompt, workspace, args, args.arm),
             capture_output=True, text=True, timeout=timeout, cwd=str(workspace))
     except subprocess.TimeoutExpired as exc:
         # The protocol requires every started session to be recorded; a timeout
@@ -885,18 +745,17 @@ def run_session(task_name: str, prompt: str, workspace: pathlib.Path,
         stdout = (exc.stdout or "")
         if isinstance(stdout, bytes):
             stdout = stdout.decode("utf-8", "replace")
-        match = SESSION_RE.search(stdout + "\n" + _text(exc.stderr))
+        stderr = _text(exc.stderr)
         return {"final_answer": stdout.strip()[-4_000:],
-                "session_id": match.group(1) if match else None,
+                "session_id": adapter.session_id(stdout, stderr, workspace,
+                                                 started, args),
                 "exit_code": None, "timed_out": True,
                 "duration_s": round(time.time() - started, 1),
                 "stderr_tail": "timed out after %ss" % timeout}
     duration = time.time() - started
-    # ``hermes chat`` prints ``session_id:`` on stderr; a run that only read
-    # stdout recorded ``session_id=None`` and lost its usage row.
-    match = SESSION_RE.search((proc.stdout or "") + "\n" + (proc.stderr or ""))
     return {"final_answer": (proc.stdout or "").strip()[-4_000:],
-            "session_id": match.group(1) if match else None,
+            "session_id": adapter.session_id(proc.stdout or "", proc.stderr or "",
+                                             workspace, started, args),
             "exit_code": proc.returncode, "timed_out": False,
             "duration_s": round(duration, 1),
             "stderr_tail": (proc.stderr or "")[-500:]}
@@ -910,33 +769,39 @@ def execute(args: argparse.Namespace) -> int:
     if not tasks:
         print(f"ABORT: no task in protocol {args.protocol} matches {args.task}")
         return 2
-    expected_enabled = args.arm == "on"
+    adapter = host_module(args.host)
     if args.dry_run:
         # Mechanics only: a dry run must not depend on the operator's host (the
-        # probe is a full CLI start), so it records an unknown state instead.
-        state = {"sutra_installed": None, "sutra_enabled": None}
-        print(f"protocol={args.protocol} arm={args.arm}: dry run, host state not probed")
+        # probe is a full CLI start), so it prints the plan instead of probing.
+        state = adapter.planned_state(args.arm, args)
+        print(f"protocol={args.protocol} host={args.host} arm={args.arm}: "
+              f"dry run, host state not probed")
+        print(f"arm-check: {adapter.describe(state)} (not verified in a dry run)")
+        for step in adapter.arm_commands(args.arm, args):
+            print(f"arm: {step}")
+        print(f"session store: {adapter.session_store_hint(args)}")
+        note = getattr(adapter, "dry_run_note", None)
+        if note is not None:
+            print(note(args))
     else:
-        state = plugin_state(getattr(args, "probe_timeout", HOST_PROBE_TIMEOUT_S))
-        print(f"protocol={args.protocol} arm={args.arm}: hermes reports sutra_installed="
-              f"{state['sutra_installed']} sutra_enabled={state['sutra_enabled']}")
-        if state["sutra_enabled"] is None:
-            if state["sutra_installed"] is None:
-                print("ABORT: could not read the live plugin state: the `hermes "
-                      "plugins list` probe failed or timed out. Set the arm "
-                      "explicitly and re-run.")
-            else:
-                print("ABORT: `hermes plugins list` does not report sutra as enabled "
-                      "or disabled (not installed, or a status this runner does not "
-                      "know). Install and enable it, then re-run.")
+        # A live run verifies the arm through the runner's probe hook, so the
+        # bounded-probe tests can replace it in one place.
+        args.host_probe = plugin_state
+        state = adapter.state(args.arm, args)
+        print(f"protocol={args.protocol} host={args.host} arm={args.arm}: "
+              f"{adapter.describe(state)}")
+        verdict = adapter.matches(state, args.arm)
+        if verdict is None:
+            print(adapter.unknown_hint(state))
             return 2
-        if state["sutra_enabled"] is not expected_enabled:
-            print("ABORT: the live plugin state does not match --arm. Set it with "
-                  "'hermes plugins disable/enable sutra' and restart the gateway "
-                  "first; this runner records the state, it does not guess it.")
+        if verdict is False:
+            print(adapter.mismatch_hint(state))
             return 2
 
-    out_dir = pathlib.Path(args.out)
+    # Absolute: the host CLI resolves `--in <workspace>` against its own
+    # working directory, so a relative --out hands the host a path it cannot
+    # find even though the runner created it.
+    out_dir = pathlib.Path(args.out).expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     results_path = out_dir / (
         f"results-{args.protocol}-{args.arm}-pass{args.pass_index}.jsonl")
@@ -960,26 +825,34 @@ def execute(args: argparse.Namespace) -> int:
             print(f"{name}: fixture is {size} B, outside the sized window — "
                   f"fix the fixture before running, results would not be comparable")
             return 2
-        record = {"protocol": args.protocol, "arm": args.arm,
+        record = {"protocol": args.protocol, "host": args.host, "arm": args.arm,
                   "paired": args.paired, "task": name,
                   "seed": seed_base + index, "pass_index": args.pass_index,
                   "dry_run": args.dry_run, "plugin_state": state,
                   "fixture_bytes": size, "evidence": evidence,
                   "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
         if args.dry_run:
+            print(f"{name}: would run "
+                  f"{shlex.join(adapter.command(prompt, workspace, args, args.arm))}")
             record.update(final_answer="", session_id=None, scored=False,
                           score_detail="dry-run: no session", usage=None,
+                          usage_source=None, usage_status="dry-run",
                           tool_calls=None, runner_tokens=None,
                           sutra_evidence=None, duration_s=0.0)
         else:
-            session = run_session(name, prompt, workspace, args.timeout)
+            session = run_session(args.host, prompt, workspace, args.timeout, args)
             passed, detail = scorer(workspace, session["final_answer"], evidence)
+            usage = adapter.usage(session["session_id"], args)
             record.update(session, scored=passed, score_detail=detail,
-                          usage=session_usage(session["session_id"]),
-                          tool_calls=session_tool_calls(session["session_id"]),
+                          usage=usage,
+                          usage_source=adapter.USAGE_SOURCE if usage else None,
+                          usage_status="reported" if usage else "unreported",
+                          tool_calls=getattr(adapter, "tool_calls",
+                                             lambda *_: None)(session["session_id"], args),
                           runner_tokens={"input": _count_tokens(prompt),
                                          "output": _count_tokens(session["final_answer"])},
-                          sutra_evidence=session_sutra_evidence(session["session_id"]))
+                          sutra_evidence=getattr(adapter, "evidence",
+                                                  lambda *_: None)(session["session_id"], args))
             if not passed:
                 failures += 1
             print(f"{name}: {'PASS' if passed else 'FAIL'} "
@@ -1046,7 +919,18 @@ def selfcheck(protocols: list[str] | None = None) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--host", choices=HOSTS, default="hermes",
+                        help="agent host under test (default: hermes)")
     parser.add_argument("--arm", choices=("off", "on"), default="on")
+    parser.add_argument("--dsh-home", default=None,
+                        help="DSH home holding profiles/ and sessions/ "
+                             "(default: $DSH_HOME or ~/.dsh)")
+    parser.add_argument("--dsh-profile-on", default=None,
+                        help="profile for the treatment arm (default: the "
+                             "sutra-verify profile named in hosts/dsh.py)")
+    parser.add_argument("--dsh-profile-off", default=None,
+                        help="profile for the control arm (default: the "
+                             "sutra-free headless profile)")
     parser.add_argument("--protocol", choices=tuple(PROTOCOLS), default=None,
                         help="task protocol; v1 is the default for runs, while "
                              "--selfcheck validates both unless one is named")
