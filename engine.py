@@ -71,6 +71,12 @@ _SHAPE_RE = re.compile(r"\d+")
 _SALIENT_LINE_RE = re.compile(
     r'(?:File "[^"\n]{1,256}", line \d{1,7}|^\s*at .*\(.*:\d+\)$)',
 )
+# A failure outside a traceback: the single FAILED/ERROR line that names the
+# failing test or crashed service. Quoted only when the visible tail shows no
+# failure of its own, so a failure already in view is not repeated.
+_FAILURE_LINE_RE = re.compile(
+    r"(?:\bFAILED\b|\bERROR\b|\bFATAL\b|\bCRITICAL\b|\bPANIC\b|\bAssertionError\b)",
+)
 _MAX_FIELD_PATH = config.MAX_FIELD_POINTER  # UTF-8 bytes, shared with recovery
 # Characters that cannot be quoted in a marker attribute or the suggested call
 # without changing its meaning (quote/backslash), breaking the line or the
@@ -463,17 +469,20 @@ def _shape(line: str) -> str:
     return _SHAPE_RE.sub("#", line.strip())[:160]
 
 
-def _salient_middle(body: str, *, limit: int) -> str:
+def _salient_middle(body: str, *, limit: int, quote_failures: bool = True) -> str:
     """Lines from an elided middle whose shape occurs nowhere else, best first.
 
     Only lines that look like a frame or a failure are candidates; a middle made
-    of prose stays unquoted. The caller pays for these bytes out of the head, so
-    the rewrite keeps the size it would have had.
+    of prose stays unquoted. Failure-shaped lines are candidates only with
+    ``quote_failures``: the caller withholds it when the visible tail already
+    shows a failure, so the kept failure is not repeated. The caller pays for
+    these bytes out of the head, so the rewrite keeps the size it would have had.
     """
     if limit <= 0 or not body:
         return ""
     matched = [line[:_SALIENT_LINE_BYTES] for line in body.splitlines()
-               if line.strip() and _SALIENT_LINE_RE.search(line)]
+               if line.strip() and (_SALIENT_LINE_RE.search(line)
+                                    or (quote_failures and _FAILURE_LINE_RE.search(line)))]
     if not matched:
         return ""
     counts: dict[str, int] = {}
@@ -524,10 +533,15 @@ def _elide_middle(text: str, head_bytes: int, tail_bytes: int, reason: str,
         first_newline = tail_raw.find(b"\n")
         if 0 < first_newline <= len(tail_raw) // 2:
             tail_raw = tail_raw[first_newline + 1:]
+    # The suppression check looks only at the visible tail: a head that merely
+    # mentions an error must not hide the middle's one failing line.
+    tail_shows_failure = bool(
+        tail_raw and _FAILURE_LINE_RE.search(tail_raw.decode("utf-8", "replace")))
     salient = _salient_middle(
         raw[len(head_raw):len(raw) - len(tail_raw) if tail_raw else len(raw)].decode(
             "utf-8", "replace"),
         limit=min(_SALIENT_MAX_BYTES, max(0, len(head_raw) // 2)),
+        quote_failures=not tail_shows_failure,
     )
     salient_part = ""
     if salient:
