@@ -417,10 +417,7 @@ def set_arm(arm: str, args) -> dict:
                 handle.write(updated)
             os.replace(temporary, path)
         except BaseException:
-            try:
-                os.unlink(temporary)
-            except OSError:
-                pass
+            temporary.unlink(missing_ok=True)
             raise
     return arm_state(args)
 
