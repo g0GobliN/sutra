@@ -66,7 +66,7 @@ def test_plan_writes_restarts_probes_then_runs_every_pass(tmp_path):
     assert [(step.mode, step.pass_index) for step in passes] == [
         ("balanced", 1), ("balanced", 2), ("beast", 1), ("beast", 2)]
     for step in passes:
-        assert step.command[1].endswith("scripts/ab/run.py")
+        assert step.command[1].replace("\\", "/").endswith("scripts/ab/run.py")
         assert "--host" in step.command and "hermes" in step.command
         assert "--arm" in step.command and "on" in step.command
         assert step.command[step.command.index("--protocol") + 1] == "v3"
