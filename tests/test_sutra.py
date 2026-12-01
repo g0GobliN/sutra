@@ -619,3 +619,38 @@ def test_a_one_of_a_kind_failing_test_line_survives_the_elided_middle(sutra):
     out, stats = sutra.compress(text, max_bytes=8_000)
     assert "test_case_430 FAILED" in out
     assert len(out.encode("utf-8")) < len(text.encode("utf-8"))
+
+
+def test_a_failure_already_visible_in_the_tail_is_not_quoted_again(sutra):
+    """The tail names the failure, so the middle's copy would only repeat it."""
+    lines = [f"tests/test_module_{i % 40:03d}.py::test_case_{i} PASSED"
+        for i in range(820)]
+    lines[430] = "tests/test_module_030.py::test_case_430 FAILED - AssertionError"
+    lines[-1] = "ERROR: the failure is already visible in the tail"
+    text = "\n".join(lines) + "\n"
+    out, _ = sutra.compress(text, max_bytes=8_000)
+    assert "the failure is already visible in the tail" in out
+    assert "test_case_430" not in out
+
+
+def test_a_failure_line_stays_recoverable_when_the_text_carries_a_traceback(sutra):
+    """A traceback text keeps its frames; the FAILED headline is in the store.
+
+    The traceback path quotes traceback-shaped lines rather than test-failure
+    lines, so the failing test name may be elided with the middle. That is
+    acceptable only because the marker still resolves to it, which is what
+    this test pins.
+    """
+    lines = [f"tests/test_module_{i % 40:03d}.py::test_case_{i} PASSED"
+        for i in range(820)]
+    lines[430] = "tests/test_module_030.py::test_case_430 FAILED - AssertionError"
+    lines[-1] = "Traceback (most recent call last):"
+    text = "\n".join(lines) + "\n"
+    out = sutra.compress_result(text)
+    entry = ID_RE.search(out)
+    assert entry, "the elided failure must carry a recovery id"
+    restored = json.loads(sutra.recovery.restore(
+        {"id": entry.group(1), "mode": "search",
+         "query": "test_case_430 FAILED", "context": 1}))
+    assert restored["status"] == "ok"
+    assert "test_case_430 FAILED" in restored["content"]

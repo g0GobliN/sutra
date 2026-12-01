@@ -246,8 +246,10 @@ def session_id(stdout: str, stderr: str, workspace: pathlib.Path,
 
     A ``--json`` run names it in the final event. A plain headless run does not
     print a fresh id, so the store is the authority: the newest session
-    directory written after the launch started, preferring the workspace's own
-    cwd group and only falling back to every group when that one has none.
+    directory written after the launch started in the workspace's own cwd
+    group. Another group is never searched: a session started at the same time
+    under a different cwd would be attributed to this run and silently corrupt
+    the measurement, so an unknown id stays unknown.
     """
     match = SESSION_ID_RE.search((stdout or "") + "\n" + (stderr or ""))
     if match:
@@ -256,18 +258,9 @@ def session_id(stdout: str, stderr: str, workspace: pathlib.Path,
     if not root.is_dir():
         return None
     preferred = root / _encoded(pathlib.Path(workspace))
-    if preferred.is_dir():
-        found = _fresh_sessions(preferred, started_at)
-        if found:
-            return max(found)[1]
-    found = []
-    try:
-        groups = [entry for entry in root.iterdir()
-                  if entry.is_dir() and entry != preferred]
-    except OSError:
+    if not preferred.is_dir():
         return None
-    for group in groups:
-        found.extend(_fresh_sessions(group, started_at))
+    found = _fresh_sessions(preferred, started_at)
     return max(found)[1] if found else None
 
 

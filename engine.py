@@ -468,24 +468,40 @@ def _shape(line: str) -> str:
     return _SHAPE_RE.sub("#", line.strip())[:160]
 
 
+def _tail_shows_failure(tail: str) -> bool:
+    """True when the kept tail already names a failure the reader can see.
+
+    A bare traceback header does not count: it announces a traceback whose
+    frames were cut, so suppressing the middle's ``FAILED`` line would leave
+    the reader with the cause missing. Any other failure-shaped line means the
+    tail already carries the fact, and quoting the middle would only repeat it.
+    """
+    for line in tail.splitlines():
+        if line.strip().startswith("Traceback (most recent call last)"):
+            continue
+        if _FAILURE_LINE_RE.search(line):
+            return True
+    return False
+
+
 def _salient_middle(body: str, *, limit: int,
                     pattern: re.Pattern[str] | None = None,
                     visible_tail: str = "") -> str:
     """Lines from an elided middle whose shape occurs nowhere else, best first.
 
     Outside a traceback only failure-shaped lines are candidates, and only
-    while the visible tail shows no failure of its own: the first cause of a
+    while the visible tail names no other failure: the first cause of a
     chained failure stays elided, while a failing test line whose log tail is
-    all PASSED survives the cut. The tail alone decides, because a header that
-    merely mentions an error would otherwise suppress the line that failed.
-    The caller pays for these bytes out of the head, so the rewrite keeps its
-    size.
+    all PASSED survives the cut. A bare traceback header in the tail does not
+    suppress anything, because its frames were elided with the middle and the
+    headline is then the only cause the reader can still see. The caller pays
+    for these bytes out of the head, so the rewrite keeps its size.
     """
     if limit <= 0 or not body:
         return ""
     if pattern is None:
         pattern = _FAILURE_LINE_RE
-        if _FAILURE_LINE_RE.search(visible_tail):
+        if _tail_shows_failure(visible_tail):
             return ""
     matched = [line[:_SALIENT_LINE_BYTES] for line in body.splitlines()
                if line.strip() and pattern.search(line)]

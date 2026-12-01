@@ -330,7 +330,7 @@ def render_aggregates(protocol: str, records: list[dict],
     aggregates = {arm: arm_aggregate(
         [r for r in records if str(r.get("arm")) == arm]) for arm in arms}
 
-    lines.append(f"## Protocol {protocol} — per-arm aggregates\n")
+    lines.append(f"### Protocol {protocol} — per-arm aggregates\n")
     lines.append("| arm | sessions | passed/total | input | cache_read | output | "
                  "total_prompt | cost_usd | cost_per_success | api_calls |")
     lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
