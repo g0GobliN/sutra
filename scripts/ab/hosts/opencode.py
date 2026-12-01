@@ -467,7 +467,7 @@ def set_arm(arm: str, args) -> dict:
 def command(prompt: str, workspace: pathlib.Path, args, arm: str) -> list[str]:
     """One OpenCode session with the usage DB it must write named explicitly."""
     return ["env", f"OPENCODE_DB={db_path(args)}", "opencode", "run",
-            "-m", model(args), "--print-logs", prompt]
+            "--dir", str(workspace), "-m", model(args), "--print-logs", prompt]
 
 
 def session_store_hint(args) -> str:

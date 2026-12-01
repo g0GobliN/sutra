@@ -565,12 +565,16 @@ def test_opencode_command_names_the_usage_db_and_the_model(tmp_path):
                     opencode_config=str(config))
     command = opencode.command("say hi", pathlib.Path("/tmp/w"), build, "on")
     assert command == ["env", f"OPENCODE_DB={tmp_path / 'oc.db'}", "opencode",
-                       "run", "-m", "commandcode/deepseek/deepseek-v4.1-flash",
+                       "run", "--dir", "/tmp/w",
+                       "-m", "commandcode/deepseek/deepseek-v4.1-flash",
                        "--print-logs", "say hi"]
     override = opencode.command("t", pathlib.Path("/tmp/w"),
                                 oc_args(opencode_db="x", opencode_model="p/m"), "off")
     assert override[override.index("-m") + 1] == "p/m"
     assert "sutra" not in " ".join(command)
+    # The session must run in the task workspace: OpenCode otherwise answers
+    # from its own project directory and never sees the fixture file.
+    assert command[command.index("--dir") + 1] == "/tmp/w"
 
 
 def test_opencode_model_is_required_when_the_config_names_none(tmp_path):
@@ -739,7 +743,7 @@ def test_opencode_dry_run_prints_the_plan_and_runs_no_session(tmp_path):
     assert "arm-check: opencode config" in printed
     assert "sutra plugin=False" in printed
     assert f"OPENCODE_DB={db}" in printed
-    assert "opencode run -m" in printed
+    assert "opencode run --dir" in printed
     records = [json.loads(line) for line in
                (out / "results-v3-on-pass1.jsonl").read_text().splitlines()]
     assert len(records) == 1
