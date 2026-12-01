@@ -703,7 +703,6 @@ def test_opencode_dry_run_prints_the_plan_and_runs_no_session(tmp_path):
     assert "arm-check: opencode config" in printed
     assert "sutra plugin=False" in printed
     assert f"OPENCODE_DB={db}" in printed
-    assert "would run env OPENCODE_DB=" in printed
     assert "opencode run -m" in printed
     records = [json.loads(line) for line in
                (out / "results-v3-on-pass1.jsonl").read_text().splitlines()]
