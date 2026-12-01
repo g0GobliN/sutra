@@ -20,9 +20,9 @@ the store, ``totalTokens`` is that step's prompt buckets plus its output
 summed here: ``total_prompt_tokens`` is derived from the same three buckets.
 The model is at ``data.message.source.model`` (``data.model`` is null).
 
-The credential is not exported by default: an operator sources
-``~/.hermes/.env`` before a live run (``set -a; . ~/.hermes/.env;
-set +a``). The adapter never reads or repeats the key.
+The credential is not exported by default: the operator supplies it through
+the environment before a live run. The adapter never reads or repeats the
+key.
 """
 
 from __future__ import annotations
@@ -197,8 +197,16 @@ def dry_run_note(args) -> str:
 
 
 def _encoded(workspace: pathlib.Path) -> str:
-    """The harness' per-cwd session directory name for a plain POSIX path."""
-    return "--" + str(workspace).strip("/").replace("/", "-") + "--"
+    """The harness' per-cwd session directory name.
+
+    The harness strips a leading separator and the Windows drive, then turns
+    every separator into a dash, so both path flavours map to the same group.
+    """
+    text = str(workspace)
+    _, sep, rest = text.partition(":")
+    if sep and len(text) > 1 and text[1] == ":":
+        text = rest
+    return "--" + text.replace("\\", "/").strip("/").replace("/", "-") + "--"
 
 
 def _store_files(entry: pathlib.Path) -> list[pathlib.Path]:

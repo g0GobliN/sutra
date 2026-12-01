@@ -468,45 +468,24 @@ def _shape(line: str) -> str:
     return _SHAPE_RE.sub("#", line.strip())[:160]
 
 
-def _is_structured_data(text: str) -> bool:
-    """True for a JSON document that holds a collection of records.
-
-    Every record of such a document is a distinct value, so a head/tail cut
-    drops records that may be the answer; there is no "noise" to elide, unlike
-    log text whose repeated shapes make rarity a signal. Documents that do not
-    parse (including pathological nesting) keep the old elision path.
-    """
-    stripped = text.lstrip()
-    if not stripped.startswith(("{", "[")) or len(text) > 8 * 1024 * 1024:
-        return False
-    try:
-        value = json.loads(text)
-    except Exception:
-        return False
-    if isinstance(value, list):
-        return len(value) >= 20
-    if isinstance(value, dict):
-        return any(isinstance(item, list) and len(item) >= 20
-                   for item in value.values())
-    return False
-
-
 def _salient_middle(body: str, *, limit: int,
                     pattern: re.Pattern[str] | None = None,
-                    visible: str = "") -> str:
+                    visible_tail: str = "") -> str:
     """Lines from an elided middle whose shape occurs nowhere else, best first.
 
     Outside a traceback only failure-shaped lines are candidates, and only
-    while the visible head and tail show no failure of their own: the first
-    cause of a chained failure stays elided, while a failing test line whose
-    log tail is all PASSED survives the cut. The caller pays for these bytes
-    out of the head, so the rewrite keeps its size.
+    while the visible tail shows no failure of its own: the first cause of a
+    chained failure stays elided, while a failing test line whose log tail is
+    all PASSED survives the cut. The tail alone decides, because a header that
+    merely mentions an error would otherwise suppress the line that failed.
+    The caller pays for these bytes out of the head, so the rewrite keeps its
+    size.
     """
     if limit <= 0 or not body:
         return ""
     if pattern is None:
         pattern = _FAILURE_LINE_RE
-        if _FAILURE_LINE_RE.search(visible):
+        if _FAILURE_LINE_RE.search(visible_tail):
             return ""
     matched = [line[:_SALIENT_LINE_BYTES] for line in body.splitlines()
                if line.strip() and pattern.search(line)]
@@ -561,17 +540,14 @@ def _elide_middle(text: str, head_bytes: int, tail_bytes: int, reason: str,
         first_newline = tail_raw.find(b"\n")
         if 0 < first_newline <= len(tail_raw) // 2:
             tail_raw = tail_raw[first_newline + 1:]
-    if _is_structured_data(text):
-        return text, 0, False
     middle_text = raw[len(head_raw):len(raw) - len(tail_raw)
         if tail_raw else len(raw)].decode("utf-8", "replace")
-    visible = head_raw.decode("utf-8", "replace") + \
-        tail_raw.decode("utf-8", "replace")
+    visible_tail = tail_raw.decode("utf-8", "replace")
     salient = _salient_middle(
         middle_text,
         limit=min(_SALIENT_MAX_BYTES, max(0, len(head_raw) // 2)),
         pattern=pattern,
-        visible=visible,
+        visible_tail=visible_tail,
     )
     salient_part = ""
     if salient:

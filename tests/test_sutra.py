@@ -619,20 +619,3 @@ def test_a_one_of_a_kind_failing_test_line_survives_the_elided_middle(sutra):
     out, stats = sutra.compress(text, max_bytes=8_000)
     assert "test_case_430 FAILED" in out
     assert len(out.encode("utf-8")) < len(text.encode("utf-8"))
-
-
-def test_a_json_record_in_the_middle_is_not_elided(sutra):
-    """A JSON body is records, not noise: a head/tail cut drops real answers.
-
-    Record 137 of 300 lives in the middle; keeping the document whole is the
-    only deterministic way to keep its email reachable without a restore call.
-    """
-    import json
-    records = [
-        {"id": i,
-         "email": "user137@example.com" if i == 137 else f"user{i}@example.com"}
-        for i in range(300)
-    ]
-    text = json.dumps({"records": records})
-    out, stats = sutra.compress(text, max_bytes=24_576)
-    assert "user137@example.com" in out

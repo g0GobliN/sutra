@@ -10,11 +10,14 @@ Hermes itself bills from.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import pathlib
 import re
 import sqlite3
 import subprocess
+
+LOG = logging.getLogger(__name__)
 
 NAME = "hermes"
 USAGE_SOURCE = "hermes-session-store"
@@ -175,8 +178,8 @@ def session_sutra_evidence(session_id: str | None, args=None) -> dict:
             elif "[sutra:" in content:
                 evidence["tool_results_with_marker"] += 1
         db.close()
-    except sqlite3.Error:
-        pass
+    except sqlite3.Error as exc:
+        LOG.debug("session evidence unavailable for %s: %s", session_id, exc)
     evidence.update(session_request_evidence(session_id))
     return evidence
 
