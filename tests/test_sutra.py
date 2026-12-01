@@ -631,6 +631,8 @@ def test_a_mid_tail_mention_does_not_hide_a_distinct_middle_failure(sutra):
     out, _ = sutra.compress(text, max_bytes=8_000)
     assert "an unrelated worker logged this earlier" in out
     assert "FAILED tests/test_module_030.py::test_case_430" in out
+
+
 def test_a_pytest_short_summary_line_is_still_a_failure(sutra):
     """Real pytest short summaries end with the status, not start with it.
 

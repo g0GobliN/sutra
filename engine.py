@@ -71,8 +71,8 @@ _SHAPE_RE = re.compile(r"\d+")
 # only worth the bytes when it tells the caller something broke.
 _FAILURE_LINE_RE = re.compile(
     r"^\s*(?:(?:FAILED|ERROR|FATAL|CRITICAL|PANIC)\b"
-    r"|(?:E\s+)?AssertionError\b|Traceback \(most recent call last\))"
-    r"|\bFAILED\s*$",
+    r"|(?:E\s{1,4})?AssertionError\b|Traceback \(most recent call last\))"
+    r"|^\S+::\S+\s+FAILED\s*$",
     re.MULTILINE)
 _TRACEBACK_LINE_RE = re.compile(
     r'(?:File "[^"\n]{1,256}", line \d{1,7}|^\s*at .*\(.*:\d+\)$)',
