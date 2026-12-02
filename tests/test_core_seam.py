@@ -256,3 +256,20 @@ def test_a_rewrite_that_beats_its_marker_is_kept(sutra, tmp_path, monkeypatch):
     assert outcome.changed is True
     assert "[sutra:" in outcome.output
     assert outcome.compressed_bytes < outcome.original_bytes
+
+
+def test_every_kept_rule_has_a_sentence(sutra):
+    from sutra import core
+
+    kept = {
+        "none", "too-large-kept", "diff-kept", "json-kept", "empty-kept",
+        "budget-too-small", "invalid-utf8-kept", "failed-open",
+        "recovery-unavailable-kept", "recovery-over-limit-kept",
+        "recovery-store-failed-kept", "recovery-marker-cost-kept",
+        "recovery-marker-failed-kept",
+    }
+    missing = sorted(rule for rule in kept if not core._KEPT_REASONS.get(rule))
+    assert missing == []
+    # One spelling for the failure path, matching the rule the code emits.
+    assert "failed-open" in core._KEPT_REASONS
+    assert "fail-open" not in core._KEPT_REASONS
