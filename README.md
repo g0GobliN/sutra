@@ -31,7 +31,7 @@ SUTRA is measured in two ways: live agent integrations and deterministic offline
 |---|---:|---:|
 | Hermes | **−32.4%** | 24 |
 | DeepSeek Harness | **−45.0%** | 24 |
-| OpenCode | **+5.6%** | 24 |
+| OpenCode | **Inconclusive** | 24 |
 
 OpenCode did not show a reduction. These are uncached-input measurements, not provider invoices: results are workload- and cache-dependent and are not guaranteed billing savings.
 
