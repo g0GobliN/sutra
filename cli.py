@@ -1182,11 +1182,19 @@ def _process_result(argv: list[str]) -> int:
         if not isinstance(text, str):
             rewritten.append(text)
             if args.explain:
-                decisions.append({"changed": False, "rule": "not-text",
-                                  "reason": "the entry is not a string"})
+                decisions.append({
+                    "changed": False,
+                    "rule": "not-text",
+                    "reason": "the entry is not a string",
+                    "original_bytes": 0,
+                    "compressed_bytes": 0,
+                    "saved_bytes": 0,
+                    "id": None,
+                    "duration_ms": 0.0,
+                })
             continue
         if args.explain:
-            outcome = _core.process_text(
+            outcome = _core.process_entry(
                 text, tool_name=tool_name, session_id=session_id,
                 arguments=arguments)
             shorter = outcome.output

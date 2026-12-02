@@ -74,8 +74,8 @@ or an operator asking why a result did not shrink:
 `reuse`, …) or the one that declined (`none`, `too-large-kept`, `diff-kept`,
 `json-kept`, `budget-too-small`, `bypassed`, `disabled`, `failed-open`,
 `recovery-*-kept`). `reason` is one sentence for a kept result and empty when the
-text changed, `saved_bytes` counts the bytes the marker did not already charge,
-and `duration_ms` is the measured time. Without the flag the output is exactly
+text changed, `saved_bytes` is the measured difference between the original and
+what SUTRA emitted, and `duration_ms` is the measured time. Without the flag the output is exactly
 what it was before, so a host can keep calling the command it already calls.
 
 Semantics shared by every adapter: deterministic output (no timestamps or

@@ -119,8 +119,16 @@ def test_explain_marks_a_non_text_entry(sutra, monkeypatch):
     code, report = run({"tool_name": "read_file", "texts": [None]}, monkeypatch,
                        argv=("--explain",))
 
-    assert report["decisions"] == [{"changed": False, "rule": "not-text",
-                                    "reason": "the entry is not a string"}]
+    assert report["decisions"] == [{
+        "changed": False,
+        "rule": "not-text",
+        "reason": "the entry is not a string",
+        "original_bytes": 0,
+        "compressed_bytes": 0,
+        "saved_bytes": 0,
+        "id": None,
+        "duration_ms": 0.0,
+    }]
 
 
 def test_the_report_carries_no_decisions_unless_asked(sutra, monkeypatch):

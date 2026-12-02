@@ -259,7 +259,7 @@ _KEPT_REASONS = {
     "empty-kept": "nothing measurable was left to compress",
     "budget-too-small": "the caller gave less room than the marker needs",
     "invalid-utf8-kept": "the text has no valid UTF-8 representation",
-    "fail-open": "the engine raised, so the original was returned",
+    "failed-open": "the engine raised, so the original was returned",
     "recovery-unavailable-kept": "the original could not be stored, so it was kept",
     "recovery-over-limit-kept": "the original is over the store limit, so it was kept",
     "recovery-store-failed-kept": "storing the original failed, so it was kept",
@@ -297,7 +297,8 @@ def _record_reuse(hit: _reuse.Hit, marker: str, *, cfg: _config.Config,
     }
     _record_compression(stats, cfg)
     return Outcome(True, marker, True, hit.id, hit.original_bytes, marker_bytes,
-                   rule="reuse", saved_bytes=suppressed,
+                   rule="reuse",
+                   saved_bytes=max(0, hit.original_bytes - marker_bytes),
                    duration_ms=float(stats.get("duration_ms") or 0.0))
 
 
@@ -351,7 +352,7 @@ def process_text(text: str, *, cfg: _config.Config | None = None,
     except Exception:  # fail open, and say so in the log rather than in the result
         logger.exception("sutra: compression failed; returning the original")
         return _failed(text, original_bytes, rule="failed-open",
-                       reason=_KEPT_REASONS["fail-open"])
+                       reason=_KEPT_REASONS["failed-open"])
     _record_compression(stats, cfg)
     if (cfg.reuse_active and stats.get("stored") and stats.get("id")
             and stats.get("rule") in _reuse.REUSABLE_RULES):
@@ -411,6 +412,19 @@ def _text_slots(result: dict) -> list[tuple[dict, str]]:
     return slots
 
 
+def process_entry(text: str, *, cfg: _config.Config | None = None,
+                  tool_name: str = "", session_id: str = "",
+                  arguments: Any = None) -> Outcome:
+    """One string through the seam, together with the decision behind it.
+
+    ``process_result`` is this same call for result-shaped hosts; it returns
+    only the text. Keeping the string case here is what lets a host ask for
+    the reason without risking a different text than the one it already gets.
+    """
+    return process_text(text, cfg=cfg, tool_name=tool_name,
+                        session_id=session_id, arguments=arguments)
+
+
 def process_result(result: Any, *, tool_name: str | None = None,
                    session_id: str | None = None,
                    arguments: Any = None) -> Any:
@@ -426,7 +440,7 @@ def process_result(result: Any, *, tool_name: str | None = None,
         return result
     try:
         if isinstance(result, str):
-            return process_text(
+            return process_entry(
                 result, cfg=cfg, tool_name=tool_name or "",
                 session_id=session_id or "", arguments=arguments).output
         if isinstance(result, dict):
