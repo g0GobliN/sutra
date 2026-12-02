@@ -1154,6 +1154,11 @@ def _process_result(argv: list[str]) -> int:
         default="",
         help="Session id recorded with the stored copies (falls back to the payload).",
     )
+    parser.add_argument(
+        "--explain",
+        action="store_true",
+        help="Print, per entry, the rule that decided the outcome and why.",
+    )
     args = parser.parse_args(argv)
     try:
         payload = json.load(sys.stdin)
@@ -1171,17 +1176,40 @@ def _process_result(argv: list[str]) -> int:
     # would produce can bring back one entry, not a set of them.
     arguments = payload.get("arguments") if len(texts) == 1 else None
     rewritten = []
+    decisions = []
     changed = False
     for text in texts:
         if not isinstance(text, str):
             rewritten.append(text)
+            if args.explain:
+                decisions.append({"changed": False, "rule": "not-text",
+                                  "reason": "the entry is not a string"})
             continue
-        shorter = _core.process_result(
-            text, tool_name=tool_name, session_id=session_id,
-            arguments=arguments)
+        if args.explain:
+            outcome = _core.process_text(
+                text, tool_name=tool_name, session_id=session_id,
+                arguments=arguments)
+            shorter = outcome.output
+            decisions.append({
+                "changed": outcome.changed,
+                "rule": outcome.rule,
+                "reason": outcome.reason,
+                "original_bytes": outcome.original_bytes,
+                "compressed_bytes": outcome.compressed_bytes,
+                "saved_bytes": outcome.saved_bytes,
+                "id": outcome.id,
+                "duration_ms": outcome.duration_ms,
+            })
+        else:
+            shorter = _core.process_result(
+                text, tool_name=tool_name, session_id=session_id,
+                arguments=arguments)
         rewritten.append(shorter)
         changed = changed or shorter != text
-    print(json.dumps({"texts": rewritten, "changed": changed}))
+    out: dict[str, object] = {"texts": rewritten, "changed": changed}
+    if args.explain:
+        out["decisions"] = decisions
+    print(json.dumps(out))
     return 0
 
 

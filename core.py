@@ -51,6 +51,10 @@ class Outcome:
     id: str | None
     original_bytes: int
     compressed_bytes: int
+    rule: str = ""
+    reason: str = ""
+    saved_bytes: int = 0
+    duration_ms: float = 0.0
 
 
 def should_bypass(tool_name: str | None) -> bool:
@@ -244,8 +248,31 @@ def _compress_and_store(text: str, *, cfg: _config.Config, tool_name: str = "",
     return out, stats
 
 
-def _failed(text: str, original_bytes: int) -> Outcome:
-    return Outcome(False, text, False, None, original_bytes, original_bytes)
+# Why a result was kept, in the words an operator needs. The engine names
+# the rule that declined to rewrite; that name alone does not say what the
+# operator should do about it, so each one maps to a sentence.
+_KEPT_REASONS = {
+    "none": "no rule rewrote this result",
+    "too-large-kept": "the payload is larger than the combination limit",
+    "diff-kept": "the payload is a diff, and diffs are preserved byte for byte",
+    "json-kept": "the payload is structured data and is preserved",
+    "empty-kept": "nothing measurable was left to compress",
+    "budget-too-small": "the caller gave less room than the marker needs",
+    "invalid-utf8-kept": "the text has no valid UTF-8 representation",
+    "fail-open": "the engine raised, so the original was returned",
+    "recovery-unavailable-kept": "the original could not be stored, so it was kept",
+    "recovery-over-limit-kept": "the original is over the store limit, so it was kept",
+    "recovery-store-failed-kept": "storing the original failed, so it was kept",
+    "recovery-marker-cost-kept": "the recovery marker would cost more than it removes",
+    "recovery-marker-failed-kept": "the rewritten text would outgrow its marker budget",
+}
+
+
+def _failed(text: str, original_bytes: int, *,
+            rule: str = "unavailable", reason: str = "") -> Outcome:
+    """An unchanged result, with the rule that declined to rewrite it."""
+    return Outcome(False, text, False, None, original_bytes, original_bytes,
+                   rule=rule, reason=reason)
 
 
 def _record_reuse(hit: _reuse.Hit, marker: str, *, cfg: _config.Config,
@@ -269,7 +296,9 @@ def _record_reuse(hit: _reuse.Hit, marker: str, *, cfg: _config.Config,
         "duration_ms": round((time.perf_counter() - started) * 1000, 2),
     }
     _record_compression(stats, cfg)
-    return Outcome(True, marker, True, hit.id, hit.original_bytes, marker_bytes)
+    return Outcome(True, marker, True, hit.id, hit.original_bytes, marker_bytes,
+                   rule="reuse", saved_bytes=suppressed,
+                   duration_ms=float(stats.get("duration_ms") or 0.0))
 
 
 def process_text(text: str, *, cfg: _config.Config | None = None,
@@ -293,9 +322,14 @@ def process_text(text: str, *, cfg: _config.Config | None = None,
     cfg = cfg or _config.resolve()
     original_bytes = engine.utf8_byte_length(text)
     if original_bytes is None:
-        return Outcome(False, text, False, None, 0, 0)
+        return Outcome(False, text, False, None, 0, 0, rule="unmeasured",
+                       reason=_KEPT_REASONS["invalid-utf8-kept"])
     if not cfg.enabled or should_bypass(tool_name):
-        return _failed(text, original_bytes)
+        if not cfg.enabled:
+            return _failed(text, original_bytes, rule="disabled",
+                           reason="sutra is off for this session")
+        return _failed(text, original_bytes, rule="bypassed",
+                       reason=f"{tool_name} results are passed through unchanged")
     started = time.perf_counter()
     try:
         hit = _reuse.lookup(text, session_id=session_id, cfg=cfg)
@@ -316,7 +350,8 @@ def process_text(text: str, *, cfg: _config.Config | None = None,
             text, cfg=cfg, tool_name=tool_name, session_id=session_id)
     except Exception:  # fail open, and say so in the log rather than in the result
         logger.exception("sutra: compression failed; returning the original")
-        return _failed(text, original_bytes)
+        return _failed(text, original_bytes, rule="failed-open",
+                       reason=_KEPT_REASONS["fail-open"])
     _record_compression(stats, cfg)
     if (cfg.reuse_active and stats.get("stored") and stats.get("id")
             and stats.get("rule") in _reuse.REUSABLE_RULES):
@@ -339,13 +374,21 @@ def process_text(text: str, *, cfg: _config.Config | None = None,
             # A host adapter must never turn a string it cannot measure into an
             # exception. This is defensive; the engine already refuses one.
             compressed_bytes = original_bytes
+    rule = str(stats.get("rule") or "none")
+    changed = bool(stats.get("changed"))
+    original_total = int(stats.get("original_bytes", original_bytes))
+    compressed_total = int(compressed_bytes)
     return Outcome(
-        changed=bool(stats.get("changed")),
+        changed=changed,
         output=out,
         marker="[sutra:" in out,
         id=stats.get("id"),
-        original_bytes=int(stats.get("original_bytes", original_bytes)),
-        compressed_bytes=int(compressed_bytes),
+        original_bytes=original_total,
+        compressed_bytes=compressed_total,
+        rule=rule,
+        reason="" if changed else _KEPT_REASONS.get(rule, "the result was kept"),
+        saved_bytes=max(0, original_total - compressed_total) if changed else 0,
+        duration_ms=float(stats.get("duration_ms") or 0.0),
     )
 
 
