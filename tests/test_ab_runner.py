@@ -199,10 +199,13 @@ def test_report_helpers_read_optional_fields_gracefully():
     assert report.runner_tokens(full) == (100, 50)
     assert report.runner_tokens({}) == (None, None)
     assert report.fmt_usd(None) == "unreported"
-    # Sub-cent costs keep six decimals: at four, two arms a fraction of a
-    # cent apart would render as the same number.
-    assert report.fmt_usd(0.0012345) == "0.001234"
-    assert report.fmt_usd(1.2345678) == "1.2346"
+    # The table picks one precision for its whole cost column; a column with
+    # any sub-cent cell gets six decimals everywhere.
+    assert report.fmt_usd(0.0012345) == "0.0012"
+    assert report.fmt_usd(0.0012345, 6) == "0.001234"
+    assert report.usd_decimals([0.0225, 0.0075]) == 6
+    assert report.usd_decimals([0.0225, 0.055]) == 4
+    assert report.usd_decimals([None, 0.055]) == 4
 
 
 def test_report_renders_ci_cost_statistical_honesty_and_deviations(tmp_path):

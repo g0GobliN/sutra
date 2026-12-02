@@ -256,8 +256,8 @@ def test_report_aggregates_v3_arms_deltas_and_unreported_sessions(tmp_path):
     assert "## Protocol v3 — per-arm aggregates" in text
     # Sessions and passes cover every record, the unreported row included;
     # input/cache/output/cost cover the reported ones only.
-    assert "| off | 4 | 3/4 | 3,000 | 9,000 | 1,500 | 12,000 | 0.0225 | 0.007500 | 6 |" in text
-    assert "| on | 4 | 4/4 | 2,400 | 13,600 | 1,600 | 16,000 | 0.0220 | 0.005500 | 8 |" in text
+    assert "| off | 4 | 3/4 | 3,000 | 9,000 | 1,500 | 12,000 | 0.022500 | 0.007500 | 6 |" in text
+    assert "| on | 4 | 4/4 | 2,400 | 13,600 | 1,600 | 16,000 | 0.022000 | 0.005500 | 8 |" in text
     # The unreported session is named, never priced.
     assert "- off: 1 session(s) have unreported usage" in text
     assert "- off: api_calls is summed over 3 of 4 session(s)" in text
@@ -270,8 +270,8 @@ def test_report_aggregates_v3_arms_deltas_and_unreported_sessions(tmp_path):
     assert "| cache_read | 9,000 | 13,600 | +4,600 | +51.1% |" in text
     assert "| output | 1,500 | 1,600 | +100 | +6.7% |" in text
     assert "| total_prompt | 12,000 | 16,000 | +4,000 | +33.3% |" in text
-    assert "| cost_usd | 0.0225 | 0.0220 | -0.0005 | -2.2% |" in text
-    assert "| cost_per_success | 0.007500 | 0.005500 | -0.0020 | -26.7% |" in text
+    assert "| cost_usd | 0.022500 | 0.022000 | -0.000500 | -2.2% |" in text
+    assert "| cost_per_success | 0.007500 | 0.005500 | -0.002000 | -26.7% |" in text
     assert "| api_calls | 6 | 8 | +2 | +33.3% |" in text
 
     # Drift between the two passes stays visible.
@@ -305,9 +305,57 @@ def test_report_prefers_provider_reported_cost(tmp_path):
 
     assert "| off | 2 | 2/2 | 2,000 | 18,000 | 1,000 | 20,000 | 0.001500 | 0.000750 | 4 |" in text
     assert "| on | 2 | 2/2 | 1,200 | 18,800 | 800 | 20,000 | 0.001200 | 0.000600 | 4 |" in text
-    assert "| cost_usd | 0.001500 | 0.001200 | -0.0003 | -20.0% |" in text
+    assert "| cost_usd | 0.001500 | 0.001200 | -0.000300 | -20.0% |" in text
     assert "provider-reported session cost" in text
     assert "| cache share | 90.0% | 94.0% | +4.0 pp | +4.4% |" in text
+
+
+def test_report_never_mixes_reported_and_repriced_costs(tmp_path):
+    """One arm, one number: a session that states a cost and one that does not
+    cannot be added into a total that means anything."""
+    off = [
+        _v3_record("off", 1, "v3-json-record",
+                   _usage(1000, 0, 500, cost=0.001000)),
+        _v3_record("off", 1, "v3-test-failure", _usage(1000, 0, 500)),
+    ]
+    on = [_v3_record("on", 1, "v3-json-record",
+                     _usage(1000, 0, 500, cost=0.001000))]
+    path_off = tmp_path / "results-v3-off.jsonl"
+    path_on = tmp_path / "results-v3-on.jsonl"
+    _write_jsonl(path_off, off)
+    _write_jsonl(path_on, on)
+    out = tmp_path / "report.md"
+
+    assert report.main([str(path_on), str(path_off), "--out", str(out)]) == 0
+    text = out.read_text(encoding="utf-8")
+
+    assert "- off: 1 of 2 usage-reporting session(s) state a cost" in text
+    # The partial arm reports no cost at all rather than a re-priced guess.
+    assert "| off | 2 | 2/2 | 2,000 | 0 | 1,000 | 2,000 | unreported | unreported | 4 |" in text
+    assert "| cost_usd | unreported | 0.001000 | n/a | n/a |" in text
+
+
+def test_report_cache_share_uses_the_cache_eligible_prompt(tmp_path):
+    """Cache writes were never eligible for a cache read; counting them in the
+    denominator would understate the share the row exists to explain."""
+    usage = {"input_tokens": 100, "cache_read_tokens": 900,
+             "cache_write_tokens": 400, "output_tokens": 100,
+             "total_prompt_tokens": 1400, "api_call_count": 1}
+    off = [_v3_record("off", 1, "v3-json-record", usage),
+           _v3_record("off", 1, "v3-test-failure", usage)]
+    on = [_v3_record("on", 1, "v3-json-record", usage),
+          _v3_record("on", 1, "v3-test-failure", usage)]
+    path_off = tmp_path / "results-v3-off.jsonl"
+    path_on = tmp_path / "results-v3-on.jsonl"
+    _write_jsonl(path_off, off)
+    _write_jsonl(path_on, on)
+    out = tmp_path / "report.md"
+
+    assert report.main([str(path_on), str(path_off), "--out", str(out)]) == 0
+    text = out.read_text(encoding="utf-8")
+
+    # 900 / (900 + 100) = 90.0%, not 900 / 1400.
+    assert "| cache share | 90.0% | 90.0% | +0.0 pp | +0.0% |" in text
 
 
 def test_the_v3_aggregate_leaves_the_v1_output_alone(tmp_path):
