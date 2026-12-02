@@ -392,3 +392,80 @@ def test_report_exits_nonzero_for_an_unsupported_protocol(tmp_path):
     assert done.returncode != 0
     assert "unsupported protocol `v9`" in done.stdout
     assert "v1, v2, v3" in done.stdout
+
+
+def test_a_pass_that_flips_the_sign_is_not_reported_as_one_number(tmp_path):
+    """Two passes over the same tasks can disagree in sign: provider prefix
+    caches outlive a session, so the pass that runs later is served cheaper
+    whatever the plugin does. A pooled delta whose sign depends on the pass is
+    run-to-run variation, and the report has to say so."""
+    off = [_v3_record("off", 1, "v3-json-record", _usage(9000, 1000, 500)),
+           _v3_record("off", 2, "v3-json-record", _usage(900, 9100, 500))]
+    on = [_v3_record("on", 1, "v3-json-record", _usage(5200, 4000, 400)),
+          _v3_record("on", 2, "v3-json-record", _usage(1700, 8300, 400))]
+    path_off = tmp_path / "results-v3-off.jsonl"
+    path_on = tmp_path / "results-v3-on.jsonl"
+    _write_jsonl(path_off, off)
+    _write_jsonl(path_on, on)
+    out = tmp_path / "report.md"
+
+    assert report.main([str(path_on), str(path_off), "--out", str(out)]) == 0
+    text = out.read_text(encoding="utf-8")
+
+    assert ("- treatment minus control is -3,800 in pass 1, +800 in pass 2"
+            in text)
+    assert "so the sign of the effect depends on the pass" in text
+    assert "re-run with `--cache-buster session`" in text
+
+
+def test_passes_that_agree_get_no_instability_note(tmp_path):
+    """The note exists to stop a reader trusting an effect the arms do not
+    show: when both passes point the same way it must stay quiet."""
+    off = [_v3_record("off", 1, "v3-json-record", _usage(9000, 1000, 500)),
+           _v3_record("off", 2, "v3-json-record", _usage(9100, 900, 500))]
+    on = [_v3_record("on", 1, "v3-json-record", _usage(5200, 4000, 400)),
+          _v3_record("on", 2, "v3-json-record", _usage(5300, 3900, 400))]
+    path_off = tmp_path / "results-v3-off.jsonl"
+    path_on = tmp_path / "results-v3-on.jsonl"
+    _write_jsonl(path_off, off)
+    _write_jsonl(path_on, on)
+    out = tmp_path / "report.md"
+
+    assert report.main([str(path_on), str(path_off), "--out", str(out)]) == 0
+    text = out.read_text(encoding="utf-8")
+
+    assert "the sign of the effect depends on the pass" not in text
+
+
+def test_every_session_gets_its_own_cache_buster(tmp_path):
+    """A shared first line lets the provider serve the second pass from cache:
+    each session needs its own tag, and the tag has to reach the prompt."""
+    import subprocess
+    import sys as _sys
+
+    out = tmp_path / "busted"
+    done = subprocess.run(
+        [_sys.executable, str(ROOT / "scripts" / "ab" / "run.py"),
+         "--dry-run", "--arm", "on", "--out", str(out),
+         "--cache-buster", "session"],
+        capture_output=True, text=True, timeout=120, cwd=str(ROOT))
+    assert done.returncode == 0, done.stderr
+    rows = [json.loads(line) for line in
+            (out / "results-v1-on-pass1.jsonl").read_text().splitlines()]
+    nonces = [row["cache_buster"] for row in rows]
+    assert len(rows) > 1
+    assert all(nonces)
+    assert len(set(nonces)) == len(nonces)
+    assert "[session " in done.stdout
+
+    plain = tmp_path / "plain"
+    done = subprocess.run(
+        [_sys.executable, str(ROOT / "scripts" / "ab" / "run.py"),
+         "--dry-run", "--arm", "on", "--out", str(plain),
+         "--cache-buster", "none"],
+        capture_output=True, text=True, timeout=120, cwd=str(ROOT))
+    assert done.returncode == 0, done.stderr
+    rows = [json.loads(line) for line in
+            (plain / "results-v1-on-pass1.jsonl").read_text().splitlines()]
+    assert {row["cache_buster"] for row in rows} == {None}
+    assert "[session " not in done.stdout

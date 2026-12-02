@@ -38,6 +38,10 @@ for _stream in (sys.stdout, sys.stderr):
 ARMS = ("off", "on")
 SUPPORTED_PROTOCOLS = ("v1", "v2", "v3")
 
+# Two passes over the same tasks can differ this much from provider cache
+# warmth alone: the second pass re-sends prompts the provider has already seen.
+PASS_DRIFT_RATIO = 1.5
+
 
 def load(paths: list[str]) -> list[dict]:
     records: list[dict] = []
@@ -492,6 +496,37 @@ def render_aggregates(protocol: str, records: list[dict],
                     continue
                 lines.append(f"| {pass_index} | {arm} | "
                              f"{aggregate_cells(arm_aggregate(subset), places)} |")
+        lines.append("")
+        totals: dict[tuple[object, str], int] = {}
+        for pass_index in passes:
+            for arm in arms:
+                subset = [r for r in records if str(r.get("arm")) == arm
+                          and r.get("pass_index") == pass_index]
+                if subset:
+                    totals[(pass_index, arm)] = arm_aggregate(subset)["input"]
+        deltas = [(pass_index, totals[(pass_index, "on")] - totals[(pass_index, "off")])
+                  for pass_index in passes
+                  if (pass_index, "on") in totals and (pass_index, "off") in totals]
+        swing = [(arm, min(v for (p, a), v in totals.items() if a == arm),
+                  max(v for (p, a), v in totals.items() if a == arm))
+                 for arm in arms
+                 if len([1 for (p, a) in totals if a == arm]) > 1]
+        flips = len({(d > 0) - (d < 0) for _, d in deltas if d}) > 1
+        warm = [f"{arm} spans {low:,} to {high:,} uncached tokens"
+                for arm, low, high in swing if low > 0 and high / low >= PASS_DRIFT_RATIO]
+        if flips or warm:
+            parts = []
+            if flips:
+                parts.append("treatment minus control is "
+                             + ", ".join(f"{d:+,} in pass {p}" for p, d in deltas)
+                             + ", so the sign of the effect depends on the pass")
+            if warm:
+                parts.append(" and ".join(warm)
+                             + ", which provider cache warmth explains before the "
+                               "plugin does")
+            lines.append("- " + "; ".join(parts) + ". Raise the number of passes, "
+                         "or re-run with `--cache-buster session`, before reading "
+                         "the pooled saving as an effect.")
         lines.append("")
 
 
