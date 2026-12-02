@@ -488,3 +488,23 @@ def test_a_pass_with_no_change_is_not_a_direction(tmp_path):
     text = out.read_text(encoding="utf-8")
 
     assert "treatment minus control" not in text
+
+
+def test_a_pass_without_usage_is_skipped_not_crashed(tmp_path):
+    """A pass where nothing reported usage cannot enter the drift note: its
+    input total is None, and subtracting None is not a comparison."""
+    off = [_v3_record("off", 1, "v3-json-record", None, scored=False),
+           _v3_record("off", 2, "v3-json-record", _usage(9000, 1000, 500))]
+    on = [_v3_record("on", 1, "v3-json-record", _usage(5000, 1000, 400)),
+          _v3_record("on", 2, "v3-json-record", _usage(5200, 1000, 400))]
+    path_off = tmp_path / "results-v3-off.jsonl"
+    path_on = tmp_path / "results-v3-on.jsonl"
+    _write_jsonl(path_off, off)
+    _write_jsonl(path_on, on)
+    out = tmp_path / "report.md"
+
+    assert report.main([str(path_on), str(path_off), "--out", str(out)]) == 0
+    text = out.read_text(encoding="utf-8")
+
+    assert "treatment minus control" not in text
+    assert "| cost_usd |" in text

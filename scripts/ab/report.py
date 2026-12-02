@@ -503,7 +503,9 @@ def render_aggregates(protocol: str, records: list[dict],
                 subset = [r for r in records if str(r.get("arm")) == arm
                           and r.get("pass_index") == pass_index]
                 if subset:
-                    inputs[arm][pass_index] = arm_aggregate(subset)["input"]
+                    total = arm_aggregate(subset)["input"]
+                    if total is not None:
+                        inputs[arm][pass_index] = total
         deltas = [(pass_index,
                    inputs["on"][pass_index] - inputs["off"][pass_index])
                   for pass_index in passes
