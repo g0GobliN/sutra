@@ -177,7 +177,7 @@ so rows from different hosts cannot be read as one experiment.
 |---|---|---|---|
 | `hermes` | `hermes chat -q <task> --oneshot -Q --yolo --max-turns 12 --in <workdir>` | live plugin state (`hermes plugins list`) | `~/.hermes/state.db`, table `session_model_usage` |
 | `dsh` | `dsh --profile <profile> headless <task>` | the profile's `package.json` dependency on `dsh-sutra-host` | `~/.dsh/sessions/<encoded-cwd>/<uuid>/session.v4.jsonl.zstd`, `assistant/message` → `data.usage` |
-| `opencode` | not yet supported | — | — |
+| `opencode` | `opencode run -m <provider/model> --print-logs <task>` with `OPENCODE_DB` exported | the SUTRA entry in the config's `plugin` array | `<OPENCODE_DB>`, table `message` → `data.tokens` |
 
 DSH has no plugin toggle to read, so the arm is a profile. `--arm on` boots
 `sutra-verify`, which loads the sutra bundle through a `link:` dependency;
@@ -196,6 +196,42 @@ per-step deltas and are summed — and the model from
 `data.message.source.model`. A store with no usage event leaves `usage: null`
 and `usage_status: "unreported"`; the reason is in the host adapter's
 `usage_reason`, not in the record.
+
+OpenCode has no plugin switch on the command line either, so the arm is the
+presence of the SUTRA plugin in the OpenCode config's `plugin` array: `--arm
+on` requires the entry, `--arm off` requires its absence. The adapter reads
+`--opencode-config` (default `$SUTRA_OPENCODE_CONFIG`, then
+`~/.config/opencode/opencode.jsonc` or `opencode.json`) and aborts when the
+file is missing or unreadable rather than guessing an arm. The config is JSONC
+and only the top-level `plugin` array is ever touched; `python3
+scripts/ab/hosts/opencode.py --arm on|off --config <file>` makes that edit and
+is the operator's arm switch, followed by an OpenCode restart.
+
+One session is `env OPENCODE_DB=<db> opencode run -m <provider/model>
+--print-logs <task>`, so the store the adapter reads afterwards is the store
+the session writes; override the model with `--opencode-model`. `--print-logs`
+prints a `session: ses_...` banner, and when it is absent the newest session
+row created after the launch in the task workspace is used, only if it is
+unique. Usage comes from the assistant messages in `message.data` — `input`,
+`output`, `reasoning` and `cache.read`/`cache.write`, summed per session, with
+`total_prompt_tokens` derived as `input + cache.read + cache.write` — and the
+model from `modelID`. A store with no message table, no rows for the session
+or no assistant token counters leaves `usage: null` with
+`usage_status: "unreported"`, for the same reason as DSH: a zero that was never
+measured must not read as one.
+
+SUTRA evidence is read from `part` rows: tool parts whose `state.output` (or
+`state.content` text) carries a `[sutra:` marker, and `sutra_restore` calls.
+The plugin hardcodes `HERMES_HOME=/home/goblin01/.sutra`, so its compression
+log is `~/.sutra/cache/sutra-stats.jsonl`; because those rows carry no session
+id, the adapter counts the ones whose `at` falls inside the session's stored
+`[time_created, time_updated]` window as a cross-check (`stats_rows`,
+`stats_saved_bytes`), never as per-tool attribution.
+
+```bash
+python scripts/ab/run.py --protocol v3 --host opencode --dry-run \
+    --opencode-config ~/.config/opencode/opencode.jsonc
+```
 
 A dry run prints the host, the arm check, the exact command and the store the
 live run would read, and executes nothing:

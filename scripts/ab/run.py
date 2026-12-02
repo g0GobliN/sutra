@@ -2,17 +2,18 @@
 """The frozen A/B task benchmark runner — see docs/ab-benchmark.md.
 
 Two arms (SUTRA disabled / enabled), eight tasks with deterministic fixtures
-and objective scorers, provider-reported usage read from Hermes' session
-records. Every started session is recorded, pass or fail.
+and objective scorers, provider-reported usage read from each host's own
+session store. Every started session is recorded, pass or fail.
 
     scripts/ab/run.py --arm on --out results/on     # run all 8 tasks
     scripts/ab/run.py --selfcheck                   # validate scorers, no model
     scripts/ab/run.py --dry-run --arm on            # mechanics only, no sessions
 
 The arm is state the operator sets (`hermes plugins disable/enable sutra` plus a
-gateway restart); this runner verifies it and records it — it never infers the
-arm from behavior. Scoring is programmatic: a planted token in the final answer,
-or a test command exiting 0. No plausibility judgements anywhere.
+gateway restart for Hermes, the plugin entry in the OpenCode config for
+OpenCode, a profile for DSH); this runner verifies it and records it — it never
+infers the arm from behavior. Scoring is programmatic: a planted token in the
+final answer, or a test command exiting 0. No plausibility judgements anywhere.
 """
 
 from __future__ import annotations
@@ -41,7 +42,7 @@ for _stream in (sys.stdout, sys.stderr):
 # modules are loaded by path because this file runs as a script and is imported
 # by tests without putting ``scripts/ab`` on sys.path.
 HOSTS_DIR = pathlib.Path(__file__).resolve().parent / "hosts"
-HOSTS = ("hermes", "dsh")
+HOSTS = ("hermes", "dsh", "opencode")
 _HOST_MODULES: dict = {}
 
 
@@ -992,6 +993,19 @@ def main() -> int:
     parser.add_argument("--dsh-profile-off", default=None,
                         help="profile for the control arm (default: the "
                              "sutra-free headless profile)")
+    parser.add_argument("--opencode-config", default=None,
+                        help="OpenCode config whose plugin array is the arm "
+                             "(default: $SUTRA_OPENCODE_CONFIG or "
+                             "~/.config/opencode/opencode.jsonc)")
+    parser.add_argument("--opencode-db", default=None,
+                        help="OpenCode usage database (default: $OPENCODE_DB "
+                             "or ~/.local/share/opencode/opencode.db)")
+    parser.add_argument("--opencode-model", default=None,
+                        help="provider/model passed to `opencode run -m` "
+                             "(default: the model named in hosts/opencode.py)")
+    parser.add_argument("--opencode-stats", default=None,
+                        help="SUTRA compression log to cross-check (default: "
+                             "$SUTRA_HOME/cache/sutra-stats.jsonl)")
     parser.add_argument("--protocol", choices=tuple(PROTOCOLS), default=None,
                         help="task protocol; v1 is the default for runs, while "
                              "--selfcheck validates both unless one is named")
