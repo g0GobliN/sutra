@@ -19,7 +19,34 @@ It does not ask another model to summarize a tool result. The shared core uses d
 
 **One core. Multiple agent integrations. Recoverable output. No compression-model calls.**
 
-> **Measured baseline:** across eight deterministic tool-output fixtures, SUTRA reduced payload bytes by **54.3%** and `o200k_base` tokenizer counts by **55.2%**. All **8/8** planted clues remained visible or recoverable, and patches were left unchanged. These are offline fixture measurements — not provider-billed tokens, dollar savings, or live-agent task-success results. [Benchmark method](docs/benchmark.md).
+## Results
+
+SUTRA is measured in two ways: live agent integrations and deterministic offline fixtures. They are reported separately and are not interchangeable.
+
+### Proven across real agent integrations
+
+24 sessions per host, ABBA comparisons on `deepseek/deepseek-v4.1-flash`.
+
+| Agent integration | Uncached input | Sessions |
+|---|---:|---:|
+| Hermes | **−32.4%** | 24 |
+| DeepSeek Harness | **−45.0%** | 24 |
+| OpenCode | **+5.6%** | 24 |
+
+OpenCode did not show a reduction. These are uncached-input measurements, not provider invoices: results are workload- and cache-dependent and are not guaranteed billing savings.
+
+### Offline benchmark
+
+Eight deterministic tool-output fixtures, measured offline:
+
+| Measurement | Result |
+|---|---:|
+| Payload bytes reduced | **54.3%** |
+| `o200k_base` tokenizer count reduced | **55.2%** |
+| Planted clues visible or recoverable | **8/8** |
+| Patch bytes changed | **0** |
+
+Offline deterministic fixture measurements, not live-agent or provider-billing measurements. [Benchmark method](docs/benchmark.md).
 
 ## Quick start
 
