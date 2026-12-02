@@ -87,6 +87,7 @@ def test_explain_names_the_rule_and_why_a_result_was_kept(sutra, monkeypatch):
     assert second["saved_bytes"] > 0
     assert second["id"].startswith("su_")
     assert isinstance(second["duration_ms"], float)
+    assert second["duration_ms"] > 0
 
 
 def test_explain_says_a_diff_was_preserved(sutra, monkeypatch):

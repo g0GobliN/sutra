@@ -273,3 +273,27 @@ def test_every_kept_rule_has_a_sentence(sutra):
     # One spelling for the failure path, matching the rule the code emits.
     assert "failed-open" in core._KEPT_REASONS
     assert "fail-open" not in core._KEPT_REASONS
+
+
+def test_a_repeat_reports_reuse_and_the_measured_saving(sutra):
+    from sutra import core
+
+    text = "\n".join(f"build line {i} nominal" for i in range(3000))
+    first = core.process_text(text, tool_name="bash", session_id="repeat")
+    second = core.process_text(text, tool_name="bash", session_id="repeat")
+
+    assert first.changed and first.rule != "reuse"
+    assert second.rule == "reuse"
+    assert second.saved_bytes == second.original_bytes - second.compressed_bytes
+    assert second.saved_bytes > 0
+    assert second.duration_ms > 0
+
+
+def test_a_text_without_a_utf8_representation_names_the_rule(sutra):
+    from sutra import core
+
+    outcome = core.process_text("\ud800", tool_name="bash")
+
+    assert outcome.changed is False
+    assert outcome.rule == "invalid-utf8-kept"
+    assert "UTF-8" in outcome.reason

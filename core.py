@@ -323,7 +323,7 @@ def process_text(text: str, *, cfg: _config.Config | None = None,
     cfg = cfg or _config.resolve()
     original_bytes = engine.utf8_byte_length(text)
     if original_bytes is None:
-        return Outcome(False, text, False, None, 0, 0, rule="unmeasured",
+        return Outcome(False, text, False, None, 0, 0, rule="invalid-utf8-kept",
                        reason=_KEPT_REASONS["invalid-utf8-kept"])
     if not cfg.enabled or should_bypass(tool_name):
         if not cfg.enabled:

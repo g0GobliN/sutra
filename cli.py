@@ -1193,11 +1193,15 @@ def _process_result(argv: list[str]) -> int:
                     "duration_ms": 0.0,
                 })
             continue
+        # One call for both outputs: the decision and the text a host already
+        # receives come from the same seam, so asking for the reason cannot
+        # change the result.
+        outcome = _core.process_entry(
+            text, tool_name=tool_name, session_id=session_id,
+            arguments=arguments)
+        rewritten.append(outcome.output)
+        changed = changed or outcome.changed
         if args.explain:
-            outcome = _core.process_entry(
-                text, tool_name=tool_name, session_id=session_id,
-                arguments=arguments)
-            shorter = outcome.output
             decisions.append({
                 "changed": outcome.changed,
                 "rule": outcome.rule,
@@ -1208,12 +1212,6 @@ def _process_result(argv: list[str]) -> int:
                 "id": outcome.id,
                 "duration_ms": outcome.duration_ms,
             })
-        else:
-            shorter = _core.process_result(
-                text, tool_name=tool_name, session_id=session_id,
-                arguments=arguments)
-        rewritten.append(shorter)
-        changed = changed or shorter != text
     out: dict[str, object] = {"texts": rewritten, "changed": changed}
     if args.explain:
         out["decisions"] = decisions
