@@ -419,6 +419,18 @@ def read_request_log(path: str) -> dict[str, Any]:
     return report
 
 
+def _percentile(values: list[float], fraction: float) -> float:
+    """The value at ``fraction`` of a sorted copy, nearest rank.
+
+    An operator reads one latency number per percentile, so nearest rank
+    is used: interpolating would invent a latency between two observed
+    rewrites.
+    """
+    ordered = sorted(values)
+    rank = max(1, min(len(ordered), int(round(fraction * len(ordered) + 0.5))))
+    return round(ordered[rank - 1], 2)
+
+
 def read_savings_log(path: str) -> dict[str, Any]:
     """Aggregate the durable savings log written by :func:`record_compression`.
 
@@ -444,7 +456,10 @@ def read_savings_log(path: str) -> dict[str, Any]:
         "last_at": "",
         "by_rule": {},
         "by_tool": {},
+        "duration_ms_p50": 0.0,
+        "duration_ms_p95": 0.0,
     }
+    durations: list[float] = []
     for candidate in (path + ".1", path):
         try:
             with open(candidate, "rb") as handle:
@@ -487,6 +502,12 @@ def read_savings_log(path: str) -> dict[str, Any]:
             report["omitted_bytes"] += omitted
             report["partial"] += partial
             report["fail_open"] += fail_open
+            try:
+                spent = float(record.get("duration_ms") or 0.0)
+            except (TypeError, ValueError):
+                spent = 0.0
+            if spent > 0:
+                durations.append(spent)
             at = str(record.get("at") or "")
             if at:
                 if not report["first_at"] or at < report["first_at"]:
@@ -498,6 +519,9 @@ def read_savings_log(path: str) -> dict[str, Any]:
                 row = report[key].setdefault(label, {"records": 0, "saved_bytes": 0})
                 row["records"] += 1
                 row["saved_bytes"] += saved
+    if durations:
+        report["duration_ms_p50"] = _percentile(durations, 0.50)
+        report["duration_ms_p95"] = _percentile(durations, 0.95)
     if report["original_bytes"] > 0:
         report["saved_pct"] = round(
             100.0 * report["saved_bytes"] / report["original_bytes"], 1)
