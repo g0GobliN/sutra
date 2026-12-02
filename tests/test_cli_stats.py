@@ -150,3 +150,48 @@ def test_the_file_flag_wins_over_the_environment(tmp_path, monkeypatch, capsys):
     payload = json.loads(capsys.readouterr().out)
     assert payload["path"] == str(explicit)
     assert payload["saved_bytes"] == 3_000
+
+
+def test_the_report_names_the_percentile_latency(tmp_path):
+    path = tmp_path / "stats.jsonl"
+    _write(path, duration_ms=10.0)
+    _write(path, duration_ms=20.0)
+    _write(path, duration_ms=100.0)
+
+    report = metrics.read_savings_log(str(path))
+
+    assert report["duration_ms_p50"] == 20.0
+    assert report["duration_ms_p95"] == 100.0
+
+
+def test_a_record_without_a_usable_duration_is_left_out_of_the_percentiles(tmp_path):
+    path = tmp_path / "stats.jsonl"
+    _write(path, duration_ms=40.0)
+    _write(path, duration_ms="not a number")
+
+    report = metrics.read_savings_log(str(path))
+
+    assert report["records"] == 2, "the rewrite still counts"
+    assert report["duration_ms_p50"] == 40.0
+    assert report["duration_ms_p95"] == 40.0
+
+
+def test_a_log_with_no_durations_prints_no_latency_line(tmp_path, monkeypatch, capsys, ):
+    path = tmp_path / "stats.jsonl"
+    _write(path, duration_ms=0.0)
+
+    assert cli.main(["stats", "--file", str(path)]) == 0
+
+    assert "latency:" not in capsys.readouterr().out
+
+
+def test_the_human_report_prints_the_latency(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "stats.jsonl"
+    _write(path, duration_ms=10.0)
+    _write(path, duration_ms=20.0)
+    _write(path, duration_ms=100.0)
+
+    assert cli.main(["stats", "--file", str(path)]) == 0
+
+    out = capsys.readouterr().out
+    assert "latency: p50 20 ms, p95 100 ms per rewrite" in out

@@ -103,6 +103,7 @@ $ sutra stats
 sutra stats: /home/me/.cache/sutra/sutra-stats.jsonl
   rewrites: 12
   bytes: 1,204,881 before → 200,114 after (1,004,767 saved, 83.4%)
+  latency: p50 189.29 ms, p95 556.28 ms per rewrite
   from 2026-11-19T10:04:11+0900 to 2026-11-21T09:52:03+0900
   by rule:
     traceback: 8 rewrite(s), 940,220 bytes saved
@@ -113,6 +114,12 @@ Counters for restores and observed provider usage live in the host process
 (`sutra.metrics_snapshot()`); this log holds rewritten tool results and the
 request-stage rewrites beside it.
 ```
+
+The latency line is the work `sutra` did to produce each rewrite —
+classification, transformation and the recovery write — as nearest-rank p50 and
+p95 over the rewrites in the log. It excludes the host's model call, so it is
+not end-to-end request latency, and a log with no recorded durations prints no
+latency line at all.
 
 `--json` prints the same report as an object; `--file` reads a different log.
 The log counts rewrites, not decisions: an unchanged result is counted only in
