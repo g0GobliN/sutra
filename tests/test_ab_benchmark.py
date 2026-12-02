@@ -469,3 +469,22 @@ def test_every_session_gets_its_own_cache_buster(tmp_path):
             (plain / "results-v1-on-pass1.jsonl").read_text().splitlines()]
     assert {row["cache_buster"] for row in rows} == {None}
     assert "[session " not in done.stdout
+
+
+def test_a_pass_with_no_change_is_not_a_direction(tmp_path):
+    """A zero delta is not a sign: two passes that agree, one of them dead
+    level, must not be reported as a flip."""
+    off = [_v3_record("off", 1, "v3-json-record", _usage(5000, 5000, 500)),
+           _v3_record("off", 2, "v3-json-record", _usage(5100, 4900, 500))]
+    on = [_v3_record("on", 1, "v3-json-record", _usage(5000, 5000, 400)),
+          _v3_record("on", 2, "v3-json-record", _usage(5200, 4800, 400))]
+    path_off = tmp_path / "results-v3-off.jsonl"
+    path_on = tmp_path / "results-v3-on.jsonl"
+    _write_jsonl(path_off, off)
+    _write_jsonl(path_on, on)
+    out = tmp_path / "report.md"
+
+    assert report.main([str(path_on), str(path_off), "--out", str(out)]) == 0
+    text = out.read_text(encoding="utf-8")
+
+    assert "treatment minus control" not in text

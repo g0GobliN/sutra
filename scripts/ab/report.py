@@ -497,23 +497,27 @@ def render_aggregates(protocol: str, records: list[dict],
                 lines.append(f"| {pass_index} | {arm} | "
                              f"{aggregate_cells(arm_aggregate(subset), places)} |")
         lines.append("")
-        totals: dict[tuple[object, str], int] = {}
+        inputs: dict[str, dict[object, int]] = {arm: {} for arm in arms}
         for pass_index in passes:
             for arm in arms:
                 subset = [r for r in records if str(r.get("arm")) == arm
                           and r.get("pass_index") == pass_index]
                 if subset:
-                    totals[(pass_index, arm)] = arm_aggregate(subset)["input"]
-        deltas = [(pass_index, totals[(pass_index, "on")] - totals[(pass_index, "off")])
+                    inputs[arm][pass_index] = arm_aggregate(subset)["input"]
+        deltas = [(pass_index,
+                   inputs["on"][pass_index] - inputs["off"][pass_index])
                   for pass_index in passes
-                  if (pass_index, "on") in totals and (pass_index, "off") in totals]
-        swing = [(arm, min(v for (p, a), v in totals.items() if a == arm),
-                  max(v for (p, a), v in totals.items() if a == arm))
-                 for arm in arms
-                 if len([1 for (p, a) in totals if a == arm]) > 1]
-        flips = len({(d > 0) - (d < 0) for _, d in deltas if d}) > 1
-        warm = [f"{arm} spans {low:,} to {high:,} uncached tokens"
-                for arm, low, high in swing if low > 0 and high / low >= PASS_DRIFT_RATIO]
+                  if pass_index in inputs["on"] and pass_index in inputs["off"]]
+        # A pass whose total did not move has no direction to report, so zeros
+        # stay out of the sign set: they cannot manufacture a flip.
+        flips = len({(delta > 0) - (delta < 0) for _, delta in deltas if delta}) > 1
+        warm = []
+        for arm, by_pass in inputs.items():
+            if len(by_pass) < 2:
+                continue
+            low, high = min(by_pass.values()), max(by_pass.values())
+            if low > 0 and high / low >= PASS_DRIFT_RATIO:
+                warm.append(f"{arm} spans {low:,} to {high:,} uncached tokens")
         if flips or warm:
             parts = []
             if flips:
