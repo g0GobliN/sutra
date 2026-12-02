@@ -105,6 +105,12 @@ bytes), because Hermes truncates a terminal result at 50,000 bytes. One pass is
   ordering effects. Task 8 and any task whose first attempt timed out get a
   second attempt, recorded as such.
 - Sessions run sequentially; nothing else may use the gateway during a pass.
+- Every session carries a distinct tag on its first line
+  (`[session <16 hex>]`), so the provider's prefix cache cannot carry warmth
+  from an earlier session or an earlier pass into the next one. Without it the
+  pass that runs later is served mostly from cache and the arm that runs later
+  looks cheaper whatever the plugin does; `--cache-buster none` turns the tag
+  off and reproduces the older, order-dependent behaviour.
 
 ## Running the runner
 
@@ -126,6 +132,13 @@ the same `--out` directory must still be fresh for each arm. The session id is
 read from either stream, because `hermes chat -q` prints `session_id:` on
 stderr while the interactive form prints `Session:` on stdout; a runner that
 read only stdout recorded every session as unreported.
+
+`--cache-buster session` (the default) writes that tag. Provider prefix caches
+are shared by every session on the account, so a second pass over the same
+tasks is mostly a cache read; the tag makes each session a cold start, while
+the session still reuses its own prefix between turns the way a real one does.
+A run made without the tag measures the order the passes ran in: the report
+calls that out instead of pooling it, and re-running the pass pair is the fix.
 
 Each row's `sutra_evidence` separates two questions that a transcript alone
 cannot answer. `tool_results_with_marker` and `restore_calls` come from the

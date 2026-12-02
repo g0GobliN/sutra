@@ -23,6 +23,7 @@ import importlib.util
 import json
 import pathlib
 import random
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -825,6 +826,29 @@ def run_session(host: str, prompt: str, workspace: pathlib.Path, timeout: int,
 
 # --- the runner -------------------------------------------------------------
 
+def _session_nonce(args) -> str | None:
+    """Return the tag that makes this session a cold start for the provider.
+
+    Provider prefix caches are shared by every session on the account, so a
+    second pass over the same tasks is served mostly from cache: the arm that
+    runs later looks cheaper than the arm that ran first, whatever the plugin
+    does. A tag in the first line of the prompt is constant for the session —
+    it still reuses its own prefix between turns, which is what a real session
+    does — and distinct for every session, so the arms are compared on the
+    same footing. A run without it reports whatever order the passes ran in.
+    """
+    if getattr(args, "cache_buster", "session") == "none":
+        return None
+    return secrets.token_hex(8)
+
+
+def _with_nonce(prompt: str, nonce: str | None) -> str:
+    """Prepend the session tag to the task prompt, or leave it alone."""
+    if nonce is None:
+        return prompt
+    return f"[session {nonce}]\n{prompt}"
+
+
 def execute(args: argparse.Namespace) -> int:
     tasks = [task for task in PROTOCOLS[args.protocol]
              if not args.task or task[0] in args.task]
@@ -887,22 +911,25 @@ def execute(args: argparse.Namespace) -> int:
             print(f"{name}: fixture is {size} B, outside the sized window — "
                   f"fix the fixture before running, results would not be comparable")
             return 2
+        nonce = _session_nonce(args)
+        session_prompt = _with_nonce(prompt, nonce)
         record = {"protocol": args.protocol, "host": args.host, "arm": args.arm,
                   "paired": args.paired, "task": name,
                   "seed": seed_base + index, "pass_index": args.pass_index,
                   "dry_run": args.dry_run, "plugin_state": state,
                   "fixture_bytes": size, "evidence": evidence,
+                  "cache_buster": nonce,
                   "started_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
         if args.dry_run:
             print(f"{name}: would run "
-                  f"{shlex.join(adapter.command(prompt, workspace, args, args.arm))}")
+                  f"{shlex.join(adapter.command(session_prompt, workspace, args, args.arm))}")
             record.update(final_answer="", session_id=None, scored=False,
                           score_detail="dry-run: no session", usage=None,
                           usage_source=None, usage_status="dry-run",
                           tool_calls=None, runner_tokens=None,
                           sutra_evidence=None, duration_s=0.0)
         else:
-            session = run_session(args.host, prompt, workspace, args.timeout, args)
+            session = run_session(args.host, session_prompt, workspace, args.timeout, args)
             passed, detail = scorer(workspace, session["final_answer"], evidence)
             usage = adapter.usage(session["session_id"], args)
             record.update(session, scored=passed, score_detail=detail,
@@ -911,7 +938,7 @@ def execute(args: argparse.Namespace) -> int:
                           usage_status="reported" if usage else "unreported",
                           tool_calls=getattr(adapter, "tool_calls",
                                              lambda *_: None)(session["session_id"], args),
-                          runner_tokens={"input": _count_tokens(prompt),
+                          runner_tokens={"input": _count_tokens(session_prompt),
                                          "output": _count_tokens(session["final_answer"])},
                           sutra_evidence=getattr(adapter, "evidence",
                                                   lambda *_: None)(session["session_id"], args))
@@ -1016,6 +1043,11 @@ def main() -> int:
     parser.add_argument("--out", default="results/ab")
     parser.add_argument("--seed", type=int, default=202_610_24,
                         help="base seed; both arms of one experiment must share it")
+    parser.add_argument("--cache-buster", choices=("session", "none"),
+                        default="session",
+                        help="give every session a unique first line so the "
+                             "provider's prefix cache cannot decide the arm "
+                             "(default: session)")
     parser.add_argument("--pass-index", type=int, default=1,
                         help="1 for the first pass, 2 for the reversed-order pass")
     parser.add_argument("--timeout", type=int, default=900,

@@ -38,6 +38,10 @@ for _stream in (sys.stdout, sys.stderr):
 ARMS = ("off", "on")
 SUPPORTED_PROTOCOLS = ("v1", "v2", "v3")
 
+# Two passes over the same tasks can differ this much from provider cache
+# warmth alone: the second pass re-sends prompts the provider has already seen.
+PASS_DRIFT_RATIO = 1.5
+
 
 def load(paths: list[str]) -> list[dict]:
     records: list[dict] = []
@@ -492,6 +496,43 @@ def render_aggregates(protocol: str, records: list[dict],
                     continue
                 lines.append(f"| {pass_index} | {arm} | "
                              f"{aggregate_cells(arm_aggregate(subset), places)} |")
+        lines.append("")
+        inputs: dict[str, dict[object, int]] = {arm: {} for arm in arms}
+        for pass_index in passes:
+            for arm in arms:
+                subset = [r for r in records if str(r.get("arm")) == arm
+                          and r.get("pass_index") == pass_index]
+                if subset:
+                    total = arm_aggregate(subset)["input"]
+                    if total is not None:
+                        inputs[arm][pass_index] = total
+        deltas = [(pass_index,
+                   inputs["on"][pass_index] - inputs["off"][pass_index])
+                  for pass_index in passes
+                  if pass_index in inputs["on"] and pass_index in inputs["off"]]
+        # A pass whose total did not move has no direction to report, so zeros
+        # stay out of the sign set: they cannot manufacture a flip.
+        flips = len({(delta > 0) - (delta < 0) for _, delta in deltas if delta}) > 1
+        warm = []
+        for arm, by_pass in inputs.items():
+            if len(by_pass) < 2:
+                continue
+            low, high = min(by_pass.values()), max(by_pass.values())
+            if low > 0 and high / low >= PASS_DRIFT_RATIO:
+                warm.append(f"{arm} spans {low:,} to {high:,} uncached tokens")
+        if flips or warm:
+            parts = []
+            if flips:
+                parts.append("treatment minus control is "
+                             + ", ".join(f"{d:+,} in pass {p}" for p, d in deltas)
+                             + ", so the sign of the effect depends on the pass")
+            if warm:
+                parts.append(" and ".join(warm)
+                             + ", which provider cache warmth explains before the "
+                               "plugin does")
+            lines.append("- " + "; ".join(parts) + ". Raise the number of passes, "
+                         "or re-run with `--cache-buster session`, before reading "
+                         "the pooled saving as an effect.")
         lines.append("")
 
 
