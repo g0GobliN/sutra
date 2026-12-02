@@ -61,6 +61,23 @@ object to stdout and exits 1 when the payload carries no `texts` list. The
 store and the stats file follow the same environment variables as every other
 surface, and the evidence tools bypass exactly as they do elsewhere.
 
+`sutra process-result --explain` adds the decision behind each entry, for a host
+or an operator asking why a result did not shrink:
+
+    {"texts": ["…"], "changed": false, "decisions": [
+      {"changed": false, "rule": "diff-kept",
+       "reason": "the payload is a diff, and diffs are preserved byte for byte",
+       "original_bytes": 402113, "compressed_bytes": 402113, "saved_bytes": 0,
+       "id": null, "duration_ms": 12.4}]}
+
+`rule` names the engine rule that ran (`head-tail`, `dedupe`, `json-fields`,
+`reuse`, …) or the one that declined (`none`, `too-large-kept`, `diff-kept`,
+`json-kept`, `budget-too-small`, `bypassed`, `disabled`, `failed-open`,
+`recovery-*-kept`). `reason` is one sentence for a kept result and empty when the
+text changed, `saved_bytes` is the measured difference between the original and
+what SUTRA emitted, and `duration_ms` is the measured time. Without the flag the output is exactly
+what it was before, so a host can keep calling the command it already calls.
+
 Semantics shared by every adapter: deterministic output (no timestamps or
 random values); an explicit recovery status is a *result*, never a silent
 failure; failures carry a reason and never masquerade as success; storage

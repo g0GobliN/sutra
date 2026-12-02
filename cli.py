@@ -1154,6 +1154,11 @@ def _process_result(argv: list[str]) -> int:
         default="",
         help="Session id recorded with the stored copies (falls back to the payload).",
     )
+    parser.add_argument(
+        "--explain",
+        action="store_true",
+        help="Print, per entry, the rule that decided the outcome and why.",
+    )
     args = parser.parse_args(argv)
     try:
         payload = json.load(sys.stdin)
@@ -1171,17 +1176,46 @@ def _process_result(argv: list[str]) -> int:
     # would produce can bring back one entry, not a set of them.
     arguments = payload.get("arguments") if len(texts) == 1 else None
     rewritten = []
+    decisions = []
     changed = False
     for text in texts:
         if not isinstance(text, str):
             rewritten.append(text)
+            if args.explain:
+                decisions.append({
+                    "changed": False,
+                    "rule": "not-text",
+                    "reason": "the entry is not a string",
+                    "original_bytes": 0,
+                    "compressed_bytes": 0,
+                    "saved_bytes": 0,
+                    "id": None,
+                    "duration_ms": 0.0,
+                })
             continue
-        shorter = _core.process_result(
+        # One call for both outputs: the decision and the text a host already
+        # receives come from the same seam, so asking for the reason cannot
+        # change the result.
+        outcome = _core.process_entry(
             text, tool_name=tool_name, session_id=session_id,
             arguments=arguments)
-        rewritten.append(shorter)
-        changed = changed or shorter != text
-    print(json.dumps({"texts": rewritten, "changed": changed}))
+        rewritten.append(outcome.output)
+        changed = changed or outcome.changed
+        if args.explain:
+            decisions.append({
+                "changed": outcome.changed,
+                "rule": outcome.rule,
+                "reason": outcome.reason,
+                "original_bytes": outcome.original_bytes,
+                "compressed_bytes": outcome.compressed_bytes,
+                "saved_bytes": outcome.saved_bytes,
+                "id": outcome.id,
+                "duration_ms": outcome.duration_ms,
+            })
+    out: dict[str, object] = {"texts": rewritten, "changed": changed}
+    if args.explain:
+        out["decisions"] = decisions
+    print(json.dumps(out))
     return 0
 
 
