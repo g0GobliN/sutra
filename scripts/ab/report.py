@@ -158,7 +158,9 @@ def prompt_tokens(total_usage: dict | None) -> int | None:
 def fmt_usd(value) -> str:
     if value is None:
         return "unreported"
-    return f"{value:,.4f}"
+    # Sub-cent sessions are normal in short A/B runs; four decimals would
+    # print different arms as the same number.
+    return f"{value:,.6f}" if abs(value) < 0.01 else f"{value:,.4f}"
 
 
 # --- Protocol v3: multi-pass arm aggregates ------------------------------
@@ -219,6 +221,28 @@ def reported_usage(record: dict) -> dict | None:
     return total if any(value is not None for value in known) else None
 
 
+def reported_cost(record: dict) -> float | None:
+    """The session cost the host or provider already computed, if any.
+
+    Hosts report ``estimated_cost_usd`` (or ``actual_cost_usd``) from the
+    provider's own per-token prices, including the cache-read discount. When
+    every usage-reporting session carries one, the aggregate uses those
+    numbers instead of re-pricing uncached input at a default list rate.
+    """
+    total = usage_total(record)
+    if total is None:
+        return None
+    for name in ("actual_cost_usd", "estimated_cost_usd", "cost_usd"):
+        value = total.get(name)
+        if value is None or isinstance(value, bool):
+            continue
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
 def arm_aggregate(records: list[dict]) -> dict:
     """One arm's totals, split into all sessions and usage-reporting ones.
 
@@ -235,7 +259,10 @@ def arm_aggregate(records: list[dict]) -> dict:
         "api_calls": None, "api_calls_reported": 0,
         "usage_reported": 0, "unreported": 0,
         "cost": None, "cost_per_success": None,
+        "cost_source": None, "cache_share": None,
     }
+    provider_cost = 0.0
+    provider_cost_sessions = 0
     for record in records:
         usage = reported_usage(record)
         if usage is None:
@@ -257,13 +284,26 @@ def arm_aggregate(records: list[dict]) -> dict:
         if calls is not None:
             aggregate["api_calls"] = (aggregate["api_calls"] or 0) + calls
             aggregate["api_calls_reported"] += 1
-    if aggregate["usage_reported"] and (
+        session_cost = reported_cost(record)
+        if session_cost is not None:
+            provider_cost += session_cost
+            provider_cost_sessions += 1
+    # Prefer the provider's own cache-aware price when every priced session
+    # states one; never mix reported and re-priced sessions in one total.
+    if provider_cost_sessions and provider_cost_sessions == aggregate["usage_reported"]:
+        aggregate["cost"] = provider_cost
+        aggregate["cost_source"] = "provider"
+    elif aggregate["usage_reported"] and (
             aggregate["input"] is not None or aggregate["output"] is not None):
         cost = cost_usd(aggregate["input"] or 0, aggregate["output"] or 0)
         if cost is not None:
             aggregate["cost"] = cost
-            if aggregate["passed"]:
-                aggregate["cost_per_success"] = cost / aggregate["passed"]
+            aggregate["cost_source"] = "list-price"
+    if aggregate["cost"] is not None and aggregate["passed"]:
+        aggregate["cost_per_success"] = aggregate["cost"] / aggregate["passed"]
+    if aggregate["cache_read"] is not None and aggregate["total_prompt"]:
+        aggregate["cache_share"] = (
+            aggregate["cache_read"] / aggregate["total_prompt"] * 100)
     return aggregate
 
 
@@ -338,10 +378,13 @@ def render_aggregates(protocol: str, records: list[dict],
         lines.append(f"| {arm} | {aggregate_cells(aggregates[arm])} |")
     lines.append("")
     lines.append("`input` is the provider's uncached remainder; `total_prompt` is "
-                 "uncached + cache read + cache write. `cost_usd` prices the "
-                 "reported input/output at the documented default rates and "
+                 "uncached + cache read + cache write. `cost_usd` uses the "
+                 "provider-reported session cost when every usage-reporting "
+                 "session states one, and otherwise re-prices uncached "
+                 "input/output at the documented default rates; "
                  "`cost_per_success` divides it by the sessions that passed — "
-                 "estimates, not provider bills.")
+                 "estimates, not provider bills. `cache_share` is the share of "
+                 "`total_prompt` served from cache.")
     for arm in arms:
         if aggregates[arm]["unreported"]:
             lines.append(
@@ -381,6 +424,8 @@ def render_aggregates(protocol: str, records: list[dict],
             ("output", control["output"], treatment["output"], "int"),
             ("total_prompt", control["total_prompt"],
              treatment["total_prompt"], "int"),
+            ("cache share", control["cache_share"],
+             treatment["cache_share"], "rate"),
             ("cost_usd", control["cost"], treatment["cost"], "usd"),
             ("cost_per_success", control["cost_per_success"],
              treatment["cost_per_success"], "usd"),

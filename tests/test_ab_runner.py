@@ -199,7 +199,10 @@ def test_report_helpers_read_optional_fields_gracefully():
     assert report.runner_tokens(full) == (100, 50)
     assert report.runner_tokens({}) == (None, None)
     assert report.fmt_usd(None) == "unreported"
-    assert report.fmt_usd(0.0012345) == "0.0012"
+    # Sub-cent costs keep six decimals: at four, two arms a fraction of a
+    # cent apart would render as the same number.
+    assert report.fmt_usd(0.0012345) == "0.001234"
+    assert report.fmt_usd(1.2345678) == "1.2346"
 
 
 def test_report_renders_ci_cost_statistical_honesty_and_deviations(tmp_path):
