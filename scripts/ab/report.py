@@ -155,10 +155,23 @@ def prompt_tokens(total_usage: dict | None) -> int | None:
         (usage_number(total_usage, "cache_write_tokens", "cacheWriteTokens") or 0)
 
 
-def fmt_usd(value) -> str:
+def usd_decimals(values) -> int:
+    """One precision for a whole cost column.
+
+    Sub-cent sessions are normal in short A/B runs, but a column that mixed
+    four- and six-decimal cells would not line up: the extra digits are
+    chosen for every cell of a table as soon as any cell needs them.
+    """
+    for value in values:
+        if value is not None and abs(value) < 0.01:
+            return 6
+    return 4
+
+
+def fmt_usd(value, decimals: int = 4) -> str:
     if value is None:
         return "unreported"
-    return f"{value:,.4f}"
+    return f"{value:,.{decimals}f}"
 
 
 # --- Protocol v3: multi-pass arm aggregates ------------------------------
@@ -219,6 +232,28 @@ def reported_usage(record: dict) -> dict | None:
     return total if any(value is not None for value in known) else None
 
 
+def reported_cost(record: dict) -> float | None:
+    """The session cost the host or provider already computed, if any.
+
+    Hosts report ``estimated_cost_usd`` (or ``actual_cost_usd``) from the
+    provider's own per-token prices, including the cache-read discount. When
+    every usage-reporting session carries one, the aggregate uses those
+    numbers instead of re-pricing uncached input at a default list rate.
+    """
+    total = usage_total(record)
+    if total is None:
+        return None
+    for name in ("actual_cost_usd", "estimated_cost_usd", "cost_usd"):
+        value = total.get(name)
+        if value is None or isinstance(value, bool):
+            continue
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
 def arm_aggregate(records: list[dict]) -> dict:
     """One arm's totals, split into all sessions and usage-reporting ones.
 
@@ -235,7 +270,10 @@ def arm_aggregate(records: list[dict]) -> dict:
         "api_calls": None, "api_calls_reported": 0,
         "usage_reported": 0, "unreported": 0,
         "cost": None, "cost_per_success": None,
+        "cost_source": None, "cost_reported": 0, "cache_share": None,
     }
+    provider_cost = 0.0
+    provider_cost_sessions = 0
     for record in records:
         usage = reported_usage(record)
         if usage is None:
@@ -257,13 +295,33 @@ def arm_aggregate(records: list[dict]) -> dict:
         if calls is not None:
             aggregate["api_calls"] = (aggregate["api_calls"] or 0) + calls
             aggregate["api_calls_reported"] += 1
-    if aggregate["usage_reported"] and (
+        session_cost = reported_cost(record)
+        if session_cost is not None:
+            provider_cost += session_cost
+            provider_cost_sessions += 1
+            aggregate["cost_reported"] += 1
+    # Prefer the provider's own cache-aware price when every usage-reporting
+    # session states one; never mix reported and re-priced sessions in one
+    # total, and never hide a partial one behind a re-priced number.
+    if provider_cost_sessions == aggregate["usage_reported"] and provider_cost_sessions:
+        aggregate["cost"] = provider_cost
+        aggregate["cost_source"] = "provider"
+    elif provider_cost_sessions:
+        aggregate["cost_source"] = "mixed"
+    elif aggregate["usage_reported"] and (
             aggregate["input"] is not None or aggregate["output"] is not None):
         cost = cost_usd(aggregate["input"] or 0, aggregate["output"] or 0)
         if cost is not None:
             aggregate["cost"] = cost
-            if aggregate["passed"]:
-                aggregate["cost_per_success"] = cost / aggregate["passed"]
+            aggregate["cost_source"] = "list-price"
+    if aggregate["cost"] is not None and aggregate["passed"]:
+        aggregate["cost_per_success"] = aggregate["cost"] / aggregate["passed"]
+    # Share of the cache-eligible prompt: uncached input + cache read.
+    # ``total_prompt`` also counts the cache write, which was never eligible
+    # for a cache read and would understate this ratio.
+    eligible = (aggregate["cache_read"] or 0) + (aggregate["input"] or 0)
+    if aggregate["cache_read"] is not None and eligible:
+        aggregate["cache_share"] = aggregate["cache_read"] / eligible * 100
     return aggregate
 
 
@@ -277,26 +335,28 @@ def api_calls_text(aggregate: dict) -> str:
     return "unreported" if value is None else fmt_int(value)
 
 
-def aggregate_cells(aggregate: dict) -> str:
+def aggregate_cells(aggregate: dict, usd_decimals_used: int = 4) -> str:
     return (
         f"{aggregate['sessions']} | {aggregate['passed']}/{aggregate['sessions']} | "
         f"{fmt_int(aggregate['input'])} | {fmt_int(aggregate['cache_read'])} | "
         f"{fmt_int(aggregate['output'])} | {fmt_int(aggregate['total_prompt'])} | "
-        f"{fmt_usd(aggregate['cost'])} | {fmt_usd(aggregate['cost_per_success'])} | "
+        f"{fmt_usd(aggregate['cost'], usd_decimals_used)} | "
+        f"{fmt_usd(aggregate['cost_per_success'], usd_decimals_used)} | "
         f"{api_calls_text(aggregate)}")
 
 
-def fmt_metric(value, kind: str = "int") -> str:
+def fmt_metric(value, kind: str = "int", usd_decimals_used: int = 4) -> str:
     if value is None:
         return "unreported"
     if kind == "usd":
-        return fmt_usd(value)
+        return fmt_usd(value, usd_decimals_used)
     if kind == "rate":
         return f"{value:.1f}%"
     return fmt_int(value)
 
 
-def delta_cells(control, treatment, kind: str = "int") -> tuple[str, str]:
+def delta_cells(control, treatment, kind: str = "int",
+        usd_decimals_used: int = 4) -> tuple[str, str]:
     """Absolute and percent change for treatment − control.
 
     A missing side or a zero control leaves the delta undefined; the report
@@ -307,7 +367,7 @@ def delta_cells(control, treatment, kind: str = "int") -> tuple[str, str]:
     change = treatment - control
     percent = None if not control else change / control * 100
     if kind == "usd":
-        absolute = f"{change:+,.4f}"
+        absolute = f"{change:+,.{usd_decimals_used}f}"
     elif kind == "rate":
         absolute = f"{change:+.1f} pp"
     else:
@@ -329,26 +389,46 @@ def render_aggregates(protocol: str, records: list[dict],
     arms += sorted(present - set(ARMS))
     aggregates = {arm: arm_aggregate(
         [r for r in records if str(r.get("arm")) == arm]) for arm in arms}
+    # One precision for every cost cell in this document: a sub-cent arm
+    # decides it for the whole column, not just for its own row.
+    places = usd_decimals(
+        [aggregates[arm][key] for arm in arms
+         for key in ("cost", "cost_per_success")])
 
     lines.append(f"### Protocol {protocol} — per-arm aggregates\n")
     lines.append("| arm | sessions | passed/total | input | cache_read | output | "
                  "total_prompt | cost_usd | cost_per_success | api_calls |")
     lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     for arm in arms:
-        lines.append(f"| {arm} | {aggregate_cells(aggregates[arm])} |")
+        lines.append(
+            f"| {arm} | {aggregate_cells(aggregates[arm], places)} |")
     lines.append("")
     lines.append("`input` is the provider's uncached remainder; `total_prompt` is "
-                 "uncached + cache read + cache write. `cost_usd` prices the "
-                 "reported input/output at the documented default rates and "
+                 "uncached + cache read + cache write. `cost_usd` uses the "
+                 "provider-reported session cost when every usage-reporting "
+                 "session states one, and otherwise re-prices uncached "
+                 "input/output at the documented default rates; "
                  "`cost_per_success` divides it by the sessions that passed — "
-                 "estimates, not provider bills.")
+                 "estimates, not provider bills. `cache_share` is the share of "
+                 "the cache-eligible prompt (uncached input + cache read) that "
+                 "the provider served from cache; like the token and cost "
+                 "columns it covers usage-reporting sessions only. A "
+                 "`mixed` cost_source leaves cost unreported rather than "
+                 "combining provider prices with re-priced ones.")
     for arm in arms:
         if aggregates[arm]["unreported"]:
             lines.append(
                 f"- {arm}: {aggregates[arm]['unreported']} session(s) have "
                 "unreported usage; they are counted in `sessions` and "
                 "`passed/total` but excluded from input, cache_read, output, "
-                "total_prompt, cost_usd and cost_per_success.")
+                "total_prompt, cache_share, cost_usd and cost_per_success.")
+        priced = aggregates[arm]["cost_reported"]
+        if aggregates[arm]["cost_source"] == "mixed" and priced:
+            lines.append(
+                f"- {arm}: {priced} of {aggregates[arm]['usage_reported']} "
+                "usage-reporting session(s) state a cost; a total that mixed "
+                "those with re-priced sessions would not be one number, so "
+                "cost_usd stays unreported.")
         reported_calls = aggregates[arm]["api_calls_reported"]
         if 0 < reported_calls < aggregates[arm]["sessions"]:
             lines.append(
@@ -381,6 +461,8 @@ def render_aggregates(protocol: str, records: list[dict],
             ("output", control["output"], treatment["output"], "int"),
             ("total_prompt", control["total_prompt"],
              treatment["total_prompt"], "int"),
+            ("cache share", control["cache_share"],
+             treatment["cache_share"], "rate"),
             ("cost_usd", control["cost"], treatment["cost"], "usd"),
             ("cost_per_success", control["cost_per_success"],
              treatment["cost_per_success"], "usd"),
@@ -390,9 +472,9 @@ def render_aggregates(protocol: str, records: list[dict],
         lines.append("| metric | control (off) | treatment (on) | delta | delta % |")
         lines.append("|---|---:|---:|---:|---:|")
         for name, left, right, kind in metrics:
-            absolute, percent = delta_cells(left, right, kind)
-            lines.append(f"| {name} | {fmt_metric(left, kind)} | "
-                         f"{fmt_metric(right, kind)} | {absolute} | {percent} |")
+            absolute, percent = delta_cells(left, right, kind, places)
+            lines.append(f"| {name} | {fmt_metric(left, kind, places)} | "
+                         f"{fmt_metric(right, kind, places)} | {absolute} | {percent} |")
         lines.append("")
 
     passes = sorted({r.get("pass_index") for r in records
@@ -409,7 +491,7 @@ def render_aggregates(protocol: str, records: list[dict],
                 if not subset:
                     continue
                 lines.append(f"| {pass_index} | {arm} | "
-                             f"{aggregate_cells(arm_aggregate(subset))} |")
+                             f"{aggregate_cells(arm_aggregate(subset), places)} |")
         lines.append("")
 
 

@@ -357,6 +357,18 @@ experiment.
   prompt was 116,305 against 114,891 (1.2% more), because 12,800 more tokens
   were served from the prefix cache. The uncached column alone would have read
   as a saving that did not exist.
+- Each arm also states its `cache share`: the share of the cache-eligible
+  prompt (uncached input + cache read) the provider served from cache. Cache
+  writes are excluded from the denominator because those tokens were never
+  eligible for a cache read, and like the token and cost columns the row covers
+  usage-reporting sessions only. Compare arms on it together with
+  `prompt tok (total)`: a rewrite that moves bytes out of the uncached column
+  and a rewrite that removes them outright look the same in the total.
+- `cost_usd` uses the provider's own per-session cost when every
+  usage-reporting session in the arm states one. When only some state a cost,
+  the arm reports `unreported` and names how many priced sessions it had:
+  adding a provider price to a list-price estimate would produce a number that
+  is neither.
 - If the provider reports no usage, the experiment reports task success and
   recovery behavior only, and says so.
 
