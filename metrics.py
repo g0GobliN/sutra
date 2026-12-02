@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import stat
 import threading
@@ -427,7 +428,7 @@ def _percentile(values: list[float], fraction: float) -> float:
     rewrites.
     """
     ordered = sorted(values)
-    rank = max(1, min(len(ordered), int(round(fraction * len(ordered) + 0.5))))
+    rank = max(1, min(len(ordered), math.ceil(fraction * len(ordered))))
     return round(ordered[rank - 1], 2)
 
 
@@ -458,6 +459,7 @@ def read_savings_log(path: str) -> dict[str, Any]:
         "by_tool": {},
         "duration_ms_p50": 0.0,
         "duration_ms_p95": 0.0,
+        "duration_ms_samples": 0,
     }
     durations: list[float] = []
     for candidate in (path + ".1", path):
@@ -502,12 +504,14 @@ def read_savings_log(path: str) -> dict[str, Any]:
             report["omitted_bytes"] += omitted
             report["partial"] += partial
             report["fail_open"] += fail_open
-            try:
-                spent = float(record.get("duration_ms") or 0.0)
-            except (TypeError, ValueError):
-                spent = 0.0
-            if spent > 0:
-                durations.append(spent)
+            spent = record.get("duration_ms")
+            if spent is not None:
+                try:
+                    spent = float(spent)
+                except (TypeError, ValueError):
+                    spent = math.nan
+                if math.isfinite(spent) and spent >= 0:
+                    durations.append(spent)
             at = str(record.get("at") or "")
             if at:
                 if not report["first_at"] or at < report["first_at"]:
@@ -519,6 +523,7 @@ def read_savings_log(path: str) -> dict[str, Any]:
                 row = report[key].setdefault(label, {"records": 0, "saved_bytes": 0})
                 row["records"] += 1
                 row["saved_bytes"] += saved
+    report["duration_ms_samples"] = len(durations)
     if durations:
         report["duration_ms_p50"] = _percentile(durations, 0.50)
         report["duration_ms_p95"] = _percentile(durations, 0.95)
