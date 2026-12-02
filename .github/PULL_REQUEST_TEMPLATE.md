@@ -1,3 +1,23 @@
+## Title
+
+<!-- The title says what the change does, not which process produced it:
+
+         type(scope): imperative summary
+
+     Lowercase, no trailing period, 72 characters or fewer. The scope is
+     optional and names the host or module the change touches.
+
+         fix(opencode): isolate V1 plugin state per factory
+         fix(cli): resolve the fnm multishell dir before wiring hooks
+         fix(proxy): correlate provider usage with native sessions
+         docs: correct the install flag and the Node version note
+         perf(compress): skip re-tokenizing output that is already trimmed
+
+     Types: feat, fix, docs, perf, refactor, test, build, ci, chore.
+     Scopes in use: cli, proxy, compress, store, hermes, claude-code,
+     codex, opencode, openclaw, mcp, bench, ci.
+-->
+
 ## Summary
 
 <!-- What does this change, in one or two sentences? -->
@@ -63,4 +83,4 @@ From `bench/benchmark.py`; paste the fixture alongside if it is new.
 - [ ] The change follows the conventions in `CONTRIBUTING.md`; no rule there was relaxed
 - [ ] The change is scoped to one concern and contains no unrelated modification
 - [ ] No new dependency was added (SUTRA installs with none)
-- [ ] The pull request title describes the change, not the process
+- [ ] The pull request title follows `type(scope): summary` and says what changed, not which process produced it
