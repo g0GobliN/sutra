@@ -176,13 +176,42 @@ def test_a_record_without_a_usable_duration_is_left_out_of_the_percentiles(tmp_p
     assert report["duration_ms_p95"] == 40.0
 
 
-def test_a_log_with_no_durations_prints_no_latency_line(tmp_path, monkeypatch, capsys, ):
+def test_a_log_with_no_durations_prints_no_latency_line(tmp_path, monkeypatch, capsys):
     path = tmp_path / "stats.jsonl"
-    _write(path, duration_ms=0.0)
+    stats = {
+        "changed": True, "tool": "Bash", "rule": "traceback",
+        "original_bytes": 1_000, "compressed_bytes": 100, "omitted_bytes": 0,
+        "partial": False, "fail_open": False,
+    }
+    metrics.record_compression(stats, _cfg(path))
 
     assert cli.main(["stats", "--file", str(path)]) == 0
 
     assert "latency:" not in capsys.readouterr().out
+
+
+def test_a_recorded_zero_is_an_observation_not_an_absence(tmp_path, capsys):
+    path = tmp_path / "stats.jsonl"
+    _write(path, duration_ms=0.0)
+    _write(path, duration_ms=10.0)
+
+    report = metrics.read_savings_log(str(path))
+
+    assert report["duration_ms_samples"] == 2
+    assert report["duration_ms_p50"] == 0.0
+    assert cli.main(["stats", "--file", str(path)]) == 0
+    assert "latency: p50 0 ms, p95 10 ms per rewrite" in capsys.readouterr().out
+
+
+def test_the_median_of_an_even_count_is_the_lower_ranked_value(tmp_path):
+    path = tmp_path / "stats.jsonl"
+    for value in (10.0, 20.0, 30.0, 40.0, 50.0, 60.0):
+        _write(path, duration_ms=value)
+
+    report = metrics.read_savings_log(str(path))
+
+    assert report["duration_ms_p50"] == 30.0, "nearest rank of 6 is the 3rd value"
+    assert report["duration_ms_p95"] == 60.0
 
 
 def test_the_human_report_prints_the_latency(tmp_path, monkeypatch, capsys):

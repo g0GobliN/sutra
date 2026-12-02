@@ -978,7 +978,7 @@ def _stats(argv: list[str]) -> int:
         print(f"  bytes: {report['original_bytes']:,} before "
               f"→ {report['compressed_bytes']:,} after "
               f"({report['saved_bytes']:,} saved, {report['saved_pct']}%)")
-        if report["duration_ms_p50"]:
+        if report["duration_ms_samples"]:
             print(f"  latency: p50 {report['duration_ms_p50']:g} ms, "
                   f"p95 {report['duration_ms_p95']:g} ms per rewrite")
         if report["partial"] or report["fail_open"] or report["unreadable"]:
