@@ -278,10 +278,15 @@ def _classify_work(work: str) -> Classification:
 
 # --- markers ---------------------------------------------------------------
 
+#: The literal start of every partial marker. Public: `docs/recovery.md`
+#: documents the grammar, and a test that pins the marker builds its pattern
+#: from this constant rather than re-typing the punctuation.
+MARKER_PREFIX = "[sutra: partial · "
+
 def _marker_line(omitted: int, reason: str, ref: Ref | None, *, total: int,
                  start: int | None = None, end: int | None = None) -> str:
     """One line the model can act on: what is missing, whether it is stored, how to get it."""
-    head = f"[sutra: partial · {omitted:,} bytes elided ({reason})"
+    head = f"{MARKER_PREFIX}{omitted:,} bytes elided ({reason})"
     if ref is None:
         return (head + " · original not retained · re-run the tool with a narrower "
                 "query (grep/head/offset) to see the middle]")

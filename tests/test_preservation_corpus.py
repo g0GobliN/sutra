@@ -260,7 +260,8 @@ def test_a_large_payload_names_what_it_elided(mode, tmp_path, monkeypatch):
     outcome = core.process_text(text, cfg=config.resolve())
     assert outcome.changed and outcome.id
     assert outcome.id in outcome.output
-    marker = re.search(r"\[sutra: partial · ([\d,]+) bytes elided", outcome.output)
+    marker = re.search(re.escape(engine.MARKER_PREFIX) + r"([\d,]+) bytes elided",
+                       outcome.output)
     assert marker, outcome.output[:400]
     elided = int(marker.group(1).replace(",", ""))
     assert elided > 0
