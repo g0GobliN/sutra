@@ -1,0 +1,217 @@
+"""The payloads an agent loses a task over, compressed in every mode.
+
+`tests/test_invariants.py` generates shapes; this corpus is the real thing an
+agent reads back: a failing pytest run, a traceback with the frame that points
+at the bug, a ripgrep sweep, a build log with one error inside a thousand
+identical lines, the same file read thirty times, a unified diff, a malformed
+JSON document, and mixed-script text.
+
+Each case asserts what the caller cannot lose: the file path and line number,
+the error string, the exception line, the diff bytes, the JSON validity, the
+identifiers. A mode that keeps fewer bytes but drops one of these has failed,
+however good its ratio looks.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from conftest import plugin_module
+
+config = plugin_module("config")
+engine = plugin_module("engine")
+
+MODES = ("balanced", "aggressive", "beast")
+
+
+def _pytest_failure() -> str:
+    """A failing run where the useful part is two lines out of fifty."""
+    lines = [
+        "============================= test session starts ==============================",
+        "platform linux -- Python 3.13.2, pytest-9.2.0",
+        "rootdir: /home/goblin01/github_projects/tooltrim-goals",
+        "collected 41 items",
+        "",
+    ]
+    for index in range(20):
+        lines.append(f"tests/test_store.py::{index} PASSED                [  {index}%]")
+    lines += [
+        "",
+        "=================================== FAILURES ===================================",
+        "___________________________ test_restore_keeps_bytes ___________________________",
+        "",
+        "tmp_path = PosixPath('/tmp/pytest-of-goblin01/pytest-42/test_restore0')",
+        "",
+        "    def test_restore_keeps_bytes(tmp_path):",
+        "        original = b'\\x00\\x01 line with a nul'",
+        "        stored = store.save(original)",
+        ">       assert store.load(stored) == original",
+        "E       AssertionError: b'\\x00\\x01 line with a nul' != b''",
+        "E       assert b'' == b'\\x00\\x01 line with a nul'",
+        "",
+        "tests/test_store.py:41: AssertionError",
+        "",
+    ]
+    for index in range(20):
+        lines.append(f"tests/test_store.py::{index + 20} PASSED                [  {index + 50}%]")
+    lines.append("===================== 1 failed, 40 passed in 12.34s =====================")
+    return "\n".join(lines)
+
+
+def _traceback() -> str:
+    body = ["Traceback (most recent call last):"]
+    for index in range(12):
+        body.append(f'  File "/app/sutra/stage_{index}.py", line {100 + index}, in run')
+        body.append("    value = handler(data)")
+    body += [
+        '  File "/app/sutra/core.py", line 241, in process_text',
+        "    stats[\"duration_ms\"] = round((time.perf_counter() - started) * 1000, 2)",
+        "ValueError: marker budget exceeded for ref su_7af9ac57a69806a31d71af722eadc5f6",
+    ]
+    return "\n".join(body)
+
+
+def _search_results() -> str:
+    lines = []
+    for index in range(300):
+        lines.append(
+            f"src/sutra/engine.py:{300 + index}:    def rule_{index}(text, cfg):")
+        lines.append(
+            f"src/sutra/engine.py:{300 + index + 1}:        return text[: cfg.head_bytes]")
+    return "\n".join(lines)
+
+
+def _build_log() -> str:
+    lines = []
+    for index in range(400):
+        lines.append(f"[INFO] Compiling 42 sources to target/classes ({index + 1}/400)")
+    lines += [
+        "[WARNING] unused import java.util.List",
+        "[ERROR] /work/pom.xml:12: element <dependency> is malformed",
+        "[ERROR] failed to read artifact descriptor for com.example:core:1.4.2",
+        "BUILD FAILURE",
+    ]
+    for index in range(40):
+        lines.append(f"[INFO] BUILD SUCCESS is not what happened ({index + 1}/40)")
+    return "\n".join(lines)
+
+
+def _repeated_read() -> str:
+    block = "\n".join(
+        f"    {line}: value = table[{line}]  # config key SUTRA_KEY_{line}"
+        for line in range(40))
+    return "\n".join(["File: src/sutra/config.py"] + [block] * 30)
+
+
+def _diff() -> str:
+    return "\n".join([
+        "diff --git a/core.py b/core.py",
+        "index 3ed0196..8333409 100644",
+        "--- a/core.py",
+        "+++ b/core.py",
+        "@@ -238,6 +238,8 @@ def process_text(",
+        "     stats[\"duration_ms\"] = round((time.perf_counter() - started) * 1000, 2)",
+        "-    return outcome",
+        "+    outcome.duration_ms = stats[\"duration_ms\"]",
+        "+    return outcome",
+        "",
+    ])
+
+
+def _malformed_json() -> str:
+    return '{"ok": 1, "broken": [2, 3, "unterminated'
+
+
+def _valid_json() -> str:
+    return json.dumps({
+        "items": [{"id": index, "path": f"/tmp/file_{index}.txt"} for index in range(200)],
+        "truncated": False,
+    })
+
+
+def _unicode_mixed() -> str:
+    body = ["設定ファイルの読み込みに失敗しました。"]
+    body.append("エラー: パス /home/goblin01/.config/sutra/config.json が存在しません")
+    body.append("if 値 > 0 and 値 != 10: return 値  # コメント")
+    body.append("✅ success · 🚀 deployed · 🔒 locked")
+    for index in range(60):
+        body.append(f"namespace::function_{index}(...) called with {index} args")
+    return "\n".join(body)
+
+
+CASES = (
+    ("pytest-failure", _pytest_failure, (
+        "tests/test_store.py:41: AssertionError",
+        "test_restore_keeps_bytes",
+        "assert store.load(stored) == original",
+    )),
+    ("traceback", _traceback, (
+        'File "/app/sutra/core.py", line 241, in process_text',
+        "ValueError: marker budget exceeded",
+    )),
+    ("search-results", _search_results, (
+        "src/sutra/engine.py:300:",
+        "src/sutra/engine.py:599:",
+    )),
+    ("build-log", _build_log, (
+        "/work/pom.xml:12: element <dependency> is malformed",
+        "BUILD FAILURE",
+    )),
+    ("repeated-read", _repeated_read, (
+        "File: src/sutra/config.py",
+        "SUTRA_KEY_39",
+    )),
+    ("unicode-mixed", _unicode_mixed, (
+        "設定ファイルの読み込みに失敗しました。",
+        "✅ success · 🚀 deployed · 🔒 locked",
+        "/home/goblin01/.config/sutra/config.json",
+    )),
+)
+
+
+def _compress_mode(text: str, mode: str) -> str:
+    monkey = pytest.MonkeyPatch()
+    monkey.setenv("SUTRA_MODE", mode)
+    try:
+        out, _ = engine.compress(text, cfg=config.resolve())
+    finally:
+        monkey.undo()
+    return out
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("name, build, required", CASES)
+def test_the_useful_part_survives_every_mode(name, build, required, mode):
+    text = build()
+    out = _compress_mode(text, mode)
+    assert len(out.encode("utf-8")) <= len(text.encode("utf-8")), (
+        f"{name}/{mode}: compression grew the payload")
+    for needle in required:
+        assert needle in out, f"{name}/{mode}: lost {needle!r}"
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_diff_is_never_rewritten(mode):
+    text = _diff()
+    assert _compress_mode(text, mode) == text
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_malformed_json_document_is_left_alone(mode):
+    text = _malformed_json()
+    assert _compress_mode(text, mode) == text
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_valid_json_document_stays_valid_json(mode):
+    text = _valid_json()
+    out = _compress_mode(text, mode)
+    parsed = json.loads(out)
+    assert parsed["truncated"] is False
+
+
+def test_a_large_payload_says_what_it_omitted():
+    out = _compress_mode(_search_results(), "beast")
+    assert "sutra:" in out and ("elided" in out or "omitted" in out)
