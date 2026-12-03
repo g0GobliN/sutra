@@ -252,14 +252,24 @@ class Store:
     # -- writes -------------------------------------------------------------
 
     def put(self, text: str, *, tool_name: str = "", session_id: str = "",
-            now: float | None = None) -> Entry | None:
-        """Retain ``text`` and keep the store inside its budget, atomically."""
+            now: float | None = None,
+            entry_id: str | None = None) -> Entry | None:
+        """Retain ``text`` and keep the store inside its budget, atomically.
+
+        ``entry_id`` pins the identifier instead of minting a random one. A
+        caller that derives it from the payload (content addressing) can name
+        the id in a marker before the write is committed, and a repeat of the
+        same payload resolves to the entry the earlier call wrote instead of
+        a second copy. An existing, readable entry under that id is reused
+        as-is; its data file is never rewritten.
+        """
         with self._write_lock:
             return self._put(text, tool_name=tool_name, session_id=session_id,
-                             now=now)
+                             now=now, entry_id=entry_id)
 
     def _put(self, text: str, *, tool_name: str = "", session_id: str = "",
-             now: float | None = None) -> Entry | None:
+             now: float | None = None,
+             entry_id: str | None = None) -> Entry | None:
         """Retain ``text`` byte-for-byte, or return None (disabled/failed/too big)."""
         if not self.config.enabled:
             return None
@@ -269,17 +279,36 @@ class Store:
             return None
         if len(data) > self.config.max_entry_bytes:
             return None
+        if entry_id is not None and not ID_RE.match(str(entry_id)):
+            logger.warning("sutra: refusing an invalid explicit store id")
+            return None
         created = time.time() if now is None else now
-        entry_id = "su_" + secrets.token_hex(16)
-        data_path = self.data_path(entry_id)
-        meta_path = self.meta_path(entry_id)
+        digest = hashlib.sha256(data).hexdigest()
+        if entry_id is not None:
+            existing, readable = self._existing(entry_id, len(data), digest,
+                                                now=created)
+            if existing is not None:
+                return existing
+            if readable:
+                # A readable entry under this id holds different bytes. It was
+                # written under an id another marker may already quote, so it
+                # is never overwritten; the caller keeps the original instead.
+                logger.warning(
+                    "sutra: explicit store id already holds other bytes; not overwriting")
+                return None
+            data_path = self.data_path(entry_id)
+            meta_path = self.meta_path(entry_id)
+        else:
+            entry_id = "su_" + secrets.token_hex(16)
+            data_path = self.data_path(entry_id)
+            meta_path = self.meta_path(entry_id)
         try:
             self._ensure_dir()
             meta = {
                 "id": entry_id,
                 "created_at": created,
                 "original_bytes": len(data),
-                "sha256": hashlib.sha256(data).hexdigest(),
+                "sha256": digest,
                 "tool": str(tool_name or "")[:64],
                 "session_id": str(session_id or "")[:64],
                 "version": 1,
@@ -327,6 +356,52 @@ class Store:
             tool=meta["tool"],
             session_id=meta["session_id"],
         )
+
+    def _existing(self, entry_id: str, size: int, digest: str,
+                  now: float) -> tuple[Entry | None, bool]:
+        """The entry already stored under ``entry_id`` and whether it is readable.
+
+        ``(entry, True)`` is a reuse hit; ``(None, True)`` means a readable
+        entry holds *different* bytes, so the caller must not overwrite it;
+        ``(None, False)`` means there is nothing usable to reuse and the id is
+        free (an expired or truncated entry is removed first, exactly as a
+        lookup would).
+        """
+        meta = self._read_meta(entry_id)
+        if meta is None:
+            return None, False
+        try:
+            created = float(meta.get("created_at") or 0)
+            stored = int(meta.get("original_bytes") or 0)
+        except (TypeError, ValueError):
+            self.delete(entry_id)
+            return None, False
+        if stored != size:
+            self.delete(entry_id)
+            return None, False
+        if self.config.ttl_hours > 0 and now - created > self.config.ttl_hours * 3_600:
+            self.delete(entry_id)
+            return None, False
+        try:
+            if os.path.getsize(self.data_path(entry_id)) != size:
+                # Interrupted or truncated write: never reuse a partial entry.
+                self.delete(entry_id)
+                return None, False
+        except OSError:
+            self.delete(entry_id)  # orphaned meta: no data file behind it
+            return None, False
+        if str(meta.get("sha256") or "") != digest:
+            return None, True
+        return Entry(
+            id=entry_id,
+            original_bytes=size,
+            sha256=digest,
+            created_at=created,
+            data_path=self.data_path(entry_id),
+            meta_path=self.meta_path(entry_id),
+            tool=str(meta.get("tool") or ""),
+            session_id=str(meta.get("session_id") or ""),
+        ), True
 
     def _write_atomic(self, path: str, data: bytes) -> None:
         tmp = os.path.join(

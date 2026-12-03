@@ -15,6 +15,7 @@ none of them re-parse the marker text to reconstruct it.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import time
 from dataclasses import dataclass
@@ -167,6 +168,18 @@ def _reverted(stats: dict[str, Any], text: str, rule: str) -> dict[str, Any]:
     }
 
 
+# A recovery id is content-addressed, so the marker can name it before the
+# entry exists: the store commits exactly this id, and two calls with the
+# same bytes resolve to the same entry instead of two copies. 32 hex digits
+# keeps the historical width (`"su_" + token_hex(16)`).
+def _recovery_id(text: str) -> str | None:
+    try:
+        data = text.encode("utf-8")
+    except UnicodeEncodeError:
+        return None
+    return "su_" + hashlib.sha256(data).hexdigest()[:32]
+
+
 def _compress_and_store(text: str, *, cfg: _config.Config, tool_name: str = "",
                         session_id: str = "") -> tuple[str, dict[str, Any]]:
     """Compress one string, retaining the original first when it is rewritten.
@@ -177,14 +190,19 @@ def _compress_and_store(text: str, *, cfg: _config.Config, tool_name: str = "",
     the original text: the caller can always reverse what it was given.
     """
     started = time.perf_counter()
-    out, stats = engine.compress(text, cfg=cfg)
+    # Content addressing instead of a random id: the prospective id is known
+    # before compression, so one pass can put it in the marker and the entry
+    # is committed only when the rewrite quotes that id.
+    prospective_id = _recovery_id(text)
+    ref = Ref(prospective_id, cfg.store_ttl_hours) if prospective_id else None
+    out, stats = engine.compress(text, ref=ref, cfg=cfg)
     # engine.compress returns the typed record; the seam mutates a plain dict
     # (stored / id / duration_ms / tool) before telemetry sees it.
     stats = dict(stats)
     stats.setdefault("stored", False)
     stats.setdefault("id", None)
     if stats.get("changed") and not int(stats.get("omitted_bytes") or 0) \
-            and not stats.get("partial"):
+        and not stats.get("partial"):
         # A lossless rewrite (formatting, Caveman wording) removed no content,
         # so there is nothing to recover and no marker is needed. Requiring a
         # marker here would silently disable the optimization layer for every
@@ -193,56 +211,41 @@ def _compress_and_store(text: str, *, cfg: _config.Config, tool_name: str = "",
         stats["stored"] = False
         stats["id"] = None
     elif stats.get("changed"):
+        # The marker is already inside ``out``, so pricing the rewrite against
+        # the bytes the host would bill is the whole cost check: a rewrite is
+        # refused only when it does not shrink the request at all. Fall back
+        # to the real input length, not 0: a missing ``original_bytes`` must
+        # not turn the growth test into a refusal.
+        original = int(stats.get("original_bytes") or len(text.encode("utf-8")))
         if not cfg.store_enabled:
             out, stats = text, _reverted(
                 stats, text, "recovery-unavailable-kept")
         elif stats["original_bytes"] > cfg.store_max_entry_bytes:
             out, stats = text, _reverted(stats, text, "recovery-over-limit-kept")
+        elif _rewrite_grows_bytes(original, len(out.encode("utf-8"))):
+            # The marker costs at least what the rewrite removed, so the host
+            # would send more bytes than it started with. Keep the original: a
+            # billed "saving" that grows the request is worse than no rewrite.
+            out, stats = text, _reverted(
+                stats, text, "recovery-marker-cost-kept")
+        elif prospective_id is None or "[sutra:" not in out \
+                or prospective_id not in out:
+            # A rewrite that does not name its own recovery id cannot be
+            # reversed, so it is not committed and nothing is retained.
+            out, stats = text, _reverted(
+                stats, text, "recovery-marker-failed-kept")
         else:
             store_cfg = _store.StoreConfig.from_config(cfg)
             store = _store.Store(store_cfg, telemetry_config=cfg)
-            entry = store.put(text, tool_name=tool_name, session_id=session_id)
+            entry = store.put(text, tool_name=tool_name, session_id=session_id,
+                              entry_id=prospective_id)
             if entry is None:
                 out, stats = text, _reverted(
                     stats, text, "recovery-store-failed-kept")
             else:
-                # Second pass only when the original is actually on disk, so the
-                # marker can quote a real id instead of promising one.
-                kept_out, kept_stats = engine.compress(
-                    text, ref=Ref(entry.id, cfg.store_ttl_hours), cfg=cfg)
-                # A rewrite that quotes no id cannot be recovered, so it must
-                # not leave an unreachable entry behind or claim one.
-                # The marker is already inside `kept_out`, so pricing the rewrite
-                # against the counted bytes is enough: a rewrite is refused only
-                # when it does not shrink what the host would bill.
-                # `saved` is already net of the marker (it is measured on the
-                # rewritten text, marker included), so the rewrite is only too
-                # expensive when it does not shrink the bytes at all. Comparing
-                # against the marker itself refused rewrites that still saved.
-                # Fall back to the real input length, not 0: a missing
-                # original_bytes must not turn the growth test into a refusal.
-                original = int(
-                    kept_stats.get("original_bytes")
-                    or len(text.encode("utf-8")))
-                priced_too_high = _rewrite_grows_bytes(
-                    original, len(kept_out.encode("utf-8")))
-                if (kept_stats.get("changed") and "[sutra:" in kept_out
-                        and not priced_too_high):
-                    out, stats = kept_out, dict(kept_stats)
-                    stats["stored"] = True
-                    stats["id"] = entry.id
-                elif kept_stats.get("changed") and "[sutra:" in kept_out:
-                    # The marker costs at least what the rewrite removed, so the
-                    # host would send more bytes than it started with. Keep the
-                    # original and drop the entry: a billed "saving" that grows
-                    # the request is worse than no rewrite.
-                    store.delete(entry.id)
-                    out, stats = text, _reverted(
-                        stats, text, "recovery-marker-cost-kept")
-                else:
-                    store.delete(entry.id)
-                    out, stats = text, _reverted(
-                        stats, text, "recovery-marker-failed-kept")
+                out, stats = out, dict(stats)
+                stats["stored"] = True
+                stats["id"] = entry.id
     stats["duration_ms"] = round((time.perf_counter() - started) * 1000, 2)
     stats["tool"] = str(tool_name or "")[:64]
     return out, stats
