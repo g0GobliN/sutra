@@ -21,6 +21,7 @@ import pytest
 from conftest import plugin_module
 
 config = plugin_module("config")
+core = plugin_module("core")
 engine = plugin_module("engine")
 
 MODES = ("balanced", "aggressive", "beast")
@@ -175,7 +176,11 @@ def _compress_mode(text: str, mode: str) -> str:
     monkey = pytest.MonkeyPatch()
     monkey.setenv("SUTRA_MODE", mode)
     try:
-        out, _ = engine.compress(text, cfg=config.resolve())
+        cfg = config.resolve()
+        # `resolve` parses the environment per call, so this assertion also
+        # proves the parametrised mode reached the engine.
+        assert cfg.mode == mode, f"mode {mode} did not reach the config"
+        out, _ = engine.compress(text, cfg=cfg)
     finally:
         monkey.undo()
     return out
@@ -205,13 +210,45 @@ def test_a_malformed_json_document_is_left_alone(mode):
 
 
 @pytest.mark.parametrize("mode", MODES)
-def test_a_valid_json_document_stays_valid_json(mode):
+def test_a_json_document_over_the_budget_is_returned_untouched(mode):
+    """`json-kept` is the documented behaviour: a tool result is its schema."""
+    text = json.dumps({"items": [
+        {"id": index, "body": "x" * 400} for index in range(300)]})
+    assert len(text.encode("utf-8")) > 24_576 * 4
+    out = _compress_mode(text, mode)
+    assert out == text
+    assert len(json.loads(out)["items"]) == 300
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_small_json_document_keeps_every_item(mode):
     text = _valid_json()
     out = _compress_mode(text, mode)
     parsed = json.loads(out)
     assert parsed["truncated"] is False
+    assert len(parsed["items"]) == 200
+    assert parsed["items"][0]["path"] == "/tmp/file_0.txt"
 
 
-def test_a_large_payload_says_what_it_omitted():
-    out = _compress_mode(_search_results(), "beast")
-    assert "sutra:" in out and ("elided" in out or "omitted" in out)
+@pytest.mark.parametrize("mode", MODES)
+def test_a_large_payload_names_what_it_elided(mode, tmp_path, monkeypatch):
+    """The marker must say how much went and where the bytes can be fetched.
+
+    Asserting that some string contains "sutra:" would pass on a marker that
+    lied. This checks the documented shape: the count of elided bytes and the
+    recovery id that `sutra_restore` takes.
+    """
+    import re
+
+    monkeypatch.setenv("SUTRA_STORE_DIR", str(tmp_path / "store"))
+    monkeypatch.setenv("SUTRA_STATS_FILE", str(tmp_path / "stats.jsonl"))
+    monkeypatch.setenv("SUTRA_MODE", mode)
+    text = _search_results()
+    outcome = core.process_text(text, cfg=config.resolve())
+    assert outcome.changed and outcome.id
+    assert outcome.id in outcome.output
+    marker = re.search(r"\[sutra: partial · ([\d,]+) bytes elided", outcome.output)
+    assert marker, outcome.output[:400]
+    elided = int(marker.group(1).replace(",", ""))
+    assert elided > 0
+    assert len(outcome.output.encode("utf-8")) <= len(text.encode("utf-8"))
