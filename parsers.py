@@ -23,16 +23,59 @@ true, so registration order is significance order: specific formats first.
 
 from __future__ import annotations
 
+import importlib.util
 import io
+import os
 import json
 import logging
 import re
+import sys
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from pathlib import Path
 
 from . import utf8
 
 logger = logging.getLogger(__name__)
+
+
+def _load_rust_scanner():
+    """Import the optional Rust scanner package, or ``None`` when unavailable.
+
+    The compiled module lives next to this file only in a source checkout
+    (``rust/parsers-rs/python``); an installed wheel has no ``rust`` directory
+    and therefore keeps using the pure-Python detectors. ``SUTRA_RUST_FIND=0``
+    forces that path to A/B the two implementations.
+    """
+    if os.environ.get("SUTRA_RUST_FIND", "1") == "0":
+        return None
+    init = (
+        Path(__file__).resolve().parent
+        / "rust"
+        / "parsers-rs"
+        / "python"
+        / "parsers_rs"
+        / "__init__.py"
+    )
+    if not init.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location(
+        "_sutra_parsers_rs", init, submodule_search_locations=[str(init.parent)]
+    )
+    if spec is None or spec.loader is None:  # pragma: no cover - defensive
+        return None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception:  # pragma: no cover - optional accelerator
+        sys.modules.pop(spec.name, None)
+        logger.debug("sutra: parsers_rs scanner unavailable", exc_info=True)
+        return None
+    return module
+
+
+_RUST_SCANNER = _load_rust_scanner()
 
 __all__ = [
     "Evidence",
@@ -187,12 +230,60 @@ class ParserRegistry:
 
     def __init__(self) -> None:
         self._parsers: list[Parser] = []
+        self._builtin: tuple[tuple[str, object], ...] | None = None
+        self._rust_ok = False
 
     def register(self, parser: Parser) -> Parser:
         self._parsers.append(parser)
         return parser
 
-    def find(self, text: str) -> Parser | None:
+    def __iter__(self):
+        return iter(self._parsers)
+
+    def _freeze(self) -> None:
+        """Snapshot the built-in detectors and enable the Rust fast path.
+
+        The snapshot keeps the compiled scanner in use only while the registry
+        still holds the stock parser classes with their stock ``detect``
+        functions, so a monkeypatched or user-registered parser transparently
+        falls back to the pure-Python loop.
+        """
+        self._builtin = tuple(
+            (parser.name, type(parser).detect) for parser in self._parsers
+        )
+        scanner = _RUST_SCANNER
+        if scanner is None:
+            self._rust_ok = False
+            return
+        try:
+            order = tuple(scanner.parser_order())
+        except Exception:  # pragma: no cover - optional accelerator
+            logger.debug("sutra: parsers_rs order check failed", exc_info=True)
+            self._rust_ok = False
+            return
+        self._rust_ok = order == tuple(parser.name for parser in self._parsers)
+        if not self._rust_ok:
+            logger.warning(
+                "sutra: parsers_rs detection order does not match the registry; "
+                "using the Python path"
+            )
+
+    def _is_builtin(self) -> bool:
+        builtin = self._builtin
+        if builtin is None or len(builtin) != len(self._parsers):
+            return False
+        return all(
+            name == parser.name and detect is type(parser).detect
+            for (name, detect), parser in zip(builtin, self._parsers)
+        )
+
+    def _parser_named(self, name: str) -> Parser | None:
+        for parser in self._parsers:
+            if parser.name == name:
+                return parser
+        return None
+
+    def _find_python(self, text: str) -> Parser | None:
         for parser in self._parsers:
             try:
                 if parser.detect(text):
@@ -200,10 +291,24 @@ class ParserRegistry:
             except Exception:  # pragma: no cover - defensive
                 logger.exception("sutra: parser %r raised during detect",
                                  parser.name)
+                return None
         return None
 
-    def __iter__(self):  # pragma: no cover - introspection helper
-        return iter(self._parsers)
+    def find(self, text: str) -> Parser | None:
+        if self._rust_ok and _RUST_SCANNER is not None and self._is_builtin():
+            try:
+                matches = _RUST_SCANNER.find(text)
+            except BaseException:  # pragma: no cover - optional accelerator
+                logger.debug("sutra: parsers_rs scan failed; using Python",
+                             exc_info=True)
+                matches = None
+            if matches is not None:
+                if not matches:
+                    return None
+                found = self._parser_named(matches[0][0])
+                if found is not None:
+                    return found
+        return self._find_python(text)
 
 
 PARSER_REGISTRY = ParserRegistry()
@@ -1193,3 +1298,5 @@ register_parser(IstioctlParser())
 register_parser(VeleroParser())
 register_parser(OperatorSdkParser())
 register_parser(KubebuilderParser())
+
+PARSER_REGISTRY._freeze()
