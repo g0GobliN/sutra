@@ -199,12 +199,21 @@ def test_the_useful_part_survives_every_mode(name, build, required, mode):
 
 @pytest.mark.parametrize("mode", MODES)
 def test_a_diff_is_never_rewritten(mode):
+    """`docs/contract.md` guarantees `diff-kept` byte-identical in every mode.
+
+    Equality, not "the hunks survived": a changed diff is a different patch.
+    """
     text = _diff()
     assert _compress_mode(text, mode) == text
 
 
 @pytest.mark.parametrize("mode", MODES)
 def test_a_malformed_json_document_is_left_alone(mode):
+    """`engine.compress` returns an unparseable document untouched, by contract.
+
+    The docstring states it and `stats.rule` reports no rewrite; equality is the
+    stronger form of the same promise.
+    """
     text = _malformed_json()
     assert _compress_mode(text, mode) == text
 
@@ -214,7 +223,8 @@ def test_a_json_document_over_the_budget_is_returned_untouched(mode):
     """`json-kept` is the documented behaviour: a tool result is its schema."""
     text = json.dumps({"items": [
         {"id": index, "body": "x" * 400} for index in range(300)]})
-    assert len(text.encode("utf-8")) > 24_576 * 4
+    budget = config.resolve().max_bytes
+    assert len(text.encode("utf-8")) > budget
     out = _compress_mode(text, mode)
     assert out == text
     assert len(json.loads(out)["items"]) == 300
@@ -234,9 +244,12 @@ def test_a_small_json_document_keeps_every_item(mode):
 def test_a_large_payload_names_what_it_elided(mode, tmp_path, monkeypatch):
     """The marker must say how much went and where the bytes can be fetched.
 
-    Asserting that some string contains "sutra:" would pass on a marker that
-    lied. This checks the documented shape: the count of elided bytes and the
-    recovery id that `sutra_restore` takes.
+    The format is public: `docs/recovery.md` writes it as a grammar,
+    ``"[sutra: partial · " size " bytes elided (" reason ")" … "]"``, so a test
+    that pins it is checking the documented contract, not an internal string.
+    The engine half is asserted separately: `engine.compress` without a ref
+    elides bytes and emits no marker, because only the caller that stored the
+    original can promise a recovery id.
     """
     import re
 
@@ -251,4 +264,7 @@ def test_a_large_payload_names_what_it_elided(mode, tmp_path, monkeypatch):
     assert marker, outcome.output[:400]
     elided = int(marker.group(1).replace(",", ""))
     assert elided > 0
+    raw, stats = engine.compress(text, cfg=config.resolve())
+    assert stats.rule == "head-tail"
+    assert len(raw.encode("utf-8")) < len(text.encode("utf-8"))
     assert len(outcome.output.encode("utf-8")) <= len(text.encode("utf-8"))
