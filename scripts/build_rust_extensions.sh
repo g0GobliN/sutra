@@ -42,11 +42,45 @@ for manifest in rust/*-rs/Cargo.toml; do
 
     package=$(basename "$crate_dir" | sed 's/-rs$/_rs/')
     destination="$crate_dir/python/$package/_native.abi3.so"
+    package_init="$crate_dir/python/$package/__init__.py"
+    if [ ! -f "$package_init" ]; then
+        echo "missing Python package: $package_init" >&2
+        exit 1
+    fi
     mkdir -p "$(dirname "$destination")"
     cp "$built" "$destination"
     echo "built $destination"
     built_any=1
 done
+
+# The registry order is part of the contract: `find` returns matches in the
+# order the Python registry declares its parsers. Assert it here so a drift
+# fails CI instead of silently changing first-match behaviour.
+if [ -f rust/parsers-rs/python/parsers_rs/_native.abi3.so ]; then
+    python3 - <<'PY'
+import importlib.util
+import sys
+from pathlib import Path
+
+root = Path.cwd()
+spec = importlib.util.spec_from_file_location(
+    "sutra_plugin", root / "__init__.py", submodule_search_locations=[str(root)]
+)
+pkg = importlib.util.module_from_spec(spec)
+sys.modules["sutra_plugin"] = pkg
+spec.loader.exec_module(pkg)
+parsers = importlib.import_module("sutra_plugin.parsers")
+
+scanner = parsers._RUST_SCANNER
+if scanner is None:
+    raise SystemExit("scanner extension missing after build")
+order = list(scanner.parser_order())
+registry = [parser.name for parser in parsers.PARSER_REGISTRY._parsers]
+if order != registry:
+    raise SystemExit(f"scanner order {order} != registry order {registry}")
+print(f"scanner order matches the {len(registry)}-parser registry")
+PY
+fi
 
 if [ "$built_any" -eq 0 ]; then
     echo "no Rust extension crates found under rust/" >&2

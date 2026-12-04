@@ -228,7 +228,7 @@ def _compress_and_store(text: str, *, cfg: _config.Config, tool_name: str = "",
         if not cfg.store_enabled:
             out, stats = text, _reverted(
                 stats, text, "recovery-unavailable-kept")
-        elif stats["original_bytes"] > cfg.store_max_entry_bytes:
+        elif original > cfg.store_max_entry_bytes:
             out, stats = text, _reverted(stats, text, "recovery-over-limit-kept")
         elif not marker_quoted:
             # A rewrite that does not name its own recovery id cannot be
