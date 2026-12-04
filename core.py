@@ -205,6 +205,10 @@ def _compress_and_store(text: str, *, cfg: _config.Config, tool_name: str = "",
     # Content addressing instead of a random id: the prospective id is known
     # before compression, so one pass can put it in the marker and the entry
     # is committed only when the rewrite quotes that id.
+    # The id is scoped to the caller, so two hosts sending identical bytes do
+    # not collide on one entry. A re-send from the same caller reuses the entry
+    # by id; ``Store._record_caller`` then refreshes its lifetime, so the reused
+    # entry does not inherit the first write's expiry.
     prospective_id = _recovery_id(tool_name, session_id, text)
     ref = Ref(prospective_id, cfg.store_ttl_hours) if prospective_id else None
     out, stats = engine.compress(text, ref=ref, cfg=cfg)
