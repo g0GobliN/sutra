@@ -16,11 +16,15 @@ Design rules, in priority order:
 
 from __future__ import annotations
 
+import importlib.util
 import io
 import json
 import logging
+import os
 import re
+import sys
 import time
+from pathlib import Path
 from dataclasses import asdict, dataclass, fields, replace
 from typing import Any, Iterator
 
@@ -182,8 +186,65 @@ def strip_ansi(text: str) -> str:
     return _ANSI_RE.sub("", text)
 
 
+def _load_rust_patch_detector():
+    """Import the optional compiled patch detector, or ``None``.
+
+    The module lives under ``rust/engine-rs/python`` in a source checkout; an
+    installed wheel ships no ``rust`` directory and keeps the Python path.
+    ``SUTRA_RUST_PATCH=0`` forces that path to A/B the implementations.
+    """
+    if os.environ.get("SUTRA_RUST_PATCH", "1") == "0":
+        return None
+    init = (
+        Path(__file__).resolve().parent
+        / "rust"
+        / "engine-rs"
+        / "python"
+        / "engine_rs"
+        / "__init__.py"
+    )
+    if not init.is_file():
+        return None
+    artifacts = tuple(init.parent.glob("_native*.so")) + tuple(
+        init.parent.glob("_native*.pyd")
+    )
+    if not artifacts:
+        logger.debug("sutra: engine_rs source present but not built; using Python")
+        return None
+    spec = importlib.util.spec_from_file_location(
+        "_sutra_engine_rs", init, submodule_search_locations=[str(init.parent)]
+    )
+    if spec is None or spec.loader is None:  # pragma: no cover - defensive
+        return None
+    sys.modules.pop(spec.name, None)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception:  # pragma: no cover - optional accelerator
+        sys.modules.pop(spec.name, None)
+        logger.debug("sutra: engine_rs unavailable", exc_info=True)
+        return None
+    return module
+
+
+_RUST_PATCH = _load_rust_patch_detector()
+
+
 def _looks_like_patch(text: str) -> bool:
     """True when the payload *is* a patch (or contains one) and must not move."""
+    detector = _RUST_PATCH
+    if detector is not None:
+        try:
+            return bool(detector.looks_like_patch(text))
+        except BaseException:  # pragma: no cover - optional accelerator
+            logger.debug("sutra: engine_rs patch check failed; using Python",
+                         exc_info=True)
+    return _looks_like_patch_python(text)
+
+
+def _looks_like_patch_python(text: str) -> bool:
+    """Reference implementation of :func:`_looks_like_patch`."""
     candidates = [text]
     unprefixed = _LINE_NUMBER_PREFIX_RE.sub("", text)
     if unprefixed != text:
