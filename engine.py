@@ -348,6 +348,17 @@ def _classify_work(work: str) -> Classification:
 #: from this constant rather than re-typing the punctuation.
 MARKER_PREFIX = "[sutra: partial · "
 
+def marker_id(ref: Ref | None) -> str | None:
+    """The id a marker quotes: exactly the caller's ``Ref`` id.
+
+    Markers name the id they were handed; the engine never mints an id of its
+    own for a retained original. ``core._compress_and_store`` relies on that:
+    it derives a content-addressed id, compresses once with that ``Ref``, and
+    refuses a rewrite whose marker does not quote it.
+    """
+    return ref.id if ref is not None else None
+
+
 def _marker_line(omitted: int, reason: str, ref: Ref | None, *, total: int,
                  start: int | None = None, end: int | None = None) -> str:
     """One line the model can act on: what is missing, whether it is stored, how to get it."""

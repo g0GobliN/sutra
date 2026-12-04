@@ -256,3 +256,16 @@ def test_engine_compress_quotes_the_reference_it_is_given():
     assert out != _payload()
     assert f"id={quoted}" in out, "the marker must quote the reference id"
     assert quoted in out and "id=su_" in out
+
+
+def test_text_without_a_utf8_form_is_kept_under_its_own_rule(tmp_path, monkeypatch):
+    """A lone surrogate has no id, so it is kept by name, not by accident."""
+    cfg = _cfg(tmp_path, monkeypatch)
+    text = "ok \ud800 tail\n" * 200
+
+    out, stats = core._compress_and_store(text, cfg=cfg, tool_name="terminal")
+
+    assert out == text
+    assert stats["rule"] == "invalid-utf8-kept"
+    assert stats["stored"] is False
+    assert stats["changed"] is False

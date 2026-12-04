@@ -221,12 +221,21 @@ def _compress_and_store(text: str, *, cfg: _config.Config, tool_name: str = "",
         # refused only when it does not shrink the request at all. Measure the
         # input directly: a report the engine did not fill in must not turn the
         # growth test into a stale comparison.
-        original = len(text.encode("utf-8"))
+        try:
+            original = len(text.encode("utf-8"))
+        except UnicodeEncodeError:
+            # No UTF-8 form means no recovery id and no marker, so the rewrite
+            # cannot be reversed. Keep the original under the rule that already
+            # describes this case; a lone surrogate must not surface as a
+            # crash or as a marker failure.
+            out, stats = text, _reverted(stats, text, "invalid-utf8-kept")
+            original = None
         # Price the rewrite on the bytes the host would see (marker included).
         # The length is measured eagerly so the growth rule stays observable;
         # attribution still prefers the marker rule, because a rewrite that
         # cannot be reversed must say so whatever its size.
-        grows = _rewrite_grows_bytes(original, len(out.encode("utf-8")))
+        grows = (original is not None
+                 and _rewrite_grows_bytes(original, len(out.encode("utf-8"))))
         # Read the marker structurally: exactly the id this call derived must
         # be the one the rewrite quotes, or the marker and the entry diverge.
         # ``engine.compress`` renders that id from the ``Ref`` it is handed
@@ -244,6 +253,15 @@ def _compress_and_store(text: str, *, cfg: _config.Config, tool_name: str = "",
                 stats, text, "recovery-unavailable-kept")
         elif original > cfg.store_max_entry_bytes:
             out, stats = text, _reverted(stats, text, "recovery-over-limit-kept")
+        elif out is text:
+            # The non-UTF-8 branch above already selected the rule.
+            pass
+        elif prospective_id is None:
+            # The payload has no UTF-8 form, so it can have no content-addressed
+            # id and no marker can name it. Keep it under the rule that already
+            # describes that case instead of letting the missing id read as a
+            # marker failure.
+            out, stats = text, _reverted(stats, text, "invalid-utf8-kept")
         elif not marker_quoted:
             # A rewrite that does not name its own recovery id cannot be
             # reversed, so it is not committed and nothing is retained.
