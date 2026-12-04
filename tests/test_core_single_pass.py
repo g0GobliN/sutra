@@ -189,3 +189,29 @@ def test_reused_entry_keeps_every_caller(tmp_path, monkeypatch):
     callers = [(caller["tool"], caller["session_id"]) for caller in meta["callers"]]
     assert callers == [("hermes", "s1"), ("dsh", "s2")]
     assert store.get(first.id).status == "ok"
+
+
+def test_marker_naming_another_id_is_refused(tmp_path, monkeypatch):
+    """The quoted id is compared as a token, not as a substring of prose."""
+    cfg = _cfg(tmp_path, monkeypatch)
+    other = "su_" + "b" * 32
+
+    def fake_compress(text, *, ref=None, cfg=None, **kwargs):
+        stats = {
+            "changed": True,
+            "omitted_bytes": 64,
+            "partial": False,
+            "original_bytes": len(text.encode("utf-8")),
+            "rule": "elide",
+        }
+        # A marker that names some other entry (e.g. a truncated or stale id).
+        body = text[: len(text) // 2].rstrip()
+        return f"{body}\n[sutra: partial · 64 bytes summarised · id={other}]", stats
+
+    monkeypatch.setattr(engine, "compress", fake_compress)
+    out, stats = core._compress_and_store(_payload(), cfg=cfg)
+
+    assert out == _payload()
+    assert stats["rule"] == "recovery-marker-failed-kept"
+    assert stats["stored"] is False
+    assert not list((tmp_path / "store" / "entries").glob("su_*"))

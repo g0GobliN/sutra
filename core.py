@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -28,6 +29,10 @@ from . import store as _store
 from .engine import CompressionStats, Limits, Ref
 
 logger = logging.getLogger(__name__)
+
+# Every recovery id an engine may quote. The marker is prose around this token,
+# so the token — not a substring of the whole line — is what must be compared.
+_QUOTED_ID_RE = re.compile(r"su_[0-9a-f]{32}")
 
 # Only named string fields of a dict result are candidates. A nested structure
 # or an unknown key is never rewritten.
@@ -222,9 +227,11 @@ def _compress_and_store(text: str, *, cfg: _config.Config, tool_name: str = "",
         # attribution still prefers the marker rule, because a rewrite that
         # cannot be reversed must say so whatever its size.
         grows = _rewrite_grows_bytes(original, len(out.encode("utf-8")))
+        # Read the marker structurally: exactly the id this call derived must
+        # be the one the rewrite quotes, or the marker and the entry diverge.
+        quoted_ids = set(_QUOTED_ID_RE.findall(out))
         marker_quoted = (prospective_id is not None
-                         and "[sutra:" in out
-                         and prospective_id in out)
+                         and quoted_ids == {prospective_id})
         if not cfg.store_enabled:
             out, stats = text, _reverted(
                 stats, text, "recovery-unavailable-kept")
