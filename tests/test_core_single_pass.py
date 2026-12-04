@@ -13,6 +13,7 @@ holds, including when the same bytes are compressed twice.
 import hashlib
 import os
 import re
+from pathlib import Path
 
 from conftest import plugin_module
 
@@ -71,7 +72,9 @@ def test_marker_quotes_the_stored_id_and_restores(tmp_path, monkeypatch):
     entry_id = quoted.group(1)
     assert entry_id == stats["id"]
 
-    store = store_mod.Store(store_mod.StoreConfig.from_config(cfg), telemetry_config=cfg)
+    store = store_mod.Store(
+        store_mod.StoreConfig.from_config(cfg), telemetry_config=cfg
+    )
     lookup = store.get(entry_id)
     assert lookup.status == "ok"
     assert store.read_bytes(lookup.entry) == text.encode("utf-8")
@@ -118,8 +121,9 @@ def test_store_failure_keeps_the_original(tmp_path, monkeypatch):
 
 
 def test_explicit_id_appends_nothing_to_a_live_entry(tmp_path):
-    cfg = store_mod.StoreConfig(directory=str(tmp_path / "store"), enabled=True,
-                                ttl_hours=168)
+    cfg = store_mod.StoreConfig(
+        directory=str(tmp_path / "store"), enabled=True, ttl_hours=168
+    )
     store = store_mod.Store(cfg)
     text = _payload()
     wanted = "su_" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
@@ -133,3 +137,52 @@ def test_explicit_id_appends_nothing_to_a_live_entry(tmp_path):
     assert second.id == wanted
     assert before == after
     assert store.get(wanted).status == "ok"
+
+
+def test_refused_marker_leaves_no_entry_behind(tmp_path, monkeypatch):
+    """A rewrite that fails the marker check must not retain anything.
+
+    The store write happens after every refusal check, so a marker that does
+    not quote the prospective id returns the original *and* leaves the store
+    empty: no unreachable entry is created for a rewrite nobody received.
+    """
+    cfg = _cfg(tmp_path, monkeypatch)
+
+    def fake_compress(text, *, ref=None, cfg=None, **kwargs):
+        stats = {
+            "changed": True,
+            "omitted_bytes": 64,
+            "partial": False,
+            "original_bytes": len(text.encode("utf-8")),
+            "rule": "elide",
+        }
+        # Shorter than the input, so the growth check passes; no marker.
+        return text[: len(text) // 2], stats
+
+    monkeypatch.setattr(engine, "compress", fake_compress)
+    out, stats = core._compress_and_store(_payload(), cfg=cfg)
+
+    assert out == _payload()
+    assert stats["stored"] is False
+    assert stats["id"] is None
+    assert stats["rule"] == "recovery-marker-failed-kept"
+    assert not list((tmp_path / "store" / "entries").glob("su_*"))
+
+
+def test_reused_entry_records_latest_caller(tmp_path, monkeypatch):
+    """Two tools reaching the same bytes share one entry, latest caller wins."""
+    cfg = _cfg(tmp_path, monkeypatch)
+    store_cfg = store_mod.StoreConfig.from_config(cfg)
+    store = store_mod.Store(store_cfg)
+    text = "shared bytes reachable from two hosts"
+
+    first = store.put(text, tool_name="hermes", session_id="s1")
+    second = store.put(text, tool_name="dsh", session_id="s2", entry_id=first.id)
+
+    assert second is not None
+    assert second.id == first.id
+    meta_path = Path(store.meta_path(first.id))
+    meta = __import__("json").loads(meta_path.read_text())
+    assert meta["tool"] == "dsh"
+    assert meta["session_id"] == "s2"
+    assert store.get(first.id).status == "ok"

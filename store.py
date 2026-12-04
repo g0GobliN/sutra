@@ -288,6 +288,7 @@ class Store:
             existing, readable = self._existing(entry_id, len(data), digest,
                                                 now=created)
             if existing is not None:
+                self._record_caller(entry_id, tool_name, session_id)
                 return existing
             if readable:
                 # A readable entry under this id holds different bytes. It was
@@ -356,6 +357,33 @@ class Store:
             tool=meta["tool"],
             session_id=meta["session_id"],
         )
+
+    def _record_caller(self, entry_id: str, tool_name: str,
+                       session_id: str) -> None:
+        """Refresh who last referenced a reused, content-addressed entry.
+
+        The id is derived from the payload, so the same bytes reached from a
+        different tool or session resolve to the same entry. Keeping the first
+        writer's metadata would describe a caller that no longer owns the
+        reference, so the metadata follows the latest one. The data file is
+        never rewritten, and a metadata failure cannot fail the write.
+        """
+        meta = self._read_meta(entry_id)
+        if meta is None:
+            return
+        tool = str(tool_name or "")[:64]
+        session = str(session_id or "")[:64]
+        if meta.get("tool") == tool and meta.get("session_id") == session:
+            return
+        updated = dict(meta)
+        updated["tool"] = tool
+        updated["session_id"] = session
+        try:
+            self._write_atomic(self.meta_path(entry_id),
+                               json.dumps(updated, sort_keys=True)
+                               .encode("utf-8"))
+        except OSError:  # pragma: no cover - best effort observability
+            logger.warning("sutra: could not refresh store entry metadata")
 
     def _existing(self, entry_id: str, size: int, digest: str,
                   now: float) -> tuple[Entry | None, bool]:

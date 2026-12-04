@@ -291,7 +291,7 @@ class ParserRegistry:
             except Exception:  # pragma: no cover - defensive
                 logger.exception("sutra: parser %r raised during detect",
                                  parser.name)
-                return None
+                continue
         return None
 
     def find(self, text: str) -> Parser | None:
@@ -308,6 +308,11 @@ class ParserRegistry:
                 found = self._parser_named(matches[0][0])
                 if found is not None:
                     return found
+                # The extension and the Python registry disagree; stop
+                # trusting the fast path for the rest of the process.
+                logger.warning("sutra: parsers_rs returned unknown parser %r; "
+                               "disabling it", matches[0][0])
+                self._rust_ok = False
         return self._find_python(text)
 
 
