@@ -114,7 +114,13 @@ jobs:
 
   # Portability evidence for the POSIX path (permissions, symlinks, atomic
   # replace) that the Linux job alone does not provide.
+  # Hosted macOS runners have not been assigned on this repository: two
+  # consecutive runs sat queued for 15 minutes and were cancelled with no
+  # runner name, so a PR check that can never start would block every pull
+  # request. Keep the coverage where it can run (pushes to main, manual runs)
+  # instead of hiding the job behind `continue-on-error`.
   macos:
+    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     timeout-minutes: 30
     steps:

@@ -45,6 +45,9 @@ from .telemetry import get_telemetry
 logger = logging.getLogger(__name__)
 
 ID_RE = re.compile(r"^su_[0-9a-f]{32}$")
+
+# Keep the caller trail bounded; the entry is a payload, not an audit log.
+_CALLERS_MAX = 8
 DATA_SUFFIX = ".txt"
 META_SUFFIX = ".json"
 TMP_PREFIX = ".tmp-"
@@ -252,14 +255,24 @@ class Store:
     # -- writes -------------------------------------------------------------
 
     def put(self, text: str, *, tool_name: str = "", session_id: str = "",
-            now: float | None = None) -> Entry | None:
-        """Retain ``text`` and keep the store inside its budget, atomically."""
+            now: float | None = None,
+            entry_id: str | None = None) -> Entry | None:
+        """Retain ``text`` and keep the store inside its budget, atomically.
+
+        ``entry_id`` is public on purpose: a caller that derives the id from
+        the payload (content addressing) can name it in a marker before the
+        write is committed, and a repeat of the same payload resolves to the
+        entry the earlier call wrote instead of
+        a second copy. An existing, readable entry under that id is reused
+        as-is; its data file is never rewritten.
+        """
         with self._write_lock:
             return self._put(text, tool_name=tool_name, session_id=session_id,
-                             now=now)
+                             now=now, entry_id=entry_id)
 
     def _put(self, text: str, *, tool_name: str = "", session_id: str = "",
-             now: float | None = None) -> Entry | None:
+             now: float | None = None,
+             entry_id: str | None = None) -> Entry | None:
         """Retain ``text`` byte-for-byte, or return None (disabled/failed/too big)."""
         if not self.config.enabled:
             return None
@@ -269,17 +282,42 @@ class Store:
             return None
         if len(data) > self.config.max_entry_bytes:
             return None
+        if entry_id is not None and not ID_RE.match(str(entry_id)):
+            logger.warning("sutra: refusing an invalid explicit store id")
+            return None
         created = time.time() if now is None else now
-        entry_id = "su_" + secrets.token_hex(16)
-        data_path = self.data_path(entry_id)
-        meta_path = self.meta_path(entry_id)
+        digest = hashlib.sha256(data).hexdigest()
+        if entry_id is not None:
+            existing, readable = self._existing(entry_id, len(data), digest,
+                                                now=created)
+            if existing is not None:
+                # The id is derived from the bytes, so a second tool reaching
+                # the same payload reuses this entry. Its ``tool``/``session_id``
+                # stay the writer's provenance; the caller is appended to
+                # ``callers`` instead of replacing it, and the data file is not
+                # rewritten.
+                self._record_caller(entry_id, tool_name, session_id)
+                return existing
+            if readable:
+                # A readable entry under this id holds different bytes. It was
+                # written under an id another marker may already quote, so it
+                # is never overwritten; the caller keeps the original instead.
+                logger.warning(
+                    "sutra: explicit store id already holds other bytes; not overwriting")
+                return None
+            data_path = self.data_path(entry_id)
+            meta_path = self.meta_path(entry_id)
+        else:
+            entry_id = "su_" + secrets.token_hex(16)
+            data_path = self.data_path(entry_id)
+            meta_path = self.meta_path(entry_id)
         try:
             self._ensure_dir()
             meta = {
                 "id": entry_id,
                 "created_at": created,
                 "original_bytes": len(data),
-                "sha256": hashlib.sha256(data).hexdigest(),
+                "sha256": digest,
                 "tool": str(tool_name or "")[:64],
                 "session_id": str(session_id or "")[:64],
                 "version": 1,
@@ -327,6 +365,93 @@ class Store:
             tool=meta["tool"],
             session_id=meta["session_id"],
         )
+
+    def _record_caller(self, entry_id: str, tool_name: str,
+                       session_id: str) -> None:
+        """Append the caller to a reused, content-addressed entry's metadata.
+
+        The id is derived from the payload, so the same bytes reached from a
+        different tool or session resolve to the same entry. The writer that
+        created it ("tool"/"session_id") is provenance and never rewritten;
+        each later reference is appended to ``callers`` so an operator can see
+        every consumer instead of only the last one. The data file is never
+        rewritten, and a metadata failure cannot fail the write.
+        """
+        meta = self._read_meta(entry_id)
+        if meta is None:
+            return
+        tool = str(tool_name or "")[:64]
+        session = str(session_id or "")[:64]
+        callers = meta.get("callers")
+        if not isinstance(callers, list):
+            callers = []
+            writer = {
+                "tool": str(meta.get("tool") or "")[:64],
+                "session_id": str(meta.get("session_id") or "")[:64],
+            }
+            if writer["tool"] or writer["session_id"]:
+                callers.append(writer)
+        if callers and callers[-1].get("tool") == tool \
+                and callers[-1].get("session_id") == session:
+            return
+        callers.append({"tool": tool, "session_id": session,
+                        "at": round(time.time(), 3)})
+        updated = dict(meta)
+        updated["callers"] = callers[-_CALLERS_MAX:]
+        try:
+            self._write_atomic(self.meta_path(entry_id),
+                               json.dumps(updated, sort_keys=True)
+                               .encode("utf-8"))
+        except OSError:  # pragma: no cover - best effort observability
+            logger.warning("sutra: could not record store entry caller")
+
+    def _existing(self, entry_id: str, size: int, digest: str,
+                  now: float) -> tuple[Entry | None, bool]:
+        """The entry already stored under ``entry_id`` and whether it is readable.
+
+        ``(entry, True)`` is a reuse hit; ``(None, True)`` means a readable
+        entry holds *different* bytes, so the caller must not overwrite it;
+        ``(None, False)`` means there is nothing usable to reuse and the id is
+        free (an expired or truncated entry is removed first, exactly as a
+        lookup would).
+        """
+        meta = self._read_meta(entry_id)
+        if meta is None:
+            return None, False
+        try:
+            created = float(meta.get("created_at") or 0)
+            stored = int(meta.get("original_bytes") or 0)
+        except (TypeError, ValueError):
+            self.delete(entry_id)
+            return None, False
+        if stored != size:
+            # The id came from the caller, so a live entry under it may
+            # already be quoted by a marker; replace it with neither the old
+            # bytes nor the new ones.
+            return None, True
+        if self.config.ttl_hours > 0 and now - created > self.config.ttl_hours * 3_600:
+            self.delete(entry_id)
+            return None, False
+        try:
+            if os.path.getsize(self.data_path(entry_id)) != size:
+                # Interrupted or truncated write: never reuse a partial entry.
+                self.delete(entry_id)
+                return None, False
+        except OSError:
+            self.delete(entry_id)  # orphaned meta: no data file behind it
+            return None, False
+        if str(meta.get("sha256") or "") != digest:
+            return None, True
+        return Entry(
+            id=entry_id,
+            original_bytes=size,
+            sha256=digest,
+            created_at=created,
+            data_path=self.data_path(entry_id),
+            meta_path=self.meta_path(entry_id),
+            tool=str(meta.get("tool") or ""),
+            session_id=str(meta.get("session_id") or ""),
+        ), True
 
     def _write_atomic(self, path: str, data: bytes) -> None:
         tmp = os.path.join(

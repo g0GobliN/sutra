@@ -44,3 +44,6 @@ compressed.json
 detect.txt
 doctor.json
 restored.json
+
+# rust-anything appends gate results per run
+rust/audit.jsonl

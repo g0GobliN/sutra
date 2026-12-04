@@ -89,7 +89,10 @@ def test_another_session_has_its_own_index():
     second = _first(text, session="session-c")
     assert second.changed
     assert not second.output.startswith("[sutra: repeated output")
-    assert second.id != first.id
+    assert second.rule != "reuse", "another session's index must not serve this one"
+    # Ids are content-addressed now, so identical bytes name the same entry;
+    # independence of the indexes is what the marker and the rule above prove.
+    assert second.id == first.id
 
 
 def test_a_payload_below_the_reuse_threshold_is_not_remembered(monkeypatch):
@@ -129,7 +132,11 @@ def test_a_pruned_entry_falls_back_to_normal_compression():
     second = _first(text, session="session-pruned")
     assert "[sutra: partial" in second.output
     assert "[sutra: repeated output" not in second.output
-    assert second.id != first.id
+    assert second.rule != "reuse", "a pruned entry must be recompressed, not reused"
+    # Content addressing makes the recompressed text name the same id; what
+    # matters is that the deleted entry was written again and is readable.
+    assert second.id == first.id
+    assert store.get(second.id).status == "ok"
 
 
 def test_diffs_are_never_reused():

@@ -1,0 +1,27 @@
+{
+  "unit": "utf8.py",
+  "files": 1,
+  "fingerprint": "9d09ef3bdea68965",
+  "loosened": {
+    "float_tolerance": null,
+    "ignore_key_order": false,
+    "messages": false
+  },
+  "cases": 950,
+  "cases_hash": "a1a09a0aa1c7bad6",
+  "coverage": {
+    "lines": 15,
+    "reached": 15,
+    "files": [
+      {
+        "file": "utf8.py",
+        "lines": 15,
+        "reached": 15,
+        "missed": ""
+      }
+    ]
+  },
+  "generated": 950,
+  "dropped": 0,
+  "inapplicable": 0
+}
