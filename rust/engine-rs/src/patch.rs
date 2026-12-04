@@ -6,9 +6,7 @@ use std::sync::OnceLock;
 
 fn diff_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"(?m)^(diff --git |--- a/|\+\+\+ b/|@@ )").expect("diff re")
-    })
+    RE.get_or_init(|| Regex::new(r"(?m)^(diff --git |--- a/|\+\+\+ b/|@@ )").expect("diff re"))
 }
 
 fn line_prefix_re() -> &'static Regex {
@@ -21,8 +19,7 @@ fn line_prefix_re() -> &'static Regex {
 fn change_cmd_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?m)^[0-9]+(?:,[0-9]+)?[acd][0-9]+(?:,[0-9]+)?$")
-            .expect("change cmd re")
+        Regex::new(r"(?m)^[0-9]+(?:,[0-9]+)?[acd][0-9]+(?:,[0-9]+)?$").expect("change cmd re")
     })
 }
 
@@ -45,42 +42,40 @@ fn trim_py(s: &str) -> &str {
     s.trim_matches(py_is_space)
 }
 
-/// Python's `str.splitlines` boundaries, in the order it treats them.
+/// Split exactly where Python's `str.splitlines()` splits: LF, CR, CRLF, VT,
+/// FF, FS, GS, RS, NEL, LINE SEPARATOR and PARAGRAPH SEPARATOR. `\x1f` (US) is
+/// text, not a boundary, and iterating chars avoids byte-slice bounds.
 fn split_lines(s: &str) -> Vec<&str> {
-    let bytes = s.as_bytes();
     let mut out = Vec::new();
     let mut start = 0usize;
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let b = bytes[i];
-        let width = match b {
-            b'\n' | b'\r' | 0x0b | 0x0c | 0x1c..=0x1e => {
-                if b == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
-                    2
-                } else {
-                    1
-                }
+    let mut iter = s.char_indices().peekable();
+    while let Some((i, c)) = iter.next() {
+        let boundary = matches!(
+            c,
+            '\n' | '\r'
+                | '\u{0b}'
+                | '\u{0c}'
+                | '\u{1c}'
+                | '\u{1d}'
+                | '\u{1e}'
+                | '\u{85}'
+                | '\u{2028}'
+                | '\u{2029}'
+        );
+        if !boundary {
+            continue;
+        }
+        let mut width = c.len_utf8();
+        if c == '\r' {
+            if let Some(&(_, '\n')) = iter.peek() {
+                iter.next();
+                width += 1;
             }
-            0xc2 if bytes.get(i + 1) == Some(&0x85) => 2, // U+0085 NEL
-            0xe2 => {
-                let rest = &bytes[i + 1..bytes.len().min(i + 3)];
-                if rest == [0x80, 0xa8] || rest == [0x80, 0xa9] {
-                    3
-                } else {
-                    i += 1;
-                    continue;
-                }
-            }
-            _ => {
-                i += 1;
-                continue;
-            }
-        };
+        }
         out.push(&s[start..i]);
-        i += width;
-        start = i;
+        start = i + width;
     }
-    if start < bytes.len() {
+    if start < s.len() {
         out.push(&s[start..]);
     }
     out
@@ -118,7 +113,7 @@ pub fn looks_like_patch(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::looks_like_patch;
+    use super::{looks_like_patch, split_lines};
 
     #[test]
     fn control_characters_are_not_line_boundaries_beyond_python() {
