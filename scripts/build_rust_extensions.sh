@@ -37,7 +37,8 @@ for manifest in rust/*-rs/Cargo.toml; do
     # cargo names the artifact per platform: lib<name>.so (Linux),
     # lib<name>.dylib (macOS), <name>.dll (Windows). Pick the one it built.
     built=""
-    for candidate in "$crate_dir"/target/release/lib"$lib_name".* \
+    for candidate in "$crate_dir"/target/release/lib"$lib_name".so \
+                     "$crate_dir"/target/release/lib"$lib_name".dylib \
                      "$crate_dir"/target/release/"$lib_name".dll; do
         [ -f "$candidate" ] && built="$candidate" && break
     done
