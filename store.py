@@ -79,6 +79,26 @@ class _Accounting:
     index: dict[str, tuple[float, int, float]] = field(default_factory=dict)
 
 
+
+def _is_expired(meta: dict[str, Any], ttl_hours: int, now: float) -> bool:
+    """Whether an entry's lifetime has run out.
+
+    A reuse writes ``expires_at``, an explicit wall-clock deadline, so the
+    entry a later send reuses is measured from that send rather than from the
+    first write. Older entries without the field fall back to the usual
+    created/refreshed hours.
+    """
+    if ttl_hours <= 0:
+        return False
+    deadline = meta.get("expires_at")
+    if deadline is not None:
+        try:
+            return now > float(deadline)
+        except (TypeError, ValueError):
+            pass
+    created = float(meta.get("refreshed_at") or meta.get("created_at") or 0)
+    return now - created > ttl_hours * 3_600
+
 _ACCOUNTING_LOCK = threading.Lock()
 _ACCOUNTING: dict[str, _Accounting] = {}
 
@@ -402,7 +422,10 @@ class Store:
         # Reuse counts as a use: without this the second caller inherits the
         # first write's expiry, and an entry still being sent can expire under
         # the caller holding a marker that names it.
-        updated["refreshed_at"] = round(time.time(), 3)
+        now = time.time()
+        updated["refreshed_at"] = round(now, 3)
+        if self.config.ttl_hours > 0:
+            updated["expires_at"] = round(now + self.config.ttl_hours * 3_600, 3)
         updated["callers"] = callers[-_CALLERS_MAX:]
         try:
             self._write_atomic(self.meta_path(entry_id),
@@ -435,7 +458,7 @@ class Store:
             # already be quoted by a marker; replace it with neither the old
             # bytes nor the new ones.
             return None, True
-        if self.config.ttl_hours > 0 and now - created > self.config.ttl_hours * 3_600:
+        if _is_expired(meta, self.config.ttl_hours, now):
             self.delete(entry_id)
             return None, False
         try:
@@ -525,7 +548,7 @@ class Store:
         except (TypeError, ValueError):
             self._telemetry.record_recovery("missing")
             return Lookup(None, "missing")
-        if self.config.ttl_hours > 0 and now - created > self.config.ttl_hours * 3_600:
+        if _is_expired(meta, self.config.ttl_hours, now):
             self.delete(entry_id)
             _record_cleanup({"expired": 1, "bytes": size})
             self._telemetry.record_recovery("expired")
