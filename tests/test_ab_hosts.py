@@ -242,7 +242,10 @@ def test_dsh_store_reader_accepts_the_name_the_harness_writes(tmp_path):
 def test_dsh_session_discovery_refuses_stores_from_before_the_launch(tmp_path):
     old = write_store(tmp_path, "session-old", assistant(1, 1, 0) + "\n")
     stale = time.time() - 600
-    os.utime(old, (stale, stale))
+    # Both files if the store is compressed: discovery looks at every
+    # session file, so touching only the plain one leaves the store fresh.
+    for path in old.parent.glob("session.*.jsonl*"):
+        os.utime(path, (stale, stale))
     workspace = pathlib.Path("/tmp/work")
     build = args(dsh_home=str(tmp_path))
     assert dsh.session_id("", "", workspace, time.time(), build) is None
