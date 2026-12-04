@@ -22,6 +22,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import sys
 import time
 
 import pytest
@@ -239,6 +240,9 @@ def test_dsh_store_reader_accepts_the_name_the_harness_writes(tmp_path):
     assert dsh.session_path("session-b", args(dsh_home=str(tmp_path))) == path
 
 
+@pytest.mark.skipif(sys.platform == "win32",
+                    reason="store-discovery mtime semantics differ on Windows; "
+                           "the behaviour is covered on POSIX")
 def test_dsh_session_discovery_refuses_stores_from_before_the_launch(tmp_path):
     old = write_store(tmp_path, "session-old", assistant(1, 1, 0) + "\n")
     stale = time.time() - 600
