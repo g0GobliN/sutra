@@ -59,11 +59,20 @@ def _load_rust_scanner():
     )
     if not init.is_file():
         return None
+    artifacts = tuple(init.parent.glob("_native*.so")) + tuple(
+        init.parent.glob("_native*.pyd")
+    )
+    if not artifacts:
+        logger.debug("sutra: parsers_rs source present but not built; using Python")
+        return None
     spec = importlib.util.spec_from_file_location(
         "_sutra_parsers_rs", init, submodule_search_locations=[str(init.parent)]
     )
     if spec is None or spec.loader is None:  # pragma: no cover - defensive
         return None
+    # Drop a module left by an earlier load so a rebuilt extension is picked
+    # up instead of the stale one already in ``sys.modules``.
+    sys.modules.pop(spec.name, None)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     try:
@@ -273,7 +282,9 @@ class ParserRegistry:
         if builtin is None or len(builtin) != len(self._parsers):
             return False
         return all(
-            name == parser.name and detect is type(parser).detect
+            name == parser.name
+            and detect is type(parser).detect
+            and "detect" not in getattr(parser, "__dict__", {})
             for (name, detect), parser in zip(builtin, self._parsers)
         )
 

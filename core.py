@@ -213,10 +213,10 @@ def _compress_and_store(text: str, *, cfg: _config.Config, tool_name: str = "",
     elif stats.get("changed"):
         # The marker is already inside ``out``, so pricing the rewrite against
         # the bytes the host would bill is the whole cost check: a rewrite is
-        # refused only when it does not shrink the request at all. Fall back
-        # to the real input length, not 0: a missing ``original_bytes`` must
-        # not turn the growth test into a refusal.
-        original = int(stats.get("original_bytes") or len(text.encode("utf-8")))
+        # refused only when it does not shrink the request at all. Measure the
+        # input directly: a report the engine did not fill in must not turn the
+        # growth test into a stale comparison.
+        original = len(text.encode("utf-8"))
         # Price the rewrite on the bytes the host would see (marker included).
         # The length is measured eagerly so the growth rule stays observable;
         # attribution still prefers the marker rule, because a rewrite that

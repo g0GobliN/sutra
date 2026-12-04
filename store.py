@@ -45,6 +45,9 @@ from .telemetry import get_telemetry
 logger = logging.getLogger(__name__)
 
 ID_RE = re.compile(r"^su_[0-9a-f]{32}$")
+
+# Keep the caller trail bounded; the entry is a payload, not an audit log.
+_CALLERS_MAX = 8
 DATA_SUFFIX = ".txt"
 META_SUFFIX = ".json"
 TMP_PREFIX = ".tmp-"
@@ -360,30 +363,42 @@ class Store:
 
     def _record_caller(self, entry_id: str, tool_name: str,
                        session_id: str) -> None:
-        """Refresh who last referenced a reused, content-addressed entry.
+        """Append the caller to a reused, content-addressed entry's metadata.
 
         The id is derived from the payload, so the same bytes reached from a
-        different tool or session resolve to the same entry. Keeping the first
-        writer's metadata would describe a caller that no longer owns the
-        reference, so the metadata follows the latest one. The data file is
-        never rewritten, and a metadata failure cannot fail the write.
+        different tool or session resolve to the same entry. The writer that
+        created it ("tool"/"session_id") is provenance and never rewritten;
+        each later reference is appended to ``callers`` so an operator can see
+        every consumer instead of only the last one. The data file is never
+        rewritten, and a metadata failure cannot fail the write.
         """
         meta = self._read_meta(entry_id)
         if meta is None:
             return
         tool = str(tool_name or "")[:64]
         session = str(session_id or "")[:64]
-        if meta.get("tool") == tool and meta.get("session_id") == session:
+        callers = meta.get("callers")
+        if not isinstance(callers, list):
+            callers = []
+            writer = {
+                "tool": str(meta.get("tool") or "")[:64],
+                "session_id": str(meta.get("session_id") or "")[:64],
+            }
+            if writer["tool"] or writer["session_id"]:
+                callers.append(writer)
+        if callers and callers[-1].get("tool") == tool \
+                and callers[-1].get("session_id") == session:
             return
+        callers.append({"tool": tool, "session_id": session,
+                        "at": round(time.time(), 3)})
         updated = dict(meta)
-        updated["tool"] = tool
-        updated["session_id"] = session
+        updated["callers"] = callers[-_CALLERS_MAX:]
         try:
             self._write_atomic(self.meta_path(entry_id),
                                json.dumps(updated, sort_keys=True)
                                .encode("utf-8"))
         except OSError:  # pragma: no cover - best effort observability
-            logger.warning("sutra: could not refresh store entry metadata")
+            logger.warning("sutra: could not record store entry caller")
 
     def _existing(self, entry_id: str, size: int, digest: str,
                   now: float) -> tuple[Entry | None, bool]:
