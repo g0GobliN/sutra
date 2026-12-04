@@ -425,8 +425,10 @@ class Store:
             self.delete(entry_id)
             return None, False
         if stored != size:
-            self.delete(entry_id)
-            return None, False
+            # The id came from the caller, so a live entry under it may
+            # already be quoted by a marker; replace it with neither the old
+            # bytes nor the new ones.
+            return None, True
         if self.config.ttl_hours > 0 and now - created > self.config.ttl_hours * 3_600:
             self.delete(entry_id)
             return None, False
