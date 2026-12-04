@@ -12,6 +12,8 @@ fn diff_re() -> &'static Regex {
 }
 
 fn line_prefix_re() -> &'static Regex {
+    // Python's `\d` on `str` is Unicode `Nd`, so `\p{Nd}` is the same set
+    // (ASCII `[0-9]` would not strip "١|" after `textwrap.indent`).
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"(?m)^\p{Nd}+\|").expect("prefix re"))
 }
@@ -88,13 +90,13 @@ fn candidate_is_patch(candidate: &str) -> bool {
     if diff_re().is_match(candidate) {
         return true;
     }
-    let lines: Vec<&str> = split_lines(candidate)
+    let mut lines = split_lines(candidate)
         .into_iter()
-        .filter(|line| !trim_py(line).is_empty())
-        .take(2)
-        .collect();
-    if lines.len() == 2 && lines[0].starts_with("--- ") && lines[1].starts_with("+++ ") {
-        return true;
+        .filter(|line| !trim_py(line).is_empty());
+    if let (Some(first), Some(second)) = (lines.next(), lines.next()) {
+        if first.starts_with("--- ") && second.starts_with("+++ ") {
+            return true;
+        }
     }
     change_cmd_re().is_match(candidate)
         && lt_re().is_match(candidate)

@@ -31,6 +31,9 @@ HANDCRAFTED = [
     "--- x\n+++ y\n",
     "--- x\n\n+++ y\n",
     "1|--- a/x\n2|+++ b/x\n",
+    # `\d` in Python is Unicode `Nd`; a mid-line prefix is not anchored.
+    "\u0661|--- a/x\n\u0662|+++ b/x\n",
+    "x 1|y\n--- a/x\n+++ b/x\n",
     "12|diff --git a/x b/x\n",
     "1|plain text\n2|more text\n",
     "2c2\n< old\n---\n> new\n",
