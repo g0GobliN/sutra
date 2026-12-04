@@ -91,7 +91,8 @@ FAMILY_PAYLOADS = {
 }
 
 
-def _fragments() -> list[str]:
+def _control_bytes() -> list[str]:
+    """Whitespace and ANSI sequences that detection and stripping touch."""
     return [
         "",
         " ",
@@ -102,6 +103,12 @@ def _fragments() -> list[str]:
         "\x1b[31m",
         "\x1b[0m",
         "\x1b[1;32m",
+    ]
+
+
+def _tool_markers() -> list[str]:
+    """One distinctive fragment per registered parser family."""
+    return [
         "error TS1",
         "error TS０１",
         "PASS",
@@ -141,6 +148,12 @@ def _fragments() -> list[str]:
         "yarn install v",
         "error Error:",
         "[1/4]",
+    ]
+
+
+def _text_samples() -> list[str]:
+    """Structural, Unicode and boundary cases the predicates must agree on."""
+    return [
         "#1 [1/2]",
         "ERROR:",
         "failed to solve",
@@ -180,6 +193,10 @@ def _fragments() -> list[str]:
         "]",
         "a" * 200,
     ]
+
+
+def _fragments() -> list[str]:
+    return _control_bytes() + _tool_markers() + _text_samples()
 
 
 def generated_payloads(count: int = 600) -> list[str]:

@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Builds every rust/*-rs crate and drops the shared object where
+# its Python package imports it; CI runs this before the suite so
+# the differential tests exercise the extension instead of skipping.
 # Build the optional Rust extension modules and copy each into the Python
 # package that imports it. Every extension is optional: `sutra` falls back to
 # the pure-Python implementation when a module is missing, so this script only

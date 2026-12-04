@@ -256,10 +256,10 @@ class Store:
             entry_id: str | None = None) -> Entry | None:
         """Retain ``text`` and keep the store inside its budget, atomically.
 
-        ``entry_id`` pins the identifier instead of minting a random one. A
-        caller that derives it from the payload (content addressing) can name
-        the id in a marker before the write is committed, and a repeat of the
-        same payload resolves to the entry the earlier call wrote instead of
+        ``entry_id`` is public on purpose: a caller that derives the id from
+        the payload (content addressing) can name it in a marker before the
+        write is committed, and a repeat of the same payload resolves to the
+        entry the earlier call wrote instead of
         a second copy. An existing, readable entry under that id is reused
         as-is; its data file is never rewritten.
         """

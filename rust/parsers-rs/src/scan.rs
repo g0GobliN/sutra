@@ -13,7 +13,8 @@ use regex::Regex;
 
 use crate::chars::{is_space, is_word};
 
-/// Detection order, mirroring the `parsers.py` registration order.
+/// Detection order, mirroring the `parsers.py` registration order exactly
+/// (`tests/test_parsers_rust.py::test_scanner_order_matches_the_registry`).
 pub const ORDER: [&str; 26] = [
     "tsc",
     "jest",
