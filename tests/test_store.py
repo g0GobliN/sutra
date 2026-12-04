@@ -168,3 +168,17 @@ def test_store_path_traversal_id_is_rejected(tmp_path):
     store = Store(_config(tmp_path / "store"))
     assert store.get("../etc/passwd").status == "invalid"
     assert store.get("su_" + "a" * 32 + "/..").status == "invalid"
+
+
+def test_an_explicit_id_never_reuses_bytes_it_did_not_write(tmp_path):
+    sutra_store = Store(_config(tmp_path))
+    """A content-addressed id is validated, not trusted by name."""
+    first = sutra_store.put("the payload the id was derived from", entry_id="su_" + "a" * 32)
+    assert first is not None
+    second = sutra_store.put("different bytes, same name", entry_id="su_" + "a" * 32)
+    third = sutra_store.put("other", entry_id="su_" + "a" * 32)
+    assert second is None, "a readable entry with other bytes must be refused"
+    assert third is None, "a different size is a different payload too"
+    found = sutra_store.get(first.id)
+    assert found.status == "ok"
+    assert sutra_store.read_bytes(found.entry).decode() == "the payload the id was derived from"
