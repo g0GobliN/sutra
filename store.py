@@ -397,6 +397,10 @@ class Store:
         callers.append({"tool": tool, "session_id": session,
                         "at": round(time.time(), 3)})
         updated = dict(meta)
+        # Reuse counts as a use: without this the second caller inherits the
+        # first write's expiry, and an entry still being sent can expire under
+        # the caller holding a marker that names it.
+        updated["refreshed_at"] = round(time.time(), 3)
         updated["callers"] = callers[-_CALLERS_MAX:]
         try:
             self._write_atomic(self.meta_path(entry_id),
@@ -419,7 +423,7 @@ class Store:
         if meta is None:
             return None, False
         try:
-            created = float(meta.get("created_at") or 0)
+            created = float(meta.get("refreshed_at") or meta.get("created_at") or 0)
             stored = int(meta.get("original_bytes") or 0)
         except (TypeError, ValueError):
             self.delete(entry_id)
@@ -514,7 +518,7 @@ class Store:
             self._telemetry.record_recovery("missing")
             return Lookup(None, "missing")
         try:
-            created = float(meta.get("created_at") or 0)
+            created = float(meta.get("refreshed_at") or meta.get("created_at") or 0)
             size = int(meta.get("original_bytes") or 0)
         except (TypeError, ValueError):
             self._telemetry.record_recovery("missing")
@@ -666,7 +670,7 @@ class Store:
                             discards.append(stem)
                         continue
                     try:
-                        created = float(meta.get("created_at"))
+                        created = float(meta.get("refreshed_at") or meta.get("created_at"))
                     except (TypeError, ValueError):
                         created = now - self._age(path, now)
                     size = self._age(path, now, size=True)

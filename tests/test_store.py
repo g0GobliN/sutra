@@ -6,6 +6,7 @@ behaviour. No test touches the network or the wider file system.
 """
 
 import hashlib
+import json
 import os
 import stat
 import time
@@ -182,3 +183,23 @@ def test_an_explicit_id_never_reuses_bytes_it_did_not_write(tmp_path):
     found = sutra_store.get(first.id)
     assert found.status == "ok"
     assert sutra_store.read_bytes(found.entry).decode() == "the payload the id was derived from"
+
+
+def test_a_later_caller_refreshes_the_lifetime_it_reuses(tmp_path):
+    """Reuse counts as a use, so an entry cannot expire under its marker."""
+    store = Store(_config(tmp_path, ttl_hours=1))
+    text = "refreshed lifetime " * 40
+    entry = store.put(text, tool_name="hermes", session_id="s1")
+    assert entry is not None
+    meta = store._read_meta(entry.id)
+    assert meta is not None
+    meta["created_at"] = __import__("time").time() - 7200
+    meta.pop("refreshed_at", None)
+    path = store.meta_path(entry.id)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(meta, fh)
+    assert Store(_config(tmp_path, ttl_hours=1)).get(entry.id).status != "ok"
+    again = store.put(text, tool_name="hermes", session_id="s1",
+                      entry_id=entry.id)
+    assert again is not None and again.id == entry.id
+    assert Store(_config(tmp_path, ttl_hours=1)).get(entry.id).status == "ok"

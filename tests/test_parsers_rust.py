@@ -382,3 +382,20 @@ def test_a_class_patch_made_before_the_freeze_never_uses_the_scanner(monkeypatch
 
     assert registry._is_builtin() is False
     assert registry._rust_ok is False
+
+
+def test_a_class_patch_after_the_freeze_is_not_used():
+    """The snapshot is compared against the live class, not itself.
+
+    A test or plugin that swaps ``detect`` after ``_freeze`` must send the
+    request down the Python path: the frozen function and the live one stop
+    being the same object, which is exactly what ``_is_builtin`` asks.
+    """
+    registry = parsers.PARSER_REGISTRY
+    original = type(registry._parsers[0]).detect
+    try:
+        type(registry._parsers[0]).detect = lambda self, text: False
+        assert registry._is_builtin() is False
+    finally:
+        type(registry._parsers[0]).detect = original
+    assert registry._is_builtin() is True

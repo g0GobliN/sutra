@@ -287,17 +287,21 @@ class ParserRegistry:
         builtin = self._builtin
         if builtin is None or len(builtin) != len(self._parsers):
             return False
-        return all(
-            name == parser.name
-            and cls is type(parser)
-            and detect is type(parser).detect
-            and parser.detect.__func__ is detect
-            and detect.__module__ == module == __name__
-            and qualname == f"{cls.__name__}.detect"
-            and "detect" not in getattr(parser, "__dict__", {})
-            for (name, cls, detect, module, qualname), parser
-            in zip(builtin, self._parsers)
-        )
+        for (name, cls, detect, module, qualname), parser in zip(builtin, self._parsers):
+            # Ask the live class what would actually run, then require it to be
+            # the frozen function. A patch applied *after* the freeze changes
+            # ``live`` and fails this line; the module/qualname check catches a
+            # wrapper that reuses the attribute name before the freeze.
+            live = type(parser).detect
+            if (name != parser.name
+                    or cls is not type(parser)
+                    or live is not detect
+                    or parser.detect.__func__ is not live
+                    or getattr(live, "__module__", None) != module
+                    or getattr(live, "__qualname__", None) != qualname
+                    or "detect" in getattr(parser, "__dict__", {})):
+                return False
+        return True
 
     def _parser_named(self, name: str) -> Parser | None:
         for parser in self._parsers:
