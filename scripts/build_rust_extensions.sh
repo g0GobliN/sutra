@@ -10,6 +10,15 @@
 # Usage: scripts/build_rust_extensions.sh
 set -euo pipefail
 
+# ``--optional`` degrades a missing or too-old toolchain to a warning: a user
+# install can then run the Python path without the accelerator. CI calls this
+# script without the flag on purpose, so a broken accelerator fails the build
+# instead of silently rotting.
+optional=0
+if [[ "${1:-}" == "--optional" ]]; then
+    optional=1
+fi
+
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo_root"
 
@@ -32,7 +41,14 @@ for manifest in rust/*-rs/Cargo.toml; do
         continue
     fi
 
-    (cd "$crate_dir" && cargo build --release)
+    if ! (cd "$crate_dir" && cargo build --release); then
+        if [ "$optional" -eq 1 ]; then
+            echo "warning: $crate_dir did not build; keeping the Python path" >&2
+            continue
+        fi
+        echo "$crate_dir did not build" >&2
+        exit 1
+    fi
 
     # cargo names the artifact per platform: lib<name>.so (Linux),
     # lib<name>.dylib (macOS), <name>.dll (Windows). Pick the one it built.

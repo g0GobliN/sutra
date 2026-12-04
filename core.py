@@ -173,16 +173,23 @@ def _reverted(stats: dict[str, Any], text: str, rule: str) -> dict[str, Any]:
     }
 
 
-# A recovery id is content-addressed, so the marker can name it before the
-# entry exists: the store commits exactly this id, and two calls with the
-# same bytes resolve to the same entry instead of two copies. 32 hex digits
-# keeps the historical width (`"su_" + token_hex(16)`).
-def _recovery_id(text: str) -> str | None:
+# A recovery id is derived before compression, so the marker can name it
+# while the single pass runs: the store then commits exactly this id.
+#
+# The id covers the caller as well as the bytes. An id that named only the
+# bytes would make two hosts collide on one entry, which would tie their
+# metadata and TTL to whoever wrote first and let one caller reach an entry
+# it never created. Scoping it to ``tool_name`` and ``session_id`` keeps
+# dedupe where it is useful (the same caller re-sending the same bytes) and
+# keeps every entry's provenance and lifetime its own. 32 hex digits keeps
+# the historical id width (``"su_" + token_hex(16)``).
+def _recovery_id(tool_name: str, session_id: str, text: str) -> str | None:
     try:
         data = text.encode("utf-8")
     except UnicodeEncodeError:
         return None
-    return "su_" + hashlib.sha256(data).hexdigest()[:32]
+    scope = f"{len(tool_name)}:{tool_name}{len(session_id)}:{session_id}".encode("utf-8")
+    return "su_" + hashlib.sha256(scope + data).hexdigest()[:32]
 
 
 def _compress_and_store(text: str, *, cfg: _config.Config, tool_name: str = "",
@@ -198,7 +205,7 @@ def _compress_and_store(text: str, *, cfg: _config.Config, tool_name: str = "",
     # Content addressing instead of a random id: the prospective id is known
     # before compression, so one pass can put it in the marker and the entry
     # is committed only when the rewrite quotes that id.
-    prospective_id = _recovery_id(text)
+    prospective_id = _recovery_id(tool_name, session_id, text)
     ref = Ref(prospective_id, cfg.store_ttl_hours) if prospective_id else None
     out, stats = engine.compress(text, ref=ref, cfg=cfg)
     # engine.compress returns the typed record; the seam mutates a plain dict

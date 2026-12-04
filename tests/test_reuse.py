@@ -90,9 +90,9 @@ def test_another_session_has_its_own_index():
     assert second.changed
     assert not second.output.startswith("[sutra: repeated output")
     assert second.rule != "reuse", "another session's index must not serve this one"
-    # Ids are content-addressed now, so identical bytes name the same entry;
-    # independence of the indexes is what the marker and the rule above prove.
-    assert second.id == first.id
+    # Ids are scoped to the caller now, so two sessions that send identical
+    # bytes keep separate entries, provenance and TTL.
+    assert second.id != first.id
 
 
 def test_a_payload_below_the_reuse_threshold_is_not_remembered(monkeypatch):

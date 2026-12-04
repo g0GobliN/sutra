@@ -169,26 +169,23 @@ def test_refused_marker_leaves_no_entry_behind(tmp_path, monkeypatch):
     assert not list((tmp_path / "store" / "entries").glob("su_*"))
 
 
-def test_reused_entry_keeps_every_caller(tmp_path, monkeypatch):
-    """Two tools reaching the same bytes share one entry and keep both callers."""
+def test_the_same_caller_dedupes_and_a_different_caller_does_not(tmp_path, monkeypatch):
+    """The id is caller-scoped: dedupe within a caller, never across callers."""
     cfg = _cfg(tmp_path, monkeypatch)
     store_cfg = store_mod.StoreConfig.from_config(cfg)
     store = store_mod.Store(store_cfg)
     text = "shared bytes reachable from two hosts"
 
     first = store.put(text, tool_name="hermes", session_id="s1")
-    second = store.put(text, tool_name="dsh", session_id="s2", entry_id=first.id)
+    same = store.put(text, tool_name="hermes", session_id="s1", entry_id=first.id)
+    other = store.put(text, tool_name="dsh", session_id="s2")
 
-    assert second is not None
-    assert second.id == first.id
-    meta_path = Path(store.meta_path(first.id))
-    meta = __import__("json").loads(meta_path.read_text())
-    # Provenance stays with the writer; every later reference is appended.
-    assert meta["tool"] == "hermes"
-    assert meta["session_id"] == "s1"
-    callers = [(caller["tool"], caller["session_id"]) for caller in meta["callers"]]
-    assert callers == [("hermes", "s1"), ("dsh", "s2")]
-    assert store.get(first.id).status == "ok"
+    assert same is not None and same.id == first.id
+    assert other is not None and other.id != first.id
+    other_meta = __import__("json").loads(Path(store.meta_path(other.id)).read_text())
+    assert (other_meta["tool"], other_meta["session_id"]) == ("dsh", "s2")
+    first_meta = __import__("json").loads(Path(store.meta_path(first.id)).read_text())
+    assert (first_meta["tool"], first_meta["session_id"]) == ("hermes", "s1")
 
 
 def test_marker_naming_another_id_is_refused(tmp_path, monkeypatch):
@@ -221,7 +218,7 @@ def test_a_payload_may_mention_another_id_and_still_store(tmp_path, monkeypatch)
     """Membership, not equality: prose can legitimately mention a second id."""
     cfg = _cfg(tmp_path, monkeypatch)
     payload = _payload()
-    prospective = "su_" + hashlib.sha256(payload.encode("utf-8")).hexdigest()[:32]
+    prospective = core._recovery_id("", "", payload)
     other = "su_" + "s" * 32
 
     def fake_compress(text, *, ref=None, cfg=None, **kwargs):

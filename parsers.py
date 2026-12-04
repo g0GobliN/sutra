@@ -257,13 +257,13 @@ class ParserRegistry:
         functions, so a monkeypatched or user-registered parser transparently
         falls back to the pure-Python loop.
         """
-        # ``detect`` is recorded with its defining module and qualified name:
-        # a class-level patch made *before* the freeze would otherwise be
-        # indistinguishable from the stock method and the scanner would ignore
-        # it. A stock detector is defined in this module on its own class.
+        # ``detect`` is recorded with its class, its defining module and its
+        # qualified name. The class pins the instance's type; the function
+        # identity pins the method; module/qualified name catch a patch that
+        # was installed *before* the freeze, which would otherwise look stock.
         self._builtin = tuple(
-            (parser.name, type(parser).detect, type(parser).detect.__module__,
-             type(parser).detect.__qualname__)
+            (parser.name, type(parser), type(parser).detect,
+             type(parser).detect.__module__, type(parser).detect.__qualname__)
             for parser in self._parsers
         )
         scanner = _RUST_SCANNER
@@ -289,11 +289,14 @@ class ParserRegistry:
             return False
         return all(
             name == parser.name
+            and cls is type(parser)
             and detect is type(parser).detect
-            and module == detect.__module__
-            and qualname == f"{type(parser).__name__}.detect"
+            and parser.detect.__func__ is detect
+            and detect.__module__ == module == __name__
+            and qualname == f"{cls.__name__}.detect"
             and "detect" not in getattr(parser, "__dict__", {})
-            for (name, detect, module, qualname), parser in zip(builtin, self._parsers)
+            for (name, cls, detect, module, qualname), parser
+            in zip(builtin, self._parsers)
         )
 
     def _parser_named(self, name: str) -> Parser | None:

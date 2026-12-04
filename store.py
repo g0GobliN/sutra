@@ -370,8 +370,8 @@ class Store:
                        session_id: str) -> None:
         """Append the caller to a reused, content-addressed entry's metadata.
 
-        The id is derived from the payload, so the same bytes reached from a
-        different tool or session resolve to the same entry. The writer that
+        The id is scoped to the caller, so the same bytes reached from a
+        different tool or session resolve to a different entry. The writer that
         created it ("tool"/"session_id") is provenance and never rewritten;
         each later reference is appended to ``callers`` so an operator can see
         every consumer instead of only the last one. The data file is never
