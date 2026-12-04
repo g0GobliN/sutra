@@ -22,7 +22,6 @@ import shutil
 import sqlite3
 import subprocess
 import sys
-import sys
 import time
 
 import pytest
