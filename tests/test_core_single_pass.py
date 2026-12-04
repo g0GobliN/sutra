@@ -242,3 +242,17 @@ def test_a_payload_may_mention_another_id_and_still_store(tmp_path, monkeypatch)
     assert stats["stored"] is True
     assert stats["id"] == prospective
     assert prospective in out
+
+
+def test_engine_compress_quotes_the_reference_it_is_given():
+    """The marker names the caller's id, not one the engine mints itself.
+
+    `_compress_and_store` refuses a rewrite whose marker omits the id it is
+    about to store under, so this is the coupling that makes the refusal safe:
+    the engine must render the id from the `Ref` it was handed.
+    """
+    quoted = "su_" + "0123456789abcdef" * 2
+    out, _stats = engine.compress(_payload(), ref=engine.Ref(quoted, None))
+    assert out != _payload()
+    assert f"id={quoted}" in out, "the marker must quote the reference id"
+    assert quoted in out and "id=su_" in out
