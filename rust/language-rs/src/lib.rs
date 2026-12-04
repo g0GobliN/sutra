@@ -26,8 +26,11 @@ fn error(message: String) -> PyErr {
         class: &Bound<'py, pyo3::types::PyType>,
         base_str: &Bound<'py, PyAny>,
     ) -> Option<Bound<'py, pyo3::types::PyType>> {
-        static MADE: pyo3::sync::PyOnceLock<Py<pyo3::types::PyDict>> = pyo3::sync::PyOnceLock::new();
-        let made = MADE.get_or_init(py, || pyo3::types::PyDict::new(py).unbind()).bind(py);
+        static MADE: pyo3::sync::PyOnceLock<Py<pyo3::types::PyDict>> =
+            pyo3::sync::PyOnceLock::new();
+        let made = MADE
+            .get_or_init(py, || pyo3::types::PyDict::new(py).unbind())
+            .bind(py);
         if let Ok(Some(found)) = made.get_item(class) {
             return found.cast_into().ok();
         }
@@ -53,7 +56,14 @@ def make(rebuild):
                 None,
             )
             .ok()?;
-            Some(globals.get_item("make").ok()??.call1((rebuild,)).ok()?.unbind())
+            Some(
+                globals
+                    .get_item("make")
+                    .ok()??
+                    .call1((rebuild,))
+                    .ok()?
+                    .unbind(),
+            )
         });
         if let Some(reduce) = reduce {
             attrs.set_item("__reduce__", reduce.bind(py)).ok()?;
@@ -65,7 +75,9 @@ def make(rebuild):
             .ok()?
             .call1((class.name().ok()?, (class,), attrs))
             .ok()?;
-        let kept = made.call_method1("setdefault", (class, &built)).unwrap_or(built);
+        let kept = made
+            .call_method1("setdefault", (class, &built))
+            .unwrap_or(built);
         kept.cast_into().ok()
     }
     /// The class made without running its `__init__`, for a constructor that takes other arguments
@@ -78,7 +90,11 @@ def make(rebuild):
         text: &str,
     ) -> Option<Bound<'py, PyAny>> {
         let builtins = py.import("builtins").ok()?;
-        let base_str = builtins.getattr("BaseException").ok()?.getattr("__str__").ok()?;
+        let base_str = builtins
+            .getattr("BaseException")
+            .ok()?
+            .getattr("__str__")
+            .ok()?;
         let target = if class.getattr("__str__").ok()?.is(&base_str) {
             class.clone()
         } else {
@@ -123,13 +139,18 @@ def make(rebuild):
                 let top = module.split('.').next().unwrap_or(module);
                 match sys_modules.get_item(module) {
                     Ok(loaded) => loaded,
-                    Err(_) if ORIGINAL_PACKAGES.contains(&top) => py.import(module).ok()?.into_any(),
+                    Err(_) if ORIGINAL_PACKAGES.contains(&top) => {
+                        py.import(module).ok()?.into_any()
+                    }
                     Err(_) => return None,
                 }
             };
             let class = target_mod.getattr(name).ok()?;
             let class = class.cast_into::<pyo3::types::PyType>().ok()?;
-            if !class.is_subclass_of::<pyo3::exceptions::PyException>().ok()? {
+            if !class
+                .is_subclass_of::<pyo3::exceptions::PyException>()
+                .ok()?
+            {
                 return None;
             }
             let value = match class.call1((text,)) {
@@ -166,7 +187,11 @@ static NATIVE: pyo3::sync::PyOnceLock<Py<PyModule>> = pyo3::sync::PyOnceLock::ne
 #[pyfunction]
 #[pyo3(name = "_unpickled_error")]
 fn unpickled_error(py: Python<'_>, kind: &str, text: &str) -> Py<PyAny> {
-    error(format!("{kind}: {text}")).value(py).clone().into_any().unbind()
+    error(format!("{kind}: {text}"))
+        .value(py)
+        .clone()
+        .into_any()
+        .unbind()
 }
 
 mod py_str {
@@ -191,14 +216,20 @@ mod py_str {
 
     #[allow(dead_code)]
     fn optional(obj: &Bound<'_, PyAny>, name: &str) -> PyResult<Option<String>> {
-        if obj.is_none() { Ok(None) } else { one(obj, name).map(Some) }
+        if obj.is_none() {
+            Ok(None)
+        } else {
+            one(obj, name).map(Some)
+        }
     }
 
     #[allow(dead_code)]
     fn list(obj: &Bound<'_, PyAny>, name: &str) -> PyResult<Vec<String>> {
         obj.extract::<Vec<String>>().map_err(|e| {
             let holds_lone = !obj.is_instance_of::<PyString>()
-                && obj.try_iter().is_ok_and(|items| items.flatten().any(|x| lone(&x)));
+                && obj
+                    .try_iter()
+                    .is_ok_and(|items| items.flatten().any(|x| lone(&x)));
             if holds_lone { refused(name) } else { e }
         })
     }
@@ -244,11 +275,13 @@ fn compress_tool_description_inner(text: String) -> Result<String, String> {
 /// `compress_tool_description`.
 #[pyfunction]
 #[pyo3(name = "compress_tool_description", signature = (text))]
-fn compress_tool_description(#[pyo3(from_py_with = crate::py_str::one_text)] text: String) -> PyResult<String> {
+fn compress_tool_description(
+    #[pyo3(from_py_with = crate::py_str::one_text)] text: String,
+) -> PyResult<String> {
     compress_tool_description_inner(text).map_err(error)
 }
 
-fn phrases_inner() -> Result<Vec<serde_json::Value>, String> {
+fn phrases_inner() -> Result<serde_json::Value, String> {
     let out = port::phrases()?;
     Ok(out)
 }
@@ -256,8 +289,10 @@ fn phrases_inner() -> Result<Vec<serde_json::Value>, String> {
 /// `phrases`.
 #[pyfunction]
 #[pyo3(name = "phrases", signature = ())]
-fn phrases(py: Python<'_>, ) -> PyResult<Py<PyAny>> {
-    phrases_inner().map_err(error).and_then(|v| crate::pyconv::ToPy::into_py(v, py))
+fn phrases(py: Python<'_>) -> PyResult<Py<PyAny>> {
+    phrases_inner()
+        .map_err(error)
+        .and_then(|v| crate::pyconv::ToPy::into_py(v, py))
 }
 
 #[cfg(feature = "python-module")]

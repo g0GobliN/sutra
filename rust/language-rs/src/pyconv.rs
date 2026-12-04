@@ -4,19 +4,24 @@
 
 use pyo3::prelude::*;
 use pyo3::types::{
-    PyBool, PyByteArray, PyBytes, PyDict, PyFloat, PyFrozenSet, PyInt, PyList, PyMemoryView,
-    PySet, PyString, PyTuple,
+    PyBool, PyByteArray, PyBytes, PyDict, PyFloat, PyFrozenSet, PyInt, PyList, PyMemoryView, PySet,
+    PyString, PyTuple,
 };
 use serde_json::{Map, Value, json};
 
 fn type_error(obj: &Bound<'_, PyAny>) -> String {
-    let name = obj.get_type().name().map(|n| n.to_string()).unwrap_or_default();
+    let name = obj
+        .get_type()
+        .name()
+        .map(|n| n.to_string())
+        .unwrap_or_default();
     format!("TypeError: unsupported argument type {name}")
 }
 
 /// A `str` with a lone surrogate where the port takes a Rust `String`, which has no room for one;
 /// an untyped parameter or a `Value` carries it as `$utf16` instead.
-const LONE_SURROGATE: &str = "TypeError: str holds a lone surrogate, which a Rust String cannot hold";
+const LONE_SURROGATE: &str =
+    "TypeError: str holds a lone surrogate, which a Rust String cannot hold";
 
 /// An argument's conversion error, named after the parameter when it is a lone surrogate, as
 /// PyO3 names a top-level `str` parameter.
@@ -129,7 +134,9 @@ pub fn from_py(obj: &Bound<'_, PyAny>) -> Result<Value, String> {
         return Ok(Value::Null);
     }
     if obj.is_instance_of::<PyBool>() {
-        return Ok(Value::Bool(obj.extract::<bool>().map_err(|e| e.to_string())?));
+        return Ok(Value::Bool(
+            obj.extract::<bool>().map_err(|e| e.to_string())?,
+        ));
     }
     if obj.is_instance_of::<PyInt>() {
         return Ok(match obj.extract::<i64>() {
@@ -186,7 +193,12 @@ pub fn from_py(obj: &Bound<'_, PyAny>) -> Result<Value, String> {
             entries.push((key, value));
         }
         return Ok(if entries.iter().all(|(k, _)| k.is_ok()) {
-            Value::Object(entries.into_iter().filter_map(|(k, v)| Some((k.ok()?, v))).collect::<Map<_, _>>())
+            Value::Object(
+                entries
+                    .into_iter()
+                    .filter_map(|(k, v)| Some((k.ok()?, v)))
+                    .collect::<Map<_, _>>(),
+            )
         } else {
             let pairs: Vec<Value> = entries
                 .into_iter()
@@ -240,7 +252,11 @@ fn path_bytes(obj: &Bound<'_, PyAny>) -> Option<Vec<u8>> {
 }
 
 fn new_path(py: Python<'_>, text: &str) -> PyResult<Py<PyAny>> {
-    Ok(py.import("pathlib")?.getattr("Path")?.call1((text,))?.unbind())
+    Ok(py
+        .import("pathlib")?
+        .getattr("Path")?
+        .call1((text,))?
+        .unbind())
 }
 
 /// The path a `$path` marker stands for: its text, or `{"$bytes": [...]}` for a name that is
@@ -248,7 +264,11 @@ fn new_path(py: Python<'_>, text: &str) -> PyResult<Py<PyAny>> {
 fn marked_path(py: Python<'_>, inner: &Value) -> PyResult<Py<PyAny>> {
     match inner.get("$bytes").and_then(Value::as_array) {
         Some(bytes) => {
-            let bytes: Vec<u8> = bytes.iter().filter_map(|b| b.as_u64()).map(|b| b as u8).collect();
+            let bytes: Vec<u8> = bytes
+                .iter()
+                .filter_map(|b| b.as_u64())
+                .map(|b| b as u8)
+                .collect();
             path_to_py(py, &path_from_bytes(bytes))
         }
         None => new_path(py, inner.as_str().unwrap_or_default()),
@@ -273,7 +293,11 @@ fn path_to_py(py: Python<'_>, path: &std::path::Path) -> PyResult<Py<PyAny>> {
     use std::os::unix::ffi::OsStrExt;
     let bytes = PyBytes::new(py, path.as_os_str().as_bytes());
     let text = py.import("os")?.getattr("fsdecode")?.call1((bytes,))?;
-    Ok(py.import("pathlib")?.getattr("Path")?.call1((text,))?.unbind())
+    Ok(py
+        .import("pathlib")?
+        .getattr("Path")?
+        .call1((text,))?
+        .unbind())
 }
 
 #[cfg(not(unix))]
@@ -286,7 +310,10 @@ pub fn arg<T: serde::de::DeserializeOwned>(obj: &Bound<'_, PyAny>) -> Result<T, 
     let value = from_py(obj)?;
     let lone = holds_utf16(&value);
     serde_json::from_value(value).map_err(|e| {
-        if lone && e.to_string().starts_with("invalid type: map, expected a string") {
+        if lone
+            && e.to_string()
+                .starts_with("invalid type: map, expected a string")
+        {
             LONE_SURROGATE.to_string()
         } else {
             format!("TypeError: {e}")
@@ -372,7 +399,10 @@ impl FromPy for crate::pynum::Num {
     fn from_py(obj: &Bound<'_, PyAny>) -> Result<Self, String> {
         use crate::pynum::Num;
         if obj.is_instance_of::<PyFloat>() {
-            return obj.extract::<f64>().map(Num::Float).map_err(|_| type_error(obj));
+            return obj
+                .extract::<f64>()
+                .map(Num::Float)
+                .map_err(|_| type_error(obj));
         }
         if obj.is_instance_of::<PyInt>() {
             return obj
@@ -411,7 +441,11 @@ impl ToPy for Value {
 
 impl<T: FromPy> FromPy for Option<T> {
     fn from_py(obj: &Bound<'_, PyAny>) -> Result<Self, String> {
-        if obj.is_none() { Ok(None) } else { T::from_py(obj).map(Some) }
+        if obj.is_none() {
+            Ok(None)
+        } else {
+            T::from_py(obj).map(Some)
+        }
     }
 }
 
@@ -445,7 +479,9 @@ impl ToPy for Vec<u8> {
 
 impl FromPy for std::path::PathBuf {
     fn from_py(obj: &Bound<'_, PyAny>) -> Result<Self, String> {
-        path_bytes(obj).map(path_from_bytes).ok_or_else(|| type_error(obj))
+        path_bytes(obj)
+            .map(path_from_bytes)
+            .ok_or_else(|| type_error(obj))
     }
 }
 
@@ -554,7 +590,9 @@ impl<'py> IntoPyObject<'py> for Owned {
 
 /// A JSON value as a Python object; markers become the Python types they stand for.
 pub fn to_py(py: Python<'_>, v: &Value) -> PyResult<Py<PyAny>> {
-    let list = |items: &[Value]| -> PyResult<Vec<Py<PyAny>>> { items.iter().map(|x| to_py(py, x)).collect() };
+    let list = |items: &[Value]| -> PyResult<Vec<Py<PyAny>>> {
+        items.iter().map(|x| to_py(py, x)).collect()
+    };
     Ok(match v {
         Value::Null => py.None(),
         Value::Bool(b) => PyBool::new(py, *b).to_owned().into_any().unbind(),
@@ -562,7 +600,9 @@ pub fn to_py(py: Python<'_>, v: &Value) -> PyResult<Py<PyAny>> {
             Some(i) if !n.is_f64() => i.into_pyobject(py)?.into_any().unbind(),
             _ => match n.as_u64() {
                 Some(u) if !n.is_f64() => u.into_pyobject(py)?.into_any().unbind(),
-                _ => PyFloat::new(py, n.as_f64().unwrap_or(f64::NAN)).into_any().unbind(),
+                _ => PyFloat::new(py, n.as_f64().unwrap_or(f64::NAN))
+                    .into_any()
+                    .unbind(),
             },
         },
         Value::String(s) => PyString::new(py, s).into_any().unbind(),
@@ -583,13 +623,21 @@ pub fn to_py(py: Python<'_>, v: &Value) -> PyResult<Py<PyAny>> {
 
 /// A one-entry object: a marker's Python value, or a dict with that entry.
 fn entry(py: Python<'_>, key: &str, inner: &Value) -> PyResult<Py<PyAny>> {
-    let list = |items: &[Value]| -> PyResult<Vec<Py<PyAny>>> { items.iter().map(|x| to_py(py, x)).collect() };
+    let list = |items: &[Value]| -> PyResult<Vec<Py<PyAny>>> {
+        items.iter().map(|x| to_py(py, x)).collect()
+    };
     let items = || inner.as_array().map(Vec::as_slice).unwrap_or_default();
     Ok(match key {
-        "$tuple" => PyTuple::new(py, items().iter().map(Item))?.into_any().unbind(),
+        "$tuple" => PyTuple::new(py, items().iter().map(Item))?
+            .into_any()
+            .unbind(),
         "$set" => PySet::new(py, list(items())?)?.into_any().unbind(),
         "$bytes" => {
-            let bytes: Vec<u8> = items().iter().filter_map(|b| b.as_u64()).map(|b| b as u8).collect();
+            let bytes: Vec<u8> = items()
+                .iter()
+                .filter_map(|b| b.as_u64())
+                .map(|b| b as u8)
+                .collect();
             PyBytes::new(py, &bytes).into_any().unbind()
         }
         "$path" => marked_path(py, inner)?,
@@ -598,7 +646,15 @@ fn entry(py: Python<'_>, key: &str, inner: &Value) -> PyResult<Py<PyAny>> {
             .getattr("int")?
             .call1((inner.as_str().unwrap_or("0"),))?
             .unbind(),
-        "$float" => PyFloat::new(py, inner.as_str().and_then(|s| s.parse().ok()).unwrap_or(f64::NAN)).into_any().unbind(),
+        "$float" => PyFloat::new(
+            py,
+            inner
+                .as_str()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(f64::NAN),
+        )
+        .into_any()
+        .unbind(),
         "$num" => PyFloat::new(
             py,
             match inner.as_str() {
@@ -620,7 +676,11 @@ fn entry(py: Python<'_>, key: &str, inner: &Value) -> PyResult<Py<PyAny>> {
             dict.into_any().unbind()
         }
         "$utf16" => match inner.as_array() {
-            Some(units) if units.iter().all(|u| u.as_u64().is_some_and(|u| u <= 0xFFFF)) => {
+            Some(units)
+                if units
+                    .iter()
+                    .all(|u| u.as_u64().is_some_and(|u| u <= 0xFFFF)) =>
+            {
                 let mut raw = Vec::with_capacity(units.len() * 2);
                 for unit in units {
                     raw.extend_from_slice(&(unit.as_u64().expect("checked") as u16).to_le_bytes());
@@ -648,13 +708,16 @@ fn entry(py: Python<'_>, key: &str, inner: &Value) -> PyResult<Py<PyAny>> {
 pub fn into_py(py: Python<'_>, v: Value) -> PyResult<Py<PyAny>> {
     Ok(match v {
         Value::Array(items) => {
-            let items: PyResult<Vec<Py<PyAny>>> = items.into_iter().map(|x| into_py(py, x)).collect();
+            let items: PyResult<Vec<Py<PyAny>>> =
+                items.into_iter().map(|x| into_py(py, x)).collect();
             PyList::new(py, items?)?.into_any().unbind()
         }
         Value::Object(o) if o.len() == 1 => {
             let (key, inner) = o.into_iter().next().expect("one entry");
             match (key.as_str(), inner) {
-                ("$tuple", Value::Array(items)) => PyTuple::new(py, items.into_iter().map(Owned))?.into_any().unbind(),
+                ("$tuple", Value::Array(items)) => PyTuple::new(py, items.into_iter().map(Owned))?
+                    .into_any()
+                    .unbind(),
                 (marker, inner) if marker.starts_with('$') => entry(py, marker, &inner)?,
                 (_, inner) => {
                     let dict = PyDict::new(py);

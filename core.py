@@ -217,24 +217,34 @@ def _compress_and_store(text: str, *, cfg: _config.Config, tool_name: str = "",
         # to the real input length, not 0: a missing ``original_bytes`` must
         # not turn the growth test into a refusal.
         original = int(stats.get("original_bytes") or len(text.encode("utf-8")))
+        # Price the rewrite on the bytes the host would see (marker included).
+        # The length is measured eagerly so the growth rule stays observable;
+        # attribution still prefers the marker rule, because a rewrite that
+        # cannot be reversed must say so whatever its size.
+        grows = _rewrite_grows_bytes(original, len(out.encode("utf-8")))
+        marker_quoted = (prospective_id is not None
+                         and "[sutra:" in out
+                         and prospective_id in out)
         if not cfg.store_enabled:
             out, stats = text, _reverted(
                 stats, text, "recovery-unavailable-kept")
         elif stats["original_bytes"] > cfg.store_max_entry_bytes:
             out, stats = text, _reverted(stats, text, "recovery-over-limit-kept")
-        elif _rewrite_grows_bytes(original, len(out.encode("utf-8"))):
+        elif not marker_quoted:
+            # A rewrite that does not name its own recovery id cannot be
+            # reversed, so it is not committed and nothing is retained.
+            out, stats = text, _reverted(
+                stats, text, "recovery-marker-failed-kept")
+        elif grows:
             # The marker costs at least what the rewrite removed, so the host
             # would send more bytes than it started with. Keep the original: a
             # billed "saving" that grows the request is worse than no rewrite.
             out, stats = text, _reverted(
                 stats, text, "recovery-marker-cost-kept")
-        elif prospective_id is None or "[sutra:" not in out \
-                or prospective_id not in out:
-            # A rewrite that does not name its own recovery id cannot be
-            # reversed, so it is not committed and nothing is retained.
-            out, stats = text, _reverted(
-                stats, text, "recovery-marker-failed-kept")
         else:
+            # Every refusal returned before this line, so the store write is
+            # the last step: no entry can outlive a rewrite that is not
+            # handed back to the caller.
             store_cfg = _store.StoreConfig.from_config(cfg)
             store = _store.Store(store_cfg, telemetry_config=cfg)
             entry = store.put(text, tool_name=tool_name, session_id=session_id,

@@ -22,7 +22,9 @@ impl Num {
 
     fn op(self, o: Self, int: fn(i64, i64) -> Option<i64>, float: fn(f64, f64) -> f64) -> Self {
         match (self, o) {
-            (Self::Int(a), Self::Int(b)) => int(a, b).map_or_else(|| Self::Float(float(a as f64, b as f64)), Self::Int),
+            (Self::Int(a), Self::Int(b)) => {
+                int(a, b).map_or_else(|| Self::Float(float(a as f64, b as f64)), Self::Int)
+            }
             (a, b) => Self::Float(float(a.f(), b.f())),
         }
     }
@@ -44,7 +46,11 @@ impl Num {
             (Self::Int(_), Self::Int(0)) => Err("ZeroDivisionError: integer modulo by zero".into()),
             (Self::Int(a), Self::Int(b)) => {
                 let r = a.wrapping_rem(b);
-                Ok(Self::Int(if r != 0 && (r < 0) != (b < 0) { r + b } else { r }))
+                Ok(Self::Int(if r != 0 && (r < 0) != (b < 0) {
+                    r + b
+                } else {
+                    r
+                }))
             }
             (a, b) => {
                 let (x, y) = (a.f(), b.f());

@@ -73,5 +73,6 @@
     }
   ],
   "classes": [],
-  "js_only": []
+  "js_only": [],
+  "messages": true
 }

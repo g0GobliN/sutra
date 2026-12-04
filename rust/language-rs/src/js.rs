@@ -16,7 +16,10 @@ const MARKER_KEYS: [&str; 10] = [
 ];
 
 fn is_marker_object(o: &serde_json::Map<String, serde_json::Value>) -> bool {
-    o.len() == 1 && o.keys().next().is_some_and(|k| MARKER_KEYS.contains(&k.as_str()))
+    o.len() == 1
+        && o.keys()
+            .next()
+            .is_some_and(|k| MARKER_KEYS.contains(&k.as_str()))
 }
 
 fn parse_json_value(text: &str) -> Result<serde_json::Value, String> {
@@ -58,7 +61,9 @@ fn unwrap_object_markers(value: serde_json::Value) -> serde_json::Value {
 }
 
 fn is_json_marker_key_token(key_token: &str) -> bool {
-    if let Some(inner) = key_token.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
+    if let Some(inner) = key_token
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
         && !inner.contains('\\')
     {
         return MARKER_KEYS.contains(&inner);
@@ -232,7 +237,8 @@ pub fn from_json<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String
     }
     let mut de = serde_json::Deserializer::from_str(text);
     de.disable_recursion_limit();
-    let value = <T as serde::Deserialize>::deserialize(&mut de).map_err(|e| format!("TypeError: {e}"))?;
+    let value =
+        <T as serde::Deserialize>::deserialize(&mut de).map_err(|e| format!("TypeError: {e}"))?;
     de.end().map_err(|e| format!("TypeError: {e}"))?;
     Ok(value)
 }
@@ -325,7 +331,11 @@ pub fn sort<T>(items: &mut [T], mut compare: impl FnMut(&T, &T) -> f64) {
         return;
     }
     if n >= 64 {
-        items.sort_by(|a, b| compare(a, b).partial_cmp(&0.0).unwrap_or(std::cmp::Ordering::Equal));
+        items.sort_by(|a, b| {
+            compare(a, b)
+                .partial_cmp(&0.0)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         return;
     }
     // CountAndMakeRun: the leading ascending run, or strictly descending run (reversed).

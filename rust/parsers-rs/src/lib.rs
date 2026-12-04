@@ -7,8 +7,12 @@ use pyo3::prelude::*;
 
 /// Return ``[[id, flag]]`` with at most one entry, or an empty list.
 #[pyfunction]
-fn find(text: &str) -> Vec<(String, String)> {
-    scan::find(text)
+fn find(text: &str) -> PyResult<Vec<(String, String)>> {
+    scan::try_find(text).ok_or_else(|| {
+        pyo3::exceptions::PyRuntimeError::new_err(
+            "parsers_rs scan panicked; falling back to Python",
+        )
+    })
 }
 
 /// ``parsers._word_in``: literal ``word`` with ASCII word boundaries.

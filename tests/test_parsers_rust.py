@@ -335,3 +335,12 @@ def test_registry_falls_back_when_order_drifts(monkeypatch) -> None:
 
 def test_extension_reports_detection_order() -> None:
     assert tuple(SCANNER.parser_order()) == tuple(p.name for p in REGISTRY)
+
+
+def test_scanner_order_matches_the_registry():
+    """The Rust dispatch order is the Python registration order, exactly.
+
+    A drift here would silently disable the fast path (`_freeze` compares the
+    snapshot) or, worse, pick a different parser for an ambiguous payload.
+    """
+    assert SCANNER.parser_order() == [p.name for p in REGISTRY._parsers]

@@ -615,11 +615,13 @@ fn detect(text: &str) -> Option<&'static str> {
     None
 }
 
-/// Fail-open wrapper: a panic becomes "no detection" so Python can fall back.
-pub fn find(text: &str) -> Vec<(String, String)> {
-    let detected = catch_unwind(AssertUnwindSafe(|| detect(text))).unwrap_or(None);
-    match detected {
-        Some(name) => vec![(name.to_string(), "parser".to_string())],
-        None => Vec::new(),
-    }
+/// Fail-open wrapper: `None` means the scan panicked, so the caller must fall
+/// back to Python rather than read an empty match as "no parser detected".
+pub fn try_find(text: &str) -> Option<Vec<(String, String)>> {
+    catch_unwind(AssertUnwindSafe(|| detect(text)))
+        .ok()
+        .map(|detected| match detected {
+            Some(name) => vec![(name.to_string(), "parser".to_string())],
+            None => Vec::new(),
+        })
 }
