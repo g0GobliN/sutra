@@ -244,7 +244,10 @@ def _compress_and_store(text: str, *, cfg: _config.Config, tool_name: str = "",
         else:
             # Every refusal returned before this line, so the store write is
             # the last step: no entry can outlive a rewrite that is not
-            # handed back to the caller.
+            # handed back to the caller. ``out`` is the payload the host
+            # bills and it quotes ``prospective_id``; the bytes committed
+            # below are ``text``, the payload that id addresses. The growth
+            # check prices the first against the second on purpose.
             store_cfg = _store.StoreConfig.from_config(cfg)
             store = _store.Store(store_cfg, telemetry_config=cfg)
             entry = store.put(text, tool_name=tool_name, session_id=session_id,

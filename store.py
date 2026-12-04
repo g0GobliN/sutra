@@ -291,6 +291,11 @@ class Store:
             existing, readable = self._existing(entry_id, len(data), digest,
                                                 now=created)
             if existing is not None:
+                # The id is derived from the bytes, so a second tool reaching
+                # the same payload reuses this entry. Its ``tool``/``session_id``
+                # stay the writer's provenance; the caller is appended to
+                # ``callers`` instead of replacing it, and the data file is not
+                # rewritten.
                 self._record_caller(entry_id, tool_name, session_id)
                 return existing
             if readable:
