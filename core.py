@@ -231,7 +231,8 @@ def _compress_and_store(text: str, *, cfg: _config.Config, tool_name: str = "",
         # be the one the rewrite quotes, or the marker and the entry diverge.
         quoted_ids = set(_QUOTED_ID_RE.findall(out))
         marker_quoted = (prospective_id is not None
-                         and quoted_ids == {prospective_id})
+                         and "[sutra:" in out
+                         and prospective_id in quoted_ids)
         if not cfg.store_enabled:
             out, stats = text, _reverted(
                 stats, text, "recovery-unavailable-kept")

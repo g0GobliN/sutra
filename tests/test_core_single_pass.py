@@ -215,3 +215,30 @@ def test_marker_naming_another_id_is_refused(tmp_path, monkeypatch):
     assert stats["rule"] == "recovery-marker-failed-kept"
     assert stats["stored"] is False
     assert not list((tmp_path / "store" / "entries").glob("su_*"))
+
+
+def test_a_payload_may_mention_another_id_and_still_store(tmp_path, monkeypatch):
+    """Membership, not equality: prose can legitimately mention a second id."""
+    cfg = _cfg(tmp_path, monkeypatch)
+    payload = _payload()
+    prospective = "su_" + hashlib.sha256(payload.encode("utf-8")).hexdigest()[:32]
+    other = "su_" + "s" * 32
+
+    def fake_compress(text, *, ref=None, cfg=None, **kwargs):
+        stats = {
+            "changed": True,
+            "omitted_bytes": 64,
+            "partial": False,
+            "original_bytes": len(text.encode("utf-8")),
+            "rule": "elide",
+        }
+        body = text[: len(text) // 2].rstrip()
+        return (f"{body}\n[sutra: partial · 64 bytes summarised · id={prospective}]"
+                f"\nAn earlier marker quoted {other}."), stats
+
+    monkeypatch.setattr(engine, "compress", fake_compress)
+    out, stats = core._compress_and_store(payload, cfg=cfg)
+
+    assert stats["stored"] is True
+    assert stats["id"] == prospective
+    assert prospective in out
