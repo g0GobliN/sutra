@@ -295,6 +295,12 @@ class ParserRegistry:
         return None
 
     def _find_python(self, text: str) -> Parser | None:
+        # Used whenever the Rust scanner is unavailable or the registry no
+        # longer matches ``_builtin``. Registering a parser at runtime is
+        # supported, so the fast path stays disabled for the rest of the
+        # process: re-freezing here would claim the new parser is built in
+        # while the compiled scanner does not know it, which would return
+        # the wrong parser instead of a slower correct one.
         for parser in self._parsers:
             try:
                 if parser.detect(text):

@@ -229,6 +229,12 @@ def _compress_and_store(text: str, *, cfg: _config.Config, tool_name: str = "",
         grows = _rewrite_grows_bytes(original, len(out.encode("utf-8")))
         # Read the marker structurally: exactly the id this call derived must
         # be the one the rewrite quotes, or the marker and the entry diverge.
+        # ``engine.compress`` renders that id from the ``Ref`` it is handed
+        # (``engine._marker_line``), so the id derived here is the id in the
+        # marker; ``test_engine_compress_quotes_the_reference_it_is_given``
+        # pins the coupling and ``test_one_engine_pass_per_payload`` pins the
+        # storing path, so a divergence fails a test instead of silently
+        # refusing every rewrite.
         quoted_ids = set(_QUOTED_ID_RE.findall(out))
         marker_quoted = (prospective_id is not None
                          and "[sutra:" in out

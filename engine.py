@@ -1019,6 +1019,11 @@ def compress(text: str, *, max_bytes: int | None = None, head_bytes: int | None 
     original text is returned untouched. A broken payload is never worth the
     bytes saved. Text that is not UTF-8 encodable (a lone surrogate) is also
     returned untouched: replacing it would silently change the visible copy.
+
+    Every marker rendered here names the id from ``ref`` (``_marker_line``),
+    never an id the engine mints itself: that is what lets ``core`` derive a
+    content-addressed id, compress once, and store under the id the marker
+    quotes.
     """
     cfg = cfg or config.resolve()
     telemetry = get_telemetry(cfg)
