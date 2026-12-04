@@ -391,11 +391,13 @@ class Store:
             }
             if writer["tool"] or writer["session_id"]:
                 callers.append(writer)
-        if callers and callers[-1].get("tool") == tool \
-                and callers[-1].get("session_id") == session:
-            return
-        callers.append({"tool": tool, "session_id": session,
-                        "at": round(time.time(), 3)})
+        # A repeated caller is not appended twice, but the refresh below still
+        # runs: the same caller re-sending the same bytes is a use, and the
+        # entry must not expire under its own marker.
+        if not any(c.get("tool") == tool and c.get("session_id") == session
+                   for c in callers):
+            callers.append({"tool": tool, "session_id": session,
+                            "at": round(time.time(), 3)})
         updated = dict(meta)
         # Reuse counts as a use: without this the second caller inherits the
         # first write's expiry, and an entry still being sent can expire under

@@ -187,19 +187,24 @@ def test_an_explicit_id_never_reuses_bytes_it_did_not_write(tmp_path):
 
 def test_a_later_caller_refreshes_the_lifetime_it_reuses(tmp_path):
     """Reuse counts as a use, so an entry cannot expire under its marker."""
-    store = Store(_config(tmp_path, ttl_hours=1))
+    cfg = _config(tmp_path, ttl_hours=1)
+    store = Store(cfg)
     text = "refreshed lifetime " * 40
     entry = store.put(text, tool_name="hermes", session_id="s1")
     assert entry is not None
     meta = store._read_meta(entry.id)
     assert meta is not None
-    meta["created_at"] = __import__("time").time() - 7200
+    # Still inside the TTL, but old enough that the refresh is measurable.
+    meta["created_at"] = time.time() - 3000
     meta.pop("refreshed_at", None)
-    path = store.meta_path(entry.id)
-    with open(path, "w", encoding="utf-8") as fh:
+    with open(store.meta_path(entry.id), "w", encoding="utf-8") as fh:
         json.dump(meta, fh)
-    assert Store(_config(tmp_path, ttl_hours=1)).get(entry.id).status != "ok"
-    again = store.put(text, tool_name="hermes", session_id="s1",
-                      entry_id=entry.id)
-    assert again is not None and again.id == entry.id
-    assert Store(_config(tmp_path, ttl_hours=1)).get(entry.id).status == "ok"
+    assert store.put(text, tool_name="hermes", session_id="s1",
+                     entry_id=entry.id) is not None
+    refreshed = store._read_meta(entry.id)
+    assert refreshed is not None and refreshed.get("refreshed_at")
+    # Expiry follows the last use, not the first write.
+    refreshed["created_at"] = time.time() - 7200
+    with open(store.meta_path(entry.id), "w", encoding="utf-8") as fh:
+        json.dump(refreshed, fh)
+    assert Store(cfg).get(entry.id).status == "ok"
