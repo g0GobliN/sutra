@@ -37,6 +37,10 @@ jobs:
           node-version: "20"
       - run: pip install pytest tiktoken
       - run: pip install -e ".[telemetry]"
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
       - name: Build the Rust extensions
         run: ./scripts/build_rust_extensions.sh
       - name: Product suite

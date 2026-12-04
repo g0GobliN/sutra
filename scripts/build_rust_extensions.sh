@@ -34,14 +34,24 @@ for manifest in rust/*-rs/Cargo.toml; do
 
     (cd "$crate_dir" && cargo build --release)
 
-    built="$crate_dir/target/release/lib${lib_name}.so"
-    if [ ! -f "$built" ]; then
-        echo "missing build artifact: $built" >&2
+    # cargo names the artifact per platform: lib<name>.so (Linux),
+    # lib<name>.dylib (macOS), <name>.dll (Windows). Pick the one it built.
+    built=""
+    for candidate in "$crate_dir"/target/release/lib"$lib_name".so \
+                     "$crate_dir"/target/release/lib"$lib_name".dylib \
+                     "$crate_dir"/target/release/"$lib_name".dll; do
+        [ -f "$candidate" ] && built="$candidate" && break
+    done
+    if [ -z "$built" ]; then
+        echo "missing build artifact for $lib_name in $crate_dir/target/release" >&2
         exit 1
     fi
 
     package=$(basename "$crate_dir" | sed 's/-rs$/_rs/')
-    destination="$crate_dir/python/$package/_native.abi3.so"
+    case "$built" in
+        *.dll) destination="$crate_dir/python/$package/_native.abi3.pyd" ;;
+        *)     destination="$crate_dir/python/$package/_native.abi3.so" ;;
+    esac
     package_init="$crate_dir/python/$package/__init__.py"
     if [ ! -f "$package_init" ]; then
         echo "missing Python package: $package_init" >&2
