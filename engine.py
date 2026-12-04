@@ -211,6 +211,10 @@ def _load_rust_patch_detector():
     if not artifacts:
         logger.debug("sutra: engine_rs source present but not built; using Python")
         return None
+    # A previous load can leave the extension registered under the package
+    # name; drop both entries so a rebuilt artifact is the one imported.
+    for stale in ("_sutra_engine_rs", "_sutra_engine_rs._native"):
+        sys.modules.pop(stale, None)
     spec = importlib.util.spec_from_file_location(
         "_sutra_engine_rs", init, submodule_search_locations=[str(init.parent)]
     )
