@@ -95,7 +95,8 @@ def _is_expired(meta: dict[str, Any], ttl_hours: int, now: float) -> bool:
         try:
             return now > float(deadline)
         except (TypeError, ValueError):
-            pass
+            logger.debug("sutra: entry has an unreadable expires_at; "
+                         "falling back to created/refreshed hours")
     created = float(meta.get("refreshed_at") or meta.get("created_at") or 0)
     return now - created > ttl_hours * 3_600
 
