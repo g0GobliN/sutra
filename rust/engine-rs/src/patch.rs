@@ -121,6 +121,15 @@ mod tests {
     use super::looks_like_patch;
 
     #[test]
+    fn control_characters_are_not_line_boundaries_beyond_python() {
+        // Python's str.splitlines() breaks on \x1c-\x1e but not \x1f, so a
+        // "--- a\x1f+++ b" payload stays one line in both implementations.
+        assert!(!looks_like_patch("--- a\x1f+++ b\n"));
+        assert_eq!(split_lines("a\x1fb").len(), 1);
+        assert_eq!(split_lines("a\x1cb").len(), 2);
+    }
+
+    #[test]
     fn recognises_diffs() {
         assert!(looks_like_patch("diff --git a/x b/x\n+1\n"));
         assert!(looks_like_patch("--- a/x\n+++ b/x\n@@ -1 +1 @@\n"));
