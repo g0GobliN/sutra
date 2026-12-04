@@ -257,8 +257,14 @@ class ParserRegistry:
         functions, so a monkeypatched or user-registered parser transparently
         falls back to the pure-Python loop.
         """
+        # ``detect`` is recorded with its defining module and qualified name:
+        # a class-level patch made *before* the freeze would otherwise be
+        # indistinguishable from the stock method and the scanner would ignore
+        # it. A stock detector is defined in this module on its own class.
         self._builtin = tuple(
-            (parser.name, type(parser).detect) for parser in self._parsers
+            (parser.name, type(parser).detect, type(parser).detect.__module__,
+             type(parser).detect.__qualname__)
+            for parser in self._parsers
         )
         scanner = _RUST_SCANNER
         if scanner is None:
@@ -284,8 +290,10 @@ class ParserRegistry:
         return all(
             name == parser.name
             and detect is type(parser).detect
+            and module == detect.__module__
+            and qualname == f"{type(parser).__name__}.detect"
             and "detect" not in getattr(parser, "__dict__", {})
-            for (name, detect), parser in zip(builtin, self._parsers)
+            for (name, detect, module, qualname), parser in zip(builtin, self._parsers)
         )
 
     def _parser_named(self, name: str) -> Parser | None:
@@ -315,7 +323,7 @@ class ParserRegistry:
         if self._rust_ok and _RUST_SCANNER is not None and self._is_builtin():
             try:
                 matches = _RUST_SCANNER.find(text)
-            except BaseException:  # pragma: no cover - optional accelerator
+            except Exception:  # pragma: no cover - optional accelerator
                 logger.debug("sutra: parsers_rs scan failed; using Python",
                              exc_info=True)
                 matches = None

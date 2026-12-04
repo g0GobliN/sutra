@@ -230,6 +230,8 @@ def _compress_and_store(text: str, *, cfg: _config.Config, tool_name: str = "",
             # crash or as a marker failure.
             out, stats = text, _reverted(stats, text, "invalid-utf8-kept")
             original = None
+        if original is not None:
+            stats["original_bytes"] = original
         # Price the rewrite on the bytes the host would see (marker included).
         # The length is measured eagerly so the growth rule stays observable;
         # attribution still prefers the marker rule, because a rewrite that
@@ -251,7 +253,7 @@ def _compress_and_store(text: str, *, cfg: _config.Config, tool_name: str = "",
         if not cfg.store_enabled:
             out, stats = text, _reverted(
                 stats, text, "recovery-unavailable-kept")
-        elif original > cfg.store_max_entry_bytes:
+        elif original is not None and original > cfg.store_max_entry_bytes:
             out, stats = text, _reverted(stats, text, "recovery-over-limit-kept")
         elif out is text:
             # The non-UTF-8 branch above already selected the rule.

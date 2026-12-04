@@ -361,3 +361,24 @@ def test_scanner_order_matches_the_registry():
     snapshot) or, worse, pick a different parser for an ambiguous payload.
     """
     assert SCANNER.parser_order() == [p.name for p in REGISTRY._parsers]
+
+
+def test_a_class_patch_made_before_the_freeze_never_uses_the_scanner(monkeypatch):
+    """A patched class detector must fall back, even when patched before freeze.
+
+    The scanner is compiled from the stock classes, so a patch installed before
+    ``ParserRegistry()`` freezes its snapshot must switch the fast path off
+    instead of being silently ignored.
+    """
+    from sutra import parsers as sutra_parsers
+
+    probe = sutra_parsers.PARSER_REGISTRY._parsers[0]
+
+    def patched(self, text: str) -> bool:  # noqa: ANN001 - stand-in detector
+        return False
+
+    monkeypatch.setattr(type(probe), "detect", patched)
+    registry = sutra_parsers.ParserRegistry()
+
+    assert registry._is_builtin() is False
+    assert registry._rust_ok is False
