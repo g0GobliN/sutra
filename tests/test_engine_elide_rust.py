@@ -58,6 +58,45 @@ def test_the_extension_declines_what_it_cannot_reproduce(name: str, text: str) -
         text, 1_000, 1_000, "large output", REF.id, None, 24) is None
 
 
+def test_a_run_of_three_is_refused_and_two_is_kept() -> None:
+    """The Python collapse fires at the third identical line, not the second."""
+    def kept_head(run: int) -> str:
+        lines = ["same"] * run
+        lines += [f"row {i}" for i in range(300)]
+        lines += [f"tail {i}" for i in range(300)]
+        return "\n".join(lines)
+
+    two, three = kept_head(2), kept_head(3)
+    assert engine._RUST_ELIDE.elide_middle(
+        two, 1_000, 1_000, "large output", REF.id, None, 24) is not None
+    assert engine._RUST_ELIDE.elide_middle(
+        three, 1_000, 1_000, "large output", REF.id, None, 24) is None
+
+
+@pytest.mark.parametrize("reference", [
+    pytest.param(engine.Ref(id="su_" + "b" * 32, ttl_hours=0), id="no-ttl"),
+    pytest.param(engine.Ref(id="su_" + "c" * 32, field="items[3].body"), id="field"),
+    pytest.param(engine.Ref(id="su_" + "d" * 32, field="items[3].body", ttl_hours=6),
+                 id="field-and-ttl"),
+])
+def test_the_marker_matches_every_reference_shape(reference: engine.Ref) -> None:
+    text = _log(700)
+    got = engine._RUST_ELIDE.elide_middle(
+        text, 2_000, 2_000, "large output", reference.id, reference.field,
+        reference.ttl_hours)
+    assert got is not None
+    assert got == engine._elide_middle_python(text, 2_000, 2_000, "large output",
+                                              reference)
+
+
+def test_the_loader_leaves_no_module_behind() -> None:
+    """A stale `_sutra_core_rs` would shadow a rebuilt extension."""
+    import sys
+
+    assert engine._RUST_ELIDE is not None
+    assert "_sutra_core_rs" not in sys.modules
+
+
 @pytest.mark.parametrize("name", sorted(CASES))
 def test_compress_is_byte_identical_with_and_without_the_extension(
         name: str, monkeypatch: pytest.MonkeyPatch) -> None:

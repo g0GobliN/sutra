@@ -633,6 +633,11 @@ def _load_rust_elide():
         logger.debug("sutra: core_rs present but unusable; using Python",
                      exc_info=True)
         return None
+    # The package needs its own entry only while it imports `_native`; after
+    # that the reference lives in `_RUST_ELIDE`, and keeping it registered
+    # would let a stale module shadow a rebuilt extension in the next process
+    # or in tests that reload `engine`.
+    sys.modules.pop(spec.name, None)
     return module
 
 

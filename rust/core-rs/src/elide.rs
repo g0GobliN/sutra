@@ -35,14 +35,23 @@ fn simple_breaks(text: &str) -> bool {
     !text.chars().any(|c| {
         matches!(
             c,
-            '\r' | '\u{0b}' | '\u{0c}' | '\u{1c}' | '\u{1d}' | '\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+            '\r' | '\u{0b}'
+                | '\u{0c}'
+                | '\u{1c}'
+                | '\u{1d}'
+                | '\u{1e}'
+                | '\u{85}'
+                | '\u{2028}'
+                | '\u{2029}'
         )
     })
 }
 
 fn end_at_or_before(raw: &[u8], at: usize) -> usize {
     let mut i = at.min(raw.len());
-    while i > 0 && raw[i] & 0xC0 == 0x80 {
+    // `at == len` would index past the slice; the loop only needs to walk back
+    // when there is a byte to inspect in the first place.
+    while i > 0 && i < raw.len() && raw[i] & 0xC0 == 0x80 {
         i -= 1;
     }
     i
@@ -78,7 +87,10 @@ fn marker_line(
     start: usize,
     end: usize,
 ) -> String {
-    let head = format!("{MARKER_PREFIX}{} bytes elided ({reason})", thousands(omitted));
+    let head = format!(
+        "{MARKER_PREFIX}{} bytes elided ({reason})",
+        thousands(omitted)
+    );
     let Some(id) = ref_id else {
         return format!(
             "{head} · original not retained · re-run the tool with a narrower query (grep/head/offset) to see the middle]"
@@ -100,16 +112,23 @@ fn marker_line(
     )
 }
 
-/// True when any two neighbouring lines of `text` are equal, so the Python
-/// `collapse_repeats` pass would change the kept text.
-fn has_repeated_neighbour(lines_text: &str) -> bool {
+/// The same run the Python `collapse_repeats` would collapse: three or more
+/// identical lines in a row. Two in a row are kept verbatim, so they do not
+/// change the kept text and do not need a refusal.
+fn has_collapsible_run(lines_text: &str) -> bool {
     let mut previous: Option<&str> = None;
+    let mut run = 0usize;
     for line in lines_text.split_inclusive('\n') {
         let body = line.strip_suffix('\n').unwrap_or(line);
         if previous == Some(body) {
+            run += 1;
+        } else {
+            run = 1;
+            previous = Some(body);
+        }
+        if run >= 3 {
             return true;
         }
-        previous = Some(body);
     }
     false
 }
@@ -164,16 +183,28 @@ pub fn elide_middle(
         .map_err(|_| pyo3::exceptions::PyValueError::new_err("kept tail is not UTF-8"))?;
     let clean_head = ansi_re().replace_all(head, "");
     let clean_tail = ansi_re().replace_all(tail, "");
-    if has_repeated_neighbour(&clean_head) || has_repeated_neighbour(&clean_tail) {
+    if has_collapsible_run(&clean_head) || has_collapsible_run(&clean_tail) {
         return Ok(None);
     }
+    // A run that straddles the cut never forms: Python collapses the kept head
+    // and the kept tail as two separate strings, so only a run inside one side
+    // can change the text.
     let omitted = raw.len() - head_raw.len() - tail_raw.len();
     if omitted == 0 {
         return Ok(None);
     }
     let start = head_raw.len();
     let end = raw.len() - tail_raw.len();
-    let marker = marker_line(omitted, reason, ref_id, ref_field, ttl_hours, raw.len(), start, end);
+    let marker = marker_line(
+        omitted,
+        reason,
+        ref_id,
+        ref_field,
+        ttl_hours,
+        raw.len(),
+        start,
+        end,
+    );
     let sep_before = if !clean_head.is_empty() && !clean_head.ends_with('\n') {
         "\n"
     } else {
