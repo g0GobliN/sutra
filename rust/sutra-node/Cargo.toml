@@ -1,0 +1,20 @@
+[package]
+name = "sutra-node"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+napi = { version = "3", default-features = false, features = ["napi8"] }
+napi-derive = "3"
+regex = "1.11"
+
+[build-dependencies]
+napi-build = "2"
+
+[profile.release]
+lto = true

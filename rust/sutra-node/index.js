@@ -1,0 +1,27 @@
+// Node entry point for the Rust core. The native module is built by
+// scripts/build_node_binding.sh; without it require() fails loudly rather than
+// silently falling back to a Python process.
+const fs = require("node:fs");
+const path = require("node:path");
+
+const native = fs
+  .readdirSync(__dirname)
+  .filter((name) => name.endsWith(".node"))
+  .sort()[0];
+
+if (!native) {
+  throw new Error(
+    "sutra-node is not built; run scripts/build_node_binding.sh first",
+  );
+}
+
+const binding = require(path.join(__dirname, native));
+
+// napi-rs exports camelCase; the Python API is snake_case. Accept both.
+module.exports = {
+  find: binding.find,
+  wordIn: binding.wordIn,
+  word_in: binding.wordIn,
+  looksLikePatch: binding.looksLikePatch,
+  looks_like_patch: binding.looksLikePatch,
+};

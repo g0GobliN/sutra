@@ -43,6 +43,9 @@ jobs:
           rustup default stable
       - name: Build the Rust extensions
         run: ./scripts/build_rust_extensions.sh
+      - name: Build the Node bindings
+        if: runner.os != 'Windows'
+        run: ./scripts/build_node_binding.sh
       - name: Product suite
         run: python -m pytest tests -q
 
