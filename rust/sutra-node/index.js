@@ -4,24 +4,23 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const native = fs
-  .readdirSync(__dirname)
-  .filter((name) => name.endsWith(".node"))
-  .sort()[0];
+const artifact = path.join(__dirname, "sutra_node.node");
 
-if (!native) {
+if (!fs.existsSync(artifact)) {
   throw new Error(
-    "sutra-node is not built; run scripts/build_node_binding.sh first",
+    `sutra-node is not built (${artifact}); run scripts/build_node_binding.sh first`,
   );
 }
 
-const binding = require(path.join(__dirname, native));
+const binding = require(artifact);
 
 // napi-rs exports camelCase; the Python API is snake_case. Accept both.
 module.exports = {
   find: binding.find,
   wordIn: binding.wordIn,
   word_in: binding.wordIn,
+  parserOrder: binding.parserOrder,
+  parser_order: binding.parserOrder,
   looksLikePatch: binding.looksLikePatch,
   looks_like_patch: binding.looksLikePatch,
   compressText: binding.compressText,
