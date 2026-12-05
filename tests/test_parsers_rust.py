@@ -361,3 +361,21 @@ def test_scanner_order_matches_the_registry():
     snapshot) or, worse, pick a different parser for an ambiguous payload.
     """
     assert SCANNER.parser_order() == [p.name for p in REGISTRY._parsers]
+
+
+def test_word_boundary_table_agrees_beyond_ascii() -> None:
+    """The generated ``\\w`` table must not drift from Python's on a sampled range.
+
+    ``chars.rs`` pins the Unicode database of the Python that generated it, so
+    a Python upgrade could widen ``\\w`` and leave the Rust scanner deciding
+    boundaries differently. Sampling code points across the BMP keeps a drift
+    from slipping through while staying cheap.
+    """
+    for code_point in range(0x80, 0x2000, 37):
+        char = chr(code_point)
+        text = f"x{char}y z"
+        for word in ("x", "y", "z"):
+            assert SCANNER.word_in(text, word) == parsers._word_in(text, word), (
+                hex(code_point),
+                word,
+            )
