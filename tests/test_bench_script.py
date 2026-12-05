@@ -50,3 +50,4 @@ def test_emit_reports_every_workload_in_the_requested_mode() -> None:
         assert set(rows) == names, workload
         for row in rows.values():
             assert "p50_ms" in row and "best_ms" in row
+        assert rows["parsers_rs.find"]["p50_ms"] is not None, workload
