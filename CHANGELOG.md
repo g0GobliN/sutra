@@ -4,6 +4,32 @@
 
 ### Added
 
+- The compression engine has a Rust core behind the same Python API. `rust/parsers-rs`
+  scans a tool result for the 26 supported families in one pass (`parsers.find` 56.17 ms →
+  2.26 ms on the 700-line regression payload), `rust/language-rs` runs the wording pass
+  (`language.compress_text` 113.73 ms → 82.68 ms on 300 prose lines), `rust/engine-rs` answers
+  `_looks_like_patch` (2.69 ms → 0.54 ms), `rust/core-rs` plans the middle-elision head and tail
+  (`_elide_middle` 4.585 ms → 0.261 ms, `engine.compress` 16.04 ms → 10.19 ms on the same log),
+  and the single-pass core renders one plan instead of compressing twice (`core.process_text`
+  165.84 ms → 77.08 ms before the leaf ports, 37.44 ms after the scanner). Each port keeps a
+  `SUTRA_RUST_*=0` switch and falls back to the Python implementation, the differential tests
+  compare both paths byte for byte, and `docs/rust-engine.md` lists what runs where.
+
+- `rust/sutra-node` exposes the same text core through N-API: `find`, `wordIn`, `parserOrder`,
+  `looksLikePatch`, `compressText`, `compressToolDescription` and `compressLine` call the same
+  Rust crates the Python extension uses, with no Python process in the path. `./scripts/build_node_binding.sh`
+  builds it; `tests/test_node_binding.py` drives a real `node` process and compares every result
+  with the Python API.
+
+- `scripts/bench_rust_paths.py` measures the native and Python paths on five fixed workloads,
+  each configuration in its own interpreter, and prints the ratio with its direction. Run it with
+  `--runs 5`; the numbers above come from it.
+
+- `docs/rust-engine.md` documents the crates, the switches, the measurement table and the one
+  honest negative result (the `utf8` pilot is 1.2× slower through PyO3, so it stays unwired), and
+  `docs/host-validation.md` states the three conditions a host-validation claim needs and what the
+  suite already covers.
+
 - `scripts/ab/mock_provider.py` serves a local OpenAI-shaped stream that asks a host for one tool
   call and then answers, so a host's real session loop — tool execution, adapter hook, request
   assembly — can be exercised and recorded on a machine with no provider credential. Every
