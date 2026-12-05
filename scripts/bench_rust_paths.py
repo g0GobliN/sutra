@@ -64,6 +64,7 @@ WORKLOADS: dict[str, str] = {
 
 
 def _timed(fn: Callable[[], Any], runs: int) -> tuple[list[float], Any]:
+    """Time `runs` calls after one discarded warm-up, so setup never lands in a sample."""
     result = fn()  # warm-up: keep the first allocation out of the sample
     samples: list[float] = []
     for _ in range(runs):
@@ -81,22 +82,25 @@ def _row(name: str, samples: list[float]) -> dict[str, Any]:
     }
 
 
-def _expected_switch(mode: str | None, name: str) -> str | None:
-    """The value a mode forces for one switch, or None when the mode leaves it."""
+def _expected_switch(mode: str, name: str) -> str:
+    """The value a mode forces for one switch."""
     if mode == "native":
         return "1"
     if mode == "python":
         return "0"
-    return None
+    raise ValueError(f"unknown mode {mode!r}; expected 'native' or 'python'")
 
 
-def measure(runs: int, mode: str | None = None) -> dict[str, Any]:
+def measure(runs: int, mode: str) -> dict[str, Any]:
+    if mode not in ("native", "python"):
+        raise ValueError(f"unknown mode {mode!r}; expected 'native' or 'python'")
     for name in SWITCHES:
         expected = _expected_switch(mode, name)
-        if expected is not None and os.environ.get(name, "1") != expected:
+        actual = os.environ.get(name)
+        if actual != expected:
             raise RuntimeError(
-                f"{name}={os.environ.get(name)!r} in a {mode!r} run; the child "
-                "environment was not set before the plugin loaded")
+                f"{name}={actual!r} in a {mode!r} run, expected {expected!r}; the "
+                "child environment was not set before the plugin loaded")
     _load_plugin()
     engine = importlib.import_module("sutra_plugin.engine")
     language = importlib.import_module("sutra_plugin.language")
@@ -108,7 +112,7 @@ def measure(runs: int, mode: str | None = None) -> dict[str, Any]:
     report: dict[str, Any] = {
         "runs": runs,
         "mode": mode,
-        "switches": {name: os.environ.get(name, "1") for name in SWITCHES},
+        "switches": {name: os.environ.get(name) for name in SWITCHES},
         "extensions": {
             "parser_scanner": scanner is not None,
             "patch_detector": getattr(engine, "_RUST_PATCH", None) is not None,
@@ -147,7 +151,17 @@ def _run_configuration(runs: int, mode: str) -> dict[str, Any]:
     )
     if result.returncode != 0:
         raise SystemExit(f"{mode} run failed:\n{result.stderr}")
-    return json.loads(result.stdout)
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError:
+        # Imports may print; keep the JSON object and drop whatever framed it.
+        start, end = result.stdout.find("{"), result.stdout.rfind("}")
+        if start != -1 and end > start:
+            try:
+                return json.loads(result.stdout[start:end + 1])
+            except json.JSONDecodeError:
+                pass
+        raise SystemExit(f"{mode} run did not return JSON:\n{result.stdout[-400:]}")
 
 
 def render(native: dict[str, Any], python: dict[str, Any]) -> str:
@@ -204,7 +218,8 @@ def main(argv: list[str] | None = None) -> int:
     native = _run_configuration(args.runs, "native")
     python = _run_configuration(args.runs, "python")
     if args.json:
-        print(json.dumps({"native": native, "python": python}, indent=2))
+        print(json.dumps({"configurations": ["native", "python"],
+                          "native": native, "python": python}, indent=2))
     else:
         print(render(native, python))
     return 0
