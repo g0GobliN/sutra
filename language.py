@@ -331,6 +331,9 @@ def _load_rust_language():
     if spec is None or spec.loader is None:  # pragma: no cover - defensive
         return None
     module = importlib.util.module_from_spec(spec)
+    # The package must be registered while its ``__init__`` runs, because it
+    # imports ``_native`` relatively; a failed load is removed again so the
+    # next import does not receive a half-initialised module.
     sys.modules[spec.name] = module
     try:
         spec.loader.exec_module(module)
@@ -345,6 +348,8 @@ _RUST_LANGUAGE = _load_rust_language()
 
 def compress_text(text: str) -> str:
     """Rewrite prose lines outside fenced blocks and marker lines."""
+    if not isinstance(text, str) or len(text.encode("utf-8")) > MAX_BYTES:
+        return text
     if _RUST_LANGUAGE is not None:
         try:
             return _RUST_LANGUAGE.compress_text(text)
@@ -364,6 +369,8 @@ def compress_tool_description(text: str) -> str:
     ``preserve.preservation_ok`` before publishing the result, exactly as the
     text path does.
     """
+    if not isinstance(text, str) or len(text.encode("utf-8")) > MAX_BYTES:
+        return text
     if _RUST_LANGUAGE is not None:
         try:
             return _RUST_LANGUAGE.compress_tool_description(text)
