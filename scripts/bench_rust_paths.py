@@ -82,11 +82,12 @@ def _row(name: str, samples: list[float]) -> dict[str, Any]:
 
 
 def measure(runs: int) -> dict[str, Any]:
-    plugin = _load_plugin()
-    engine = plugin.engine
-    language = plugin.language
-    parsers = plugin.parsers
-    process_text = plugin.core.process_text
+    _load_plugin()
+    engine = importlib.import_module("sutra_plugin.engine")
+    language = importlib.import_module("sutra_plugin.language")
+    parsers = importlib.import_module("sutra_plugin.parsers")
+    core = importlib.import_module("sutra_plugin.core")
+    process_text = core.process_text
 
     scanner = getattr(parsers, "_RUST_SCANNER", None)
     report: dict[str, Any] = {
