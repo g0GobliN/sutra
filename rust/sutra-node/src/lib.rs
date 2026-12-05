@@ -1,12 +1,17 @@
 //! Node bindings for the parts of the SUTRA core that are pure text.
 
 
+#[allow(dead_code)] // the scanner compile-time constants are used by scan.rs
 #[path = "../../parsers-rs/src/chars.rs"]
 mod chars;
+#[allow(dead_code)] // ORDER is the parser registry the differential test pins
 #[path = "../../parsers-rs/src/scan.rs"]
 mod scan;
 #[path = "../../engine-rs/src/patch.rs"]
 mod patch;
+#[allow(dead_code)] // the port keeps helpers Python uses but Node does not expose yet
+#[path = "../../language-rs/src/port.rs"]
+mod port;
 
 use napi_derive::napi;
 
@@ -30,4 +35,23 @@ pub fn word_in(text: String, word: String) -> bool {
 #[napi]
 pub fn looks_like_patch(text: String) -> bool {
     patch::looks_like_patch(&text)
+}
+
+/// Rewrite prose lines outside fenced blocks and marker lines.
+#[napi]
+pub fn compress_text(text: String) -> napi::Result<String> {
+    port::compress_text(text).map_err(|reason| napi::Error::from_reason(reason))
+}
+
+/// Compact one tool description while keeping it parseable text.
+#[napi]
+pub fn compress_tool_description(text: String) -> napi::Result<String> {
+    port::compress_tool_description(text)
+        .map_err(|reason| napi::Error::from_reason(reason))
+}
+
+/// One line of prose, the same pass ``compress_text`` applies per line.
+#[napi]
+pub fn compress_line(line: String) -> napi::Result<String> {
+    port::compress_line(line).map_err(|reason| napi::Error::from_reason(reason))
 }

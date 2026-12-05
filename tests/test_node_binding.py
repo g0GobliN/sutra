@@ -63,3 +63,30 @@ def test_find_agrees_with_python(text: str) -> None:
 @pytest.mark.parametrize("text", PAYLOADS)
 def test_looks_like_patch_agrees_with_python(text: str) -> None:
     assert _node("looksLikePatch", text) == engine._looks_like_patch(text)
+
+
+language = importlib.import_module("sutra_plugin.language")
+
+PROSE = [
+    "Note that this is due to the fact that it is cold.",
+    "In order to make the change, you must first run the build.\nThe build is slow.",
+    "Here is a block:\n```\nkeep   the   text\n```\n"
+    "It is very important to note that this is fine.",
+    "  leading and trailing spaces  ",
+    "",
+]
+
+
+@pytest.mark.parametrize("text", PROSE)
+def test_compress_text_agrees_with_python(text: str) -> None:
+    assert _node("compressText", text) == language.compress_text(text)
+
+
+@pytest.mark.parametrize("text", PROSE)
+def test_compress_tool_description_agrees_with_python(text: str) -> None:
+    assert _node("compressToolDescription", text) == language.compress_tool_description(text)
+
+
+@pytest.mark.parametrize("line", ["This is very important.", "A simple line.", ""])
+def test_compress_line_agrees_with_python(line: str) -> None:
+    assert _node("compressLine", line) == language.compress_line(line)
