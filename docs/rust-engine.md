@@ -84,7 +84,6 @@ Build it with:
 
 ```bash
 ./scripts/build_node_binding.sh
-node -e 'const s = require("./rust/sutra-node"); console.log(s.compressText("Note that this is due to the fact that it is cold."))'
 ```
 
 `index.js` exposes both the camelCase names napi-rs generates and the snake_case

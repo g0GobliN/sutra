@@ -28,13 +28,6 @@ PAYLOADS = [
 ]
 
 
-def _call(index: int):
-    payload = PAYLOADS[index % len(PAYLOADS)]
-    tool = f"tool-{index % len(PAYLOADS)}"
-    session = f"s-{index % 2}"
-    return core.process_text(payload, tool_name=tool, session_id=session)
-
-
 @pytest.fixture()
 def configured_store(tmp_path, monkeypatch):
     monkeypatch.setenv("SUTRA_STORE_DIR", str(tmp_path / "store"))
@@ -63,10 +56,17 @@ def test_parallel_calls_match_the_serial_results(configured_store) -> None:
 
 
 def test_every_parallel_marker_resolves_from_the_store(configured_store) -> None:
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        outcomes = list(pool.map(_call, range(48)))
+    cfg = configured_store
 
-    open_store = store_module.store_from_env()
+    def call(index: int):
+        return core.process_text(PAYLOADS[index % len(PAYLOADS)], cfg=cfg,
+            tool_name=f"tool-{index % len(PAYLOADS)}",
+            session_id=f"s-{index % 2}")
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        outcomes = list(pool.map(call, range(48)))
+
+    open_store = store_module.Store(store_module.StoreConfig.from_env(), cfg)
     for outcome in outcomes:
         if not outcome.marker:
             continue
