@@ -13,6 +13,10 @@ process would measure the same code twice and report a meaningless ratio.
 
     python3 scripts/bench_rust_paths.py
     python3 scripts/bench_rust_paths.py --runs 9 --json
+
+``--emit`` prints one configuration's report; ``--json`` prints
+``{"configurations": ["native", "python"], "native": …, "python": …}`` so the
+two configurations stay distinguishable when piped to a file.
 """
 
 from __future__ import annotations
@@ -154,13 +158,14 @@ def _run_configuration(runs: int, mode: str) -> dict[str, Any]:
     try:
         return json.loads(result.stdout)
     except json.JSONDecodeError:
-        # Imports may print; keep the JSON object and drop whatever framed it.
+        # Imports may print; keep the outermost JSON object and drop the framing.
         start, end = result.stdout.find("{"), result.stdout.rfind("}")
         if start != -1 and end > start:
             try:
                 return json.loads(result.stdout[start:end + 1])
-            except json.JSONDecodeError:
-                pass
+            except json.JSONDecodeError as exc:
+                raise SystemExit(
+                    f"{mode} run did not return JSON: {exc}\n{result.stdout[-400:]}")
         raise SystemExit(f"{mode} run did not return JSON:\n{result.stdout[-400:]}")
 
 
