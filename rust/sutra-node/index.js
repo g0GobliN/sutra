@@ -24,4 +24,10 @@ module.exports = {
   word_in: binding.wordIn,
   looksLikePatch: binding.looksLikePatch,
   looks_like_patch: binding.looksLikePatch,
+  compressText: binding.compressText,
+  compress_text: binding.compressText,
+  compressToolDescription: binding.compressToolDescription,
+  compress_tool_description: binding.compressToolDescription,
+  compressLine: binding.compressLine,
+  compress_line: binding.compressLine,
 };
