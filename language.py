@@ -18,8 +18,15 @@ terms) before the optimizer may apply it.
 
 from __future__ import annotations
 
+import importlib.util
+import logging
+import os
 import re
+import sys
+from pathlib import Path
 from typing import Iterable
+
+logger = logging.getLogger(__name__)
 
 # Longest phrase first: "in order to" must win over "in order", and every
 # "...the fact that" variant must be rewritten before the generic one.
@@ -238,7 +245,7 @@ def compress_line(line: str) -> str:
     return indent + out
 
 
-def compress_text(text: str) -> str:
+def _compress_text_python(text: str) -> str:
     """Rewrite prose lines outside fenced blocks and marker lines."""
     if not isinstance(text, str) or len(text.encode("utf-8")) > MAX_BYTES:
         return text
@@ -259,7 +266,7 @@ def compress_text(text: str) -> str:
     return "\n".join(lines)
 
 
-def compress_tool_description(text: str) -> str:
+def _compress_tool_description_python(text: str) -> str:
     """Compact one tool description while keeping it parseable text.
 
     Tool descriptions are prose the host exposes as metadata; this is the same
@@ -291,6 +298,79 @@ def compress_tool_description(text: str) -> str:
         lines.append(out if out else line)
     return "\n".join(lines)
 
+
+
+
+def _load_rust_language():
+    """Import the optional Rust port of this module, or ``None`` when absent.
+
+    The extension lives under ``rust/language-rs/python`` in a source checkout;
+    an installed wheel has no ``rust`` directory and keeps the Python path.
+    ``SUTRA_RUST_LANGUAGE=0`` forces the Python path to A/B the two.
+    """
+    if os.environ.get("SUTRA_RUST_LANGUAGE", "1") == "0":
+        return None
+    init = (
+        Path(__file__).resolve().parent
+        / "rust"
+        / "language-rs"
+        / "python"
+        / "language_rs"
+        / "__init__.py"
+    )
+    if not init.is_file():
+        return None
+    if not list(init.parent.glob("_native*.so")) and not list(
+        init.parent.glob("_native*.pyd")
+    ):
+        logger.debug("sutra: language_rs source present but not built; using Python")
+        return None
+    spec = importlib.util.spec_from_file_location(
+        "_sutra_language_rs", init, submodule_search_locations=[str(init.parent)]
+    )
+    if spec is None or spec.loader is None:  # pragma: no cover - defensive
+        return None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception:  # pragma: no cover - optional accelerator
+        sys.modules.pop(spec.name, None)
+        logger.debug("sutra: language_rs unavailable", exc_info=True)
+        return None
+    return module
+
+_RUST_LANGUAGE = _load_rust_language()
+
+
+def compress_text(text: str) -> str:
+    """Rewrite prose lines outside fenced blocks and marker lines."""
+    if _RUST_LANGUAGE is not None:
+        try:
+            return _RUST_LANGUAGE.compress_text(text)
+        except Exception:  # pragma: no cover - optional accelerator
+            logger.debug("sutra: language_rs compress_text failed; using Python",
+                         exc_info=True)
+    return _compress_text_python(text)
+
+
+def compress_tool_description(text: str) -> str:
+    """Compact one tool description while keeping it parseable text.
+
+    Tool descriptions are prose the host exposes as metadata; this is the same
+    deterministic wording pass with one difference: a quoted phrase in a
+    description is prose, so quotes do not disqualify the line. Template
+    placeholders and fenced blocks are still refused. The caller must run
+    ``preserve.preservation_ok`` before publishing the result, exactly as the
+    text path does.
+    """
+    if _RUST_LANGUAGE is not None:
+        try:
+            return _RUST_LANGUAGE.compress_tool_description(text)
+        except Exception:  # pragma: no cover - optional accelerator
+            logger.debug("sutra: language_rs compress_tool_description "
+                         "failed; using Python", exc_info=True)
+    return _compress_tool_description_python(text)
 
 def phrases() -> Iterable[tuple[str, str]]:
     """The replacement table, for tests and documentation."""
