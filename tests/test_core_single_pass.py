@@ -269,3 +269,20 @@ def test_text_without_a_utf8_form_is_kept_under_its_own_rule(tmp_path, monkeypat
     assert stats["rule"] == "invalid-utf8-kept"
     assert stats["stored"] is False
     assert stats["changed"] is False
+
+
+def test_a_payload_without_a_utf8_form_is_kept_when_the_store_is_enabled(sutra):
+    """A lone surrogate must not compare against the store's byte limit.
+
+    The refusal chain priced the rewrite by encoding the original, but text
+    that has no UTF-8 form left that length at ``None`` and the next branch
+    compared ``None > max_entry_bytes``. Keep the payload under the rule that
+    already describes it, whatever the store's state.
+    """
+    payload = "\ud800" + "word " * 400
+
+    outcome = sutra.process_text(payload)
+
+    assert outcome.output == payload
+    assert outcome.rule == "invalid-utf8-kept"
+    assert outcome.changed is False

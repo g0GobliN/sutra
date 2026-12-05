@@ -30,6 +30,7 @@ import json
 import logging
 import re
 import sys
+import threading
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
@@ -70,19 +71,25 @@ def _load_rust_scanner():
     )
     if spec is None or spec.loader is None:  # pragma: no cover - defensive
         return None
-    # Drop a module left by an earlier load so a rebuilt extension is picked
-    # up instead of the stale one already in ``sys.modules``.
-    sys.modules.pop(spec.name, None)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    try:
-        spec.loader.exec_module(module)
-    except Exception:  # pragma: no cover - optional accelerator
+    # The scanner is imported once, when this module is imported: the lock
+    # keeps two concurrent first imports from popping each other's half-built
+    # module out of ``sys.modules``, and the pop drops a module left by an
+    # earlier load so a rebuilt extension is picked up instead of the stale
+    # one. A reload is deliberately not supported; restart the process.
+    with _LOAD_LOCK:
         sys.modules.pop(spec.name, None)
-        logger.debug("sutra: parsers_rs scanner unavailable", exc_info=True)
-        return None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        try:
+            spec.loader.exec_module(module)
+        except Exception:  # pragma: no cover - optional accelerator
+            sys.modules.pop(spec.name, None)
+            logger.debug("sutra: parsers_rs scanner unavailable", exc_info=True)
+            return None
     return module
 
+
+_LOAD_LOCK = threading.Lock()
 
 _RUST_SCANNER = _load_rust_scanner()
 
@@ -315,7 +322,7 @@ class ParserRegistry:
         if self._rust_ok and _RUST_SCANNER is not None and self._is_builtin():
             try:
                 matches = _RUST_SCANNER.find(text)
-            except BaseException:  # pragma: no cover - optional accelerator
+            except Exception:  # pragma: no cover - optional accelerator
                 logger.debug("sutra: parsers_rs scan failed; using Python",
                              exc_info=True)
                 matches = None

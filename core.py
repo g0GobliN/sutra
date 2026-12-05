@@ -251,7 +251,7 @@ def _compress_and_store(text: str, *, cfg: _config.Config, tool_name: str = "",
         if not cfg.store_enabled:
             out, stats = text, _reverted(
                 stats, text, "recovery-unavailable-kept")
-        elif original > cfg.store_max_entry_bytes:
+        elif original is not None and original > cfg.store_max_entry_bytes:
             out, stats = text, _reverted(stats, text, "recovery-over-limit-kept")
         elif out is text:
             # The non-UTF-8 branch above already selected the rule.
