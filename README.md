@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/g0GobliN/sutra/main/public/logo/sutra-cover.png" alt="SUTRA — the winged stone guard beside the wordmark on a navy field. Less output. More signal." width="100%">
+  <img src="https://raw.githubusercontent.com/g0GobliN/sutra/main/public/logo/sutra-logo.png" alt="SUTRA logo — the winged stone guard on a navy field." width="200">
 </p>
 
 <h1 align="center">SUTRA</h1>
