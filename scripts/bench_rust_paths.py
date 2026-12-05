@@ -81,7 +81,22 @@ def _row(name: str, samples: list[float]) -> dict[str, Any]:
     }
 
 
-def measure(runs: int) -> dict[str, Any]:
+def _expected_switch(mode: str | None, name: str) -> str | None:
+    """The value a mode forces for one switch, or None when the mode leaves it."""
+    if mode == "native":
+        return "1"
+    if mode == "python":
+        return "0"
+    return None
+
+
+def measure(runs: int, mode: str | None = None) -> dict[str, Any]:
+    for name in SWITCHES:
+        expected = _expected_switch(mode, name)
+        if expected is not None and os.environ.get(name, "1") != expected:
+            raise RuntimeError(
+                f"{name}={os.environ.get(name)!r} in a {mode!r} run; the child "
+                "environment was not set before the plugin loaded")
     _load_plugin()
     engine = importlib.import_module("sutra_plugin.engine")
     language = importlib.import_module("sutra_plugin.language")
@@ -92,6 +107,8 @@ def measure(runs: int) -> dict[str, Any]:
     scanner = getattr(parsers, "_RUST_SCANNER", None)
     report: dict[str, Any] = {
         "runs": runs,
+        "mode": mode,
+        "switches": {name: os.environ.get(name, "1") for name in SWITCHES},
         "extensions": {
             "parser_scanner": scanner is not None,
             "patch_detector": getattr(engine, "_RUST_PATCH", None) is not None,
@@ -100,7 +117,7 @@ def measure(runs: int) -> dict[str, Any]:
         "workloads": {},
     }
     for label, text in WORKLOADS.items():
-        rows = []
+        rows: list[dict[str, Any]] = []
         samples, _ = _timed(lambda text=text: engine.compress(text), runs)
         rows.append(_row("engine.compress", samples))
         samples, _ = _timed(lambda text=text: process_text(text), runs)
@@ -110,6 +127,8 @@ def measure(runs: int) -> dict[str, Any]:
         if scanner is not None:
             samples, _ = _timed(lambda text=text: scanner.find(text), runs)
             rows.append(_row("parsers_rs.find", samples))
+        else:
+            rows.append({"name": "parsers_rs.find", "p50_ms": None, "best_ms": None})
         report["workloads"][label] = {
             "bytes": len(text.encode("utf-8")),
             "rows": rows,
@@ -143,7 +162,10 @@ def render(native: dict[str, Any], python: dict[str, Any]) -> str:
         lines.append("| call | p50 ms | best ms |")
         lines.append("|---|---|---|")
         for row in data["rows"]:
-            lines.append(f"| `{row['name']}` | {row['p50_ms']} | {row['best_ms']} |")
+            if row["p50_ms"] is None:
+                lines.append(f"| `{row['name']}` | not built | not built |")
+            else:
+                lines.append(f"| `{row['name']}` | {row['p50_ms']} | {row['best_ms']} |")
         lines.append("")
     payload = "mixed-700-lines"
     try:
@@ -162,8 +184,8 @@ def render(native: dict[str, Any], python: dict[str, Any]) -> str:
         lines.append(f"| all native (`SUTRA_RUST_*=1`) | {native_ms} |")
         lines.append(f"| all Python (`SUTRA_RUST_*=0`) | {python_ms} |")
         lines.append("")
-        lines.append(f"Native speed-up: **{ratio:.2f}x** (Python p50 / native p50; "
-                     "below 1.0 means the native path is slower).")
+        lines.append(f"`core.process_text` speed-up: **{ratio:.2f}x** (Python p50 / "
+                     "native p50; below 1.0 means the native path is slower).")
         lines.append("")
     return "\n".join(lines)
 
@@ -177,7 +199,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.runs < 1:
         parser.error("--runs must be at least 1")
     if args.emit is not None:
-        print(json.dumps(measure(args.runs), indent=2))
+        print(json.dumps(measure(args.runs, args.emit), indent=2))
         return 0
     native = _run_configuration(args.runs, "native")
     python = _run_configuration(args.runs, "python")
