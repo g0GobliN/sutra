@@ -124,8 +124,9 @@ fn has_collapsible_run(lines_text: &str) -> bool {
             run += 1;
         } else {
             run = 1;
-            previous = Some(body);
         }
+        // Advance every iteration so a run end resets the comparison cleanly.
+        previous = Some(body);
         if run >= 3 {
             return true;
         }
@@ -221,4 +222,25 @@ pub fn elide_middle(
         omitted,
         deduped,
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_collapsible_run;
+
+    #[test]
+    fn two_identical_lines_do_not_change_the_kept_text() {
+        assert!(!has_collapsible_run("a\na\nb\n"));
+    }
+
+    #[test]
+    fn three_identical_lines_are_a_collapsible_run() {
+        assert!(has_collapsible_run("a\na\na\n"));
+    }
+
+    #[test]
+    fn a_second_run_after_a_different_line_counts_from_one() {
+        assert!(has_collapsible_run("a\na\nb\nc\nc\nc\n"));
+        assert!(!has_collapsible_run("a\na\nb\nc\nc\n"));
+    }
 }
