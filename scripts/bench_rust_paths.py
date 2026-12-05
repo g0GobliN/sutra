@@ -5,7 +5,11 @@ The numbers in `docs/rust-engine.md` come from this script. It prints one
 markdown table per workload and, with `--json`, the raw timings, so a release
 can record what the native paths actually cost on the machine that ran the
 suite. It never builds anything: if an extension is missing, the affected rows
-say `not built` instead of failing the run.
+say so instead of failing the run.
+
+Each configuration runs in its own interpreter. The switches are read by the
+plugin while it loads in some paths, so flipping `os.environ` in a running
+process would measure the same code twice and report a meaningless ratio.
 
     python3 scripts/bench_rust_paths.py
     python3 scripts/bench_rust_paths.py --runs 9 --json
@@ -18,24 +22,29 @@ import importlib.util
 import json
 import os
 import statistics
+import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import Any, Callable
 
-# The repository root is a host plugin, not an importable top-level module:
-# load it by path under the package name the tests use, so `.engine` resolves.
 ROOT = Path(__file__).resolve().parent.parent
-_spec = importlib.util.spec_from_file_location(
-    "sutra_plugin", ROOT / "__init__.py", submodule_search_locations=[str(ROOT)],
-)
-_plugin = importlib.util.module_from_spec(_spec)
-sys.modules["sutra_plugin"] = _plugin
-assert _spec.loader is not None
-_spec.loader.exec_module(_plugin)
+SWITCHES = ("SUTRA_RUST_FIND", "SUTRA_RUST_PATCH", "SUTRA_RUST_LANGUAGE")
 
-from sutra_plugin import engine, language, parsers  # noqa: E402
-from sutra_plugin.core import process_text  # noqa: E402
+
+def _load_plugin():
+    """Load the repository as the host loads it: by path, under its plugin name."""
+    if "sutra_plugin" in sys.modules:
+        raise RuntimeError("sutra_plugin was already imported by something else")
+    spec = importlib.util.spec_from_file_location(
+        "sutra_plugin", ROOT / "__init__.py", submodule_search_locations=[str(ROOT)],
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load the plugin from {ROOT}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["sutra_plugin"] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 WORKLOADS: dict[str, str] = {
@@ -44,19 +53,18 @@ WORKLOADS: dict[str, str] = {
     "prose-300-lines": "".join(
         "Note that this is due to the fact that it is cold.\n" for _ in range(300)),
     "traceback-700-lines": "Traceback (most recent call last):\n"
-                 + "".join(f'  File "/app/mod{i}.py", line {i * 7}, in handler\n'
-                           f"    result = call({i})\n" for i in range(600))
-                 + "ValueError: boom\n",
+    + "".join(f'  File "/app/mod{i}.py", line {i * 7}, in handler\n'
+              f"    result = call({i})\n" for i in range(600))
+    + "ValueError: boom\n",
     "json-document": json.dumps(
-        {"items": [{"name": f"item-{i}", "note": "a value that is repeated"} for i in range(40)]},
-        ensure_ascii=False),
+        {"items": [{"name": f"item-{i}", "note": "a value that is repeated"}
+                   for i in range(40)]}, ensure_ascii=False),
     "diff": "diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a\n+b",
 }
 
 
 def _timed(fn: Callable[[], Any], runs: int) -> tuple[list[float], Any]:
-    # One warm-up call keeps the first allocation out of the sample.
-    result = fn()
+    result = fn()  # warm-up: keep the first allocation out of the sample
     samples: list[float] = []
     for _ in range(runs):
         start = time.perf_counter()
@@ -74,55 +82,61 @@ def _row(name: str, samples: list[float]) -> dict[str, Any]:
 
 
 def measure(runs: int) -> dict[str, Any]:
-    report: dict[str, Any] = {"runs": runs, "workloads": {}, "switches": {}}
-    has_parser_extension = getattr(parsers, "_RUST_SCANNER", None) is not None
-    has_patch_extension = getattr(engine, "_RUST_PATCH", None) is not None
-    has_language_extension = getattr(language, "_RUST_LANGUAGE", None) is not None
-    report["extensions"] = {
-        "parser_scanner": has_parser_extension,
-        "patch_detector": has_patch_extension,
-        "language": has_language_extension,
-    }
+    plugin = _load_plugin()
+    engine = plugin.engine
+    language = plugin.language
+    parsers = plugin.parsers
+    process_text = plugin.core.process_text
 
+    scanner = getattr(parsers, "_RUST_SCANNER", None)
+    report: dict[str, Any] = {
+        "runs": runs,
+        "extensions": {
+            "parser_scanner": scanner is not None,
+            "patch_detector": getattr(engine, "_RUST_PATCH", None) is not None,
+            "language": getattr(language, "_RUST_LANGUAGE", None) is not None,
+        },
+        "workloads": {},
+    }
     for label, text in WORKLOADS.items():
         rows = []
         samples, _ = _timed(lambda text=text: engine.compress(text), runs)
         rows.append(_row("engine.compress", samples))
         samples, _ = _timed(lambda text=text: process_text(text), runs)
         rows.append(_row("core.process_text", samples))
+        samples, _ = _timed(lambda text=text: language.compress_text(text), runs)
+        rows.append(_row("language.compress_text", samples))
+        if scanner is not None:
+            samples, _ = _timed(lambda text=text: scanner.find(text), runs)
+            rows.append(_row("parsers_rs.find", samples))
         report["workloads"][label] = {
             "bytes": len(text.encode("utf-8")),
             "rows": rows,
         }
-
-    # The three switches exist to A/B the implementations; flip them for the
-    # same payload so the table shows what the native path is worth.
-    payload = WORKLOADS["mixed-700-lines"]
-    rust_off = {"SUTRA_RUST_FIND": "0", "SUTRA_RUST_PATCH": "0", "SUTRA_RUST_LANGUAGE": "0"}
-    previous = {key: os.environ.get(key) for key in rust_off}
-    try:
-        samples, _ = _timed(lambda: process_text(payload), runs)
-        report["switches"]["all_native"] = _row("core.process_text", samples)
-        os.environ.update(rust_off)
-        samples, _ = _timed(lambda: process_text(payload), runs)
-        report["switches"]["all_python"] = _row("core.process_text", samples)
-    finally:
-        for key, value in previous.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
-
     return report
 
 
-def render(report: dict[str, Any]) -> str:
+def _run_configuration(runs: int, mode: str) -> dict[str, Any]:
+    env = dict(os.environ)
+    for name in SWITCHES:
+        env[name] = "1" if mode == "native" else "0"
+    result = subprocess.run(
+        [sys.executable, str(Path(__file__).resolve()), "--json", "--runs", str(runs),
+         "--emit", mode],
+        capture_output=True, text=True, env=env, timeout=900,
+    )
+    if result.returncode != 0:
+        raise SystemExit(f"{mode} run failed:\n{result.stderr}")
+    return json.loads(result.stdout)
+
+
+def render(native: dict[str, Any], python: dict[str, Any]) -> str:
     lines: list[str] = []
-    missing = [name for name, built in report["extensions"].items() if not built]
+    missing = [name for name, built in native["extensions"].items() if not built]
     if missing:
         lines.append(f"_Not built on this machine: {', '.join(missing)}._")
         lines.append("")
-    for label, data in report["workloads"].items():
+    for label, data in native["workloads"].items():
         lines.append(f"### {label} ({data['bytes']:,} B)")
         lines.append("")
         lines.append("| call | p50 ms | best ms |")
@@ -130,17 +144,25 @@ def render(report: dict[str, Any]) -> str:
         for row in data["rows"]:
             lines.append(f"| `{row['name']}` | {row['p50_ms']} | {row['best_ms']} |")
         lines.append("")
-    native = report["switches"].get("all_native")
-    python = report["switches"].get("all_python")
-    if native and python:
-        ratio = python["p50_ms"] / native["p50_ms"] if native["p50_ms"] else 0.0
-        lines.append("### Switches, mixed-700-lines")
+    payload = "mixed-700-lines"
+    try:
+        native_ms = next(row["p50_ms"] for row in native["workloads"][payload]["rows"]
+                         if row["name"] == "core.process_text")
+        python_ms = next(row["p50_ms"] for row in python["workloads"][payload]["rows"]
+                         if row["name"] == "core.process_text")
+    except (KeyError, StopIteration):
+        return "\n".join(lines)
+    if native_ms:
+        ratio = python_ms / native_ms
+        lines.append(f"### Switches, {payload}")
         lines.append("")
-        lines.append("| configuration | p50 ms |")
+        lines.append("| configuration | `core.process_text` p50 ms |")
         lines.append("|---|---|")
-        lines.append(f"| all native | {native['p50_ms']} |")
-        lines.append(f"| `SUTRA_RUST_*=0` | {python['p50_ms']} |")
-        lines.append(f"| speed-up | {ratio:.2f}x |")
+        lines.append(f"| all native (`SUTRA_RUST_*=1`) | {native_ms} |")
+        lines.append(f"| all Python (`SUTRA_RUST_*=0`) | {python_ms} |")
+        lines.append("")
+        lines.append(f"Native speed-up: **{ratio:.2f}x** (Python p50 / native p50; "
+                     "below 1.0 means the native path is slower).")
         lines.append("")
     return "\n".join(lines)
 
@@ -149,14 +171,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--runs", type=int, default=7, help="samples per call (default 7)")
     parser.add_argument("--json", action="store_true", help="print the raw report as JSON")
+    parser.add_argument("--emit", choices=("native", "python"), help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.runs < 1:
         parser.error("--runs must be at least 1")
-    report = measure(args.runs)
+    if args.emit is not None:
+        print(json.dumps(measure(args.runs), indent=2))
+        return 0
+    native = _run_configuration(args.runs, "native")
+    python = _run_configuration(args.runs, "python")
     if args.json:
-        print(json.dumps(report, indent=2))
+        print(json.dumps({"native": native, "python": python}, indent=2))
     else:
-        print(render(report))
+        print(render(native, python))
     return 0
 
 
