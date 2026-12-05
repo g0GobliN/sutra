@@ -33,7 +33,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 ROOT = Path(__file__).resolve().parent.parent
-SWITCHES = ("SUTRA_RUST_FIND", "SUTRA_RUST_PATCH", "SUTRA_RUST_LANGUAGE")
+SWITCHES = ("SUTRA_RUST_FIND", "SUTRA_RUST_PATCH", "SUTRA_RUST_LANGUAGE",
+            "SUTRA_RUST_ELIDE")
 
 
 def _load_plugin():
