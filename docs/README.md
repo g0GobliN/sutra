@@ -14,6 +14,7 @@ need the detail behind a claim.
 | [universal-integration.md](universal-integration.md) | Host-API evidence: which hook each agent documents, including Codex's PostToolUse feedback contract |
 | [configuration.md](configuration.md) | Every environment variable, default and bound |
 | [rust-engine.md](rust-engine.md) | The native extension: crates, build, fallbacks, measurements, Node binding and limits |
+| [host-validation.md](host-validation.md) | The host contract, what the suite covers, and how to prove a live installation with `sutra restore` |
 | [modes.md](modes.md) | `off`/`balanced`/`aggressive`/`beast`: what each enables, how the winner is chosen, migration and limits |
 | [custom-parsers.md](custom-parsers.md) | The parser contract and runtime registration with `register_parser()` |
 | [agent-policy.md](agent-policy.md) | Cost-aware session guidance: modes, Hermes API, safeguards and limits |
