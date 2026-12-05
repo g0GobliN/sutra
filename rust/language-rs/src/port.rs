@@ -515,7 +515,9 @@ pub fn compress_text(text: String) -> Result<String, String> {
 
 /// Port of `compress_tool_description` (`language.py:262`).
 pub fn compress_tool_description(text: String) -> Result<String, String> {
-    if text.is_empty() {
+    if text.is_empty() || text.len() > MAX_BYTES {
+        // ``language.py`` publishes the same limit for descriptions, so an
+        // oversized one is returned untouched on both paths.
         return Ok(text);
     }
     let mut lines: Vec<String> = Vec::new();
