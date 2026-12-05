@@ -17,12 +17,19 @@ use napi_derive::napi;
 
 /// Parsers whose markers the text carries, in registry order.
 #[napi]
-pub fn find(text: String) -> Vec<Vec<String>> {
-    scan::try_find(&text)
-        .unwrap_or_default()
+pub fn find(text: String) -> napi::Result<Vec<Vec<String>>> {
+    let pairs = scan::try_find(&text)
+        .ok_or_else(|| napi::Error::from_reason("the Rust scanner panicked"))?;
+    Ok(pairs
         .into_iter()
         .map(|(name, kind)| vec![name, kind])
-        .collect()
+        .collect())
+}
+
+/// The parser registry order the scanner walks, for differential tests.
+#[napi]
+pub fn parser_order() -> Vec<String> {
+    scan::ORDER.iter().map(|name| (*name).to_string()).collect()
 }
 
 /// Whether ``word`` occurs in ``text`` on Python's word boundaries.

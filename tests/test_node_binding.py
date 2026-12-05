@@ -57,7 +57,23 @@ def test_find_agrees_with_python(text: str) -> None:
     found = parsers.PARSER_REGISTRY.find(text)
     expected = [] if found is None else [found.name]
     actual = [pair[0] for pair in _node("find", text)]
+    order = json.loads(
+        subprocess.run(
+            ["node", "-e",
+             "const b = require(process.argv[1]);"
+             "process.stdout.write(JSON.stringify(b.parserOrder()));",
+             str(MODULE)],
+            check=True, capture_output=True, text=True,
+        ).stdout
+    )
+    index_of = {name: position for position, name in enumerate(order)}
     assert actual[:1] == expected
+    # Every name the binding reports must be a real parser, and the order must
+    # be the registry order, so a stray or duplicated name cannot hide behind
+    # the first element.
+    assert all(name in index_of for name in actual)
+    positions = [index_of[name] for name in actual]
+    assert positions == sorted(set(positions))
 
 
 @pytest.mark.parametrize("text", PAYLOADS)
