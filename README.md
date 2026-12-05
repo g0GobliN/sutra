@@ -196,6 +196,7 @@ See [all configuration options](docs/configuration.md) and [agent policy details
 | [Contract](docs/contract.md) | Behavioural guarantees and their tests |
 | [Benchmark method](docs/benchmark.md) | Fixtures, measurements, limitations and reproduction |
 | [Optimization model](docs/optimization-model.md) | Scoring formulas and implementation map |
+| [Rust engine](docs/rust-engine.md) | What runs natively, how to build it, how to turn it off, and what it measured |
 | [Context intelligence](docs/context-intelligence.md) | Explicit budgeted context selection |
 | [Troubleshooting](docs/troubleshooting.md) | Integration and recovery problems |
 | [Security](SECURITY.md) | Threat model and responsible disclosure |
