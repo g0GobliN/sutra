@@ -68,8 +68,9 @@ WORKLOADS: dict[str, str] = {
 
 
 def _timed(fn: Callable[[], Any], runs: int) -> tuple[list[float], Any]:
-    """Time `runs` calls after one discarded warm-up, so setup never lands in a sample."""
-    result = fn()  # warm-up: keep the first allocation out of the sample
+    """Time `runs` calls; one discarded warm-up keeps setup out of a multi-sample run."""
+    if runs > 1:
+        fn()  # warm-up: excluded, so the first allocation never lands in a sample
     samples: list[float] = []
     for _ in range(runs):
         start = time.perf_counter()
@@ -165,8 +166,8 @@ def _run_configuration(runs: int, mode: str) -> dict[str, Any]:
                 return json.loads(result.stdout[start:end + 1])
             except json.JSONDecodeError as exc:
                 raise SystemExit(
-                    f"{mode} run did not return JSON: {exc}\n{result.stdout[-400:]}")
-        raise SystemExit(f"{mode} run did not return JSON:\n{result.stdout[-400:]}")
+                    f"{mode} run did not return JSON: {exc}\n{result.stdout[-400:]}") from exc
+        raise SystemExit(f"{mode} run did not return JSON:\n{result.stdout[-400:]}") from None
 
 
 def render(native: dict[str, Any], python: dict[str, Any]) -> str:
