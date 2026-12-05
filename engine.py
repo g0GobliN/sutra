@@ -591,9 +591,83 @@ def _salient_middle(body: str, *, limit: int,
     return "\n".join(kept)
 
 
+def _load_rust_elide():
+    """Import the optional compiled elision helpers, or ``None``.
+
+    The extension lives under ``rust/core-rs/python`` in a source checkout; an
+    installed wheel ships no ``rust`` directory and keeps the Python path.
+    ``SUTRA_RUST_ELIDE=0`` forces that path to A/B the implementations. The
+    compiled helper declines any payload it cannot reproduce byte for byte and
+    the caller then falls through to the Python implementation.
+    """
+    if os.environ.get("SUTRA_RUST_ELIDE", "1") == "0":
+        return None
+    init = (
+        Path(__file__).resolve().parent
+        / "rust"
+        / "core-rs"
+        / "python"
+        / "core_rs"
+        / "__init__.py"
+    )
+    if not init.is_file():
+        return None
+    artifacts = tuple(init.parent.glob("_native*.so")) + tuple(
+        init.parent.glob("_native*.pyd")
+    )
+    if not artifacts:
+        logger.debug("sutra: core_rs source present but not built; using Python")
+        return None
+    spec = importlib.util.spec_from_file_location(
+        "_sutra_core_rs", init, submodule_search_locations=[str(init.parent)]
+    )
+    if spec is None or spec.loader is None:  # pragma: no cover - defensive
+        return None
+    sys.modules.pop(spec.name, None)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception:  # pragma: no cover - a broken build must not break sutra
+        sys.modules.pop(spec.name, None)
+        logger.debug("sutra: core_rs present but unusable; using Python",
+                     exc_info=True)
+        return None
+    return module
+
+
+_RUST_ELIDE = _load_rust_elide()
+
 def _elide_middle(text: str, head_bytes: int, tail_bytes: int, reason: str,
-                  ref: Ref | None = None, *,
-                  pattern: re.Pattern[str] | None = None) -> tuple[str, int, bool]:
+        ref: Ref | None = None, *,
+        pattern: re.Pattern[str] | None = None) -> tuple[str, int, bool]:
+    """Keep the start and the end, replacing the middle with a marker.
+
+    Uses the compiled helper for the plain case and the Python implementation
+    for everything else: a traceback passes ``pattern`` (salient lines), and
+    the helper itself declines repeated neighbour lines and exotic breaks.
+    """
+    if pattern is None and _RUST_ELIDE is not None:
+        try:
+            result = _RUST_ELIDE.elide_middle(
+                text, head_bytes, tail_bytes, reason,
+                ref.id if ref is not None else None,
+                ref.field if ref is not None else None,
+                ref.ttl_hours if ref is not None else 0,
+            )
+        except Exception:  # pragma: no cover - fail open to the Python path
+            logger.debug("sutra: core_rs elision failed; using Python",
+                         exc_info=True)
+            result = None
+        if result is not None:
+            return result[0], result[1], result[2]
+    return _elide_middle_python(
+        text, head_bytes, tail_bytes, reason, ref, pattern=pattern)
+
+
+def _elide_middle_python(text: str, head_bytes: int, tail_bytes: int, reason: str,
+        ref: Ref | None = None, *,
+        pattern: re.Pattern[str] | None = None) -> tuple[str, int, bool]:
     """Keep the start and the end, replace the middle with an explicit marker.
 
     The slicing happens on ``text`` itself, so the byte offsets in the marker

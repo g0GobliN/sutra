@@ -13,6 +13,7 @@ what has actually been measured.
 | Crate | Covers | Python caller |
 |---|---|---|
 | `rust/parsers-rs` | `parsers.find` (the 26-parser detector) and `parsers._word_in` | `parsers.py` |
+| `rust/core-rs` | `engine._elide_middle`, the head/tail plan for large results | `engine.py` |
 | `rust/language-rs` | `language.compress_text`, `language.compress_tool_description` (the wording pass, not the per-line helper) | `language.py` |
 | `rust/engine-rs` | `engine._looks_like_patch` | `engine.py` |
 | `rust/utf8-rs` | the `utf8` offset helpers, ported through `rust-anything` | not wired into the runtime |
@@ -46,6 +47,7 @@ missing or broken build cannot take a host down. The switches are independent:
 | `SUTRA_RUST_FIND=0` | the parser detector |
 | `SUTRA_RUST_LANGUAGE=0` | the wording pass |
 | `SUTRA_RUST_PATCH=0` | patch classification |
+| `SUTRA_RUST_ELIDE=0` | the middle-elision plan |
 
 They exist for diagnosis and for comparing paths in a benchmark, not as a
 supported long-term configuration.
@@ -63,6 +65,8 @@ fixtures and the same machine for every row.
 | `parsers.find` p50 | 56.17 ms | 2.26 ms | 24.8× faster |
 | `engine._looks_like_patch` p50 | 2.69 ms | 0.54 ms | 5.0× faster |
 | `engine.compress` p50, 37,989 B prose | 113.73 ms | 82.68 ms | 1.38× faster |
+| `engine._elide_middle` p50, 700-line log | 4.585 ms | 0.261 ms | 17.5× faster |
+| `engine.compress` p50, same log | 16.04 ms | 10.19 ms | 1.57× faster |
 
 Two of those numbers come from changes that are not the port itself. The
 `core.process_text` row includes a single-pass rewrite: it used to compress the
@@ -70,6 +74,11 @@ same text twice to learn the recovery id, and now derives the id from the conten
 instead. The `parsers.find` row includes replacing 26 separate regex passes over
 the text with one line scanner. The Rust port is what makes those rewrites cheap;
 quoting either number as "the Rust speedup" would be misleading.
+
+The elision helper is narrower than the Python function on purpose: it declines
+a traceback (whose middle can quote salient frames), a payload with repeated
+neighbour lines, and any break other than LF, and the engine then keeps the
+Python path. That refusal is the parity guarantee, not a gap.
 
 What did not pay off is recorded too: porting the four `utf8` helpers with
 `rust-anything` reached exact parity but ran 1.2× slower overall, because a PyO3

@@ -20,11 +20,16 @@ def test_help_exits_cleanly() -> None:
 
 def test_emit_reports_every_workload_in_the_requested_mode() -> None:
     """A run must say which switches it used and keep the row set stable."""
+    import importlib.util
     import json
     import os
 
+    spec = importlib.util.spec_from_file_location(
+        "_bench_script", ROOT / "scripts" / "bench_rust_paths.py")
+    bench = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bench)
     env = dict(os.environ)
-    for name in ("SUTRA_RUST_FIND", "SUTRA_RUST_PATCH", "SUTRA_RUST_LANGUAGE"):
+    for name in bench.SWITCHES:
         env[name] = "1"
     result = subprocess.run(
         [sys.executable, str(ROOT / "scripts" / "bench_rust_paths.py"),
