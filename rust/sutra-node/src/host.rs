@@ -217,15 +217,23 @@ fn retain(store: &Path, id: &str, text: &str, tool_name: &str, session_id: &str)
     // The data file lands first: a data file without metadata is invisible to
     // readers, while metadata without data would claim an entry that is not
     // there.
-    if !data_path.exists() && write_atomic(&data_path, text.as_bytes()).is_err() {
-        return false;
-    }
+    let created_data = if data_path.exists() {
+        false
+    } else {
+        if write_atomic(&data_path, text.as_bytes()).is_err() {
+            return false;
+        }
+        true
+    };
     let written = match serde_json::to_vec(&meta) {
         Ok(bytes) => write_atomic(&meta_path, &bytes).is_ok(),
         Err(_) => false,
     };
-    if !written && !data_path.exists() {
-        return false;
+    if !written && created_data {
+        // An entry is either complete or absent. A data file without metadata
+        // is invisible to `sutra restore`, so leaving one behind would only
+        // make the next call skip the write it needs.
+        let _ = fs::remove_file(&data_path);
     }
     written
 }
@@ -290,7 +298,7 @@ fn search_layer(
     if spoken.as_bytes().len() < best.len() {
         best = spoken;
     }
-    if best == planned || !best.contains(id) {
+    if best == planned || !best.contains(&format!("id={id}")) {
         return None;
     }
     // The marker the plan already rendered still stands: the search only
