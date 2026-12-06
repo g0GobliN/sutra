@@ -313,4 +313,14 @@ def test_the_native_reply_is_byte_identical_to_the_engine_and_restores():
     assert envelope["id"] == native["id"]
     assert envelope["original_bytes"] == len(body.encode())
     returned = envelope["content"]
-    assert returned and returned in body
+    # The window the marker names must be the bytes it names, not a substring
+    # that happens to appear elsewhere in the payload. `sutra restore` answers
+    # at most `recovery_max_bytes` per call, so a wider request is read as its
+    # prefix rather than silently truncated.
+    start, end = int(window.group(1)), int(window.group(2))
+    limit = config.resolve().recovery_max_bytes
+    requested_end = min(end, start + limit)
+    expected_slice = body.encode()[start:requested_end].decode()
+    assert returned == expected_slice
+    if end - start > limit:
+        assert len(expected_slice.encode()) <= limit

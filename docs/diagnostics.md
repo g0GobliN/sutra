@@ -22,6 +22,22 @@ sutra 0.6.3 at /opt/sutra/cli.py
 
 Every topic takes `--json` and prints the same facts as a document.
 
+## Recording, replaying and timing
+
+`sutra logs` prints the newest records in the savings log: when, which tool,
+which rule, the bytes before and after, and the recovery id. The tool output
+itself is never written to that log, so the command cannot show it; a record
+whose id you want to read is fetched with `sutra restore --id`.
+
+`sutra benchmark` times the build you are running on a generated payload and
+reports the bytes before and after and the latency. It redirects both the
+store and the savings log to a temporary directory, so a run cannot evict a
+real entry or add rows an operator would later read as production traffic.
+
+`sutra integrations list` reports every supported host, whether it was
+detected and how its adapter runs. Detection evidence names files, so the
+home directory is replaced by `~` here too.
+
 ## Where the other reports live
 
 | Question | Command |
@@ -31,6 +47,9 @@ Every topic takes `--json` and prints the same facts as a document.
 | How many results were rewritten and what was saved | `sutra stats` |
 | Which engine each mode turns on | `sutra mode` |
 | The effective configuration, resolved | `sutra config` |
+| Which supported hosts exist and which are detected | `sutra integrations list` |
+| The newest savings records, without the tool output | `sutra logs` |
+| A timing for this build over a generated payload | `sutra benchmark` |
 | Reproducible timings for the native paths | `python3 scripts/bench_rust_paths.py` |
 
 `sutra explain` decides "native" from what the loader found at import time, so

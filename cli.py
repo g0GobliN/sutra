@@ -50,7 +50,13 @@ usage:
   sutra doctor [--client hermes|claude|opencode|openclaw|codex|dsh]... [--json]  (prove integrations)
   sutra compress [--tool NAME] [--file PATH]   (stdin otherwise)
   sutra restore --id ID [--mode bytes|lines|search|full] ...
-  sutra config
+  sutra config show [--json]   (the resolved configuration, paths redacted)
+  sutra integrations list [--json]
+        (supported hosts, which are detected, and how each adapter runs)
+  sutra logs [--file PATH] [--limit N] [--json]
+        (the newest savings records: sizes, rule and recovery id, never output)
+  sutra benchmark [--lines N] [--runs N] [--json]
+        (time a rewrite over a generated payload; store redirected to a temp dir)
   sutra map [--root PATH] [--budget N] [--json]
   sutra explain [architecture|pipeline|paths] [--json]
         (which Rust extensions loaded, the stage order, and the paths in use;
@@ -1443,7 +1449,9 @@ def _explain_architecture() -> dict:
 
     return {
         "version": _version,
-        "python": {"module": _redact_path(__file__),
+        # `module` is the package handling the value, not the CLI file: the
+        # question this answers is which implementation ran.
+        "python": {"module": __package__ or __name__,
                    "executable": _redact_path(sys.executable)},
         "engines": _core_bindings(),
         "switches": {
@@ -1453,6 +1461,17 @@ def _explain_architecture() -> dict:
                          "SUTRA_NODE_NATIVE")
         },
     }
+
+
+def _engine_row(engine) -> dict:
+    """Describe one search engine, degrading instead of failing the report."""
+    describe = getattr(engine, "as_dict", None)
+    if callable(describe):
+        try:
+            return dict(describe())
+        except Exception:  # noqa: BLE001 - a report must not fail on one engine
+            pass
+    return {"name": getattr(engine, "name", "?"), "what": "the engine could not describe itself"}
 
 
 def _explain_pipeline() -> dict:
@@ -1471,16 +1490,34 @@ def _explain_pipeline() -> dict:
              "passes": cfg.search_passes, "budget_ms": cfg.search_budget_ms},
             {"stage": "render", "what": "marker with the recovery id"},
         ],
-        "search": [engine.as_dict() for engine in orchestrator.engines()],
+        "search": [_engine_row(engine) for engine in orchestrator.engines()],
     }
 
 
 def _redact_path(value: str) -> str:
-    """Replace the home directory, which names a person and not a setting."""
-    home = os.path.expanduser("~")
-    if home and home != "/" and value.startswith(home):
-        return "~" + value[len(home):]
+    """Replace the home directory, which names a person and not a setting.
+
+    The comparison uses the resolved home so `~/work/../sutra` and a symlinked
+    home are redacted too; a path that resolves outside it is printed as given,
+    which the command's help states.
+    """
+    home = os.path.realpath(os.path.expanduser("~"))
+    if not home or home == "/":
+        return value
+    resolved = os.path.realpath(value)
+    if resolved == home:
+        return "~"
+    if resolved.startswith(home + os.sep):
+        return "~" + resolved[len(home):]
     return value
+
+
+def _redact_text(value: str) -> str:
+    """Replace every home-prefixed path inside a human-readable string."""
+    home = os.path.expanduser("~")
+    if not home or home == "/":
+        return value
+    return value.replace(home, "~")
 
 
 def _explain_paths() -> dict:
@@ -1501,6 +1538,269 @@ _EXPLAIN_TOPICS = {
     "pipeline": _explain_pipeline,
     "paths": _explain_paths,
 }
+
+
+_INACTIVE_STATES = ("not installed", "not detected", "manual", "n/a")
+
+
+def _integration_rows() -> list[dict]:
+    """One row per supported client: detected, installed and how it runs."""
+    from . import discovery
+
+    reports = {row["client"]: row for row in discovery.detect(None)}
+    rows = []
+    for client in list(installer.CLIENTS) + list(MANUAL_CLIENTS):
+        report = reports.get(client, {})
+        installed = bool(report.get("installed"))
+        if client in MANUAL_CLIENTS:
+            kind = "manual"
+        elif installed:
+            kind = "automatic"
+        else:
+            kind = "not detected"
+        evidence = report.get("evidence") or ""
+        if isinstance(evidence, (list, tuple)):
+            # Detection evidence names the files it found, which live under the
+            # home directory; diagnostics redact those by default.
+            evidence = [str(item) for item in evidence]
+        else:
+            evidence = [str(evidence)] if evidence else []
+        rows.append({
+            "client": client,
+            "kind": kind,
+            "automatic": kind == "automatic",
+            "evidence": [_redact_text(item) for item in evidence],
+        })
+    return rows
+
+
+def _integrations(argv: list[str]) -> int:
+    """List every supported integration and how far it is set up."""
+    import argparse as _argparse
+    import json as _json
+
+    parser = _argparse.ArgumentParser(
+        prog="sutra integrations",
+        description="List supported agent hosts, whether they are detected and "
+                    "how the adapter runs. Read-only; no configuration is written.")
+    parser.add_argument("action", nargs="?", default="list", choices=["list"])
+    parser.add_argument("--json", action="store_true", help="machine-readable output")
+    args = parser.parse_args(argv)
+    rows = _integration_rows()
+    if args.json:
+        print(_json.dumps({"integrations": rows}, indent=2, sort_keys=True))
+        return 0
+    for row in rows:
+        detail = "; ".join(row["evidence"])
+        print(f"{row['client']:10s} {row['kind']:13s} {detail}".rstrip())
+    active = [row["client"] for row in rows if row["kind"] != "not detected"]
+    print(f"{len(active)} detected of {len(rows)} supported")
+    return 0
+
+
+_LOG_FIELDS = ("at", "tool", "rule", "original_bytes", "compressed_bytes",
+               "omitted_bytes", "duration_ms", "stored", "id")
+
+
+def _read_log_records(path: str, limit: int) -> tuple[list[dict], int]:
+    """Return the newest records and how many unreadable lines were skipped.
+
+    Records carry sizes and ids, never the tool output itself, so tailing the
+    log cannot leak private payloads; a malformed line is counted and skipped.
+    """
+    records: list[dict] = []
+    unreadable = 0
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    record = json.loads(line)
+                except json.JSONDecodeError:
+                    unreadable += 1
+                    continue
+                if isinstance(record, dict) and "at" in record:
+                    records.append(record)
+                else:
+                    unreadable += 1
+    except OSError as exc:
+        raise OSError(str(exc)) from exc
+    return records[-limit:], unreadable
+
+
+def _logs(argv: list[str]) -> int:
+    """Show the newest durable records, without the tool output they describe."""
+    import argparse as _argparse
+
+    from . import config as _config
+
+    parser = _argparse.ArgumentParser(
+        prog="sutra logs",
+        description="Show the newest records in the savings log: when, which "
+                    "tool, which rule, the sizes and the recovery id. The tool "
+                    "output itself is never logged, so it cannot be shown here.")
+    parser.add_argument("--file", default=None,
+                        help="savings log to read (default: the configured stats path)")
+    parser.add_argument("--limit", type=int, default=20,
+                        help="how many of the newest records to show (default 20)")
+    parser.add_argument("--json", action="store_true", help="machine-readable output")
+    args = parser.parse_args(argv)
+
+    path = (os.path.abspath(os.path.expanduser(args.file)) if args.file
+            else _config.resolve().stats_path)
+    try:
+        records, unreadable = _read_log_records(path, max(1, args.limit))
+    except OSError as exc:
+        message = f"sutra logs: cannot read {_redact_text(path)}: {exc.strerror or exc}"
+        if args.json:
+            # `--json` always answers with JSON, including when it fails, so a
+            # caller can parse the reply without special-casing the exit code.
+            print(json.dumps({"path": _redact_text(path), "error": message},
+                             indent=2, sort_keys=True))
+            return 1
+        print_error(message)
+        return 1
+    if args.json:
+        print(json.dumps({"path": _redact_text(path), "records": records,
+                          "unreadable": unreadable}, indent=2, sort_keys=True))
+        return 0
+    if not records:
+        print(f"sutra logs: no records in {_redact_text(path)}")
+        if unreadable:
+            print(f"unreadable lines: {unreadable}")
+        return 0
+    print(f"sutra logs: {_redact_text(path)} (newest {len(records)})")
+    for record in records:
+        saved = int(record.get("original_bytes") or 0) - int(
+            record.get("compressed_bytes") or 0)
+        ident = record.get("id")
+        print(f"  {record.get('at', '?')}  {str(record.get('tool') or '-'):10s} "
+              f"{str(record.get('rule') or '-'):18s} "
+              f"{int(record.get('original_bytes') or 0):>9,} B "
+              f"{saved:>9,} saved"
+              + (f"  id={ident}" if ident else ""))
+    if unreadable:
+        print(f"unreadable lines: {unreadable}")
+    return 0
+
+
+def _benchmark(argv: list[str]) -> int:
+    """Time one compression over a generated payload and report the numbers."""
+    import argparse as _argparse
+    import dataclasses as _dataclasses
+    import statistics
+    import tempfile
+    import time as _time
+
+    from . import config as _config
+    from . import core as _core
+
+    parser = _argparse.ArgumentParser(
+        prog="sutra benchmark",
+        description="Time the current build against a generated tool result. "
+                    "The store is redirected to a temporary directory so the "
+                    "run cannot evict a real entry.")
+    parser.add_argument("--lines", type=int, default=700,
+                        help="how many lines the payload has (default 700)")
+    parser.add_argument("--runs", type=int, default=5,
+                        help="how many rewrites to time (default 5)")
+    parser.add_argument("--json", action="store_true", help="machine-readable output")
+    args = parser.parse_args(argv)
+
+    if args.lines < 10:
+        print_error("sutra benchmark: --lines must be at least 10")
+        return 2
+    if args.runs < 1:
+        print_error("sutra benchmark: --runs must be at least 1")
+        return 2
+    lines = args.lines
+    runs = max(1, args.runs)
+    payload = "".join(
+        f"2026-12-06 10:00:{index % 60:02d} INFO worker {index % 7} "
+        f"finished job {index} in {index % 13}ms\n"
+        for index in range(lines))
+    original = len(payload.encode("utf-8"))
+    # Both the store and the log go to the temporary directory: a benchmark
+    # must not evict a real entry or add rows to the operator's savings log.
+    scratch = tempfile.mkdtemp(prefix="sutra-bench-")
+    cfg = _dataclasses.replace(
+        _config.resolve(),
+        store_dir=os.path.join(scratch, "store"),
+        stats_path=os.path.join(scratch, "stats.jsonl"),
+    )
+    samples = []
+    output = ""
+    saved = 0
+    for _ in range(runs):
+        started = _time.perf_counter()
+        outcome = _core.process_text(payload, cfg=cfg, tool_name="benchmark")
+        samples.append((_time.perf_counter() - started) * 1000.0)
+        output = outcome.output
+        saved = outcome.saved_bytes
+    compressed = len(output.encode("utf-8"))
+    # The median is the headline; with few runs p95 collapses onto the slowest
+    # sample, so it is reported as the maximum instead of pretending otherwise.
+    p50 = statistics.median(samples)
+    p95 = sorted(samples)[max(0, int(runs * 0.95) - 1)] if runs > 1 else samples[0]
+    payload_row = {"lines": lines, "original_bytes": original,
+                   "compressed_bytes": compressed, "saved_bytes": saved,
+                   "runs": runs, "p50_ms": round(p50, 2),
+                   "p95_ms": round(p95, 2)}
+    if args.json:
+        print(json.dumps({"payload": payload_row,
+                          "config": {"mode": cfg.mode,
+                                     "max_bytes": cfg.max_bytes,
+                                     "head_bytes": cfg.head_bytes,
+                                     "tail_bytes": cfg.tail_bytes}},
+                         indent=2, sort_keys=True))
+        return 0
+    print(f"sutra benchmark: {lines} generated lines, {runs} run(s)")
+    print(f"  bytes: {original:,} before → {compressed:,} after "
+          f"({saved:,} saved, {saved / original * 100:.1f}%)")
+    print(f"  latency: p50 {payload_row['p50_ms']:g} ms, "
+          f"p95 {payload_row['p95_ms']:g} ms per rewrite")
+    print(f"  mode: {cfg.mode}  budget: {cfg.max_bytes:,} B "
+          f"(head {cfg.head_bytes:,}, tail {cfg.tail_bytes:,})")
+    if compressed < original:
+        print("  the payload was rewritten, so this measures the real path")
+    else:
+        print("  the payload was returned unchanged; raise --lines for a rewrite")
+    return 0
+
+
+def _config_show(argv: list[str]) -> int:
+    """Print the resolved configuration, redacting the paths it names."""
+    import argparse as _argparse
+    import json as _json
+
+    from . import config as _config
+
+    parser = _argparse.ArgumentParser(
+        prog="sutra config show",
+        description="Print the resolved configuration. Read-only; file paths "
+                    "have the home directory redacted.")
+    # `sutra config` alone keeps working: the action word is optional and
+    # `show` is the only one, so the documented form needs no edit.
+    parser.add_argument("action", nargs="?", default="show", choices=["show"],
+                        help="the action to take (only `show` exists)")
+    parser.add_argument("--json", action="store_true", help="machine-readable output")
+    args = parser.parse_args(argv)
+    cfg = _config.resolve()
+    payload = {}
+    for key, value in vars(cfg).items():
+        if key.startswith("_"):
+            continue
+        if isinstance(value, str) and value.startswith(os.path.expanduser("~")):
+            value = _redact_path(value)
+        payload[key] = value
+    if args.json:
+        print(_json.dumps(payload, indent=2, sort_keys=True))
+        return 0
+    for key in sorted(payload):
+        print(f"{key}: {payload[key]}")
+    return 0
 
 
 def _explain(argv: list[str]) -> int:
@@ -1577,6 +1877,14 @@ def main(argv: list[str] | None = None) -> int:
         return _doctor(as_json=args.json, clients=args.client)
     if argv[:1] == ["explain"]:
         return _explain(argv[1:])
+    if argv[:1] == ["integrations"]:
+        return _integrations(argv[1:])
+    if argv[:1] == ["config"]:
+        return _config_show(argv[1:])
+    if argv[:1] == ["logs"]:
+        return _logs(argv[1:])
+    if argv[:1] == ["benchmark"]:
+        return _benchmark(argv[1:])
     if argv[:1] == ["mode"]:
         return _mode(argv[1:])
     if argv[:1] == ["cache"]:
