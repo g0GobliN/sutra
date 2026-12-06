@@ -13,6 +13,7 @@ need the detail behind a claim.
 | [automatic-install.md](automatic-install.md) | What `sutra install` changes for each client, with backups and rollback |
 | [universal-integration.md](universal-integration.md) | Host-API evidence: which hook each agent documents, including Codex's PostToolUse feedback contract |
 | [configuration.md](configuration.md) | Every environment variable, default and bound |
+| [diagnostics.md](diagnostics.md) | `sutra explain`: which Rust extensions loaded, the stage order, and where the store and logs live, with home paths redacted |
 | [rust-engine.md](rust-engine.md) | The native extension: crates, build, fallbacks, measurements, Node binding and limits |
 | [host-validation.md](host-validation.md) | The host contract, what the suite covers, and how to prove a live installation with `sutra restore` |
 | [modes.md](modes.md) | `off`/`balanced`/`aggressive`/`beast`: what each enables, how the winner is chosen, migration and limits |

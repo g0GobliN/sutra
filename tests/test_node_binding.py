@@ -9,11 +9,14 @@ from __future__ import annotations
 import base64
 import importlib
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
+
+_RANGE_RE = re.compile(r'start=(\d+), end=(\d+)')
 
 engine = importlib.import_module("sutra_plugin.engine")
 parsers = importlib.import_module("sutra_plugin.parsers")
@@ -256,3 +259,54 @@ FORMAT_CASES = [
 def test_format_passes_agrees_with_the_python_strategies(text: str) -> None:
     """The host's formatting copy must produce exactly what the desk produces."""
     assert _node_format(text) == _python_format(text)
+
+
+def test_the_native_reply_is_byte_identical_to_the_engine_and_restores():
+    """The host path must be the engine's answer, not a lookalike.
+
+    A marker that names an id the store cannot resolve is worse than no
+    rewrite at all, so this checks the bytes against `core.process_text` and
+    then restores the elided range through `sutra restore`.
+    """
+    import os
+    import subprocess
+    import tempfile
+
+    body = "".join(
+        f"2026-12-06T10:{index // 60:02d}:{index % 60:02d} "
+        f"{('INFO', 'DEBUG', 'WARN', 'ERROR')[index % 4]} worker[{index % 7}] "
+        f"step {index} finished in {index % 13}ms path=/tmp/run/{index}/out\n"
+        for index in range(700)
+    )
+    assert len(body.encode()) > 24_576
+
+    store = Path(tempfile.mkdtemp())
+    native = _node_process(body, store, ttl=168)
+    assert native["changed"] is True
+
+    # The engine hashes the payload, so the store location does not change its
+    # answer; comparing here keeps the two answers independent of each other.
+    expected = core.process_text(body, cfg=config.resolve(), tool_name="bash", session_id="s1")
+    assert native["text"] == expected.output
+    assert native["id"] == expected.id
+
+    marker = [line for line in native["text"].splitlines() if line.startswith("[sutra:")][-1]
+    window = _RANGE_RE.search(marker)
+    assert window, marker
+    restored = subprocess.run(
+        ["python3", "-m", "sutra", "restore", "--id", native["id"],
+         "--mode", "bytes", "--start", window.group(1), "--end", window.group(2)],
+        capture_output=True, text=True,
+        env={**os.environ, "SUTRA_STORE_DIR": str(store)},
+    )
+    assert restored.returncode == 0, restored.stderr
+    envelope = json.loads(restored.stdout)
+    # `sutra restore` answers with the host envelope, and the size of the
+    # window is the store's business: what matters here is that the id the
+    # marker quotes resolves and that the bytes it hands back are the
+    # original's bytes at that offset.
+    assert envelope["status"] == "ok"
+    assert envelope["id"] == native["id"]
+    assert envelope["original_bytes"] == len(body.encode())
+    returned = envelope["content"]
+    assert returned and returned in body

@@ -52,6 +52,9 @@ usage:
   sutra restore --id ID [--mode bytes|lines|search|full] ...
   sutra config
   sutra map [--root PATH] [--budget N] [--json]
+  sutra explain [architecture|pipeline|paths] [--json]
+        (which Rust extensions loaded, the stage order, and the paths in use;
+        home directories are redacted)
   sutra redundancy check --key K [--dependency PATH]... [--command CMD] [--file PATH] [--json]
   sutra redundancy record --key K [--dependency PATH]... [--result FINGERPRINT] [--file PATH]
   sutra redundancy forget --key K [--file PATH]
@@ -1397,6 +1400,142 @@ def _cost(argv: list[str]) -> int:
     return 0
 
 
+def _core_bindings() -> list[dict]:
+    """Report which Rust extension modules this interpreter actually loaded.
+
+    The crates are optional and built per checkout, so the honest answer is
+    what the loader found at import time, not what the source tree contains.
+    """
+    from . import engine as _engine
+    from . import language as _language
+    from . import parsers as _parsers
+
+    return [
+        {
+            "name": "scanner",
+            "crate": "rust/parsers-rs",
+            "native": getattr(_parsers, "_RUST_SCANNER", None) is not None,
+            "covers": "parsers.find and _word_in",
+        },
+        {
+            "name": "wording",
+            "crate": "rust/language-rs",
+            "native": getattr(_language, "_RUST_LANGUAGE", None) is not None,
+            "covers": "language.compress_text and compress_tool_description",
+        },
+        {
+            "name": "patch",
+            "crate": "rust/engine-rs",
+            "native": getattr(_engine, "_RUST_PATCH", None) is not None,
+            "covers": "engine._looks_like_patch",
+        },
+        {
+            "name": "elision",
+            "crate": "rust/core-rs",
+            "native": getattr(_engine, "_RUST_ELIDE", None) is not None,
+            "covers": "engine._elide_middle",
+        },
+    ]
+
+
+def _explain_architecture() -> dict:
+    from . import __version__ as _version
+
+    return {
+        "version": _version,
+        "python": {"module": __file__, "executable": sys.executable},
+        "engines": _core_bindings(),
+        "switches": {
+            name: os.environ.get(name, "")
+            for name in ("SUTRA_RUST_FIND", "SUTRA_RUST_LANGUAGE",
+                         "SUTRA_RUST_PATCH", "SUTRA_RUST_ELIDE",
+                         "SUTRA_NODE_NATIVE")
+        },
+    }
+
+
+def _explain_pipeline() -> dict:
+    from . import config as _config
+    from . import orchestrator
+
+    cfg = _config.resolve()
+    return {
+        "mode": cfg.mode,
+        "mode_source": cfg.mode_source,
+        "stages": [
+            {"stage": "classify", "what": "work kind and parser claims"},
+            {"stage": "elide", "what": "head/tail plan, failure lines kept"},
+            {"stage": "wording", "what": "lossless rewrites and prose compression"},
+            {"stage": "search", "what": f"search mode {cfg.search_mode}",
+             "passes": cfg.search_passes, "budget_ms": cfg.search_budget_ms},
+            {"stage": "render", "what": "marker with the recovery id"},
+        ],
+        "search": [engine.as_dict() for engine in orchestrator.engines()],
+    }
+
+
+def _redact_path(value: str) -> str:
+    """Replace the home directory, which names a person and not a setting."""
+    home = os.path.expanduser("~")
+    if home and home != "/" and value.startswith(home):
+        return "~" + value[len(home):]
+    return value
+
+
+def _explain_paths() -> dict:
+    from . import config as _config
+
+    cfg = _config.resolve()
+    return {
+        key: _redact_path(getattr(cfg, key))
+        for key in ("store_dir", "stats_path", "replay_path", "ledger_path")
+        if getattr(cfg, key)
+    }
+
+
+_EXPLAIN_TOPICS = {
+    "architecture": _explain_architecture,
+    "pipeline": _explain_pipeline,
+    "paths": _explain_paths,
+}
+
+
+def _explain(argv: list[str]) -> int:
+    """Describe the running core, the pipeline and the paths it uses."""
+    import json as _json
+
+    parser = argparse.ArgumentParser(
+        prog="sutra explain",
+        description=("Describe what is running: the core version and which Rust "
+        "extensions loaded, the stage order a result goes through, or the "
+        "paths the store and logs use. Read-only; home directories are "
+        "redacted."))
+    parser.add_argument("topic", nargs="?", default="architecture",
+        choices=sorted(_EXPLAIN_TOPICS), help="what to explain")
+    parser.add_argument("--json", action="store_true", help="machine-readable output")
+    args = parser.parse_args(argv)
+    payload = _EXPLAIN_TOPICS[args.topic]()
+    if args.json:
+        print(_json.dumps(payload, indent=2, sort_keys=True))
+        return 0
+    if args.topic == "architecture":
+        print(f"sutra {payload['version']} at {payload['python']['module']}")
+        for row in payload["engines"]:
+            state = "native" if row["native"] else "Python fallback"
+            print(f"  {row['name']:9s} {row['crate']:18s} {state}: {row['covers']}")
+        return 0
+    if args.topic == "pipeline":
+        print(f"mode: {payload['mode']} (source: {payload['mode_source']})")
+        for stage in payload["stages"]:
+            extra = (f" passes={stage['passes']} budget_ms={stage['budget_ms']}"
+                     if "passes" in stage else "")
+            print(f"  {stage['stage']:9s} {stage['what']}{extra}")
+        return 0
+    for key, value in sorted(payload.items()):
+        print(f"{key}: {value}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] in (["install"], ["uninstall"]):
@@ -1431,6 +1570,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.add_argument("--json", action="store_true", help="machine-readable output")
         args = parser.parse_args(argv[1:])
         return _doctor(as_json=args.json, clients=args.client)
+    if argv[:1] == ["explain"]:
+        return _explain(argv[1:])
     if argv[:1] == ["mode"]:
         return _mode(argv[1:])
     if argv[:1] == ["cache"]:
