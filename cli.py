@@ -18,6 +18,7 @@ import argparse
 import contextlib
 import io
 import json
+import logging
 import os
 import shutil
 import sys
@@ -34,6 +35,9 @@ from .ui import (
     emit_json,
     _json_env,
 )
+
+# Reports degrade instead of failing; this is where a degraded one says so.
+LOGGER = logging.getLogger(__name__)
 
 # Detected by `sutra detect`, but deliberately not installed: neither host has
 # a supported output-replacement hook, so SUTRA can only be added to their MCP
@@ -1469,8 +1473,11 @@ def _engine_row(engine) -> dict:
     if callable(describe):
         try:
             return dict(describe())
-        except Exception:  # noqa: BLE001 - a report must not fail on one engine
-            pass
+        except Exception as exc:  # noqa: BLE001 - a report must not fail on one engine
+            # Say what broke: a silent fallback turns a bug in one engine into
+            # a report that looks complete.
+            LOGGER.warning("engine %s could not describe itself: %s",
+                           getattr(engine, "name", "?"), exc)
     return {"name": getattr(engine, "name", "?"), "what": "the engine could not describe itself"}
 
 
@@ -1507,9 +1514,15 @@ def _redact_path(value: str) -> str:
     resolved = os.path.realpath(value)
     if resolved == home:
         return "~"
-    if resolved.startswith(home + os.sep):
-        return "~" + resolved[len(home):]
-    return value
+    if not resolved.startswith(home + os.sep):
+        return value
+    # Keep the spelling the setting was written with; only the home prefix is
+    # replaced, so a symlinked or `..`-laden path becomes `~/...` rather than
+    # an absolute path that names the person.
+    if os.path.isabs(value):
+        return "~" + value[len(os.path.expanduser("~")):] if value.startswith(
+            os.path.expanduser("~")) else "~" + resolved[len(home):]
+    return "~" + resolved[len(home):]
 
 
 def _redact_text(value: str) -> str:
@@ -1549,7 +1562,7 @@ def _integration_rows() -> list[dict]:
 
     reports = {row["client"]: row for row in discovery.detect(None)}
     rows = []
-    for client in list(installer.CLIENTS) + list(MANUAL_CLIENTS):
+    for client in dict.fromkeys([*installer.CLIENTS, *MANUAL_CLIENTS]):
         report = reports.get(client, {})
         installed = bool(report.get("installed"))
         if client in MANUAL_CLIENTS:
@@ -1587,13 +1600,15 @@ def _integrations(argv: list[str]) -> int:
     parser.add_argument("--json", action="store_true", help="machine-readable output")
     args = parser.parse_args(argv)
     rows = _integration_rows()
+    active = [row["client"] for row in rows if row["kind"] != "not detected"]
     if args.json:
-        print(_json.dumps({"integrations": rows}, indent=2, sort_keys=True))
+        print(_json.dumps({"integrations": rows, "detected": len(active),
+                           "supported": len(rows)},
+                          indent=2, sort_keys=True))
         return 0
     for row in rows:
         detail = "; ".join(row["evidence"])
         print(f"{row['client']:10s} {row['kind']:13s} {detail}".rstrip())
-    active = [row["client"] for row in rows if row["kind"] != "not detected"]
     print(f"{len(active)} detected of {len(rows)} supported")
     return 0
 
@@ -1787,12 +1802,20 @@ def _config_show(argv: list[str]) -> int:
                         help="the action to take (only `show` exists)")
     parser.add_argument("--json", action="store_true", help="machine-readable output")
     args = parser.parse_args(argv)
-    cfg = _config.resolve()
+    try:
+        cfg = _config.resolve()
+    except Exception as exc:  # noqa: BLE001 - the command reports, never traces
+        message = f"sutra config: cannot resolve the configuration: {exc}"
+        if args.json:
+            print(_json.dumps({"error": message}, indent=2, sort_keys=True))
+        else:
+            print_error(message)
+        return 1
     payload = {}
     for key, value in vars(cfg).items():
         if key.startswith("_"):
             continue
-        if isinstance(value, str) and value.startswith(os.path.expanduser("~")):
+        if isinstance(value, str):
             value = _redact_path(value)
         payload[key] = value
     if args.json:

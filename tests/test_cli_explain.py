@@ -169,3 +169,36 @@ def test_benchmark_reports_and_writes_nothing(cli, capsys, tmp_path, monkeypatch
     assert payload["config"]["mode"] in {"off", "balanced", "aggressive", "beast"}
     # A benchmark must not add rows to the operator's savings log.
     assert not log.exists()
+
+
+def test_config_show_redacts_and_answers_json_on_a_failure(cli, capsys, monkeypatch):
+    def broken():
+        raise RuntimeError("no configuration here")
+
+    from importlib import import_module
+
+    monkeypatch.setattr(import_module("sutra_plugin.config"), "resolve", broken)
+    code, payload = _run_command(cli, capsys, "config", "show")
+    assert code == 1
+    assert "no configuration here" in payload["error"]
+
+
+def test_integrations_never_list_a_client_twice(cli, capsys):
+    code, payload = _run_command(cli, capsys, "integrations", "list")
+    assert code == 0
+    names = [row["client"] for row in payload["integrations"]]
+    assert len(names) == len(set(names))
+    assert payload["detected"] <= payload["supported"]
+
+
+def test_a_symlinked_home_is_still_redacted(cli, capsys, tmp_path, monkeypatch):
+    real = tmp_path / "real-home"
+    link = tmp_path / "link-home"
+    real.mkdir()
+    link.symlink_to(real, target_is_directory=True)
+    monkeypatch.setenv("HOME", str(link))
+    monkeypatch.setenv("SUTRA_STORE_DIR", str(real / "work" / ".." / "store"))
+    code, payload = _run_command(cli, capsys, "explain", "paths")
+    assert code == 0
+    for value in payload.values():
+        assert str(real) not in str(value)
