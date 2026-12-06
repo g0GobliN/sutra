@@ -1443,7 +1443,8 @@ def _explain_architecture() -> dict:
 
     return {
         "version": _version,
-        "python": {"module": __file__, "executable": sys.executable},
+        "python": {"module": _redact_path(__file__),
+                   "executable": _redact_path(sys.executable)},
         "engines": _core_bindings(),
         "switches": {
             name: os.environ.get(name, "")
@@ -1486,11 +1487,13 @@ def _explain_paths() -> dict:
     from . import config as _config
 
     cfg = _config.resolve()
-    return {
-        key: _redact_path(getattr(cfg, key))
-        for key in ("store_dir", "stats_path", "replay_path", "ledger_path")
-        if getattr(cfg, key)
-    }
+    paths = {}
+    for key in ("store_dir", "stats_path", "replay_path", "ledger_path"):
+        # A configured-but-empty path is a misconfiguration this command exists
+        # to surface, so it is reported as empty instead of dropped.
+        value = getattr(cfg, key, None)
+        paths[key] = _redact_path(value) if value else ""
+    return paths
 
 
 _EXPLAIN_TOPICS = {
@@ -1523,6 +1526,8 @@ def _explain(argv: list[str]) -> int:
         for row in payload["engines"]:
             state = "native" if row["native"] else "Python fallback"
             print(f"  {row['name']:9s} {row['crate']:18s} {state}: {row['covers']}")
+        for name, value in sorted(payload["switches"].items()):
+            print(f"  {name}: {value or 'default'}")
         return 0
     if args.topic == "pipeline":
         print(f"mode: {payload['mode']} (source: {payload['mode_source']})")

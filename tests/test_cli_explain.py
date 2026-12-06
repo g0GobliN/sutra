@@ -68,14 +68,18 @@ def test_pipeline_lists_the_stages_in_the_order_they_run(cli, capsys, tmp_path, 
 
 def test_paths_redact_the_home_directory(cli, capsys, tmp_path, monkeypatch):
     home = str(Path.home())
-    monkeypatch.setenv("SUTRA_STORE_DIR", str(tmp_path / "store"))
+    # A path under the home directory is the only way to exercise the
+    # redaction branch; a tmp_path store would pass even if it did nothing.
+    monkeypatch.setenv("SUTRA_STORE_DIR", str(Path.home() / "sutra-test-store"))
     monkeypatch.setenv("SUTRA_STATS_FILE", str(tmp_path / "stats.jsonl"))
     code, payload = _run(cli, capsys, "paths")
     assert code == 0
     for value in payload.values():
         if isinstance(value, str) and value.startswith(home):
             raise AssertionError(f"a home path leaked: {value}")
-    assert payload["store_dir"]
+    assert payload["store_dir"].startswith("~")
+    # Every configured path is reported, so a missing one cannot hide.
+    assert set(payload) == {"store_dir", "stats_path", "replay_path", "ledger_path"}
 
 
 def test_an_unknown_topic_is_refused(cli, capsys):
