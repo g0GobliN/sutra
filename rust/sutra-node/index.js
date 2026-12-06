@@ -23,6 +23,8 @@ module.exports = {
   parser_order: binding.parserOrder,
   looksLikePatch: binding.looksLikePatch,
   looks_like_patch: binding.looksLikePatch,
+  processResult: binding.processResult,
+  process_result: binding.processResult,
   compressText: binding.compressText,
   compress_text: binding.compressText,
   compressToolDescription: binding.compressToolDescription,

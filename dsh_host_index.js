@@ -9,8 +9,11 @@
 // with no Python-side plugin still trims and still recovers.
 
 import { spawn, spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 export const name = 'dsh-sutra-host'
 
@@ -20,18 +23,98 @@ export const name = 'dsh-sutra-host'
 export const inject = ['tools']
 
 const DEFAULTS = {
+  // Answer the rewrite with the compiled core instead of starting Python for
+  // every result. Off by default: an operator turns it on after the binding is
+  // built on that machine, and anything it cannot answer falls back to Python.
+  native: false,
   python: 'python3',
   pythonPath: '',
   mode: 'balanced',
   home: join(homedir(), '.dsh', 'sutra'),
   timeoutMs: 4000,
   minTextBytes: 2048,
+  // The budget the compiled core plans with; the Python side reads the same
+  // numbers from its own config, so these mirror the shipped defaults.
+  maxBytes: 24576,
+  headBytes: 12288,
+  tailBytes: 6144,
+  // The store keeps an entry for seven days unless the operator's config says
+  // otherwise; a host cannot read that config without Python, so the default
+  // matches `config.DEFAULT_STORE_TTL_HOURS`.
+  ttlHours: 168,
 }
 
 /** The session id a call is keyed on, when the host exposes one. */
 function sessionOf(exec) {
   const id = exec?.agent?.session?.id
   return typeof id === 'string' ? id : ''
+}
+
+/** Read an environment switch the way the Python side does. */
+function envFlag(name, fallback) {
+  const raw = process.env[name]
+  if (raw === undefined || raw === '') return fallback
+  return !['0', 'false', 'off', 'no'].includes(String(raw).toLowerCase())
+}
+
+/**
+ * The compiled core, when this machine has it.
+ *
+ * Resolved once and lazily: a host installed without the binding must keep
+ * working through the Python seam, and a broken binding must not take the tool
+ * stage down with it. `undefined` means "not asked yet", `null` "unavailable".
+ */
+let nativeCore
+
+function loadNativeCore() {
+  if (nativeCore !== undefined) return nativeCore
+  nativeCore = null
+  try {
+    const here = dirname(fileURLToPath(import.meta.url))
+    // The stored bundle and the repository checkout sit at different depths, so
+    // look beside the bundle first and then in the checkout it was built from.
+    const candidates = [
+      join(here, 'sutra_node.node'),
+      join(here, 'rust', 'sutra-node', 'sutra_node.node'),
+      join(here, '..', 'rust', 'sutra-node', 'sutra_node.node'),
+    ]
+    for (const candidate of candidates) {
+      if (existsSync(candidate)) {
+        nativeCore = createRequire(import.meta.url)(candidate)
+        break
+      }
+    }
+  } catch {
+    nativeCore = null
+  }
+  return nativeCore
+}
+
+/**
+ * Run one result through the compiled core; null means "let Python answer".
+ *
+ * The arguments mirror `python -m sutra process-result` for a single text: the
+ * store is where the marker's entry must land, and the id is derived from the
+ * bytes so `sutra restore` finds it without being told anything else.
+ */
+function nativeProcess(config, exec, text, session) {
+  const core = config.native ? loadNativeCore() : null
+  if (!core || typeof core.processResult !== 'function') return null
+  try {
+    const reply = core.processResult(
+      text,
+      config.maxBytes,
+      config.headBytes,
+      config.tailBytes,
+      join(config.home, 'store'),
+      config.ttlHours,
+      exec.name ?? '',
+      session,
+    )
+    return reply?.changed ? reply : null
+  } catch {
+    return null
+  }
 }
 
 /** Run one seam call; null means "nothing to do", never an error. */
@@ -95,6 +178,9 @@ function textBlocks(content) {
 
 export function apply(ctx, rawConfig) {
   const config = { ...DEFAULTS, ...(rawConfig ?? {}) }
+  // An operator can turn the compiled core on without editing the config, the
+  // same way the Python switches work; an explicit config value still wins.
+  if (rawConfig?.native === undefined) config.native = envFlag('SUTRA_NODE_NATIVE', false)
 
   ctx.on('tools/pre-execute', async (exec, next) => {
     // Ask the store first: a deny means the downstream chain never runs, so
@@ -129,6 +215,18 @@ export function apply(ctx, rawConfig) {
       const blocks = textBlocks(source)
       const big = blocks.filter(({ block }) => block.text.length >= config.minTextBytes)
       if (big.length === 0) return decision
+      const sessionId = sessionOf(exec)
+      // The compiled core answers the whole rewrite in one call. It is asked
+      // only for a single text block: several blocks share one call identity
+      // and the Python seam knows which of them may be recorded.
+      if (big.length === 1) {
+        const native = nativeProcess(config, exec, big[0].block.text, sessionId)
+        if (native !== null) {
+          const content = source.slice()
+          content[big[0].index] = { ...big[0].block, text: native.text }
+          return { ...decision, content }
+        }
+      }
       const reply = await seam(
         config,
         ['-m', 'sutra', 'process-result'],

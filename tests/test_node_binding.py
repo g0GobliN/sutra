@@ -106,3 +106,111 @@ def test_compress_tool_description_agrees_with_python(text: str) -> None:
 @pytest.mark.parametrize("line", ["This is very important.", "A simple line.", ""])
 def test_compress_line_agrees_with_python(line: str) -> None:
     assert _node("compressLine", line) == language.compress_line(line)
+
+
+# ---------------------------------------------------------------------------
+# The host path: compress and retain without starting Python.
+# ---------------------------------------------------------------------------
+
+import dataclasses  # noqa: E402
+
+config = importlib.import_module("sutra_plugin.config")
+core = importlib.import_module("sutra_plugin.core")
+store_module = importlib.import_module("sutra_plugin.store")
+
+LOG = "".join(
+    f"2026-01-01T00:00:00Z worker {index % 7} line {index} some log text here\n"
+    for index in range(700)
+)
+
+
+def _node_process(text: str, store: Path, *, max_bytes: int = 24_576,
+                  head: int = 12_288, tail: int = 6_144, ttl: int = 0,
+                  tool: str = "bash", session: str = "s1"):
+    script = (
+        "const b = require(process.argv[1]);"
+        "const args = JSON.parse(Buffer.from(process.argv[2], 'base64').toString('utf8'));"
+        "const text = Buffer.from(args.text, 'base64').toString('utf8');"
+        "process.stdout.write(JSON.stringify(b.processResult(text, args.max, args.head,"
+        " args.tail, args.store, args.ttl, args.tool, args.session)));"
+    )
+    payload = base64.b64encode(json.dumps({
+        "text": base64.b64encode(text.encode()).decode(),
+        "max": max_bytes, "head": head, "tail": tail,
+        "store": str(store), "ttl": ttl, "tool": tool, "session": session,
+    }).encode()).decode()
+    out = subprocess.run(
+        ["node", "-e", script, str(MODULE), payload],
+        check=True, capture_output=True, text=True,
+    )
+    return json.loads(out.stdout)
+
+
+def test_the_host_path_agrees_with_python_and_leaves_a_readable_entry(tmp_path):
+    store = tmp_path / "store"
+    cfg = dataclasses.replace(
+        config.resolve(), mode="off", store_enabled=True, store_dir=str(store),
+        store_ttl_hours=0,
+    )
+    outcome = core.process_text(LOG, cfg=cfg, tool_name="bash", session_id="s1")
+    native = _node_process(LOG, store)
+
+    assert native is not None, "the Node host path declined a payload Python compresses"
+    assert native["text"] == outcome.output
+    assert native["changed"] is True
+    assert native["id"] == core._recovery_id(LOG)
+
+    # The entry the Node side wrote must be the one Python reads back.
+    reader = store_module.Store(store_module.StoreConfig.from_config(cfg), cfg)
+    entry = reader.get(native["id"])
+    assert entry is not None and entry.status == "ok"
+    assert reader.read_bytes(entry.entry) == LOG.encode()
+
+
+def test_the_host_path_does_not_rewrite_an_entry_that_is_already_there(tmp_path):
+    store = tmp_path / "store"
+    first = _node_process(LOG, store)
+    data = (store / f"{first['id']}.txt")
+    stamp = data.stat().st_mtime_ns
+
+    second = _node_process(LOG, store, tool="dsh", session="s2")
+    assert second["id"] == first["id"]
+    assert data.stat().st_mtime_ns == stamp
+
+
+def test_the_host_path_leaves_a_payload_it_cannot_store_alone(tmp_path):
+    small = "a short payload that fits every budget"
+    assert _node_process(small, tmp_path / "store") is None
+
+
+PROSE = "Note that this is due to the fact that it is a very important thing. " * 400
+
+
+def test_the_host_path_runs_the_search_layer_when_a_marker_is_present(tmp_path):
+    """The wording pass runs after the plan, on the text the marker is added to."""
+    store = tmp_path / "store"
+    cfg = dataclasses.replace(
+        config.resolve(), mode="balanced", store_enabled=True,
+        store_dir=str(store), store_ttl_hours=0,
+    )
+    outcome = core.process_text(PROSE, cfg=cfg, tool_name="bash", session_id="s1")
+    native = _node_process(PROSE, store)
+
+    assert native is not None, "the Node host path declined prose Python compresses"
+    assert native["text"] == outcome.output
+    assert native["id"] == core._recovery_id(PROSE)
+
+
+def test_the_host_path_declines_a_payload_python_answers_differently(tmp_path):
+    """A CRLF payload is the formatting pass's work; Python keeps the seam."""
+    store = tmp_path / "store"
+    crlf = "".join(f"2026-01-01 worker {index} line {index}\r\n" for index in range(700))
+    assert _node_process(crlf, store) is None
+    assert not store.exists() or not any(store.glob("su_*.txt"))
+
+
+def test_the_host_path_declines_a_payload_a_parser_claims(tmp_path):
+    """The 26 CLI parsers carry per-document limits this path does not model."""
+    store = tmp_path / "store"
+    claimed = "".join(f'{{"level":"info","msg":"handled","id":{index}}}\n' for index in range(600))
+    assert _node_process(claimed, store) is None

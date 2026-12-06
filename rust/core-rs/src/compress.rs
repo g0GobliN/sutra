@@ -1,0 +1,548 @@
+//! The native plan for the plain-text share of `engine.compress`.
+//!
+//! `engine._compress_impl` decides in order: empty, patch, JSON, traceback,
+//! structured parser, then head/tail elision. This module reproduces the last
+//! step byte for byte — including the salient-middle lines, the dedupe markers
+//! and the elision marker — and declines (`None`) everything it cannot prove
+//! identical. A declined payload is handed to the Python engine by the caller,
+//! so the native path can never change what a host emits, only how fast the
+//! routine case is produced.
+//!
+//! What it declines, and why:
+//!
+//! * payloads with line breaks Python's `splitlines()` and byte slicing
+//!   disagree on (`\r`, `\v`, `\f`, `\x1c-\x1e`, `\x85`, U+2028/U+2029), and
+//!   any payload carrying `\x1f`, which Python's `\s` matches and `regex`'s
+//!   does not;
+//! * JSON-shaped payloads (the document budget and re-encoding are Python's);
+//! * tracebacks (they use `_traceback_limits` and the frame pattern);
+//! * payloads a structured parser claims (the 26 `parser.compress`
+//!   implementations are Python);
+//! * patches and whitespace-only payloads.
+//!
+//! Everything else is a pure function of the text and the limits, which is
+//! what makes the differential test meaningful.
+
+use std::sync::OnceLock;
+
+use regex::Regex;
+
+/// Mirror of `engine._MARKER_BUDGET`.
+const MARKER_BUDGET: usize = 1_024;
+/// Mirror of `engine._SALIENT_MAX_BYTES` and `_SALIENT_LINE_BYTES`.
+const SALIENT_MAX_BYTES: usize = 1_024;
+const SALIENT_LINE_BYTES: usize = 400;
+/// Mirror of `engine._SALIENT_LABEL`.
+const SALIENT_LABEL: &str =
+    "[sutra: lines from the elided middle that differ from their neighbours]";
+/// Mirror of `engine._MAX_INPUT_BYTES`.
+const MAX_INPUT_BYTES: usize = 64 * 1024 * 1024;
+
+/// One plan the caller can render: the whole output string and its rule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    pub text: String,
+    pub rule: &'static str,
+    pub omitted: usize,
+    pub deduped: bool,
+}
+
+fn ansi_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]").unwrap())
+}
+
+/// `engine._FAILURE_LINE_RE`, with Python's `\s` spelled out for the two code
+/// points `regex`'s Unicode `\s` does not cover.
+fn failure_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"(?m)^[\s\x{1c}-\x{1f}]*(?:(?:FAILED|ERROR|FATAL|CRITICAL|PANIC)\b|(?:E[\s\x{1c}-\x{1f}]{1,4})?AssertionError\b|Traceback \(most recent call last\)|\S+::\S+[\s\x{1c}-\x{1f}]+FAILED\b)",
+        )
+        .unwrap()
+    })
+}
+
+fn traceback_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?m)^Traceback \(most recent call last\):").unwrap())
+}
+
+fn shape_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"\d+").unwrap())
+}
+
+/// True when the text uses only LF breaks and characters the Python
+/// `splitlines()` and byte slicing agree on (mirror of `elide::simple_breaks`).
+fn simple_breaks(text: &str) -> bool {
+    !text.chars().any(|c| {
+        matches!(
+            c,
+            '\r' | '\u{0b}' | '\u{0c}' | '\u{1c}' | '\u{1d}' | '\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+        )
+    })
+}
+
+fn end_at_or_before(raw: &[u8], at: usize) -> usize {
+    let mut i = at.min(raw.len());
+    while i > 0 && i < raw.len() && raw[i] & 0xC0 == 0x80 {
+        i -= 1;
+    }
+    i
+}
+
+fn start_at_or_after(raw: &[u8], at: usize) -> usize {
+    let mut i = at.min(raw.len());
+    while i < raw.len() && raw[i] & 0xC0 == 0x80 {
+        i += 1;
+    }
+    i
+}
+
+fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// `engine._limits`: clamp head/tail so the rewrite, marker included, fits.
+fn limits(max_bytes: usize, head_bytes: usize, tail_bytes: usize) -> (usize, usize) {
+    let budget = max_bytes.saturating_sub(MARKER_BUDGET);
+    if budget < 64 {
+        return (0, 0);
+    }
+    let head = head_bytes;
+    let tail = tail_bytes;
+    if head + tail <= budget {
+        return (head, tail);
+    }
+    let configured = head + tail;
+    let scaled_head = budget * head / configured;
+    (scaled_head, budget - scaled_head)
+}
+
+/// `engine._marker_line`.
+fn marker_line(
+    omitted: usize,
+    reason: &str,
+    ref_id: Option<&str>,
+    ref_field: Option<&str>,
+    ttl_hours: u32,
+    total: usize,
+    start: usize,
+    end: usize,
+) -> String {
+    let head = format!(
+        "[sutra: partial · {} bytes elided ({})",
+        thousands(omitted),
+        reason
+    );
+    let Some(id) = ref_id else {
+        return format!("{head} · original not retained · re-run the tool with a narrower query (grep/head/offset) to see the middle]");
+    };
+    let mut kept = format!("original {} B retained", thousands(total));
+    if ttl_hours > 0 {
+        kept.push_str(&format!(" {ttl_hours}h"));
+    }
+    let scope = match ref_field {
+        Some(field) => format!(r#" · field="{field}""#),
+        None => String::new(),
+    };
+    let call_scope = match ref_field {
+        Some(field) => format!(r#", field="{field}""#),
+        None => String::new(),
+    };
+    format!(
+        r#"{head}{scope} · id={id} · {kept} · retrieve: sutra_restore(id="{id}"{call_scope}, mode="bytes", start={start}, end={end})]"#
+    )
+}
+
+/// `engine._dedupe_marker`.
+fn dedupe_marker(count: usize, ref_id: Option<&str>, ref_field: Option<&str>, line_no: Option<usize>) -> String {
+    let Some(id) = ref_id else {
+        return format!("[sutra: {} more identical line(s) omitted]", thousands(count));
+    };
+    let field = match ref_field {
+        Some(f) => format!(r#" · field="{f}""#),
+        None => String::new(),
+    };
+    match line_no {
+        Some(first) => {
+            let call_scope = match ref_field {
+                Some(f) => format!(r#", field="{f}""#),
+                None => String::new(),
+            };
+            format!(
+                r#"[sutra: {} identical line(s) omitted{field} · id={id} · retrieve: sutra_restore(id="{id}"{call_scope}, mode="lines", start={first}, end={})]"#,
+                thousands(count),
+                first + count
+            )
+        }
+        None => format!(
+            "[sutra: {} identical line(s) omitted{field} · id={id} · the omitted lines cannot be addressed by line number in this result]",
+            thousands(count)
+        ),
+    }
+}
+
+/// `engine.collapse_repeats` for LF-only text.
+fn collapse_repeats(
+    text: &str,
+    ref_id: Option<&str>,
+    ref_field: Option<&str>,
+    line_base: usize,
+    line_numbers: bool,
+) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    let keep = 2usize;
+    let addressable = ref_id.is_some() && line_numbers;
+    let mut out = String::with_capacity(text.len());
+    let mut run_line: Option<&str> = None;
+    let mut run_len = 0usize;
+    let mut run_start = 0usize;
+    let mut line_no = 0usize;
+    let bytes = text.as_bytes();
+    let mut start = 0usize;
+    while start < bytes.len() {
+        let end = match bytes[start..].iter().position(|&b| b == b'\n') {
+            Some(offset) => start + offset + 1,
+            None => bytes.len(),
+        };
+        let line = &text[start..end];
+        start = end;
+        line_no += 1;
+        let body = line.trim_end_matches('\n');
+        if Some(body) == run_line {
+            run_len += 1;
+            if run_len <= keep {
+                out.push_str(line);
+            }
+            continue;
+        }
+        if let Some(previous) = run_line {
+            if run_len > keep {
+                let first = addressable.then(|| line_base + run_start + keep);
+                out.push_str(&dedupe_marker(run_len - keep, ref_id, ref_field, first));
+                out.push('\n');
+            }
+            let _ = previous;
+        }
+        run_line = Some(body);
+        run_len = 1;
+        run_start = line_no;
+        out.push_str(line);
+    }
+    if run_len > keep {
+        let first = addressable.then(|| line_base + run_start + keep);
+        out.push_str(&dedupe_marker(run_len - keep, ref_id, ref_field, first));
+        out.push('\n');
+    }
+    out
+}
+
+/// `str.splitlines()` for LF-only text.
+fn split_lines(text: &str) -> Vec<&str> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let mut lines: Vec<&str> = text.split('\n').collect();
+    if text.ends_with('\n') {
+        lines.pop();
+    }
+    lines
+}
+
+/// `engine._shape`.
+fn shape(line: &str) -> String {
+    let stripped = line.trim();
+    let replaced = shape_re().replace_all(stripped, "#");
+    replaced.chars().take(160).collect()
+}
+
+/// `engine._salient_middle` with `pattern=None`.
+fn salient_middle(body: &str, limit: usize, suppressed: bool) -> String {
+    if limit == 0 || body.is_empty() || suppressed {
+        return String::new();
+    }
+    let mut matched: Vec<String> = Vec::new();
+    for line in split_lines(body) {
+        if line.trim().is_empty() || !failure_re().is_match(line) {
+            continue;
+        }
+        matched.push(line.chars().take(SALIENT_LINE_BYTES).collect());
+    }
+    if matched.is_empty() {
+        return String::new();
+    }
+    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for line in &matched {
+        *counts.entry(shape(line)).or_insert(0) += 1;
+    }
+    let rare: Vec<&String> = matched
+        .iter()
+        .filter(|line| counts[&shape(line)] == 1)
+        .collect();
+    if rare.is_empty() {
+        return String::new();
+    }
+    let mut kept: Vec<&str> = Vec::new();
+    let mut total = 0usize;
+    for line in rare {
+        let cost = line.len() + 1;
+        if total + cost > limit {
+            break;
+        }
+        kept.push(line);
+        total += cost;
+    }
+    kept.join("\n")
+}
+
+/// `engine._elide_middle_python` with `pattern=None`, on LF-only text.
+fn elide_middle(
+    text: &str,
+    head_bytes: usize,
+    tail_bytes: usize,
+    reason: &str,
+    ref_id: Option<&str>,
+    ref_field: Option<&str>,
+    ttl_hours: u32,
+) -> (String, usize, bool) {
+    let raw = text.as_bytes();
+    if head_bytes + tail_bytes == 0 || raw.len() <= head_bytes + tail_bytes {
+        return (text.to_string(), 0, false);
+    }
+    let head_end = end_at_or_before(raw, head_bytes);
+    let tail_start = if tail_bytes > 0 {
+        start_at_or_after(raw, raw.len() - tail_bytes)
+    } else {
+        raw.len()
+    };
+    let mut head_raw = &raw[..head_end];
+    let mut tail_raw = &raw[tail_start..];
+    if let Some(cut) = head_raw.iter().rposition(|&b| b == b'\n') {
+        if cut >= head_raw.len() / 2 {
+            head_raw = &raw[..cut + 1];
+        }
+    }
+    if !tail_raw.is_empty() {
+        if let Some(first) = tail_raw.iter().position(|&b| b == b'\n') {
+            if first > 0 && first <= tail_raw.len() / 2 {
+                tail_raw = &tail_raw[first + 1..];
+            }
+        }
+    }
+    let middle_end = raw.len() - tail_raw.len();
+    let middle = &raw[head_raw.len()..middle_end];
+    // Both sides are character-aligned by construction.
+    let middle_text = std::str::from_utf8(middle).expect("kept slices are UTF-8");
+
+    let mut suppressed = false;
+    if !tail_raw.is_empty() {
+        let tail_text = std::str::from_utf8(tail_raw).expect("kept slices are UTF-8");
+        let clean = ansi_re().replace_all(tail_text, "");
+        let tail_lines: Vec<&str> = split_lines(&clean)
+            .into_iter()
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+        let last = tail_lines
+            .last()
+            .map(|line| line.trim())
+            .unwrap_or_default();
+        suppressed = tail_lines.len() >= 2
+            && !last.is_empty()
+            && failure_re().is_match(last)
+            && !last.starts_with("Traceback (most recent call last)");
+    }
+
+    let mut head_owned: Vec<u8> = head_raw.to_vec();
+    let salient = salient_middle(
+        middle_text,
+        std::cmp::min(SALIENT_MAX_BYTES, head_owned.len() / 2),
+        suppressed,
+    );
+    let salient_part = if salient.is_empty() {
+        String::new()
+    } else {
+        let paid = salient.len() + SALIENT_LABEL.len() + 1;
+        let keep_to = end_at_or_before(&head_owned, head_owned.len().saturating_sub(paid));
+        let mut shrunk = head_owned[..keep_to].to_vec();
+        if let Some(cut) = shrunk.iter().rposition(|&b| b == b'\n') {
+            if cut > 0 {
+                shrunk.truncate(cut + 1);
+            }
+        }
+        if shrunk.is_empty() {
+            String::new()
+        } else {
+            head_owned = shrunk;
+            format!("{SALIENT_LABEL}\n{salient}\n")
+        }
+    };
+
+    let omitted = raw.len() - head_owned.len() - tail_raw.len();
+    if omitted == 0 {
+        return (text.to_string(), 0, false);
+    }
+    let start = head_owned.len();
+    let end = raw.len() - tail_raw.len();
+
+    let head = std::str::from_utf8(&head_owned).expect("kept head is UTF-8");
+    let tail = std::str::from_utf8(tail_raw).expect("kept tail is UTF-8");
+    let clean_head_text = ansi_re().replace_all(head, "").into_owned();
+    let clean_head = collapse_repeats(&clean_head_text, ref_id, ref_field, 0, true);
+    let clean_tail_text = ansi_re().replace_all(tail, "").into_owned();
+    let tail_ok = !clean_tail_text.is_empty() && !clean_tail_text.starts_with('\n');
+    let line_base = raw[..end].iter().filter(|&&b| b == b'\n').count();
+    let clean_tail =
+        collapse_repeats(&clean_tail_text, ref_id, ref_field, line_base, tail_ok);
+    let deduped = clean_head != head || clean_tail != tail;
+
+    let line = marker_line(
+        omitted, reason, ref_id, ref_field, ttl_hours, raw.len(), start, end,
+    );
+    let sep_before = if !clean_head.is_empty() && !clean_head.ends_with('\n') {
+        "\n"
+    } else {
+        ""
+    };
+    let sep_after = if !clean_tail.is_empty() && !clean_tail.starts_with('\n') {
+        "\n"
+    } else {
+        ""
+    };
+    (
+        format!("{clean_head}{sep_before}{line}{sep_after}{salient_part}{clean_tail}"),
+        omitted,
+        deduped,
+    )
+}
+
+/// Reproduce `engine._compress_impl`'s plain-text path, or decline.
+///
+/// `patch` and `parser_claims` are computed by the caller, because patch
+/// detection and the parser registry already live in their own modules.
+pub fn compress_plain(
+    text: &str,
+    max_bytes: usize,
+    head_bytes: usize,
+    tail_bytes: usize,
+    ref_id: Option<&str>,
+    ref_field: Option<&str>,
+    ttl_hours: u32,
+    patch: bool,
+    parser_claims: bool,
+) -> Option<Plan> {
+    let max_bytes = max_bytes.max(1);
+    let original = text.len();
+    let unchanged = |rule: &'static str| Plan {
+        text: text.to_string(),
+        rule,
+        omitted: 0,
+        deduped: false,
+    };
+    if original <= max_bytes {
+        return Some(unchanged("none"));
+    }
+    if original > MAX_INPUT_BYTES {
+        return Some(unchanged("too-large-kept"));
+    }
+    // Anything whose line semantics, whitespace classes or document handling
+    // the Python engine models differently is its decision, not ours.
+    if !simple_breaks(text) || text.contains('\u{1f}') {
+        return None;
+    }
+    if text.trim().is_empty() {
+        return None;
+    }
+    if patch {
+        return Some(unchanged("diff-kept"));
+    }
+    let trimmed = text.trim_start();
+    if trimmed.starts_with('{') || trimmed.starts_with('[') {
+        return None;
+    }
+    if traceback_re().is_match(text) || parser_claims {
+        return None;
+    }
+    let (head, tail) = limits(max_bytes, head_bytes, tail_bytes);
+    if head + tail == 0 {
+        return Some(unchanged("budget-too-small"));
+    }
+    let (out, omitted, deduped) = elide_middle(
+        text, head, tail, "large output", ref_id, ref_field, ttl_hours,
+    );
+    if out == text {
+        return Some(unchanged("none"));
+    }
+    let rule = match (omitted > 0, deduped) {
+        (true, true) => "head-tail+dedupe",
+        (true, false) => "head-tail",
+        (false, true) => "dedupe",
+        (false, false) => "ansi",
+    };
+    Some(Plan {
+        text: out,
+        rule,
+        omitted,
+        deduped,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn log(lines: usize) -> String {
+        (0..lines)
+            .map(|i| format!("2026-01-01T00:00:00Z worker {} line {}\n", i % 7, i))
+            .collect()
+    }
+
+    #[test]
+    fn a_large_plain_log_is_elided_with_a_marker() {
+        let text = log(700);
+        let plan = compress_plain(&text, 24_576, 12_288, 6_144, Some("su_x"), None, 0, false, false)
+            .expect("plain text");
+        assert_eq!(plan.rule, "head-tail");
+        assert!(plan.omitted > 0);
+        assert!(plan.text.contains("[sutra: partial · "));
+        assert!(plan.text.contains("id=su_x"));
+    }
+
+    #[test]
+    fn a_json_document_is_declined() {
+        assert!(compress_plain(r#"{"a": 1}"#, 10, 6, 3, None, None, 0, false, false).is_none());
+    }
+
+    #[test]
+    fn a_traceback_is_declined() {
+        let text = format!("Traceback (most recent call last):\n{}", "x\n".repeat(900));
+        assert!(compress_plain(&text, 24_576, 12_288, 6_144, None, None, 0, false, false).is_none());
+    }
+
+    #[test]
+    fn repeated_lines_are_collapsed_with_a_range_hint() {
+        let mut text = String::new();
+        for _ in 0..40 {
+            text.push_str("same line\n");
+        }
+        for i in 0..800 {
+            text.push_str(&format!("filler {i}\n"));
+        }
+        let plan = compress_plain(&text, 24_576, 12_288, 6_144, Some("su_y"), None, 0, false, false)
+            .expect("plain text");
+        assert!(plan.text.contains("identical line(s) omitted"));
+        assert!(plan.deduped);
+    }
+}
