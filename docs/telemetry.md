@@ -48,6 +48,7 @@ pip install "sutra-agent[telemetry]"
 **`sutra.compression.rule`** (compression rule applied):
 - `head-tail` — kept head + tail, omitted middle
 - `json-fields` — JSON object with field limits applied
+- `json-compact` — indentation dropped, same document, nothing omitted
 - `parser:<name>` — parser-specific rule (e.g., `parser:ls`, `parser:ps`)
 - `fail-open` — compression failed, returned original
 - `json-kept` — output no longer valid JSON, kept original

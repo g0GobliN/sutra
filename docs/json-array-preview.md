@@ -1,7 +1,8 @@
 # JSON array previews: evaluated and deferred
 
-**Status:** deferred, 2026-10-29. This decision does not change compression
-behavior.
+**Status:** deferred, 2026-10-29 for previews; the whitespace question this
+document measured was answered separately on 2026-12-07 by `json-compact`
+(indentation dropped, no element removed).
 
 SUTRA already guarantees that a JSON array in is a JSON array out. The old
 array-elision mode returned `{"sutra": …, "items": […]}` for an `[…]` input, so
@@ -26,11 +27,13 @@ Measured through `scripts/sutra-cli.py compress` with an isolated `HERMES_HOME`
 | Input | Bytes in | Bytes out | Visible copy |
 |---|---:|---:|---|
 | 8,000 objects `{"id": i, "tag": "x"}` | 206,890 | 206,890 | byte-identical; 8,000 elements, every one an object |
-| 8,000 objects, `indent=2` | 318,892 | 318,892 | byte-identical; formatting preserved |
+| 8,000 objects, `indent=2` | 318,892 | 206,890 | re-rendered without indentation (`json-compact`): 8,000 elements, every key and value unchanged |
 | 4 long strings, 800 lines each | 31,568 | 21,528 | 4 elements, every one still a string; the marker is inside the first |
 
-For the first two, the CLI reports `changed: false` and `id: null`; the
-benchmark reports the rule as `json-kept`. For the third, the CLI reports
+For the first, the CLI reports `changed: false` and `id: null`; the benchmark
+reports the rule as `json-kept`. For the second the rule is `json-compact` and
+`id` is still `null`, because dropping indentation omits nothing and needs no
+recovery entry. For the third, the CLI reports
 `changed: true` and an id; `sutra restore --id <id> --mode full --max-bytes 65536` returns
 `status: ok`, `sha256_verified: true`, and the exact original text. The default
 8 KiB content cap would answer `too_large` for this 31,568-byte original, which
