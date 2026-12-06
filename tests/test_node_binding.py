@@ -12,9 +12,13 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+
+config = importlib.import_module("sutra_plugin.config")
+core = importlib.import_module("sutra_plugin.core")
 
 _RANGE_RE = re.compile(r'start=(\d+), end=(\d+)')
 
@@ -117,8 +121,6 @@ def test_compress_line_agrees_with_python(line: str) -> None:
 
 import dataclasses  # noqa: E402
 
-config = importlib.import_module("sutra_plugin.config")
-core = importlib.import_module("sutra_plugin.core")
 store_module = importlib.import_module("sutra_plugin.store")
 optimize = importlib.import_module("sutra_plugin.optimize")
 
@@ -294,10 +296,12 @@ def test_the_native_reply_is_byte_identical_to_the_engine_and_restores():
     window = _RANGE_RE.search(marker)
     assert window, marker
     restored = subprocess.run(
-        ["python3", "-m", "sutra", "restore", "--id", native["id"],
+        [sys.executable, str(Path(__file__).resolve().parents[1] / "scripts" / "sutra-cli.py"),
+         "restore", "--id", native["id"],
          "--mode", "bytes", "--start", window.group(1), "--end", window.group(2)],
         capture_output=True, text=True,
-        env={**os.environ, "SUTRA_STORE_DIR": str(store)},
+        env={**os.environ, "SUTRA_STORE_DIR": str(store),
+             "PYTHONPATH": str(Path(__file__).resolve().parents[1])},
     )
     assert restored.returncode == 0, restored.stderr
     envelope = json.loads(restored.stdout)
