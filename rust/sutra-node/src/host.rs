@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use crate::compress::{compress_plain, Plan};
+use crate::compress::{Plan, compress_plain};
 use crate::patch::looks_like_patch;
 use crate::scan;
 
@@ -26,6 +26,9 @@ pub struct Processed {
     pub changed: bool,
     pub id: Option<String>,
 }
+
+/// Distinguishes two temp files written inside one nanosecond.
+static TEMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Formatting passes a search runs before it decides what to keep.
 ///
@@ -68,7 +71,13 @@ fn outside_fence_lines(text: &str) -> Vec<(String, bool)> {
 fn rewrite_outside(text: &str, transform: fn(&str) -> String) -> String {
     outside_fence_lines(text)
         .iter()
-        .map(|(line, outside)| if *outside { transform(line) } else { line.clone() })
+        .map(|(line, outside)| {
+            if *outside {
+                transform(line)
+            } else {
+                line.clone()
+            }
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -155,7 +164,10 @@ fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_nanos() as u64)
         .unwrap_or(0);
-    let temp: PathBuf = dir.join(format!(".tmp-{}-{}", std::process::id(), stamp));
+    // Two calls in one process can share a nanosecond, and a name that collides
+    // would have the second writer read the first writer's file.
+    let unique = TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let temp: PathBuf = dir.join(format!(".tmp-{}-{}-{}", std::process::id(), stamp, unique));
     {
         let mut file = fs::File::create(&temp)?;
         file.write_all(data)?;
@@ -171,10 +183,14 @@ fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
 /// Retain `text` under `id` so `sutra restore` can return it.
 ///
 /// An entry that is already on disk is left alone: ids are content-addressed,
-/// so equal bytes are the same entry and the file must not be rewritten.
+/// so equal bytes are the same entry and the file must not be rewritten. A
+/// reader needs both files, so the pair counts as present only when both are
+/// there; a data file whose metadata never landed is completed rather than
+/// treated as an entry.
 fn retain(store: &Path, id: &str, text: &str, tool_name: &str, session_id: &str) -> bool {
     let data_path = store.join(format!("{}.txt", id));
-    if data_path.exists() {
+    let meta_path = store.join(format!("{}.json", id));
+    if data_path.exists() && meta_path.exists() {
         return true;
     }
     if fs::create_dir_all(store).is_err() {
@@ -201,24 +217,36 @@ fn retain(store: &Path, id: &str, text: &str, tool_name: &str, session_id: &str)
     // The data file lands first: a data file without metadata is invisible to
     // readers, while metadata without data would claim an entry that is not
     // there.
-    if write_atomic(&data_path, text.as_bytes()).is_err() {
+    if !data_path.exists() && write_atomic(&data_path, text.as_bytes()).is_err() {
         return false;
     }
-    let meta_path = store.join(format!("{}.json", id));
-    match serde_json::to_vec(&meta) {
+    let written = match serde_json::to_vec(&meta) {
         Ok(bytes) => write_atomic(&meta_path, &bytes).is_ok(),
         Err(_) => false,
+    };
+    if !written && !data_path.exists() {
+        return false;
     }
+    written
 }
 
-fn render(text: &str, plan: &Plan, id: &str, store: Option<&Path>,
-          tool_name: &str, session_id: &str) -> Option<Processed> {
+fn render(
+    text: &str,
+    plan: &Plan,
+    id: &str,
+    store: Option<&Path>,
+    tool_name: &str,
+    session_id: &str,
+) -> Option<Processed> {
     let original = text.len();
     let rewritten = plan.text.len();
     // A rewrite that drops bytes must be recoverable: the marker has to quote
     // an id that is actually on disk before the host may emit it.
     if plan.omitted > 0 || plan.deduped {
-        if !plan.text.contains("[sutra:") || !plan.text.contains(id) {
+        // The marker must quote the id as a token: a payload that merely
+        // mentions the string elsewhere has not been made recoverable.
+        let quoted = format!("id={id}");
+        if !plan.text.contains(MARKER_PREFIX) || !plan.text.contains(&quoted) {
             return None;
         }
         match store {
@@ -229,7 +257,11 @@ fn render(text: &str, plan: &Plan, id: &str, store: Option<&Path>,
     if rewritten > original {
         return None;
     }
-    Some(Processed { text: plan.text.clone(), changed: true, id: Some(id.to_string()) })
+    Some(Processed {
+        text: plan.text.clone(),
+        changed: true,
+        id: Some(id.to_string()),
+    })
 }
 
 /// Compress one block. Returns `None` when the host should keep the original.
@@ -238,12 +270,22 @@ fn render(text: &str, plan: &Plan, id: &str, store: Option<&Path>,
 /// The result is adopted only when it is smaller and still quotes the id the
 /// marker was rendered with; anything else keeps the plan untouched, which is
 /// the same guard `engine._apply_search` and `preserve.preservation_ok` apply.
-fn search_layer(planned: &str, original: &str, id: &str, omitted: usize, deduped: bool) -> Option<Plan> {
+fn search_layer(
+    planned: &str,
+    original: &str,
+    id: &str,
+    omitted: usize,
+    deduped: bool,
+) -> Option<Plan> {
     if looks_like_patch(original) {
         return None;
     }
     let formatted = format_passes(planned);
-    let mut best = if formatted.as_bytes().len() < planned.len() { formatted } else { planned.to_string() };
+    let mut best = if formatted.as_bytes().len() < planned.len() {
+        formatted
+    } else {
+        planned.to_string()
+    };
     let spoken = crate::port::compress_text(best.clone()).unwrap_or_else(|_| best.clone());
     if spoken.as_bytes().len() < best.len() {
         best = spoken;
@@ -253,7 +295,12 @@ fn search_layer(planned: &str, original: &str, id: &str, omitted: usize, deduped
     }
     // The marker the plan already rendered still stands: the search only
     // shrinks what sits around it, so the elision counts travel with it.
-    Some(Plan { text: best, rule: "search", omitted, deduped })
+    Some(Plan {
+        text: best,
+        rule: "search",
+        omitted,
+        deduped,
+    })
 }
 
 pub fn process_text(
@@ -272,7 +319,10 @@ pub fn process_text(
     // A parser match means the engine would have handed this payload to one of
     // the 26 CLI parsers, and their per-document limits are not modelled here.
     // Those results keep the Python seam.
-    if scan::try_find(text).map(|hits| !hits.is_empty()).unwrap_or(true) {
+    if scan::try_find(text)
+        .map(|hits| !hits.is_empty())
+        .unwrap_or(true)
+    {
         return None;
     }
     let id = recovery_id(text);
@@ -301,11 +351,12 @@ pub fn process_text(
     } else {
         plan
     };
-    let lossless = !plan.deduped && plan.omitted == 0;
-    if lossless {
-        // A formatting-only rewrite removed no content, so there is nothing to
-        // recover and no marker to quote.
-        return Some(Processed { text: plan.text.clone(), changed: plan.text != text, id: None });
+    if !plan.deduped && plan.omitted == 0 {
+        // A formatting-only rewrite removed no content, so there is no marker
+        // and nothing to restore: a host that emitted it would drop bytes with
+        // no way back. Whether such a rewrite is acceptable at all is the
+        // seam's decision, so this path leaves it there.
+        return None;
     }
     render(text, &plan, &id, store, tool_name, session_id)
 }

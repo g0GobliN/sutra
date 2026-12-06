@@ -117,6 +117,7 @@ import dataclasses  # noqa: E402
 config = importlib.import_module("sutra_plugin.config")
 core = importlib.import_module("sutra_plugin.core")
 store_module = importlib.import_module("sutra_plugin.store")
+optimize = importlib.import_module("sutra_plugin.optimize")
 
 LOG = "".join(
     f"2026-01-01T00:00:00Z worker {index % 7} line {index} some log text here\n"
@@ -214,3 +215,44 @@ def test_the_host_path_declines_a_payload_a_parser_claims(tmp_path):
     store = tmp_path / "store"
     claimed = "".join(f'{{"level":"info","msg":"handled","id":{index}}}\n' for index in range(600))
     assert _node_process(claimed, store) is None
+
+
+def _node_format(text: str) -> str:
+    """The formatting passes the Node host runs, through the built binding."""
+    script = (
+        "const b = require(process.argv[1]);"
+        "const t = Buffer.from(process.argv[2], 'base64').toString('utf8');"
+        "process.stdout.write(JSON.stringify(b.formatPasses(t)));"
+    )
+    out = subprocess.run(
+        ["node", "-e", script, str(MODULE), base64.b64encode(text.encode()).decode()],
+        check=True, capture_output=True, text=True,
+    )
+    return json.loads(out.stdout)
+
+
+def _python_format(text: str) -> str:
+    """The same passes, run by the strategies the search actually uses."""
+    for strategy in optimize.default_strategies():
+        text = strategy.apply(text)
+    return text
+
+
+FORMAT_CASES = [
+    "a\r\nb\r\nline with trailing spaces   \nend",
+    "a\rb\rstray carriage returns",
+    "text\u00a0with\u2009unicode\u3000spaces\u200b",
+    "one\n\n\n\n\nfive blanks",
+    "```\nfenced   \n\n\n\nkept exactly\r\n```\noutside   \n",
+    "~~~\ntilde fence\n\n\n\n\n\nkept\n~~~\n",
+    "deep\n              indented beyond the cap\nshort",
+    "[sutra: partial · 10 bytes elided (large output)]\nmarker line   \n\n\n\n",
+    "mixed  \r\n\r\ntrails and breaks\u00a0\n\n\n\n\n",
+    "no changes at all",
+]
+
+
+@pytest.mark.parametrize("text", FORMAT_CASES)
+def test_format_passes_agrees_with_the_python_strategies(text: str) -> None:
+    """The host's formatting copy must produce exactly what the desk produces."""
+    assert _node_format(text) == _python_format(text)

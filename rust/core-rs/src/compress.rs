@@ -80,7 +80,14 @@ fn simple_breaks(text: &str) -> bool {
     !text.chars().any(|c| {
         matches!(
             c,
-            '\r' | '\u{0b}' | '\u{0c}' | '\u{1c}' | '\u{1d}' | '\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+            '\r' | '\u{0b}'
+                | '\u{0c}'
+                | '\u{1c}'
+                | '\u{1d}'
+                | '\u{1e}'
+                | '\u{85}'
+                | '\u{2028}'
+                | '\u{2029}'
         )
     })
 }
@@ -146,7 +153,9 @@ fn marker_line(
         reason
     );
     let Some(id) = ref_id else {
-        return format!("{head} · original not retained · re-run the tool with a narrower query (grep/head/offset) to see the middle]");
+        return format!(
+            "{head} · original not retained · re-run the tool with a narrower query (grep/head/offset) to see the middle]"
+        );
     };
     let mut kept = format!("original {} B retained", thousands(total));
     if ttl_hours > 0 {
@@ -166,9 +175,17 @@ fn marker_line(
 }
 
 /// `engine._dedupe_marker`.
-fn dedupe_marker(count: usize, ref_id: Option<&str>, ref_field: Option<&str>, line_no: Option<usize>) -> String {
+fn dedupe_marker(
+    count: usize,
+    ref_id: Option<&str>,
+    ref_field: Option<&str>,
+    line_no: Option<usize>,
+) -> String {
     let Some(id) = ref_id else {
-        return format!("[sutra: {} more identical line(s) omitted]", thousands(count));
+        return format!(
+            "[sutra: {} more identical line(s) omitted]",
+            thousands(count)
+        );
     };
     let field = match ref_field {
         Some(f) => format!(r#" · field="{f}""#),
@@ -404,12 +421,18 @@ fn elide_middle(
     let clean_tail_text = ansi_re().replace_all(tail, "").into_owned();
     let tail_ok = !clean_tail_text.is_empty() && !clean_tail_text.starts_with('\n');
     let line_base = raw[..end].iter().filter(|&&b| b == b'\n').count();
-    let clean_tail =
-        collapse_repeats(&clean_tail_text, ref_id, ref_field, line_base, tail_ok);
+    let clean_tail = collapse_repeats(&clean_tail_text, ref_id, ref_field, line_base, tail_ok);
     let deduped = clean_head != head || clean_tail != tail;
 
     let line = marker_line(
-        omitted, reason, ref_id, ref_field, ttl_hours, raw.len(), start, end,
+        omitted,
+        reason,
+        ref_id,
+        ref_field,
+        ttl_hours,
+        raw.len(),
+        start,
+        end,
     );
     let sep_before = if !clean_head.is_empty() && !clean_head.ends_with('\n') {
         "\n"
@@ -451,16 +474,19 @@ pub fn compress_plain(
         omitted: 0,
         deduped: false,
     };
+    // Anything whose line semantics, whitespace classes or document handling
+    // the Python engine models differently is its decision, not ours. This is
+    // checked before the size tests: a small payload is still a payload the
+    // Python engine may rewrite with a formatting pass, so its bytes cannot be
+    // answered from here whatever the budget says.
+    if !simple_breaks(text) || text.contains('\u{1f}') {
+        return None;
+    }
     if original <= max_bytes {
         return Some(unchanged("none"));
     }
     if original > MAX_INPUT_BYTES {
         return Some(unchanged("too-large-kept"));
-    }
-    // Anything whose line semantics, whitespace classes or document handling
-    // the Python engine models differently is its decision, not ours.
-    if !simple_breaks(text) || text.contains('\u{1f}') {
-        return None;
     }
     if text.trim().is_empty() {
         return None;
@@ -480,7 +506,13 @@ pub fn compress_plain(
         return Some(unchanged("budget-too-small"));
     }
     let (out, omitted, deduped) = elide_middle(
-        text, head, tail, "large output", ref_id, ref_field, ttl_hours,
+        text,
+        head,
+        tail,
+        "large output",
+        ref_id,
+        ref_field,
+        ttl_hours,
     );
     if out == text {
         return Some(unchanged("none"));
@@ -512,8 +544,18 @@ mod tests {
     #[test]
     fn a_large_plain_log_is_elided_with_a_marker() {
         let text = log(700);
-        let plan = compress_plain(&text, 24_576, 12_288, 6_144, Some("su_x"), None, 0, false, false)
-            .expect("plain text");
+        let plan = compress_plain(
+            &text,
+            24_576,
+            12_288,
+            6_144,
+            Some("su_x"),
+            None,
+            0,
+            false,
+            false,
+        )
+        .expect("plain text");
         assert_eq!(plan.rule, "head-tail");
         assert!(plan.omitted > 0);
         assert!(plan.text.contains("[sutra: partial · "));
@@ -528,7 +570,9 @@ mod tests {
     #[test]
     fn a_traceback_is_declined() {
         let text = format!("Traceback (most recent call last):\n{}", "x\n".repeat(900));
-        assert!(compress_plain(&text, 24_576, 12_288, 6_144, None, None, 0, false, false).is_none());
+        assert!(
+            compress_plain(&text, 24_576, 12_288, 6_144, None, None, 0, false, false).is_none()
+        );
     }
 
     #[test]
@@ -540,8 +584,18 @@ mod tests {
         for i in 0..800 {
             text.push_str(&format!("filler {i}\n"));
         }
-        let plan = compress_plain(&text, 24_576, 12_288, 6_144, Some("su_y"), None, 0, false, false)
-            .expect("plain text");
+        let plan = compress_plain(
+            &text,
+            24_576,
+            12_288,
+            6_144,
+            Some("su_y"),
+            None,
+            0,
+            false,
+            false,
+        )
+        .expect("plain text");
         assert!(plan.text.contains("identical line(s) omitted"));
         assert!(plan.deduped);
     }
