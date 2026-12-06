@@ -29,8 +29,9 @@ rewrite or a host error all fall back to the original.
 | DSH | `dsh_host_index.js` | host bundle delegating to `python -m sutra process-result` |
 | MCP | `mcp.py` | proxy in front of an MCP server |
 
-The Node adapters still start Python per result; the Rust extensions make that
-process cheaper, they do not remove it.
+The Node adapters start Python per result unless the native host path is on
+(`SUTRA_NODE_NATIVE=1`), in which case the DSH bundle calls `sutra_node.node`
+in process and the Rust extensions do the work without a child process.
 
 ## What the suite covers
 
@@ -67,3 +68,32 @@ left alone by design.
 Record the host version, the command, the marker id and the `sutra restore` diff
 in the pull request or issue. A host claim without that evidence is a guess, and
 the parity rules in this repository treat it as one.
+
+## Validations performed
+
+Two hosts were driven end to end on a live installation rather than through a
+fake seam. Both used the same 43,719-byte, 700-line log as the tool result.
+
+### DeepSeek Harness
+
+* bundle: `~/.dsh/sutra-host/` (the `dsh.bundle.patch` entry in `package.json`),
+  inserted in the `desktop` profile's `cordis.patch.yml`
+* the host had already stored 120 entries in `~/.dsh/sutra/store/`; an entry it
+  wrote itself restored through `sutra restore`
+* driving the documented seam (`process-result` with the same payload):
+  marker `su_ce183632f22f8432a5fb00d4c37dbbbd`, 18,628 bytes returned
+* paging `sutra restore --id … --mode bytes --start N` reassembled 43,719 bytes,
+  identical to the original
+
+### Hermes
+
+* `sutra install --client hermes` refreshed a stale copy; `sutra doctor` reports
+  `copy=current automatic=yes status=pass`
+* driving `tool_execution` as the middleware does: marker
+  `su_0a89916dcf6bdc787f614efebfdf9158`, 18,628 bytes returned, first and last
+  lines retained
+* paging the restore against `~/.hermes/cache/sutra-store` recovered 43,719
+  bytes, identical to the original
+
+Claude Code, Codex, OpenCode, OpenClaw and MCP are covered by the suite's seam
+tests but were not driven as live sessions.
