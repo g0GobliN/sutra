@@ -21,6 +21,8 @@ module.exports = {
   word_in: binding.wordIn,
   parserOrder: binding.parserOrder,
   parser_order: binding.parserOrder,
+  formatPasses: binding.formatPasses,
+  format_passes: binding.formatPasses,
   looksLikePatch: binding.looksLikePatch,
   looks_like_patch: binding.looksLikePatch,
   processResult: binding.processResult,

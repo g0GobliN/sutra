@@ -33,15 +33,6 @@ const DEFAULTS = {
   home: join(homedir(), '.dsh', 'sutra'),
   timeoutMs: 4000,
   minTextBytes: 2048,
-  // The budget the compiled core plans with; the Python side reads the same
-  // numbers from its own config, so these mirror the shipped defaults.
-  maxBytes: 24576,
-  headBytes: 12288,
-  tailBytes: 6144,
-  // The store keeps an entry for seven days unless the operator's config says
-  // otherwise; a host cannot read that config without Python, so the default
-  // matches `config.DEFAULT_STORE_TTL_HOURS`.
-  ttlHours: 168,
 }
 
 /** The session id a call is keyed on, when the host exposes one. */
@@ -91,23 +82,59 @@ function loadNativeCore() {
 }
 
 /**
+ * The limits and retention the seam would use, read once from it.
+ *
+ * The native path must rewrite a payload the same way the seam would, which
+ * means the same budgets and the same retention window. `sutra config` prints
+ * exactly the resolved values, so this asks it once per process and refuses to
+ * answer natively until it has: an operator who set different limits must not
+ * get a different rewrite from the compiled path.
+ *
+ * `undefined` means "not asked yet", `null` "could not be read".
+ */
+let seamConfig
+
+async function readSeamConfig(config) {
+  if (seamConfig !== undefined) return seamConfig
+  seamConfig = null
+  const reply = await seam(config, ['-m', 'sutra', 'config'], '')
+  if (!reply) return seamConfig
+  try {
+    const resolved = JSON.parse(reply)
+    if (typeof resolved.max_bytes === 'number' && typeof resolved.store_ttl_hours === 'number') {
+      seamConfig = {
+        maxBytes: resolved.max_bytes,
+        headBytes: resolved.head_bytes,
+        tailBytes: resolved.tail_bytes,
+        ttlHours: resolved.store_ttl_hours,
+        storeDir: resolved.store_dir,
+      }
+    }
+  } catch {
+    seamConfig = null
+  }
+  return seamConfig
+}
+
+/**
  * Run one result through the compiled core; null means "let Python answer".
  *
  * The arguments mirror `python -m sutra process-result` for a single text: the
  * store is where the marker's entry must land, and the id is derived from the
  * bytes so `sutra restore` finds it without being told anything else.
  */
-function nativeProcess(config, exec, text, session) {
+function nativeProcess(config, exec, text, session, limits) {
   const core = config.native ? loadNativeCore() : null
   if (!core || typeof core.processResult !== 'function') return null
+  if (!limits) return null
   try {
     const reply = core.processResult(
       text,
-      config.maxBytes,
-      config.headBytes,
-      config.tailBytes,
-      join(config.home, 'store'),
-      config.ttlHours,
+      limits.maxBytes,
+      limits.headBytes,
+      limits.tailBytes,
+      limits.storeDir,
+      limits.ttlHours,
       exec.name ?? '',
       session,
     )
@@ -218,9 +245,12 @@ export function apply(ctx, rawConfig) {
       const sessionId = sessionOf(exec)
       // The compiled core answers the whole rewrite in one call. It is asked
       // only for a single text block: several blocks share one call identity
-      // and the Python seam knows which of them may be recorded.
-      if (big.length === 1) {
-        const native = nativeProcess(config, exec, big[0].block.text, sessionId)
+      // and the Python seam knows which of them may be recorded. The limits
+      // come from the seam so both paths rewrite the same payloads the same
+      // way; before that answer exists the seam keeps the stage.
+      if (big.length === 1 && config.native) {
+        const limits = await readSeamConfig(config)
+        const native = limits ? nativeProcess(config, exec, big[0].block.text, sessionId, limits) : null
         if (native !== null) {
           const content = source.slice()
           content[big[0].index] = { ...big[0].block, text: native.text }
