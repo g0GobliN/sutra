@@ -163,6 +163,14 @@ def test_a_crlf_payload_is_declined():
     assert _plan(text) is None
 
 
+def test_a_small_crlf_payload_is_declined_too():
+    # The break check runs before the size tests, so a payload the engine may
+    # still format is not answered "unchanged" just because it fits the budget.
+    text = "row with a longer body here\r\n" * 40
+    assert len(text) < CFG.max_bytes
+    assert _plan(text) is None
+
+
 def test_a_claimed_parser_payload_is_declined():
     body = _log(700)
     assert (

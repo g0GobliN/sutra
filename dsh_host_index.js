@@ -93,25 +93,33 @@ function loadNativeCore() {
  * `undefined` means "not asked yet", `null` "could not be read".
  */
 let seamConfig
+let seamConfigAttempts = 0
+const SEAM_CONFIG_ATTEMPTS = 3
 
 async function readSeamConfig(config) {
   if (seamConfig !== undefined) return seamConfig
-  seamConfig = null
+  if (seamConfigAttempts >= SEAM_CONFIG_ATTEMPTS) return null
+  seamConfigAttempts += 1
   const reply = await seam(config, ['-m', 'sutra', 'config'], '')
-  if (!reply) return seamConfig
+  if (!reply) return null
+  let resolved
   try {
-    const resolved = JSON.parse(reply)
-    if (typeof resolved.max_bytes === 'number' && typeof resolved.store_ttl_hours === 'number') {
-      seamConfig = {
-        maxBytes: resolved.max_bytes,
-        headBytes: resolved.head_bytes,
-        tailBytes: resolved.tail_bytes,
-        ttlHours: resolved.store_ttl_hours,
-        storeDir: resolved.store_dir,
-      }
-    }
+    resolved = JSON.parse(reply)
   } catch {
-    seamConfig = null
+    return null
+  }
+  const numbers = ['max_bytes', 'head_bytes', 'tail_bytes', 'store_ttl_hours']
+  if (!numbers.every((key) => Number.isInteger(resolved?.[key]))) return null
+  // The seam's store is `home/store`; the configured directory is the one
+  // `sutra restore` reads, so an operator who moved it must be honoured. An
+  // empty answer means no entry can be written, which is a decline, not a guess.
+  const storeDir = typeof resolved.store_dir === 'string' && resolved.store_dir ? resolved.store_dir : join(config.home, 'store')
+  seamConfig = {
+    maxBytes: resolved.max_bytes,
+    headBytes: resolved.head_bytes,
+    tailBytes: resolved.tail_bytes,
+    ttlHours: resolved.store_ttl_hours,
+    storeDir,
   }
   return seamConfig
 }
