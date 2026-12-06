@@ -222,7 +222,7 @@ For benchmark reproduction, install the benchmark extras listed in [bench/requir
 - **Host capabilities differ.** Automatic replacement depends on the host's documented hooks. MCP registration by itself is an explicit tool interface, not interception.
 - **Recovery is bounded.** The store has entry, total-size, count and TTL limits; each restore response is capped.
 - **The store is not encrypted.** Use filesystem permissions appropriately or disable retention.
-- **JSON formatting can change.** A re-encoded JSON document can have normalised whitespace; the original remains recoverable when stored.
+- **JSON formatting can change.** An over-budget document may come back without its indentation (`json-compact`): every element, key and value is unchanged and the same separators are kept, but the layout is not restored. A document that needs a recovery id for a rewritten field still stores the original bytes.
 - **Request-stage trimming is implemented for one host.** The context selector is a library and CLI. Hermes Agent also exposes a request stage that receives the assembled conversation before submission, and SUTRA uses it to shorten older tool results that it can keep restorable — both results it produced earlier and results the host produced, which are retained first. That path is covered by unit tests and by the host's own plugin admission check; it has not been measured on a live gateway, and hosts whose hooks receive one tool result at a time (Claude Code, Codex CLI, OpenCode, OpenClaw) are not connected to it.
 - **Larger modes are not guaranteed to save more.** They explore more bounded candidates; only validated, smaller candidates are accepted.
 

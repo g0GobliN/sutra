@@ -71,7 +71,7 @@ or an operator asking why a result did not shrink:
        "id": null, "duration_ms": 12.4}]}
 
 `rule` names the engine rule that ran (`head-tail`, `dedupe`, `json-fields`,
-`reuse`, …) or the one that declined (`none`, `too-large-kept`, `diff-kept`,
+`json-compact`, `reuse`, …) or the one that declined (`none`, `too-large-kept`, `diff-kept`,
 `json-kept`, `budget-too-small`, `bypassed`, `disabled`, `failed-open`,
 `recovery-*-kept`). `reason` is one sentence for a kept result and empty when the
 text changed, `saved_bytes` is the measured difference between the original and

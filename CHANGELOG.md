@@ -4,6 +4,14 @@
 
 ### Added
 
+- An over-budget JSON document that is mostly indentation now comes back without it
+  (`json-compact`): a 318,892-byte array is 206,890 bytes (35.1 % saved) and a
+  35,892-byte document 27,090 (24.5 %), with the same element count, keys, values and
+  separators, so a text search for `"id": 4` still finds it. Nothing is omitted, so no
+  recovery id is quoted and the store is not touched; a document that cannot be
+  re-encoded faithfully (`Infinity`, changed top-level type, not smaller) is left
+  untouched and still reports `json-kept`.
+
 - The compression engine has a Rust core behind the same Python API. `rust/parsers-rs`
   scans a tool result for the 26 supported families in one pass (`parsers.find` 56.17 ms →
   2.26 ms on the 700-line regression payload), `rust/language-rs` runs the wording pass

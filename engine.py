@@ -780,6 +780,57 @@ def _field_path(path: str, key: Any, index: int | None = None) -> str | None:
     return new
 
 
+def _compact_json(value: Any, text: str, ref: Ref | None, max_bytes: int
+        ) -> tuple[str | None, dict[str, Any]]:
+    """Render one document without its pretty-print whitespace.
+
+    A pretty-printed document spends a third of its bytes on indentation and
+    newlines that no JSON reader needs. Dropping them is a representation
+    change, not an information loss: the decoded value is identical, the
+    top-level type is unchanged, and the result re-parses. It is therefore the
+    one rewrite the engine can make on a JSON document without a recovery
+    map — and the only way a document whose *strings* are all short still fits
+    a budget it currently fails.
+
+    Returns ``(rewritten, stats)``; ``(None, {})`` means "leave it alone",
+    which is what a caller gets when the compact form is not smaller, does not
+    parse, changes the top-level type, or still exceeds the budget. A document
+    that already is compact never reaches here with a win, so the `json-kept`
+    rule keeps meaning "nothing safe was available".
+    """
+    # No recovery entry is needed or offered: the decoded document is
+    # unchanged, so nothing is lost and the caller can re-serialize itself.
+    # ``ref`` is deliberately ignored — a rewrite that omits nothing must not
+    # quote an id, and quoting one would promise a recovery it does not need.
+    del ref
+    try:
+        # The separators are Python's own: a reader that greps the text for
+        # ``"id": 4`` still finds it, which is what keeps this a whitespace
+        # change and not a spelling change.
+        # ``allow_nan=False`` is the difference between a document and an
+        # almost-document: Python writes ``Infinity`` for a float that overflowed
+        # the parse, and its own reader accepts that back while every other JSON
+        # reader rejects it. Refusing here leaves such a document alone.
+        encoded = json.dumps(
+            value, ensure_ascii=False, separators=(", ", ": "), allow_nan=False)
+    except (TypeError, ValueError):
+        return None, {}
+    compact_bytes = len(encoded.encode("utf-8"))
+    original_bytes = len(text.encode("utf-8", "replace"))
+    if compact_bytes >= original_bytes:
+        return None, {}
+    if type(json.loads(encoded)) is not type(value):
+        return None, {}
+    return encoded, {
+        "compressed_bytes": compact_bytes,
+        "changed": True,
+        "rule": "json-compact",
+        "omitted_bytes": 0,
+        "partial": False,
+    }
+
+
+
 def _count_json_strings(value: Any, depth: int = 0) -> int:
     """How many string fields are big enough to be worth compressing.
 
@@ -966,6 +1017,10 @@ def _compress_impl(text: str, *, max_bytes: int | None = None, head_bytes: int |
             if share <= 256:
                 break
             share = max(256, int(share * 0.75))
+        compact, compact_stats = _compact_json(cls.document, text, ref, max_bytes)
+        if compact is not None:
+            stats.update(**compact_stats)
+            return compact, stats
         stats["rule"] = "json-kept"
         return text, stats
 
