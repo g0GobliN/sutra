@@ -187,8 +187,12 @@ def _outside_fence_lines(text: str) -> list[str]:
 # sequence over the same base text, so the split is identical for each of them and
 # was being recomputed: `_outside_fence_lines` is called three times per
 # compression on the same 57 kB payload (measured 0.762 ms per call). One entry is
-# enough because a pass only ever re-splits the text it was handed, and holding a
-# reference to the last text keeps the comparison a pointer check.
+# enough because a pass only ever re-splits the text it was handed.
+#
+# The entry is dropped by `_clear_fence_cache`, which `optimize()` calls when it
+# returns. Without that the last payload would stay alive for the life of the
+# process — a library that exists to reduce memory pressure must not hold a
+# compressed result. A reference cannot be weak: `str` is not weak-referenceable.
 _FENCE_CACHE: list[tuple[str, list[str]]] = []
 
 
@@ -199,6 +203,11 @@ def _outside_fence_lines_cached(text: str) -> list[str]:
     marked = _outside_fence_lines(text)
     _FENCE_CACHE[:] = [(text, marked)]
     return marked
+
+
+def _clear_fence_cache() -> None:
+    """Drop the held payload. Called when a search finishes."""
+    _FENCE_CACHE.clear()
 
 
 def _rewrite_outside(text: str, transform: Callable[[str], str]) -> str:
@@ -661,6 +670,9 @@ def optimize(
     elapsed_ms = (time.monotonic() - started) * 1000.0
     failure.record_attempts(ledger, text, evaluations)
     duplicates_removed = sum(1 for item in evaluations if item.duplicate)
+    # The search is over: drop the reference the fence cache holds to the payload,
+    # so a compressed result is not kept alive until the next call.
+    _clear_fence_cache()
     return Report(
         text=current,
         evaluations=tuple(evaluations),

@@ -836,3 +836,19 @@ def test_strategies_still_respect_fences_with_the_cache():
     # The fenced line keeps its trailing spaces; the outside line does not.
     assert "fenced   " in out
     assert "keep   " not in out
+
+
+def test_the_search_does_not_retain_its_payload():
+    """A compression must not keep the text it just processed alive.
+
+    The fence cache holds the split (and therefore the text) while a search runs.
+    `optimize()` clears it before returning, so a library whose purpose is to
+    reduce memory pressure does not retain the last payload for the life of the
+    process.
+    """
+    optimize = plugin_module("optimize")
+    payload = "outside line\n```\nfenced\n```\n" * 100
+
+    optimize.optimize(payload, min_saved_bytes=0)
+
+    assert optimize._FENCE_CACHE == []
