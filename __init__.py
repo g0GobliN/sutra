@@ -59,39 +59,87 @@ import logging
 import os
 from typing import Any
 
+# Import strategy: every host integration spawns this package as a subprocess per
+# tool call, so import time is on the critical path of the product. Measured on a
+# 1,400-line build log, `sutra.cli compress` took 421 ms end to end while the
+# compression itself took ~20 ms; 226 ms of the remainder was this file importing
+# the whole engine graph up front.
+#
+# So the heavy submodules are resolved on first use through the two module-level
+# hooks below (PEP 562). Every public name stays importable and identical —
+# `from sutra import compress_result` and `sutra.compress` both work — but
+# `import sutra` no longer builds the engine, the orchestrator, the optimizer or
+# the parsers. A caller that only needs `config` pays for `config`.
 from . import config as _config
-from . import metrics, policy
-from . import prompt as _prompt
-from . import replay
-from . import recovery
-from . import store as _store
-from .core import (
-    NO_COMPRESS_TOOLS,
-    Outcome,
-    outcome_json,
-    process_result,
-    process_text,
-    restore,
-    should_bypass,
+from . import metrics
+from . import policy
+
+# name -> (module, attribute); the module is imported when the name is first read.
+_LAZY: dict[str, tuple[str, str]] = {
+    "NO_COMPRESS_TOOLS": ("core", "NO_COMPRESS_TOOLS"),
+    "Outcome": ("core", "Outcome"),
+    "outcome_json": ("core", "outcome_json"),
+    "process_result": ("core", "process_result"),
+    "process_text": ("core", "process_text"),
+    "restore": ("core", "restore"),
+    "should_bypass": ("core", "should_bypass"),
+    "Classification": ("engine", "Classification"),
+    "Ref": ("engine", "Ref"),
+    "classify": ("engine", "classify"),
+    "collapse_repeats": ("engine", "collapse_repeats"),
+    "compress": ("engine", "compress"),
+    "config_from_env": ("engine", "config_from_env"),
+    "strip_ansi": ("engine", "strip_ansi"),
+    # Private names that tests and helpers reach for: keep them resolving the same
+    # way instead of breaking an import nobody expected to change.
+    "_DEFAULT_MAX_BYTES": ("engine", "_DEFAULT_MAX_BYTES"),
+    "_store": ("store", None),
+    "_config": ("config", None),
+    "_prompt": ("prompt", None),
+}
+
+# Modules the private helpers below reach for on first use.
+# Submodules that must stay importable as attributes (`sutra.core.process_result`)
+# without being loaded at package-import time. `core`, `engine` and `config` are
+# here because the CLI and the hooks reach for them as attributes.
+_LAZY_MODULES = (
+    "prompt", "replay", "recovery", "store",
+    "core", "engine", "config", "cost", "optimize", "orchestrator",
+    "parsers", "policy", "metrics", "reuse", "scoring", "preserve", "failure",
 )
-from .engine import (  # re-exported: this was a single-module plugin before 0.2.0
-    _DEFAULT_MAX_BYTES as _DEFAULT_MAX_BYTES,
-    Classification,
-    Ref,
-    classify,
-    collapse_repeats,
-    compress,
-    config_from_env,
-    strip_ansi,
-)
+
+
+def __getattr__(name: str):
+    """Resolve a public name on first use (PEP 562)."""
+    target = _LAZY.get(name)
+    if target is not None:
+        module_name, attribute = target
+        import importlib
+
+        module = importlib.import_module(f"{__name__}.{module_name}")
+        value = module if attribute is None else getattr(module, attribute)
+        globals()[name] = value          # cache: the second read is a dict hit
+        return value
+    if name in _LAZY_MODULES:
+        import importlib
+
+        module = importlib.import_module(f"{__name__}.{name}")
+        globals()[name] = module
+        return module
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__():
+    return sorted(set(globals()) | set(_LAZY) | set(_LAZY_MODULES))
 
 logger = logging.getLogger(__name__)
 
 __version__ = "0.6.3"
 
 # Backward-compatible name: before the seam extraction this was the plugin's
-# own function. It is now the seam's result-shaped entry point.
-compress_result = process_result
+# own function. It is now the seam's result-shaped entry point, resolved lazily
+# with it so this file does not import `core` at package-import time.
+_LAZY["compress_result"] = ("core", "process_result")
 
 
 def configuration() -> _config.Config:
@@ -111,7 +159,10 @@ def metrics_snapshot(store=None) -> dict[str, Any]:
     """One surface for compression, restores, cleanup, and the store's size."""
     if store is None:
         try:
-            store = _store.Store(_store.StoreConfig.from_config(_config.resolve()))
+            from . import store as store_module
+
+            store = store_module.Store(
+                store_module.StoreConfig.from_config(_config.resolve()))
         except Exception:
             store = None
     return metrics.snapshot(store)
@@ -120,7 +171,9 @@ def metrics_snapshot(store=None) -> dict[str, Any]:
 def _replay_store():
     """The reuse store for this call, or ``None`` when it is off or broken."""
     try:
-        return replay.store_for(_config)
+        from . import replay as replay_module
+
+        return replay_module.store_for(_config)
     except Exception:  # fail open: reuse is an optimization, never a dependency
         return None
 
@@ -154,11 +207,17 @@ def tool_execution(*, next_call, tool_name: str | None = None, args: Any = None,
                                     root=_replay_root(args))
         except Exception:
             decision = None
-        if decision is not None and isinstance(decision, replay.Hit):
+        from . import replay as replay_module
+
+        if decision is not None and isinstance(decision, replay_module.Hit):
             return decision.value
     result = next_call(args)
     try:
-        served = process_result(result, tool_name=tool_name, session_id=session_id)
+        # Resolved here, not as a bare global: a module-level __getattr__ answers
+        # attribute access, not a name looked up inside a function frame.
+        from .core import process_result as _process_result
+
+        served = _process_result(result, tool_name=tool_name, session_id=session_id)
     except Exception:  # fail open: an exotic result shape is never worth a broken call
         served = result
     if store is not None:
@@ -198,10 +257,12 @@ def request_middleware(*, request: Any = None, session_id: str | None = None,
         cfg = _config.resolve()
         if not cfg.prompt_enabled or cfg.mode == "off":
             return None
-        retain = (_prompt.host_retainer(session_id=session_id)
+        from . import prompt as prompt_module
+
+        retain = (prompt_module.host_retainer(session_id=session_id)
                   if cfg.prompt_store_host else None)
         preview = bool(cfg.prompt_preview)
-        decision = _prompt.prepare(
+        decision = prompt_module.prepare(
             request,
             keep_last=cfg.prompt_keep_last,
             min_message_bytes=cfg.prompt_min_message_bytes,
@@ -263,11 +324,13 @@ def register(ctx) -> None:
         ctx.register_hook("post_api_request", api_usage)
     except Exception as exc:  # older hosts expose no lifecycle hooks
         logger.debug("sutra: provider usage observation unavailable: %s", exc)
+    from . import recovery as recovery_module
+
     ctx.register_tool(
-        name=recovery.TOOL_NAME,
+        name=recovery_module.TOOL_NAME,
         toolset="sutra",
-        schema=recovery.TOOL_SCHEMA,
-        handler=recovery.handle_tool_call,
+        schema=recovery_module.TOOL_SCHEMA,
+        handler=recovery_module.handle_tool_call,
         description="Retrieve the omitted part of a tool result SUTRA compressed.",
         emoji="🔎",
     )
