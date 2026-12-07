@@ -76,6 +76,29 @@ def test_a_document_at_the_cap_still_reaches_the_parser(sutra):
     assert sutra.engine._parse_json_document("  " + nest(12) + "\n") is not None
 
 
+def test_a_payload_too_large_to_parse_is_not_parsed(sutra, monkeypatch):
+    # Nesting is only measurable on the parsed value, so the size of the tree a
+    # pathological payload can force is bounded by bounding the input. Above the
+    # cap the document is not refused — it takes the text path, which builds no
+    # tree — and the parser is never called.
+    def explode(*args, **kwargs):
+        raise AssertionError("json.loads was called for an oversized payload")
+
+    cap = sutra.engine._JSON_PARSE_MAX_BYTES
+    payload = '{"a":' * (cap // 5 + 1) + "1" + "}" * (cap // 5 + 1)
+    assert len(payload.encode()) > cap
+    monkeypatch.setattr(sutra.engine.json, "loads", explode)
+    assert sutra.engine._parse_json_document(payload) is None
+
+
+def test_a_document_under_the_cap_still_parses(sutra):
+    # The cap must not interfere with real documents: the largest benchmark
+    # fixture is a 206 kB array.
+    big = [{"id": i, "tag": "x"} for i in range(8_000)]
+    assert len(json.dumps(big).encode()) > 200_000
+    assert sutra.engine._parse_json_document(json.dumps(big)) is not None
+
+
 def test_deep_nesting_still_routes_to_the_text_path(sutra):
     out, stats = sutra.engine.compress(nest(100_000))
     assert stats["rule"] in {"head-tail", "head-tail+dedupe"}
