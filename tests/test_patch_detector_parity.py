@@ -115,6 +115,20 @@ def test_a_change_command_diff_is_not_filtered_away(sutra):
     assert sutra.engine._looks_like_patch_python("< old\n> new\n") is False
 
 
+def test_both_head_literals_present_but_not_adjacent_is_still_admitted(sutra):
+    """The head filter is a pair test, and this pins what that costs.
+
+    `--- ` and `+++ ` anywhere is a superset of the two-line head check, so a
+    markdown horizontal rule plus a `+++` elsewhere is admitted and pays for the
+    regexes. The claim is only that correctness holds, not that the fast path is
+    taken, so the test asserts the verdict, not the speed.
+    """
+    detector = rust_detector(sutra.engine)
+    text = "# Title\n\n---\n\nprose\n\n+++ b/x\n"
+    assert detector.looks_like_patch(text) == \
+        sutra.engine._looks_like_patch_python(text)
+
+
 def test_the_prefilter_is_not_a_decider(sutra):
     """A literal must never answer on its own: the change command is required."""
     detector = rust_detector(sutra.engine)
@@ -150,6 +164,11 @@ def test_the_prefilter_admits_every_row_position_the_check_accepts(sutra):
     # Without this the test passes if both implementations regress together: the
     # loop only compares them. At least the LF-separated block is a real patch.
     assert positives >= 1, "no separator combination produced a patch to compare"
+    # The aggregate check above would pass on the LF case alone, so the
+    # non-anchoring separators are asserted negative explicitly.
+    for sep in ("\r", "\x0b", "\x0c"):
+        assert sutra.engine._looks_like_patch_python(
+            f"2c2{sep}< old{sep}---{sep}> new") is False, sep
     assert sutra.engine._looks_like_patch_python("2c2\n< old\n---\n> new") is True
 
 
