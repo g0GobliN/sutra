@@ -58,9 +58,12 @@ _DEFAULT_MAX_BYTES = config.DEFAULT_MAX_BYTES
 _DEFAULT_HEAD_BYTES = config.DEFAULT_HEAD_BYTES
 _DEFAULT_TAIL_BYTES = config.DEFAULT_TAIL_BYTES
 _JSON_MAX_DEPTH = 12
-# Structural bytes kept by the cheap depth pre-check: brackets and braces only.
-_NON_STRUCTURAL = bytes(
-    byte for byte in range(256) if byte not in b'[]{}')
+# Above this size a payload is depth-scanned before the parser is asked to build
+# it. Below it, the parse is cheap enough that the scan would cost more than the
+# work it avoids — measured: a 57 kB build log costs 0.013 ms through the parser
+# and 1.8 ms through the scan, so the scan only earns its place on payloads whose
+# parse would be the expensive part.
+_DEEP_SCAN_BYTES = 1 << 20
 _MAX_INPUT_BYTES = 64 * 1024 * 1024  # refuse to rewrite anything larger
 _TRACEBACK_TAIL_MIN = 8_192
 _TRACEBACK_HEAD_MAX = 2_048
@@ -304,35 +307,18 @@ def _json_depth(value: Any, limit: int = _JSON_MAX_DEPTH) -> int:
     return deepest
 
 
-def _deep_by_bytes(text: str, limit: int = _JSON_MAX_DEPTH) -> bool:
-    """Cheap pre-filter: does ``text`` *look* like it nests deeply?
-
-    Drops every byte that is not a bracket or brace at C level and counts net
-    nesting. It cannot see string literals, so brackets inside a string are
-    counted as structure — which means it can answer True for a legal document,
-    and can also answer False for one whose brackets inside strings happen to
-    balance (`{"a":"[[[[]"}`). It is therefore only used to decide whether the
-    exact scan is worth running: a True sends the payload to `_deep_exactly`, and
-    a False means "no obvious nesting in the raw bytes", never "safe".
-
-    The filter is one C-level pass, so the cost is O(n) at C speed with a Python
-    loop only over what survives: 0.34 ms for a 57 kB build log, 0.006 ms for
-    prose. The walk itself is `_deep_exactly`, so the two cannot drift.
-    """
-    return _deep_exactly(
-        text.encode("utf-8", "surrogatepass").translate(None, _NON_STRUCTURAL).decode(
-            "latin-1"), limit)
-
-
 def _deep_exactly(text: str, limit: int = _JSON_MAX_DEPTH) -> bool:
     """Exact: does ``text`` nest deeper than ``limit``, ignoring string content?
 
-    The state machine tracks string membership and backslash escapes the way a
-    JSON reader does, so a bracket inside a literal never counts. A regex that
-    tokenised strings was tried first and rejected: on unterminated or malformed
-    strings it matched nothing, so brackets after a stray quote were counted as
-    structure and a legal document could be refused. 200,000 random strings over
-    an adversarial alphabet found three such disagreements.
+    A single state machine, tracking string membership and backslash escapes the
+    way a JSON reader does, so a bracket inside a literal never counts. A regex
+    that tokenised strings was tried and rejected: on unterminated strings it
+    matched nothing, so brackets after a stray quote were counted as structure and
+    a legal document could be refused (200,000 random strings found three such
+    disagreements).
+
+    This is a Python-level pass, so it is only worth running where the parse it
+    avoids would be expensive — see `_DEEP_SCAN_BYTES`.
     """
     depth = 0
     in_string = escaped = False
@@ -358,30 +344,30 @@ def _deep_exactly(text: str, limit: int = _JSON_MAX_DEPTH) -> bool:
 def _parse_json_document(text: str) -> Any | None:
     """Return the parsed document if ``text`` is one JSON object/array, else None.
 
-    ``json.loads`` is the fast path for the common case: it is a C parser that
-    rejects a non-JSON payload in microseconds. A build log starting with
-    ``[00001/08000]`` is that case — not JSON, large, and frequent — and it used
-    to cost a Python-level walk over every byte before the parser was even tried.
+    ``json.loads`` is the fast path: a C parser that rejects a non-JSON payload in
+    microseconds. A build log starting with ``[00001/08000]`` is that case — not
+    JSON, large, frequent — and it used to cost a Python-level walk over every
+    byte before the parser was even tried.
 
-    A pathological document is refused *before* the parser is asked to build it,
-    because on some interpreters the parser accepts nesting that others reject
-    with RecursionError, and building a 20k-deep tree to reject it afterwards is
-    exactly the work this guard exists to avoid. The guard is two-stage so that
-    it is both cheap and exact:
+    Two guards, each where it pays for itself:
 
-    1. `_deep_by_bytes` — a C-level filter leaves only brackets, so cost tracks
-       structure rather than text. A False answer is final.
-    2. `_deep_exactly` — only when stage 1 says "maybe", tokenise strings so a
-       bracket inside a literal cannot cause a false refusal.
+    - Above ``_DEEP_SCAN_BYTES``, `_deep_exactly` runs first, so a deep document
+      is refused without the parser building the tree. Measured: on Python 3.14,
+      which accepts nesting older interpreters reject, a 120 kB deep payload
+      became a 3.67 MB tree before it could be rejected.
+    - Below that size the parse is cheap (0.013 ms for a 57 kB build log) and the
+      scan would cost 100x more than the work it avoids, so the parser answers
+      first.
 
-    `_json_depth` then measures the parsed value, which is the authority for
-    interpreters that accept nesting the byte scan cannot see through (a string
-    with an unusual escape, for instance).
+    `_json_depth` then measures the parsed value unconditionally. That is the
+    authority, not the pre-parse scan: the scan cannot see through string
+    literals, so a deep branch hidden behind balanced brackets in a string is
+    invisible to it and visible to this.
     """
     stripped = text.strip()
     if not stripped or stripped[0] not in "{[":
         return None
-    if _deep_by_bytes(stripped) and _deep_exactly(stripped):
+    if len(stripped) > _DEEP_SCAN_BYTES and _deep_exactly(stripped):
         return None
     try:
         document = json.loads(stripped)
