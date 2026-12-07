@@ -52,8 +52,8 @@ def test_the_nesting_cap_still_holds(sutra):
 
 
 def test_the_cap_is_enforced_on_the_parsed_value(sutra):
-    # The guard that matters: `_json_depth` runs on what the parser returned, so a
-    # 13-deep document is refused even when the raw bytes do not look suspicious.
+    # A 13-deep document is refused even though `_deep_by_bytes` may pre-flag it:
+    # the parsed value is the authority, and `_json_depth` measures it there.
     deep = nest(13)
     assert sutra.engine._json_depth(json.loads(deep)) == 13
     assert sutra.engine._parse_json_document(deep) is None
@@ -181,15 +181,37 @@ def test_a_leading_run_of_openers_is_refused_without_parsing(sutra, monkeypatch)
     assert sutra.engine._parse_json_document(nest(13)) is None
 
 
-def test_the_cap_is_enforced_by_json_depth_for_spread_nesting(sutra):
-    # The leading-run shortcut cannot see this shape (its leading run is 1), so
-    # this one is refused by `_json_depth` on the parsed value. It is the test
-    # that proves the cap has a real authority rather than only a shortcut.
-    spread = '{"a":' * 13 + "1" + "}" * 13
+def test_depth_hidden_from_the_byte_filter_is_still_refused(sutra):
+    # The case round 11 named: every level also contains a `]` inside a string,
+    # so the byte filter's counter cancels out and it reports False. The parsed
+    # value is 13 deep, and `_json_depth` refuses it. This is why the post-parse
+    # check is unconditional: the filter's False means "no obvious nesting in the
+    # raw bytes", never "safe".
+    def build(depth):
+        inner = "1"
+        for _ in range(depth):
+            inner = '{"k":"]","n":' + inner + "}"
+        return inner
+
+    thirteen = build(13)
+    assert sutra.engine._deep_by_bytes(thirteen) is False
+    assert sutra.engine._json_depth(json.loads(thirteen)) == 13
+    assert sutra.engine._parse_json_document(thirteen) is None
+
+    twelve = build(12)
+    assert sutra.engine._parse_json_document(twelve) is not None
+
+
+def test_spread_nesting_is_refused(sutra):
+    # Openers separated by string content. `_deep_by_bytes` still sees the braces
+    # (it filters quotes out), so this is refused before the parser; the shape
+    # that defeats the byte filter entirely is covered by
+    # `test_depth_hidden_from_the_byte_filter_is_still_refused`.
+    spread = '{"a":"x","b":' * 13 + "1" + "}" * 13
     assert sutra.engine._json_depth(json.loads(spread)) == 13
     assert sutra.engine._parse_json_document(spread) is None
 
-    legal = '{"a":' * 12 + "1" + "}" * 12
+    legal = '{"a":"x","b":' * 12 + "1" + "}" * 12
     assert sutra.engine._parse_json_document(legal) is not None
 
 

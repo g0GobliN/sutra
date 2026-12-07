@@ -305,28 +305,23 @@ def _json_depth(value: Any, limit: int = _JSON_MAX_DEPTH) -> int:
 
 
 def _deep_by_bytes(text: str, limit: int = _JSON_MAX_DEPTH) -> bool:
-    """Cheap, conservative: could ``text`` nest deeper than ``limit``?
+    """Cheap pre-filter: does ``text`` *look* like it nests deeply?
 
-    Drops every byte that is not a bracket or brace at C level and counts the net
-    nesting of what is left. A bracket inside a string literal is counted here,
-    so this can say "maybe" for a legal document — it never says "no" for an
-    illegal one. That asymmetry is the point: a False answer is final, and a True
-    answer is confirmed by the exact scan below.
+    Drops every byte that is not a bracket or brace at C level and counts net
+    nesting. It cannot see string literals, so brackets inside a string are
+    counted as structure — which means it can answer True for a legal document,
+    and can also answer False for one whose brackets inside strings happen to
+    balance (`{"a":"[[[[]"}`). It is therefore only used to decide whether the
+    exact scan is worth running: a True sends the payload to `_deep_exactly`, and
+    a False means "no obvious nesting in the raw bytes", never "safe".
 
-    The filter itself is one C-level pass over the payload, so the cost is O(n)
-    at C speed with a Python loop only over what survives it: 0.34 ms for a
-    57 kB build log, 0.006 ms for prose, 0.2 ms for a 20k-element array.
+    The filter is one C-level pass, so the cost is O(n) at C speed with a Python
+    loop only over what survives: 0.34 ms for a 57 kB build log, 0.006 ms for
+    prose. The walk itself is `_deep_exactly`, so the two cannot drift.
     """
-    depth = 0
-    for byte in text.encode("utf-8", "surrogatepass").translate(
-            None, _NON_STRUCTURAL):
-        if byte == 0x5B or byte == 0x7B:          # [ {
-            depth += 1
-            if depth > limit:
-                return True
-        elif depth and (byte == 0x5D or byte == 0x7D):  # ] }
-            depth -= 1
-    return False
+    return _deep_exactly(
+        text.encode("utf-8", "surrogatepass").translate(None, _NON_STRUCTURAL).decode(
+            "latin-1"), limit)
 
 
 def _deep_exactly(text: str, limit: int = _JSON_MAX_DEPTH) -> bool:
@@ -338,9 +333,6 @@ def _deep_exactly(text: str, limit: int = _JSON_MAX_DEPTH) -> bool:
     strings it matched nothing, so brackets after a stray quote were counted as
     structure and a legal document could be refused. 200,000 random strings over
     an adversarial alphabet found three such disagreements.
-
-    This is the expensive confirmation, run only when `_deep_by_bytes` said
-    "maybe" — never on prose, and never on an already-compact build log.
     """
     depth = 0
     in_string = escaped = False
@@ -389,17 +381,17 @@ def _parse_json_document(text: str) -> Any | None:
     stripped = text.strip()
     if not stripped or stripped[0] not in "{[":
         return None
-    maybe = _deep_by_bytes(stripped)
-    if maybe and _deep_exactly(stripped):
+    if _deep_by_bytes(stripped) and _deep_exactly(stripped):
         return None
     try:
         document = json.loads(stripped)
     except (ValueError, TypeError, RecursionError):
         return None
-    # A False from the cheap stage is final, so the parsed value cannot exceed
-    # the cap and needs no walk. Only a "maybe" that the exact stage cleared is
-    # re-checked here, for the parsers that accept nesting the filter cannot see.
-    if maybe and _json_depth(document) > _JSON_MAX_DEPTH:
+    # Unconditional, and it has to be: the pre-parse scan cannot see through
+    # string literals, so a False there means "no obvious nesting in the raw
+    # bytes", not "safe". `_json_depth` walks containers only, so this costs one
+    # shallow pass on a document that was just parsed anyway.
+    if _json_depth(document) > _JSON_MAX_DEPTH:
         return None
     return document
 
