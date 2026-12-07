@@ -97,9 +97,12 @@ const PATCH_LITERALS: [&str; 4] = [
 ];
 
 fn may_contain_diff(candidate: &str) -> bool {
-    // The two-line head check needs `--- ` *and* `+++ `, so requiring both is
-    // still a superset of it and stops a lone `--- ` (a markdown horizontal rule)
-    // from paying for the regexes.
+    // The two-line head check needs `--- ` on one line and `+++ ` on the next
+    // non-blank one, so a literal pair test that ignores adjacency is a
+    // superset of it. That is enough for correctness — the check still runs and
+    // still decides — while stopping a lone `--- ` (a markdown horizontal rule)
+    // from paying for the regexes. Narrowing further to adjacency here would
+    // duplicate the check rather than guard it.
     let head = candidate.contains("--- ") && candidate.contains("+++ ");
     if head
         || PATCH_LITERALS
@@ -109,10 +112,13 @@ fn may_contain_diff(candidate: &str) -> bool {
         return true;
     }
     // The `change-command` path (`2c2` + `< ` + `> `) needs none of the markers
-    // above. A `< ` row can sit at byte zero or after any line ending, so a
-    // plain `contains` is what covers it — the empty-line and CRLF cases both
-    // work because the character after `<` is what matters, not what precedes it.
-    candidate.contains("< ")
+    // above. Its `< ` row starts a line, so match it there and not anywhere: a
+    // build log with `error: < foo` in prose should still take the fast path.
+    // Line endings that count as "start of line" are exactly the ones
+    // `split_lines` honours and that can precede a row: LF, CR, and byte zero.
+    candidate.starts_with("< ")
+        || candidate.contains("\n< ")
+        || candidate.contains("\r< ")
 }
 
 fn candidate_is_patch(candidate: &str) -> bool {
@@ -230,6 +236,18 @@ mod prefilter_tests {
         for literal in ["diff --git ", "--- a/", "+++ b/", "@@ "] {
             assert!(PATCH_LITERALS.contains(&literal), "{literal:?} missing");
         }
+    }
+
+    #[test]
+    fn less_than_in_prose_does_not_bypass_the_filter() {
+        // `error: < foo` is a log line, not a change-command row: `< ` must be at
+        // a line start for the filter to admit it.
+        let log = "[00001/08000] Compiling a.c\nerror: < foo\n";
+        assert!(!may_contain_diff(log));
+        // A real row, at byte zero and after LF and CR.
+        assert!(may_contain_diff("< old\n> new\n"));
+        assert!(may_contain_diff("2c2\n< old\n> new\n"));
+        assert!(may_contain_diff("2c2\r< old\r> new\r"));
     }
 
     #[test]

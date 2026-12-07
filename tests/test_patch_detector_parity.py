@@ -58,7 +58,7 @@ def test_the_two_implementations_agree_on_random_payloads(sutra):
     rng = random.Random(11)
     alphabet = "ab \n-+@dfitg/.0123|<>c\r\t"
 
-    for _ in range(50_000):
+    for _ in range(200_000):
         text = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 45)))
         assert detector.looks_like_patch(text) == \
             sutra.engine._looks_like_patch_python(text), repr(text)
@@ -79,7 +79,7 @@ def test_the_two_implementations_agree_on_change_command_blocks(sutra):
         n = rng.randint(1, 40)
         command = rng.choice([
             f"{n}c{n}", f"{n}a{n + 1}", f"{n}d{n - 1}",
-            f"{n},{n + 2}c{n},{n + 2}", f"1,2d0",
+            f"{n},{n + 2}c{n},{n + 2}", "1,2d0",
         ])
         rows = []
         kind = rng.choice(["both", "lt", "gt", "none"])
@@ -115,7 +115,22 @@ def test_the_prefilter_is_not_a_decider(sutra):
 
 
 def test_the_switch_selects_the_python_path(sutra):
-    """`SUTRA_RUST_PATCH=0` still forces the reference implementation."""
+    """`SUTRA_RUST_PATCH=0` still forces the reference implementation.
+
+    The vacuous-pass risk is real: if the extension is not built, `_RUST_PATCH`
+    is `None` whatever the flag says. So this asserts the detector is present
+    *without* the flag first, then gone with it — one subprocess each.
+    """
+    import os as _os
+
+    on = "import sutra.engine as e; print(e._RUST_PATCH is not None)"
+    built = subprocess.run(
+        [sys.executable, "-c", on], capture_output=True, text=True, timeout=120,
+        cwd=REPO_ROOT,
+        env={**_os.environ, "PYTHONPATH": str(REPO_ROOT), "SUTRA_RUST_PATCH": "1"})
+    if built.stdout.strip() != "True":
+        pytest.skip("the Rust patch detector is not built in this checkout")
+
     probe = (
         "import sutra.engine as e;"
         "print(e._RUST_PATCH is None, e._looks_like_patch('diff --git a/x b/x'),"
@@ -124,7 +139,7 @@ def test_the_switch_selects_the_python_path(sutra):
     result = subprocess.run(
         [sys.executable, "-c", probe], capture_output=True, text=True, timeout=120,
         cwd=REPO_ROOT,
-        env={**__import__("os").environ, "PYTHONPATH": str(REPO_ROOT),
+        env={**_os.environ, "PYTHONPATH": str(REPO_ROOT),
              "SUTRA_RUST_PATCH": "0"})
     assert result.returncode == 0, result.stderr
     # The flag is off, and the public entry point still answers correctly
