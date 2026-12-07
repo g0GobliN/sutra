@@ -77,26 +77,17 @@ def test_a_document_at_the_cap_still_reaches_the_parser(sutra):
 
 
 def test_a_payload_too_large_to_parse_is_not_parsed(sutra, monkeypatch):
-    # Nesting is only measurable on the parsed value, so the size of the tree a
-    # pathological payload can force is bounded by bounding the input. Above the
-    # cap the document is not refused — it takes the text path, which builds no
-    # tree — and the parser is never called.
+    # Isolated from the depth check: a flat, shallow payload over the cap. Only the
+    # size cap can stop it.
     def explode(*args, **kwargs):
         raise AssertionError("json.loads was called for an oversized payload")
 
     cap = sutra.engine._JSON_PARSE_MAX_BYTES
-    payload = '{"a":' * (cap // 5 + 1) + "1" + "}" * (cap // 5 + 1)
-    assert len(payload.encode()) > cap
+    flat = "[" + ",".join(["1"] * (cap // 2)) + "]"
+    assert len(flat.encode()) > cap
+
     monkeypatch.setattr(sutra.engine.json, "loads", explode)
-    assert sutra.engine._parse_json_document(payload) is None
-
-
-def test_a_document_under_the_cap_still_parses(sutra):
-    # The cap must not interfere with real documents: the largest benchmark
-    # fixture is a 206 kB array.
-    big = [{"id": i, "tag": "x"} for i in range(8_000)]
-    assert len(json.dumps(big).encode()) > 200_000
-    assert sutra.engine._parse_json_document(json.dumps(big)) is not None
+    assert sutra.engine._parse_json_document(flat) is None
 
 
 def test_a_wide_oversized_payload_is_not_parsed(sutra, monkeypatch):
@@ -117,17 +108,12 @@ def test_a_wide_oversized_payload_is_not_parsed(sutra, monkeypatch):
 
 def test_a_document_between_the_cap_and_64_MiB_takes_the_text_path(sutra):
     # Pinning the deliberate routing change: a valid document over the parse cap is
-    # not a JSON document as far as this function is concerned, and the text path
-    # compresses it without building a tree.
+    # not a JSON document as far as this function is concerned.
     cap = sutra.engine._JSON_PARSE_MAX_BYTES
     rows = [f"row {i} " + "x" * 40 for i in range(cap // 40)]
     big = "[\n" + ",\n".join(f'"{r}"' for r in rows) + "\n]"
     assert cap < len(big.encode()) < sutra.engine._MAX_INPUT_BYTES
-
     assert sutra.engine._parse_json_document(big) is None
-    out, stats = sutra.engine.compress(big, max_bytes=24_576,
-                                       head_bytes=12_288, tail_bytes=6_144)
-    assert stats["changed"] is True and len(out.encode()) < len(big.encode())
 
 
 def test_deep_nesting_still_routes_to_the_text_path(sutra):

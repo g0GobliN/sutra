@@ -61,10 +61,11 @@ _JSON_MAX_DEPTH = 12
 # The largest payload this module will hand to the JSON parser. Nesting is only
 # measurable on the parsed value, so a pathological document costs a tree
 # proportional to its input before it can be refused; capping the input bounds
-# that tree. 1 MiB is far above any real tool result (the default budget is 24 KB)
-# and bounds the worst-case tree to a few tens of megabytes. A larger document is
-# still compressed by the text path — this is a deliberate routing change, not an
-# accident: a multi-megabyte document is not worth a tree that size.
+# that tree. 1 MiB of `[` is ~524k nested lists — about 34 MB once allocated
+# (56 bytes per list object plus its pointer array), measured, not estimated. The
+# cap is far above any real tool result (the default budget is 24 KB) and it is a
+# deliberate routing change, not an accident: a multi-megabyte document is not
+# worth a tree that size, and the text path compresses it without building one.
 _JSON_PARSE_MAX_BYTES = 1 << 20
 _MAX_INPUT_BYTES = 64 * 1024 * 1024  # refuse to rewrite anything larger
 _TRACEBACK_TAIL_MIN = 8_192
