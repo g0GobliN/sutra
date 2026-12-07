@@ -790,10 +790,10 @@ def _compact_json(value: Any, text: str, ref: Ref | None, max_bytes: int
     top-level type is unchanged, and the result re-parses.
 
     Returns ``(rewritten, stats)``; ``(None, {})`` means "leave it alone",
-    which is what a caller gets when the compact form is not smaller, does not
-    parse, or changes the top-level type. A document that already is compact
-    never reaches here with a win, so the `json-kept` rule keeps meaning
-    "nothing safe was available".
+    which is what a caller gets when the compact form is not smaller, cannot be
+    encoded, or does not fit the cap. A document that already is compact never
+    reaches here with a win, so the `json-kept` rule keeps meaning "nothing safe
+    was available".
 
     The budget is a refusal condition after all: this runs only after the field
     path declined, but a compact form that is still over `max_bytes` is declined
@@ -831,16 +831,6 @@ def _compact_json(value: Any, text: str, ref: Ref | None, max_bytes: int
     except UnicodeEncodeError:
         return None, {}
     if compact_bytes >= original_bytes:
-        return None, {}
-    # ``json.dumps`` of a value it just accepted preserves the top-level type by
-    # construction, so this is a guard against a future caller passing something
-    # already serialised. It shares the failure mode it guards: an encoding this
-    # module can write but not read back is declined, not raised.
-    try:
-        reparsed = json.loads(encoded)
-    except ValueError:
-        return None, {}
-    if type(reparsed) is not type(value):
         return None, {}
     # The cap binds here as it does on every other branch of `compress`: a
     # document that is still over it keeps its original bytes.
@@ -1033,23 +1023,28 @@ def _compress_impl(text: str, *, max_bytes: int | None = None, head_bytes: int |
                 break
             if encoded_bytes <= max_bytes:
                 # Same basis on both sides: `compressed_bytes` is the whole
-                # re-encoded document, so `omitted_bytes` must be the size delta
-                # of that document, not just the field subtotal — otherwise the
-                # two numbers a caller compares contradict each other.
-                omitted = max(0, original_bytes - encoded_bytes)
+                # re-encoded document, so `omitted_bytes` is that document's
+                # size delta — otherwise the two numbers a caller compares
+                # contradict each other. `partial` stays true for a field
+                # rewrite, which is the `json-fields` contract.
                 stats.update(
                     compressed_bytes=encoded_bytes, changed=True,
-                    rule="json-fields", omitted_bytes=omitted,
-                    partial=omitted > 0,
+                    rule="json-fields",
+                    omitted_bytes=max(0, original_bytes - encoded_bytes),
+                    partial=True,
                     search_applied="+".join(dict.fromkeys(applied)),
                     search_saved_bytes=search_saved)
                 return encoded, stats
             if share <= 256:
                 break
             share = max(256, int(share * 0.75))
-        # Compaction only applies to a document the field path could not fit.
-        # `_compact_json` declines a compact form over the cap, so a caller never
-        # gets a rewrite that exceeds the budget it asked for.
+        # Compaction applies only when the field path produced nothing. It
+        # cannot improve on a field rewrite: `json.dumps` here already emits the
+        # compact separators the rewrite uses, so re-rendering the rewritten
+        # document would return identical bytes — which is also why an
+        # over-budget rewrite is returned as the original text instead.
+        # `_compact_json` declines a form over the cap, so no caller ever gets a
+        # rewrite that exceeds the budget it asked for.
         compact, compact_stats = _compact_json(
             cls.document, text, ref, max_bytes)
         if compact is not None:
