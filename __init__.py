@@ -139,12 +139,6 @@ logger = logging.getLogger(__name__)
 
 __version__ = "0.6.3"
 
-# Backward-compatible name: before the seam extraction this was the plugin's
-# own function. It is now the seam's result-shaped entry point, resolved lazily
-# with it so this file does not import `core` at package-import time.
-_LAZY["compress_result"] = ("core", "process_result")
-
-
 def configuration() -> _config.Config:
     """The resolved configuration every component reads from."""
     return _config.resolve()

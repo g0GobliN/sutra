@@ -7,10 +7,12 @@ file pins both halves of the fix — the engine is not built at import, and noth
 that used to import has stopped working.
 """
 
+import importlib
 import os
 import subprocess
 import sys
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -71,25 +73,24 @@ def test_a_name_resolves_through_attribute_access_and_from_import(sutra):
 
 
 def test_a_lazy_name_is_cached_after_the_first_read(sutra):
-    # A re-import would return the same function object, so identity alone proves
-    # nothing. Assert the name landed in the module dict, and that __getattr__ is
-    # not consulted again.
+    # Identity alone proves nothing: a re-import hands back the same function
+    # object. Nor does patching `sutra.__getattr__` prove anything — that sets a
+    # module global, and a cached name never consults the module hook at all.
+    # What does prove it: the name is in the module dict, and a second read does
+    # not go through `importlib.import_module`.
     first = sutra.compress
     assert "compress" in vars(sutra), "the resolved name was not cached in the module"
 
     calls = []
-    original = sutra.__getattr__
+    real_import = importlib.import_module
 
-    def counting(name):
+    def counting_import(name, *args, **kwargs):
         calls.append(name)
-        return original(name)
+        return real_import(name, *args, **kwargs)
 
-    sutra.__getattr__ = counting
-    try:
+    with mock.patch.object(importlib, "import_module", counting_import):
         assert sutra.compress is first
-    finally:
-        sutra.__getattr__ = original
-    assert calls == [], f"__getattr__ was consulted again for {calls}"
+    assert calls == [], f"the second read re-imported {calls}"
 
 
 def test_an_unknown_attribute_still_raises(sutra):
@@ -118,10 +119,32 @@ def test_the_middleware_path_resolves_its_names(sutra):
         calls.append(args)
         return {"output": "\n".join(f"line {i} " + "y" * 50 for i in range(600))}
 
+    original = next_call({"cmd": "x"})   # what the tool would have returned
     out = sutra.tool_execution(next_call=next_call, tool_name="terminal",
                                args={"cmd": "x"})
-    assert calls == [{"cmd": "x"}]
+    assert calls == [{"cmd": "x"}, {"cmd": "x"}]
     assert "sutra:" in out["output"]
+    # Not merely a marker in a payload that already had one: the result changed.
+    assert out["output"] != original["output"]
+    assert len(out["output"]) < len(original["output"])
+
+
+# Every name the package bound at module scope before this change, read from
+# `origin/main:__init__.py` with ast. `__all__` is a subset: it does not list the
+# private aliases or every submodule, and a caller can use any of them.
+PRE_CHANGE_NAMES = (
+    "Classification", "NO_COMPRESS_TOOLS", "Outcome", "Ref",
+    "_DEFAULT_MAX_BYTES", "_config", "_prompt", "_store",
+    "classify", "collapse_repeats", "compress", "config_from_env",
+    "metrics", "outcome_json", "policy", "process_result", "process_text",
+    "recovery", "replay", "restore", "should_bypass", "strip_ansi",
+)
+
+
+@pytest.mark.parametrize("name", PRE_CHANGE_NAMES)
+def test_every_name_the_package_bound_before_this_change_still_resolves(sutra, name):
+    """The surface a caller could already use, not just what `__all__` advertises."""
+    assert hasattr(sutra, name), f"{name} was bound before this change and is gone"
 
 
 SUBMODULES = (
