@@ -852,3 +852,31 @@ def test_the_search_does_not_retain_its_payload():
     optimize.optimize(payload, min_saved_bytes=0)
 
     assert optimize._FENCE_CACHE == []
+
+
+def test_an_early_return_also_drops_the_cache():
+    """The clear is in a `finally`, so no path out of a search leaks the payload."""
+    optimize = plugin_module("optimize")
+    payload = "x\n```\nf\n```\n" * 20
+
+    # Populate the cache directly, then take an early-return path.
+    optimize._outside_fence_lines_cached(payload)
+    assert optimize._FENCE_CACHE
+
+    optimize.optimize(payload, max_passes=0)   # early return
+    assert optimize._FENCE_CACHE == []
+
+
+def test_a_raising_strategy_also_drops_the_cache():
+    optimize = plugin_module("optimize")
+    payload = "y\n```\nf\n```\n" * 20
+
+    def explode(_text):
+        raise RuntimeError("boom")
+
+    optimize._outside_fence_lines_cached(payload)
+    assert optimize._FENCE_CACHE
+
+    report = optimize.optimize(payload, strategies=(optimize.Strategy("boom", explode),))
+    assert report.text == payload          # the failure is contained
+    assert optimize._FENCE_CACHE == []     # and the payload is released
