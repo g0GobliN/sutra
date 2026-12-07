@@ -57,39 +57,34 @@ def test_the_cap_is_enforced_on_the_parsed_value(sutra):
     assert sutra.engine._parse_json_document(deep) is None
 
 
+def test_a_leading_run_of_openers_is_refused_before_parsing(sutra, monkeypatch):
+    # The only pre-parse check, and it is exact by construction: no string literal
+    # can begin before the first non-opener, so thirteen consecutive openers mean
+    # depth > 12 regardless of what follows.
+    def explode(*args, **kwargs):
+        raise AssertionError("json.loads was called for a leading-run payload")
+
+    big = nest(100_000)
+    monkeypatch.setattr(sutra.engine.json, "loads", explode)
+    assert sutra.engine._parse_json_document(big) is None
+
+
+def test_a_document_at_the_cap_still_reaches_the_parser(sutra):
+    # Exactly 12 leading openers is legal; the prefix check must not eat it, and
+    # trailing whitespace must not confuse it.
+    assert sutra.engine._parse_json_document(nest(12)) is not None
+    assert sutra.engine._parse_json_document("  " + nest(12) + "\n") is not None
+
+
 def test_deep_nesting_still_routes_to_the_text_path(sutra):
     out, stats = sutra.engine.compress(nest(100_000))
     assert stats["rule"] in {"head-tail", "head-tail+dedupe"}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_a_large_legitimate_array_is_not_refused(sutra):
     wide = "[" + ",".join(str(i) for i in range(20_000)) + "]"
     parsed = sutra.engine._parse_json_document(wide)
     assert parsed is not None and len(parsed) == 20_000
-
-
-
 
 
 def test_depth_hidden_behind_string_brackets_is_still_refused(sutra):
@@ -119,11 +114,6 @@ def test_spread_nesting_is_refused(sutra):
 
     legal = '{"a":"x","b":' * 12 + "1" + "}" * 12
     assert sutra.engine._parse_json_document(legal) is not None
-
-
-def test_a_document_at_the_cap_is_not_caught_by_the_leading_run_guard(sutra):
-    # Exactly 12 leading openers is legal and must reach the parser.
-    assert sutra.engine._parse_json_document(nest(12)) is not None
 
 
 def test_a_payload_that_fails_late_is_still_rejected(sutra):
