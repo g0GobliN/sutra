@@ -1021,10 +1021,9 @@ def _compress_impl(text: str, *, max_bytes: int | None = None, head_bytes: int |
         share = max(256, (max_bytes - skeleton) // fields)
         for _attempt in range(4):
             field_reserve = min(_MARKER_BUDGET, max(64, share // 2))
-            new_doc, field_original, field_compressed, changed, applied, search_saved = (
-                _compress_json_values(
-                    cls.document, ref=ref, max_bytes=max_bytes,
-                    field_budget=share, marker_reserve=field_reserve))
+            new_doc, _, _, changed, applied, search_saved = _compress_json_values(
+                cls.document, ref=ref, max_bytes=max_bytes,
+                field_budget=share, marker_reserve=field_reserve)
             # A document in must be a document out, of the same top-level type.
             if not changed or type(new_doc) is not type(cls.document):
                 break
@@ -1033,10 +1032,11 @@ def _compress_impl(text: str, *, max_bytes: int | None = None, head_bytes: int |
             if not _parses_as_json(encoded) or encoded_bytes >= original_bytes:
                 break
             if encoded_bytes <= max_bytes:
-                # What the field path itself replaced, not the size delta: a
-                # re-encode can also normalise whitespace, which removes no
-                # content.
-                omitted = max(0, field_original - field_compressed)
+                # Same basis on both sides: `compressed_bytes` is the whole
+                # re-encoded document, so `omitted_bytes` must be the size delta
+                # of that document, not just the field subtotal — otherwise the
+                # two numbers a caller compares contradict each other.
+                omitted = max(0, original_bytes - encoded_bytes)
                 stats.update(
                     compressed_bytes=encoded_bytes, changed=True,
                     rule="json-fields", omitted_bytes=omitted,
