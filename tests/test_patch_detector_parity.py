@@ -129,6 +129,35 @@ def test_both_head_literals_present_but_not_adjacent_is_still_admitted(sutra):
         sutra.engine._looks_like_patch_python(text)
 
 
+def test_every_rust_test_attribute_is_followed_by_a_test():
+    """A stacked #[test] silently stops the next function from running.
+
+    `cargo test` reported 11 passing when only 9 were live: two consecutive
+    `#[test]` attributes applied to one function and left the next one dead, and
+    a missing attribute did the same. Neither is a compile error, so this reads
+    the source and checks the shape.
+    """
+    source = (REPO_ROOT / "rust/engine-rs/src/patch.rs").read_text()
+    lines = source.splitlines()
+
+    stacked = [
+        index + 1 for index, line in enumerate(lines[:-1])
+        if line.strip() == "#[test]" and lines[index + 1].strip() == "#[test]"
+    ]
+    assert not stacked, f"stacked #[test] at lines {stacked}"
+
+    # Every `fn ...()` inside the test modules must be preceded, eventually, by
+    # `#[test]` — a helper is fine, but a fn named like a test is not.
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped.startswith("fn ") or not stripped.endswith("() {"):
+            continue
+        if not stripped.startswith("fn the_") and not stripped.startswith("fn a_"):
+            continue
+        window = [entry.strip() for entry in lines[max(0, index - 4):index]]
+        assert "#[test]" in window, f"{stripped} looks like a test with no #[test]"
+
+
 def test_the_prefilter_is_not_a_decider(sutra):
     """A literal must never answer on its own: the change command is required."""
     detector = rust_detector(sutra.engine)

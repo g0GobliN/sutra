@@ -271,7 +271,6 @@ mod prefilter_tests {
     }
 
     #[test]
-    #[test]
     fn the_row_matcher_anchors_at_byte_zero_and_after_lf_only() {
         // The prefilter's `< ` rule depends on this being true of the *Rust*
         // checks, not only of the Python reference: `lt_re` is `(?m)^< `, so a row
@@ -287,6 +286,7 @@ mod prefilter_tests {
         assert!(!may_contain_diff("2c2\r< old\r> new\r"));
     }
 
+    #[test]
     fn a_change_command_diff_needs_no_other_marker() {
         // The case a literal-only filter got wrong: measured, not assumed.
         assert!(candidate_is_patch("2c2\n< old\n---\n> new\n"));
