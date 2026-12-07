@@ -327,7 +327,10 @@ def _parse_json_document(text: str) -> Any | None:
     # accepts nesting older interpreters reject, so this keeps every
     # interpreter on the same bounded text path. For an accepted document the
     # walk visits every node once — that is the price of an exact answer, and it
-    # is the same order as the parse that just produced the tree.
+    # is the same order as the parse that just produced the tree. A non-JSON
+    # payload that stays syntactically valid for a long prefix costs the parser
+    # a scan to its first error, which is why the leading-run shortcut above is
+    # kept as an early exit for the shape that would otherwise be worst.
     # A leading run of openers short-circuits the canonical `[[[[...` shape:
     # thirteen consecutive `{`/`[` before any other character mean depth > 12 with
     # certainty, at most thirteen characters of work, and no legal document can
@@ -342,6 +345,12 @@ def _parse_json_document(text: str) -> Any | None:
         run += 1
         if run > _JSON_MAX_DEPTH:
             return None
+    # Two mechanisms, one authority. `_json_depth` below is what enforces the cap
+    # for every shape. The leading-run shortcut above is only an early exit for
+    # the canonical `[[[[...` payload — it never decides acceptance, because a
+    # document only gets past it when its leading run is ≤ 12. Anything else,
+    # including nesting spread across a document (`{"a":{"b":...}}`), is
+    # measured exactly on the parsed value.
     try:
         document = json.loads(stripped)
     except (ValueError, TypeError, RecursionError):
