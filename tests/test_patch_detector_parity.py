@@ -138,14 +138,45 @@ def test_the_prefilter_admits_every_row_position_the_check_accepts(sutra):
     separators = ["\n", "\r\n", "\r", "\x0b", "\x0c", " ", "\n\n"]
 
     checked = 0
+    positives = 0
     for first in separators:
         for second in separators:
             for third in separators:
                 text = f"2c2{first}< old{second}---{third}> new"
                 checked += 1
-                assert detector.looks_like_patch(text) == \
-                    sutra.engine._looks_like_patch_python(text), repr(text)
-    assert checked == len(separators) ** 3
+                expected = sutra.engine._looks_like_patch_python(text)
+                positives += 1 if expected else 0
+                assert detector.looks_like_patch(text) == expected, repr(text)
+    # Without this the test passes if both implementations regress together: the
+    # loop only compares them. At least the LF-separated block is a real patch.
+    assert positives >= 1, "no separator combination produced a patch to compare"
+    assert sutra.engine._looks_like_patch_python("2c2\n< old\n---\n> new") is True
+
+
+def test_the_reference_matches_rows_with_multiline_not_splitlines(sutra):
+    """Why a bare CR is not a line start — asserted, not assumed.
+
+    The change-command path reads rows with `_LT_RE`/`_GT_RE`, which are `^< `
+    and `^> ` compiled with `re.MULTILINE`: those anchor at the start of the
+    string and after `\n` only. `str.splitlines` appears exactly once in the
+    reference, for the head check's first-two-lines extraction. So CR, VT and FF
+    are line boundaries to `splitlines` but not to these row matches, and the
+    prefilter must not admit them either.
+    """
+    import inspect
+    import re
+
+    engine = sutra.engine
+    assert engine._LT_RE.flags & re.MULTILINE
+    assert engine._GT_RE.flags & re.MULTILINE
+
+    source = inspect.getsource(engine._looks_like_patch_python)
+    assert source.count("splitlines") == 1, "splitlines moved into the row path"
+    assert "_LT_RE.search" in source and "_GT_RE.search" in source
+
+    # And the behaviour follows: a CR-separated block is not a patch in either.
+    assert engine._looks_like_patch_python("2c2\r< old\r---\r> new") is False
+    assert rust_detector(engine).looks_like_patch("2c2\r< old\r---\r> new") is False
 
 
 def test_the_switch_selects_the_python_path(sutra):
