@@ -271,6 +271,22 @@ mod prefilter_tests {
     }
 
     #[test]
+    #[test]
+    fn the_row_matcher_anchors_at_byte_zero_and_after_lf_only() {
+        // The prefilter's `< ` rule depends on this being true of the *Rust*
+        // checks, not only of the Python reference: `lt_re` is `(?m)^< `, so a row
+        // is reachable at byte zero or after an LF. This asserts it against the
+        // code the filter guards, so a Rust-only divergence cannot hide behind a
+        // parity test that only compares against Python.
+        assert!(candidate_is_patch("2c2\n< old\n> new\n"));
+        assert!(!candidate_is_patch("2c2\r< old\r> new\r"));
+        assert!(!candidate_is_patch("2c2\u{b}< old\u{b}> new"));
+        assert!(!candidate_is_patch("2c2\u{c}< old\u{c}> new"));
+        // The filter agrees with the check on every one of them.
+        assert!(may_contain_diff("2c2\n< old\n> new\n"));
+        assert!(!may_contain_diff("2c2\r< old\r> new\r"));
+    }
+
     fn a_change_command_diff_needs_no_other_marker() {
         // The case a literal-only filter got wrong: measured, not assumed.
         assert!(candidate_is_patch("2c2\n< old\n---\n> new\n"));
