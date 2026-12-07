@@ -326,6 +326,20 @@ def _parse_json_document(text: str) -> Any | None:
     # backslash, which desynchronises quote tracking). Python 3.14's parser
     # accepts nesting older interpreters reject, so this keeps every
     # interpreter on the same bounded text path.
+    # A leading run of openers is refused before the parser is asked to build it:
+    # no string can open before the first non-opener, so thirteen consecutive
+    # `[`/`{` characters mean depth > 12 with certainty — this cannot refuse a
+    # legal document, and it costs at most thirteen characters. That is the
+    # canonical pathological shape (`[[[[...`); nesting spread across a document
+    # is bounded by the parser's own recursion limit and by `_MAX_INPUT_BYTES`,
+    # and is then checked exactly below.
+    run = 0
+    for char in stripped:
+        if char not in "{[":
+            break
+        run += 1
+        if run > _JSON_MAX_DEPTH:
+            return None
     try:
         document = json.loads(stripped)
     except (ValueError, TypeError, RecursionError):
