@@ -14,7 +14,9 @@
   field path could not touch at all: if a field rewrite applied but the result is still
   over the cap, that smaller rewrite is returned with its markers and recovery ids
   rather than re-rendering the un-rewritten document and reporting that nothing was
-  omitted.
+  omitted. A rewrite that cannot fit because nothing in the document is omission-able
+  (the 8,000-object array is one) reports `over_budget: true` instead of implying the
+  cap was met; every rewrite that does fit reports `false`.
 
 - The compression engine has a Rust core behind the same Python API. `rust/parsers-rs`
   scans a tool result for the 26 supported families in one pass (`parsers.find` 56.17 ms →
