@@ -63,7 +63,7 @@ def test_rejecting_a_large_non_json_payload_never_reaches_the_parser(sutra, monk
     payload = build_log()
     assert len(payload.encode()) > 50_000
 
-    structural = payload.translate(sutra.engine._STRUCTURAL_ONLY)
+    structural = payload.encode().translate(None, sutra.engine._STRUCTURAL_DROP)
     assert len(structural) < len(payload) // 10, (
         f"filter kept {len(structural)} of {len(payload)} characters; the walk "
         "is no longer proportional to structure alone")
@@ -86,15 +86,17 @@ def test_pathological_nesting_is_refused_before_the_parser_allocates(sutra, monk
 
 def test_spread_deep_nesting_is_also_refused_pre_parse(sutra, monkeypatch):
     # The shape BOT-REVIEW named: `[1,[2,[3,...]]]` has no leading run of openers,
-    # so the leading-run guard cannot see it. The structural scan must, before the
-    # parser is asked to build a 100k-deep structure.
-    deep = "[1," * 100_000 + "0" + "]" * 100_000
+    # so a leading-run guard cannot see it. It must be refused before the parser
+    # is asked to build it — including below the old 65,536-byte threshold, which
+    # is the case that used to slip through.
+    small = "[1," * 1_000 + "0" + "]" * 1_000
+    assert len(small.encode()) < 65_536
 
     def explode(*args, **kwargs):
         raise AssertionError("json.loads was called for spread deep nesting")
 
     monkeypatch.setattr(sutra.engine.json, "loads", explode)
-    assert sutra.engine._parse_json_document(deep) is None
+    assert sutra.engine._parse_json_document(small) is None
 
 
 def test_a_large_legitimate_array_is_not_refused(sutra):
