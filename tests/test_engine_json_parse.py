@@ -5,10 +5,11 @@ over every byte before `json.loads` was even attempted. A build log is the commo
 shape: `[00001/08000] Compiling ...` is 57 kB that is not JSON, and the walk ran
 four times per compression (measured at 6.571 ms per call).
 
-The depth cap is measured on the *parsed* value, because deciding it from the raw
-bytes means re-implementing JSON's string and escape rules — and a filter that
-drops non-structural bytes gets them wrong (a `\\n` escape loses its `n` but keeps
-its backslash, desynchronising quote tracking).
+The depth cap is measured twice: a structural scan before parsing, so a deep
+payload is refused without the parser building the tree, and `_json_depth` on the
+parsed value afterwards. The scan tracks string membership and escapes, and its
+filter keeps the letter after a backslash — dropping it would lose `n` from `\n`
+and read the closing quote as escaped, which is a defect these tests would catch.
 """
 
 import json
@@ -61,6 +62,19 @@ def test_the_cap_is_enforced_on_the_parsed_value(sutra):
 def test_deep_nesting_still_routes_to_the_text_path(sutra):
     out, stats = sutra.engine.compress(nest(100_000))
     assert stats["rule"] in {"head-tail", "head-tail+dedupe"}
+
+
+def test_an_escaped_quote_or_newline_does_not_desynchronise_the_scan(sutra):
+    # The filter keeps the letter after a backslash for exactly this reason: drop
+    # it and `"a\n"` leaves the scanner inside the string, so a real bracket
+    # afterwards is read as content and the document is not refused.
+    payload = '{"k":"a\\n","deep":' + "[" * 40 + "]" * 40 + "}"
+    assert sutra.engine._deep_exactly(payload) is True
+    assert sutra.engine._parse_json_document(payload) is None
+
+    for escape in ("\\n", "\\t", "\\u0041", "\\\"", "\\\\"):
+        text = '{"k":"a' + escape + '","deep":' + "[" * 40 + "]" * 40 + "}"
+        assert sutra.engine._deep_exactly(text) is True, escape
 
 
 def test_the_scan_matches_a_real_json_oracle(sutra):
