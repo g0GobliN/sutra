@@ -58,13 +58,6 @@ _DEFAULT_MAX_BYTES = config.DEFAULT_MAX_BYTES
 _DEFAULT_HEAD_BYTES = config.DEFAULT_HEAD_BYTES
 _DEFAULT_TAIL_BYTES = config.DEFAULT_TAIL_BYTES
 _JSON_MAX_DEPTH = 12
-# Structural bytes: brackets, braces, quotes and the backslash. Everything else
-# is dropped at C level before the depth scan, so the scan walks containers, not
-# text — a 57 kB build log keeps 2,800 bytes, prose keeps none. The table is 256
-# bytes, built once, not one entry per Unicode code point.
-_STRUCTURAL_KEEP = b'[]{}' + b'"' + b'\\'
-_STRUCTURAL_DROP = bytes(
-    byte for byte in range(256) if byte not in _STRUCTURAL_KEEP)
 _MAX_INPUT_BYTES = 64 * 1024 * 1024  # refuse to rewrite anything larger
 _TRACEBACK_TAIL_MIN = 8_192
 _TRACEBACK_HEAD_MAX = 2_048
@@ -303,41 +296,6 @@ def _json_depth(value: Any, limit: int = _JSON_MAX_DEPTH) -> int:
     return deepest
 
 
-def _structural_depth_exceeds(text: str, limit: int = _JSON_MAX_DEPTH) -> bool:
-    """True when ``text`` nests deeper than ``limit``, measured on structure alone.
-
-    Brackets, braces, quotes and the backslash survive a C-level byte filter, so
-    the walk afterwards is proportional to containers rather than to text: a
-    57 kB build log keeps 2,800 bytes, prose keeps none.
-
-    String state is tracked, so a bracket inside a string literal is not counted
-    and this cannot refuse a document the parser would have accepted. That is
-    what makes it safe to answer *before* the parser runs: a pathological payload
-    is refused without ever being built. Cost on the payloads that matter: 0.47 ms
-    for a 57 kB build log, 0.15 ms for prose, 0.26 ms for a 20k-element array.
-    """
-    depth = 0
-    in_string = escaped = False
-    for byte in text.encode("utf-8", "surrogatepass").translate(
-            None, _STRUCTURAL_DROP):
-        if in_string:
-            if escaped:
-                escaped = False
-            elif byte == 0x5C:          # backslash
-                escaped = True
-            elif byte == 0x22:          # quote
-                in_string = False
-        elif byte == 0x22:              # quote
-            in_string = True
-        elif byte == 0x5B or byte == 0x7B:      # [ {
-            depth += 1
-            if depth > limit:
-                return True
-        elif depth and (byte == 0x5D or byte == 0x7D):  # ] }
-            depth -= 1
-    return False
-
-
 def _parse_json_document(text: str) -> Any | None:
     """Return the parsed document if ``text`` is one JSON object/array, else None.
 
@@ -355,27 +313,24 @@ def _parse_json_document(text: str) -> Any | None:
     stripped = text.strip()
     if not stripped or stripped[0] not in "{[":
         return None
-    # Refuse a pathological shape before the parser builds it. Two cheap guards:
-    # a leading run of openers (`[[[[...`) is caught in at most thirteen
-    # characters, and a large payload gets a structural-only walk whose cost is
-    # proportional to the number of braces, not to the payload's text. Small
-    # inputs skip the second guard: json.loads is cheap on them, and its own
-    # recursion limit already bounds the allocation.
-    # Refuse a pathological shape before the parser builds it. The scan counts
-    # brackets only, so it is cheap (0.16 ms on a 57 kB build log) and runs on
-    # every payload rather than above some size threshold. It cannot see strings,
-    # so a hit is a *suspicion*: it is confirmed by the parse below, which accepts
-    # the document when the parsed depth is legal.
-    # Refuse a pathological shape before the parser builds it. The scan tracks
-    # strings, so it agrees with the parser about what counts as nesting and a
-    # refusal here cannot reject a document the parser would have accepted. It
-    # runs on every payload rather than above a size threshold, so the guarantee
-    # does not depend on how large the payload happens to be.
-    if _structural_depth_exceeds(stripped):
-        return None
+    # `json.loads` runs before any depth work: it is a C parser that
+    # rejects a non-JSON payload in microseconds, where a Python-level walk
+    # over the same bytes cost milliseconds. A build log starting with
+    # `[00001/08000]` is the case that matters — not JSON, large, common.
+    #
+    # The depth cap is then measured on the *parsed* value, with an explicit
+    # stack so the check cannot recurse. That is the only place it can be
+    # measured correctly: deciding it from the raw bytes means re-implementing
+    # JSON's string and escape rules, and a filter that drops non-structural
+    # bytes gets them wrong (a `\n` escape loses its `n` but keeps its
+    # backslash, which desynchronises quote tracking). Python 3.14's parser
+    # accepts nesting older interpreters reject, so this keeps every
+    # interpreter on the same bounded text path.
     try:
         document = json.loads(stripped)
     except (ValueError, TypeError, RecursionError):
+        return None
+    if _json_depth(document) > _JSON_MAX_DEPTH:
         return None
     return document
 
