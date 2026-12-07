@@ -63,23 +63,43 @@ def test_deep_nesting_still_routes_to_the_text_path(sutra):
     assert stats["rule"] in {"head-tail", "head-tail+dedupe"}
 
 
-def test_a_large_deep_payload_is_refused_for_every_shape(sutra, monkeypatch):
-    # Work done *by the parser* on a large deep payload is what the scan avoids.
-    # Cover the three shapes, not only a leading run of openers.
-    def explode(*args, **kwargs):
-        raise AssertionError("json.loads was called for a large deep payload")
+def test_the_scan_matches_a_real_json_oracle(sutra):
+    # Independent of the implementation: parse the document for real, measure the
+    # parsed value, and require the byte scan to agree. The reference state
+    # machine below catches edits; this catches a wrong algorithm.
+    import random
 
-    monkeypatch.setattr(sutra.engine.json, "loads", explode)
-    threshold = sutra.engine._DEEP_SCAN_BYTES
+    rng = random.Random(7)
 
-    shapes = [
-        nest(600_000),
-        '{"a":' * 300_000 + "1" + "}" * 300_000,
-        "[1," * 400_000 + "0" + "]" * 400_000,
-    ]
-    for payload in shapes:
-        assert len(payload.encode()) > threshold, payload[:12]
-        assert sutra.engine._parse_json_document(payload) is None, payload[:12]
+    def gen(depth=0):
+        if depth > 4 or rng.random() < 0.35:
+            return rng.choice([1, "x", "[[[", True, None, 'a"b', "]]]"])
+        if rng.random() < 0.5:
+            return [gen(depth + 1) for _ in range(rng.randint(0, 3))]
+        return {f"k{i}": gen(depth + 1) for i in range(rng.randint(0, 3))}
+
+    checked = 0
+    for _ in range(1_500):
+        text = json.dumps(gen())
+        try:
+            document = json.loads(text)
+        except (ValueError, TypeError, RecursionError):
+            continue
+        checked += 1
+        assert sutra.engine._deep_exactly(text) == (
+            sutra.engine._json_depth(document) > sutra.engine._JSON_MAX_DEPTH
+        ), text
+    assert checked > 1_000, f"only {checked} documents were comparable"
+
+
+def test_a_deep_document_with_brackets_in_strings_is_caught(sutra):
+    # Constructed so the brackets inside strings would cancel a naive count: each
+    # level contributes one `]` as string content and one real opener.
+    inner = "1"
+    for _ in range(13):
+        inner = '{"k":"]","n":' + inner + "}"
+    assert sutra.engine._deep_exactly(inner) is True
+    assert sutra.engine._parse_json_document(inner) is None
 
 
 def test_the_exact_stage_matches_a_reference_state_machine(sutra):
@@ -137,16 +157,22 @@ def test_a_large_legitimate_array_is_not_refused(sutra):
     assert parsed is not None and len(parsed) == 20_000
 
 
-def test_a_large_deep_payload_is_refused_without_parsing(sutra, monkeypatch):
-    # Above _DEEP_SCAN_BYTES the scan runs first, so the parser never builds the
-    # tree. Below it the parse is cheaper than the scan and the parser answers.
+@pytest.mark.parametrize("shape", ["leading", "object", "array"])
+def test_a_deep_payload_is_refused_before_the_parser_runs(sutra, monkeypatch, shape):
+    # The scan runs on every payload, so the parser provably never builds the
+    # tree for a deep document. Three shapes, because a leading run of openers is
+    # only one of them.
     def explode(*args, **kwargs):
-        raise AssertionError("json.loads was called for a large deep payload")
+        raise AssertionError("json.loads was called for a deep payload")
 
-    big = nest(600_000)   # 1.2 MB, above the scan threshold
-    assert len(big.encode()) > sutra.engine._DEEP_SCAN_BYTES
+    payloads = {
+        "leading": nest(400_000),
+        "object": '{"a":' * 200_000 + "1" + "}" * 200_000,
+        "array": "[1," * 300_000 + "0" + "]" * 300_000,
+    }
+    payload = payloads[shape]
     monkeypatch.setattr(sutra.engine.json, "loads", explode)
-    assert sutra.engine._parse_json_document(big) is None
+    assert sutra.engine._parse_json_document(payload) is None
 
 
 def test_depth_hidden_behind_string_brackets_is_still_refused(sutra):
