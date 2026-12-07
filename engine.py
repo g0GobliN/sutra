@@ -273,8 +273,10 @@ def _json_depth(value: Any, limit: int = _JSON_MAX_DEPTH) -> int:
     """Nesting depth of a parsed document, capped at ``limit``.
 
     Uses an explicit stack so the check itself cannot hit the recursion limit a
-    pathological document would trigger. Returns as soon as ``limit`` is
-    exceeded, so a deeply nested value costs one walk, not a full one.
+    pathological document would trigger. It stops walking as soon as any node is
+    found deeper than ``limit`` — siblings already pushed on the stack may be
+    visited first, so this bounds work but does not promise to stop at the very
+    first deep node.
     """
     stack: list[tuple[Any, int]] = [(value, 1)]
     deepest = 0
@@ -311,6 +313,21 @@ def _parse_json_document(text: str) -> Any | None:
     stripped = text.strip()
     if not stripped or stripped[0] not in "{[":
         return None
+    # `[[[[[...` (or `{{{...`) is the pathological shape that makes a parser
+    # allocate a deeply nested structure before any cap can be applied. Twelve
+    # openers in a row already exceed `_JSON_MAX_DEPTH`, so counting the leading
+    # run costs at most thirteen characters and refuses the shape before the
+    # parser is asked to build it. Nesting that is spread out instead of
+    # consecutive is caught by the depth check below, or by the RecursionError
+    # the parser raises on interpreters that recurse.
+    if len(stripped) > 0:
+        run = 0
+        for char in stripped:
+            if char not in "{[":
+                break
+            run += 1
+            if run > _JSON_MAX_DEPTH:
+                return None
     try:
         document = json.loads(stripped)
     except (ValueError, TypeError, RecursionError):
