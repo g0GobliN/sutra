@@ -6,7 +6,7 @@
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::OnceLock;
 
 use regex::Regex;
@@ -45,7 +45,8 @@ pub const ORDER: [&str; 26] = [
 ];
 
 /// CPython `\s` class body (see `chars::is_space`).
-const SP: &str = r"\t-\r \x1c-\x1f\u{85}\u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}";
+const SP: &str =
+    r"\t-\r \x1c-\x1f\u{85}\u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}";
 /// CPython `\d` (general category Nd).
 const ND: &str = r"\p{Nd}";
 
@@ -99,9 +100,7 @@ fn patterns() -> &'static P {
             yarn_index: re(format!(r"\[{ND}/4\]")),
             docker_step: re(format!(r"(?m)^#{ND}+{s}+\[{ND}+/{ND}+\]")),
             node_at: re(format!(r"(?m)^{s}+at{s}")),
-            ansible_host: re(format!(
-                r"(?m)^({ns}+){s}*\|{s}*({ns}+){s}*=>{s}*(?:.*)$"
-            )),
+            ansible_host: re(format!(r"(?m)^({ns}+){s}*\|{s}*({ns}+){s}*=>{s}*(?:.*)$")),
             pnpm_error: Regex::new(r"(?m)^error ").expect("pnpm pattern"),
         }
     })
@@ -134,7 +133,14 @@ fn py_strip(s: &str) -> &str {
 fn is_linebreak(c: char) -> bool {
     matches!(
         c,
-        '\n' | '\u{0b}' | '\u{0c}' | '\r' | '\u{1c}' | '\u{1d}' | '\u{1e}' | '\u{85}' | '\u{2028}'
+        '\n' | '\u{0b}'
+            | '\u{0c}'
+            | '\r'
+            | '\u{1c}'
+            | '\u{1d}'
+            | '\u{1e}'
+            | '\u{85}'
+            | '\u{2028}'
             | '\u{2029}'
     )
 }

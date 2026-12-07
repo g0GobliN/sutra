@@ -801,4 +801,3 @@ pub fn is_space(c: char) -> bool {
             | 0x3000
     )
 }
-

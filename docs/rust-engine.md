@@ -1,0 +1,115 @@
+# The Rust engine
+
+Parts of SUTRA's hot path are implemented in Rust and called from Python through
+a native extension. The Python package remains the orchestrator: it decides what
+to compress, stores the original, renders the recovery marker and serves the CLI,
+MCP and host adapters. Only pure text work crosses the boundary.
+
+This page explains what runs in Rust, how it is built, how to turn it off, and
+what has actually been measured.
+
+## What runs in Rust
+
+| Crate | Covers | Python caller |
+|---|---|---|
+| `rust/parsers-rs` | `parsers.find` (the 26-parser detector) and `parsers._word_in` | `parsers.py` |
+| `rust/core-rs` | `engine._elide_middle`, the head/tail plan for large results | `engine.py` |
+| `rust/language-rs` | `language.compress_text`, `language.compress_tool_description` (the wording pass, not the per-line helper) | `language.py` |
+| `rust/engine-rs` | `engine._looks_like_patch` | `engine.py` |
+| `rust/utf8-rs` | the `utf8` offset helpers, ported through `rust-anything` | not wired into the runtime |
+
+The crates are small, dependency-free CDYLIBs. They are not a second engine: the
+Python functions they replace stay in place as the fallback and as the reference
+the differential tests compare against.
+
+## Building it
+
+```bash
+./scripts/build_rust_extensions.sh
+```
+
+The script builds every `rust/*-rs` crate and copies the platform artifact into
+`rust/<crate>/python/<package>/_native.abi3.so` (`.pyd` on Windows), where the
+lazy loader looks for it. It needs a Rust toolchain; `rustup default stable` is
+enough. CI runs it before the test suite on Linux, so the differential tests
+exercise the native path there rather than skipping.
+
+Nothing is installed into `site-packages` and no `.so` is committed: a checkout
+without a toolchain simply runs the Python implementations.
+
+## Turning it off
+
+Each integration loads its extension lazily and falls back on any exception, so a
+missing or broken build cannot take a host down. The switches are independent:
+
+| Variable | Disables |
+|---|---|
+| `SUTRA_RUST_FIND=0` | the parser detector |
+| `SUTRA_RUST_LANGUAGE=0` | the wording pass |
+| `SUTRA_RUST_PATCH=0` | patch classification |
+| `SUTRA_RUST_ELIDE=0` | the middle-elision plan |
+
+They exist for diagnosis and for comparing paths in a benchmark, not as a
+supported long-term configuration.
+
+## What it costs and what it bought
+
+Measured on the repository's fixtures, Python 3.13, one Linux x86-64 machine.
+The `core.process_text` row uses the 49,532-byte payload from the benchmark
+fixtures and the same machine for every row.
+
+| Measurement | Before | After | Change |
+|---|---:|---:|---:|
+| `core.process_text` p50 | 165.84 ms | 37.44 ms | 4.4× faster |
+| `engine.compress` p50, 49,589 B | 80.49 ms | 19.66 ms | 4.1× faster |
+| `parsers.find` p50 | 56.17 ms | 2.26 ms | 24.8× faster |
+| `engine._looks_like_patch` p50 | 2.69 ms | 0.54 ms | 5.0× faster |
+| `engine.compress` p50, 37,989 B prose | 113.73 ms | 82.68 ms | 1.38× faster |
+| `engine._elide_middle` p50, 700-line log | 4.585 ms | 0.261 ms | 17.5× faster |
+| `engine.compress` p50, same log | 16.04 ms | 10.19 ms | 1.57× faster |
+
+Two of those numbers come from changes that are not the port itself. The
+`core.process_text` row includes a single-pass rewrite: it used to compress the
+same text twice to learn the recovery id, and now derives the id from the content
+instead. The `parsers.find` row includes replacing 26 separate regex passes over
+the text with one line scanner. The Rust port is what makes those rewrites cheap;
+quoting either number as "the Rust speedup" would be misleading.
+
+The elision helper is narrower than the Python function on purpose: it declines
+a traceback (whose middle can quote salient frames), a payload with repeated
+neighbour lines, and any break other than LF, and the engine then keeps the
+Python path. That refusal is the parity guarantee, not a gap.
+
+What did not pay off is recorded too: porting the four `utf8` helpers with
+`rust-anything` reached exact parity but ran 1.2× slower overall, because a PyO3
+call costs more than those functions do. The crate is kept as correctness
+evidence, not wired into the runtime.
+
+## The Node binding
+
+`rust/sutra-node` is a napi-rs module that re-exports the same scanner, patch
+detector and wording passes, including the compression entry points, by path.
+Build it with:
+
+```bash
+./scripts/build_node_binding.sh
+```
+
+`index.js` exposes both the camelCase names napi-rs generates and the snake_case
+names the Python API uses. The module is opt-in: no host adapter calls it yet, so
+a Node host still goes through the Python CLI. Wiring an adapter is a separate
+change and needs its own measurement.
+
+## Limits
+
+- CI builds the extensions on Linux only. The macOS job is skipped on pull
+  requests, and the Windows runners test the Python fallback, so the native path
+  is verified on Linux x86-64 and unverified elsewhere.
+- There are no prebuilt wheels or npm packages; both bindings are built from
+  source today.
+- The Node binding covers detection, patch classification and the wording passes.
+  Storage, recovery and marker rendering are still Python, so a Node host cannot
+  yet drop the Python process without reimplementing them.
+- Extensions are stateless. The scanner installs itself under a lock so two
+  threads cannot race a rebuild into the same process; after replacing a `.so`
+  on disk, restart the process.

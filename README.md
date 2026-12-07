@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/g0GobliN/sutra/main/public/logo/sutra-cover.png" alt="SUTRA — the winged stone guard beside the wordmark on a navy field. Less output. More signal." width="100%">
+  <img src="public/logo/sutra-logo.png" alt="SUTRA logo — the winged stone guard on a navy field." width="200">
 </p>
 
 <h1 align="center">SUTRA</h1>
@@ -196,6 +196,7 @@ See [all configuration options](docs/configuration.md) and [agent policy details
 | [Contract](docs/contract.md) | Behavioural guarantees and their tests |
 | [Benchmark method](docs/benchmark.md) | Fixtures, measurements, limitations and reproduction |
 | [Optimization model](docs/optimization-model.md) | Scoring formulas and implementation map |
+| [Rust engine](docs/rust-engine.md) | What runs natively, how to build it, how to turn it off, and what it measured |
 | [Context intelligence](docs/context-intelligence.md) | Explicit budgeted context selection |
 | [Troubleshooting](docs/troubleshooting.md) | Integration and recovery problems |
 | [Security](SECURITY.md) | Threat model and responsible disclosure |
