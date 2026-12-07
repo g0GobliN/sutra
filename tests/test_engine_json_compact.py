@@ -106,7 +106,7 @@ def test_non_finite_numbers_are_never_compacted(sutra):
     document = sutra.engine._parse_json_document(payload)
     assert document is not None
 
-    compacted, stats = sutra.engine._compact_json(document, payload, None)
+    compacted, stats = sutra.engine._compact_json(document, payload, None, 24_576)
 
     assert compacted is None
     assert stats == {}
@@ -121,17 +121,16 @@ def test_a_document_that_cannot_be_measured_is_declined(sutra):
     document = sutra.engine._parse_json_document(payload)
     assert document is not None
 
-    compacted, stats = sutra.engine._compact_json(document, payload, None)
+    compacted, stats = sutra.engine._compact_json(document, payload, None, 24_576)
 
     assert compacted is None
     assert stats == {}
 
 
 def test_a_compacted_document_may_still_exceed_the_budget(sutra):
-    # The compact form is not required to fit: the helper runs only after the
-    # field path declined, so the input was already over budget and a smaller
-    # document is closer to the cap, never further from it. Refusing this would
-    # hand back the full pretty-printed bytes instead.
+    # Nothing in this document is omission-able: every string is short, so the
+    # only available rewrite is to drop indentation. That rewrite is smaller but
+    # still over the cap, and the engine says so instead of implying a fit.
     payload = json.dumps(document(400), indent=2)
     assert len(payload.encode()) > 24_576
 
@@ -139,7 +138,23 @@ def test_a_compacted_document_may_still_exceed_the_budget(sutra):
 
     assert stats["rule"] == "json-compact"
     assert len(out.encode()) > 24_576
+    assert stats["over_budget"] is True
     assert len(out.encode()) < len(payload.encode())
+    assert json.loads(out) == json.loads(payload)
+
+
+def test_a_document_that_fits_after_compaction_is_not_flagged(sutra):
+    # The same rewrite on a document small enough to fit: `over_budget` must be
+    # False, or a caller cannot use the flag to tell the two cases apart.
+    # 120 records are 14,614 bytes pretty-printed and 11,492 compact.
+    payload = json.dumps(document(120), indent=2)
+    assert len(payload.encode()) > 12_288
+
+    out, stats = compress(sutra, payload, max_bytes=12_288)
+
+    assert stats["rule"] == "json-compact"
+    assert stats["over_budget"] is False
+    assert len(out.encode()) <= 12_288
     assert json.loads(out) == json.loads(payload)
 
 
@@ -156,6 +171,7 @@ def test_a_long_field_still_takes_the_field_path(sutra):
     assert stats["rule"] == "json-fields"
     assert stats["omitted_bytes"] > 0
     assert stats["partial"] is True
+    assert stats["over_budget"] is False
     assert ref.id in out
     assert json.loads(out) is not None
 
@@ -176,6 +192,7 @@ def test_a_field_rewrite_over_budget_is_not_clobbered_by_compaction(sutra):
     assert stats["rule"] == "json-fields"
     assert stats["omitted_bytes"] > 0
     assert stats["partial"] is True
+    assert stats["over_budget"] is True
     assert "[sutra:" in out
     assert ref.id in out
     assert len(out.encode()) < len(payload.encode())
@@ -201,6 +218,9 @@ def test_end_to_end_a_pretty_document_reaches_the_model_compacted(sutra):
 
     outcome = sutra.core.process_text(payload, tool_name="terminal")
 
-    if outcome.changed:
-        assert json.loads(outcome.output) == json.loads(payload)
-        assert outcome.id is None
+    # Asserted unconditionally: guarded behind `if outcome.changed:` this test
+    # passed vacuously if the end-to-end path stopped compacting at all.
+    assert outcome.changed is True
+    assert outcome.id is None
+    assert json.loads(outcome.output) == json.loads(payload)
+    assert len(outcome.output.encode()) < len(payload.encode())

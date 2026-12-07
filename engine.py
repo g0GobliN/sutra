@@ -140,6 +140,11 @@ class CompressionStats:
     fail_open: bool = False
     token_estimate: int | None = None
     budget_exceeded: bool = False
+    # A documented exception to "a rewrite fits max_bytes": a JSON document
+    # whose size is indentation alone is re-rendered without it, and may still
+    # exceed the cap because nothing in it was omission-able. Saying so here is
+    # the difference between a reported state and a silent violation.
+    over_budget: bool = False
     search_applied: str = ""
     search_saved_bytes: int = 0
     search_mode: str = ""
@@ -780,7 +785,7 @@ def _field_path(path: str, key: Any, index: int | None = None) -> str | None:
     return new
 
 
-def _compact_json(value: Any, text: str, ref: Ref | None
+def _compact_json(value: Any, text: str, ref: Ref | None, max_bytes: int
         ) -> tuple[str | None, dict[str, Any]]:
     """Render one document without its pretty-print whitespace.
 
@@ -795,11 +800,11 @@ def _compact_json(value: Any, text: str, ref: Ref | None
     never reaches here with a win, so the `json-kept` rule keeps meaning
     "nothing safe was available".
 
-    The budget is deliberately not checked. This runs only after the field path
-    declined, which means the original was already over budget; a smaller
-    document that is still over budget is closer to the cap than the original,
-    never further from it, and the caller still sees the marker-less document it
-    would have seen either way.
+    The budget is not a refusal condition: this runs only after the field path
+    declined, so the original was already over budget and a smaller document is
+    closer to the cap, never further from it. It reports `over_budget` when the
+    compact form still exceeds `max_bytes`, which is the common case for a
+    document whose strings are all short.
     """
     # No recovery entry is needed or offered: the decoded document is
     # unchanged, so nothing is lost and the caller can re-serialize itself.
@@ -848,6 +853,9 @@ def _compact_json(value: Any, text: str, ref: Ref | None
         "rule": "json-compact",
         "omitted_bytes": 0,
         "partial": False,
+        # Nothing was omitted, so this may not fit `max_bytes`; say so rather
+        # than let the caller infer it from a byte count nobody checked.
+        "over_budget": compact_bytes > max_bytes,
     }
 
 
@@ -1015,9 +1023,10 @@ def _compress_impl(text: str, *, max_bytes: int | None = None, head_bytes: int |
         fields = max(1, _count_json_strings(cls.document))
         skeleton = min(64, max_bytes // 8)
         share = max(256, (max_bytes - skeleton) // fields)
-        # The last field rewrite that was smaller than the original, even if it
-        # is still over the cap. It is the best the field path can do, and it
-        # is the one that carries the recovery ids for what it omitted.
+        # Some rewrite that was smaller than the original and still over the cap.
+        # It may be a field rewrite (ids quoted) or a compaction (nothing
+        # omitted); both are reported with `over_budget=True` rather than
+        # silently breaking the documented "a rewrite fits max_bytes".
         smaller: tuple[str, dict[str, Any]] | None = None
         for _attempt in range(4):
             field_reserve = min(_MARKER_BUDGET, max(64, share // 2))
@@ -1031,17 +1040,25 @@ def _compress_impl(text: str, *, max_bytes: int | None = None, head_bytes: int |
             encoded_bytes = len(encoded.encode("utf-8"))
             if not _parses_as_json(encoded) or encoded_bytes >= original_bytes:
                 break
+            omitted = max(0, original_bytes - encoded_bytes)
             field_stats = {
                 "compressed_bytes": encoded_bytes, "changed": True,
                 "rule": "json-fields",
-                "omitted_bytes": max(0, original_bytes - encoded_bytes),
-                "partial": True,
+                "omitted_bytes": omitted,
+                # `partial` follows the bytes actually removed: a nested
+                # rewrite that only normalised whitespace removed nothing, and
+                # claiming a partial result there would overstate the change.
+                "partial": omitted > 0,
+                "over_budget": True,
                 "search_applied": "+".join(dict.fromkeys(applied)),
                 "search_saved_bytes": search_saved,
             }
             if encoded_bytes <= max_bytes:
+                field_stats["over_budget"] = False
                 stats.update(**field_stats)
                 return encoded, stats
+            # A rewrite that fits always wins; only a smaller-but-over-budget
+            # field rewrite is kept and returned once the loop has finished.
             smaller = (encoded, field_stats)
             if share <= 256:
                 break
@@ -1057,7 +1074,11 @@ def _compress_impl(text: str, *, max_bytes: int | None = None, head_bytes: int |
             encoded, field_stats = smaller
             stats.update(**field_stats)
             return encoded, stats
-        compact, compact_stats = _compact_json(cls.document, text, ref)
+        # The last resort for a document with no large string field: drop the
+        # indentation and keep every value. Still over the cap when the strings
+        # are short, which `_compact_json` reports through `over_budget`.
+        compact, compact_stats = _compact_json(
+            cls.document, text, ref, max_bytes)
         if compact is not None:
             stats.update(**compact_stats)
             return compact, stats
