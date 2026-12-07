@@ -58,6 +58,13 @@ _DEFAULT_MAX_BYTES = config.DEFAULT_MAX_BYTES
 _DEFAULT_HEAD_BYTES = config.DEFAULT_HEAD_BYTES
 _DEFAULT_TAIL_BYTES = config.DEFAULT_TAIL_BYTES
 _JSON_MAX_DEPTH = 12
+# The largest payload this module will hand to the JSON parser. Nesting is only
+# measurable on the parsed value, so a pathological document costs a tree
+# proportional to its input before it can be refused; capping the input bounds
+# that tree. 1 MiB is far above any real tool result (the default budget is 24 KB)
+# and bounds the worst-case tree to a few tens of megabytes. A larger document is
+# still compressed by the text path.
+_JSON_PARSE_MAX_BYTES = 1 << 20
 _MAX_INPUT_BYTES = 64 * 1024 * 1024  # refuse to rewrite anything larger
 _TRACEBACK_TAIL_MIN = 8_192
 _TRACEBACK_HEAD_MAX = 2_048
@@ -320,8 +327,11 @@ def _parse_json_document(text: str) -> Any | None:
     So the parse answers, and `_json_depth` then measures the parsed value — the
     only place nesting can be counted without disagreement. The cost of a
     pathological payload is bounded by `_MAX_INPUT_BYTES` and by the input itself:
-    a 120 kB deep payload builds a ~3.7 MB tree before it is refused, which is
-    bounded and transient rather than unbounded.
+    a tree proportional to its input before it can be refused. So the input this
+    function will parse is capped at `_JSON_PARSE_MAX_BYTES` (1 MiB): far above any
+    real tool result, and small enough that the worst-case tree is tens of
+    megabytes. A larger document is not refused — it is handled by the text path,
+    which does not build a tree at all.
     """
     stripped = text.strip()
     if not stripped or stripped[0] not in "{[":
@@ -336,6 +346,8 @@ def _parse_json_document(text: str) -> Any | None:
             break
         if index == _JSON_MAX_DEPTH:
             return None
+    if len(stripped) > _JSON_PARSE_MAX_BYTES:
+        return None
     try:
         document = json.loads(stripped)
     except (ValueError, TypeError, RecursionError):
