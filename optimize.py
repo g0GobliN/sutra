@@ -42,6 +42,7 @@ the second is text whose exact bytes may matter.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from dataclasses import dataclass
 from typing import Callable, Sequence
@@ -193,21 +194,30 @@ def _outside_fence_lines(text: str) -> list[str]:
 # returns. Without that the last payload would stay alive for the life of the
 # process — a library that exists to reduce memory pressure must not hold a
 # compressed result. A reference cannot be weak: `str` is not weak-referenceable.
+_FENCE_LOCK = threading.Lock()
 _FENCE_CACHE: list[tuple[str, list[str]]] = []
 
 
 def _outside_fence_lines_cached(text: str) -> list[str]:
-    """``_outside_fence_lines`` for the text most recently split, or a fresh split."""
-    if _FENCE_CACHE and _FENCE_CACHE[0][0] is text:
-        return _FENCE_CACHE[0][1]
+    """``_outside_fence_lines`` for the text most recently split, or a fresh split.
+
+    Locked like every other module-level cache here (``metrics``, ``parsers``,
+    ``prompt``): the value is only a hint, so a lost race costs a recomputation and
+    never a wrong answer, but a torn list update would be worth avoiding anyway.
+    """
+    with _FENCE_LOCK:
+        if _FENCE_CACHE and _FENCE_CACHE[0][0] is text:
+            return _FENCE_CACHE[0][1]
     marked = _outside_fence_lines(text)
-    _FENCE_CACHE[:] = [(text, marked)]
+    with _FENCE_LOCK:
+        _FENCE_CACHE[:] = [(text, marked)]
     return marked
 
 
 def _clear_fence_cache() -> None:
     """Drop the held payload. Called when a search finishes."""
-    _FENCE_CACHE.clear()
+    with _FENCE_LOCK:
+        _FENCE_CACHE.clear()
 
 
 def _rewrite_outside(text: str, transform: Callable[[str], str]) -> str:
@@ -547,6 +557,33 @@ def optimize(
     ``ledger`` scopes repeated hard failures to one payload shape and skips a
     strategy that keeps failing there.
     """
+    try:
+        return _optimize(text, max_passes=max_passes, max_ms=max_ms,
+                         min_saved_bytes=min_saved_bytes, strategies=strategies,
+                         validator=validator, ledger=ledger, combine=combine,
+                         triple=triple, memo=memo)
+    finally:
+        # Every path out of a search drops the reference the fence cache holds to
+        # the payload — including the early returns and an exception from a
+        # strategy. A library that exists to reduce memory pressure must not keep
+        # a compressed result alive.
+        _clear_fence_cache()
+
+
+def _optimize(
+    text: str,
+    *,
+    max_passes: int,
+    max_ms: float,
+    min_saved_bytes: int,
+    strategies: Sequence[Strategy] | None,
+    validator: Callable[[str, str], tuple[bool, list[str]]] | None,
+    ledger: failure.Ledger | None,
+    combine: bool,
+    triple: bool,
+    memo: _Memo | None,
+) -> Report:
+    """The body of :func:`optimize`; the caller owns the cache clear."""
     if not isinstance(text, str) or not text:
         return _empty_report()
     if max_passes <= 0:
@@ -670,9 +707,6 @@ def optimize(
     elapsed_ms = (time.monotonic() - started) * 1000.0
     failure.record_attempts(ledger, text, evaluations)
     duplicates_removed = sum(1 for item in evaluations if item.duplicate)
-    # The search is over: drop the reference the fence cache holds to the payload,
-    # so a compressed result is not kept alive until the next call.
-    _clear_fence_cache()
     return Report(
         text=current,
         evaluations=tuple(evaluations),
