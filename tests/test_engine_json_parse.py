@@ -75,6 +75,24 @@ def test_rejecting_a_large_non_json_payload_is_not_a_character_scan(sutra):
         f"{per_call_ms:.3f} ms per call; the character walk is back")
 
 
+def test_pathological_nesting_is_refused_before_the_parser_allocates(sutra):
+    # A 100k-deep document used to be walked character by character and rejected
+    # before parsing. With json.loads first, the shape must be refused before the
+    # parser is asked to build 100k nested lists. Counting the leading run does
+    # that in at most thirteen characters.
+    deep = nest(100_000)
+
+    runs = 20
+    start = time.perf_counter()
+    for _ in range(runs):
+        assert sutra.engine._parse_json_document(deep) is None
+    per_call_ms = (time.perf_counter() - start) / runs * 1000
+
+    assert per_call_ms < 1.0, (
+        f"rejecting a {len(deep)}-byte deeply nested payload took "
+        f"{per_call_ms:.3f} ms per call; the parser is probably building it")
+
+
 def test_the_fast_path_does_not_change_which_documents_are_treated_as_json(sutra):
     # Anything the old pre-scan accepted must still be a document, and anything
     # it refused must still be refused.
