@@ -10,7 +10,11 @@
   separators, so a text search for `"id": 4` still finds it. Nothing is omitted, so no
   recovery id is quoted and the store is not touched; a document that cannot be
   re-encoded faithfully (`Infinity`, changed top-level type, not smaller) is left
-  untouched and still reports `json-kept`.
+  untouched and still reports `json-kept`. Compaction only runs for a document the
+  field path could not touch at all: if a field rewrite applied but the result is still
+  over the cap, that smaller rewrite is returned with its markers and recovery ids
+  rather than re-rendering the un-rewritten document and reporting that nothing was
+  omitted.
 
 - The compression engine has a Rust core behind the same Python API. `rust/parsers-rs`
   scans a tool result for the 26 supported families in one pass (`parsers.find` 56.17 ms →

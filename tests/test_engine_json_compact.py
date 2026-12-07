@@ -145,14 +145,55 @@ def test_a_compacted_document_may_still_exceed_the_budget(sutra):
 
 def test_a_long_field_still_takes_the_field_path(sutra):
     # A document with one field over the per-field budget is compressed by the
-    # field path, which keeps the marker and the recovery id.
+    # field path, which keeps the marker and the recovery id. Asserting the
+    # specific rule matters: a looser `startswith("json-")` also passes when the
+    # compact branch overwrites the field path's stats.
     payload = json.dumps({"body": "z" * 40_000}, indent=2)
     ref = sutra.engine.Ref("su_" + "b" * 32, 168)
 
     out, stats = compress(sutra, payload, ref=ref)
 
-    assert stats["rule"].startswith("json-")
+    assert stats["rule"] == "json-fields"
+    assert stats["omitted_bytes"] > 0
+    assert stats["partial"] is True
+    assert ref.id in out
     assert json.loads(out) is not None
+
+
+def test_a_field_rewrite_over_budget_is_not_clobbered_by_compaction(sutra):
+    # The field path can rewrite every field and still not fit: 96 prose fields
+    # come to 28.6 kB against a 24,576-byte cap. Compacting afterwards would
+    # re-render the *un-rewritten* document and report `json-compact` with
+    # `omitted_bytes: 0` for work that did omit bytes. The smaller field rewrite
+    # is returned instead, so the markers and the recovery ids survive.
+    payload = json.dumps(
+        {f"f{i}": "the deployment failed because the database was "
+                 "unreachable. " * 160 for i in range(96)}, indent=2)
+    ref = sutra.engine.Ref("su_" + "f" * 32, 168)
+
+    out, stats = compress(sutra, payload, ref=ref, max_bytes=24_576)
+
+    assert stats["rule"] == "json-fields"
+    assert stats["omitted_bytes"] > 0
+    assert stats["partial"] is True
+    assert "[sutra:" in out
+    assert ref.id in out
+    assert len(out.encode()) < len(payload.encode())
+    assert json.loads(out) is not None
+
+
+def test_a_document_the_field_path_cannot_touch_is_still_compacted(sutra):
+    # The compaction fallback must survive the guard above: a short-string
+    # document has nothing for the field path to rewrite, so it still compacts.
+    payload = json.dumps(document(), indent=2)
+    document_view = sutra.engine._parse_json_document(payload)
+    assert sutra.engine._compress_json_values(document_view)[3] is False
+
+    out, stats = compress(sutra, payload)
+
+    assert stats["rule"] == "json-compact"
+    assert "[sutra:" not in out
+    assert json.loads(out) == json.loads(payload)
 
 
 def test_end_to_end_a_pretty_document_reaches_the_model_compacted(sutra):

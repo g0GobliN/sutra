@@ -1015,6 +1015,10 @@ def _compress_impl(text: str, *, max_bytes: int | None = None, head_bytes: int |
         fields = max(1, _count_json_strings(cls.document))
         skeleton = min(64, max_bytes // 8)
         share = max(256, (max_bytes - skeleton) // fields)
+        # The last field rewrite that was smaller than the original, even if it
+        # is still over the cap. It is the best the field path can do, and it
+        # is the one that carries the recovery ids for what it omitted.
+        smaller: tuple[str, dict[str, Any]] | None = None
         for _attempt in range(4):
             field_reserve = min(_MARKER_BUDGET, max(64, share // 2))
             new_doc, _, _, changed, applied, search_saved = _compress_json_values(
@@ -1027,17 +1031,32 @@ def _compress_impl(text: str, *, max_bytes: int | None = None, head_bytes: int |
             encoded_bytes = len(encoded.encode("utf-8"))
             if not _parses_as_json(encoded) or encoded_bytes >= original_bytes:
                 break
+            field_stats = {
+                "compressed_bytes": encoded_bytes, "changed": True,
+                "rule": "json-fields",
+                "omitted_bytes": max(0, original_bytes - encoded_bytes),
+                "partial": True,
+                "search_applied": "+".join(dict.fromkeys(applied)),
+                "search_saved_bytes": search_saved,
+            }
             if encoded_bytes <= max_bytes:
-                stats.update(compressed_bytes=encoded_bytes, changed=True,
-                             rule="json-fields",
-                             omitted_bytes=max(0, original_bytes - encoded_bytes),
-                             partial=True,
-                             search_applied="+".join(dict.fromkeys(applied)),
-                             search_saved_bytes=search_saved)
+                stats.update(**field_stats)
                 return encoded, stats
+            smaller = (encoded, field_stats)
             if share <= 256:
                 break
             share = max(256, int(share * 0.75))
+        # Compaction only applies to a document the field path could not touch.
+        # If it *did* rewrite and the result is still over the cap, re-rendering
+        # the original without indentation would drop that rewrite on the floor
+        # and report `json-compact`, whose `omitted_bytes: 0` would then be a
+        # false claim about work that did omit bytes. The smaller rewrite is the
+        # honest answer: it is closer to the cap than the input and it quotes
+        # the ids for what it removed.
+        if smaller is not None:
+            encoded, field_stats = smaller
+            stats.update(**field_stats)
+            return encoded, stats
         compact, compact_stats = _compact_json(cls.document, text, ref)
         if compact is not None:
             stats.update(**compact_stats)
