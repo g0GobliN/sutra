@@ -55,6 +55,7 @@ change:
 
 from __future__ import annotations
 
+import importlib
 import logging
 import os
 from typing import Any
@@ -74,8 +75,12 @@ from . import config as _config
 from . import metrics
 from . import policy
 
-# name -> (module, attribute); the module is imported when the name is first read.
-_LAZY: dict[str, tuple[str, str]] = {
+# One table, two kinds of entry, so there is no second mechanism to drift from:
+#   "name":      ("module", "attribute")  -> a name lifted out of a submodule
+#   "mod:name":  ("module", None)         -> the submodule itself, as an attribute
+# `config`, `metrics` and `policy` are imported eagerly above; they have no entry
+# here because they are already present.
+_LAZY: dict[str, tuple[str, str | None]] = {
     "NO_COMPRESS_TOOLS": ("core", "NO_COMPRESS_TOOLS"),
     "Outcome": ("core", "Outcome"),
     "outcome_json": ("core", "outcome_json"),
@@ -83,6 +88,10 @@ _LAZY: dict[str, tuple[str, str]] = {
     "process_text": ("core", "process_text"),
     "restore": ("core", "restore"),
     "should_bypass": ("core", "should_bypass"),
+    # Backward-compatible name: before the seam extraction this was the plugin's
+    # own function. Declared here, at definition time, so it cannot be read before
+    # the alias exists.
+    "compress_result": ("core", "process_result"),
     "Classification": ("engine", "Classification"),
     "Ref": ("engine", "Ref"),
     "classify": ("engine", "classify"),
@@ -90,47 +99,41 @@ _LAZY: dict[str, tuple[str, str]] = {
     "compress": ("engine", "compress"),
     "config_from_env": ("engine", "config_from_env"),
     "strip_ansi": ("engine", "strip_ansi"),
-    # Private names that tests and helpers reach for: keep them resolving the same
-    # way instead of breaking an import nobody expected to change.
     "_DEFAULT_MAX_BYTES": ("engine", "_DEFAULT_MAX_BYTES"),
+    # Submodules reached as attributes by the CLI, the hooks and the tests.
     "_store": ("store", None),
-    "_config": ("config", None),
     "_prompt": ("prompt", None),
+    "core": ("core", None),
+    "engine": ("engine", None),
+    "store": ("store", None),
+    "prompt": ("prompt", None),
+    "replay": ("replay", None),
+    "recovery": ("recovery", None),
+    "cost": ("cost", None),
+    "optimize": ("optimize", None),
+    "orchestrator": ("orchestrator", None),
+    "parsers": ("parsers", None),
+    "reuse": ("reuse", None),
+    "scoring": ("scoring", None),
+    "preserve": ("preserve", None),
+    "failure": ("failure", None),
 }
-
-# Modules the private helpers below reach for on first use.
-# Submodules that must stay importable as attributes (`sutra.core.process_result`)
-# without being loaded at package-import time. `core`, `engine` and `config` are
-# here because the CLI and the hooks reach for them as attributes.
-_LAZY_MODULES = (
-    "prompt", "replay", "recovery", "store",
-    "core", "engine", "config", "cost", "optimize", "orchestrator",
-    "parsers", "policy", "metrics", "reuse", "scoring", "preserve", "failure",
-)
 
 
 def __getattr__(name: str):
-    """Resolve a public name on first use (PEP 562)."""
+    """Resolve a name on first use (PEP 562), then cache it in this module."""
     target = _LAZY.get(name)
-    if target is not None:
-        module_name, attribute = target
-        import importlib
-
-        module = importlib.import_module(f"{__name__}.{module_name}")
-        value = module if attribute is None else getattr(module, attribute)
-        globals()[name] = value          # cache: the second read is a dict hit
-        return value
-    if name in _LAZY_MODULES:
-        import importlib
-
-        module = importlib.import_module(f"{__name__}.{name}")
-        globals()[name] = module
-        return module
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module_name, attribute = target
+    module = importlib.import_module(f"{__name__}.{module_name}")
+    value = module if attribute is None else getattr(module, attribute)
+    globals()[name] = value              # the second read is a dict hit
+    return value
 
 
 def __dir__():
-    return sorted(set(globals()) | set(_LAZY) | set(_LAZY_MODULES))
+    return sorted(set(globals()) | set(_LAZY))
 
 logger = logging.getLogger(__name__)
 
