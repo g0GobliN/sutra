@@ -1,16 +1,20 @@
 """The Rust patch detector stays exact after its literal prefilter.
 
-`looks_like_patch` now checks six literal markers and a leading `< ` before it
-runs the anchored regex. Measured 1.037 ms -> 0.041 ms on a 57 kB build log (25x),
-because the common payload has no patch marker at all and the literals turn that
-into a memchr scan instead of a line-by-line regex pass.
+`looks_like_patch` checks four literals (`diff --git `, `--- a/`, `+++ b/`,
+`@@ `), a `--- `/`+++ ` pair, and a `< ` at a line start, before it runs the
+anchored regexes. Measured 1.037 ms -> 0.041 ms on a 57 kB build log (25x): the
+common payload has no marker at all, so the literals turn a line-by-line regex
+pass into a memchr scan.
 
-The filter is exact by an argument, not by sampling: `diff_re` is anchored with
-`(?m)^`, so every match begins at a line start and must contain one of its
-alternatives' literals. But an argument is only as good as its counter-examples,
-and the first version of this filter was wrong — it missed `2c2\n< old\n---\n>
-new`, a change-command diff that contains no `diff --git`/`+++`/`@@` marker at
-all. These tests exist because that case was found by running, not by reading.
+**The filter is a superset, not a decider.** It can admit a payload the checks
+then reject — that direction is safe. It must never reject one the checks would
+accept, and every test here is aimed at that direction only. `candidate_is_patch`
+still decides; the filter only avoids the regex when the answer is certainly no.
+
+The first version of this filter was wrong and a Rust unit test caught it: it
+missed `2c2\n< old\n---\n> new` because a change-command diff contains none of
+the regex markers. These tests exist because that case was found by running, not
+by reading.
 """
 
 import random
@@ -121,11 +125,11 @@ def test_the_prefilter_is_not_a_decider(sutra):
 def test_the_prefilter_admits_every_row_position_the_check_accepts(sutra):
     """The prefilter must be a superset of the change-command path.
 
-    Python's `(?m)^` matches only at the start of the string or after `\n`, so a
-    `< ` row can only be reached from those positions — but the filter's `\r< `
-    case is deliberate slack, not a guess. This enumerates separators rather than
-    assuming: if a row position the check accepts were dropped by the filter, a
-    real patch would be classified as text.
+    The reference matches rows with `^< ` under `re.MULTILINE`, which anchors only
+    at the start of the string or after `\n`. So a row can only be reached from
+    those two positions, and the filter admits exactly them. The other separators
+    are in the list to prove the filter does *not* invent a row position for them:
+    CR, VT and FF are line boundaries to `str.splitlines` but not to `(?m)^`.
     """
     detector = rust_detector(sutra.engine)
     # The separators Python's `(?m)^` actually honours, plus the ones that must
