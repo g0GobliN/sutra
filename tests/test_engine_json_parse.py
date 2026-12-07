@@ -81,6 +81,61 @@ def test_pathological_nesting_is_refused_before_the_parser_runs(sutra, monkeypat
         assert sutra.engine._parse_json_document(payload) is None, payload[:20]
 
 
+def test_the_exact_stage_matches_a_reference_state_machine(sutra):
+    # The exact stage must agree with a plain string/escape walk on adversarial
+    # input. A regex version disagreed on three of 200,000 random strings over
+    # this alphabet (unterminated strings desynchronised it), which is why the
+    # state machine is used.
+    import random
+
+    rng = random.Random(4242)
+    alphabet = '[]{} "\\abn ,:1'
+    for _ in range(5_000):
+        text = "".join(rng.choice(alphabet) for _ in range(rng.randint(1, 30)))
+        assert sutra.engine._deep_exactly(text) == _reference_deep(text), text
+
+
+def _reference_deep(text, limit=12):
+    depth = 0
+    in_string = escaped = False
+    for char in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char == "[" or char == "{":
+            depth += 1
+            if depth > limit:
+                return True
+        elif depth and (char == "]" or char == "}"):
+            depth -= 1
+    return False
+
+
+def test_a_payload_cleared_by_the_exact_stage_still_reaches_the_parser(sutra, monkeypatch):
+    # The guard must not be over-eager: stage 1 says "maybe" for brackets inside a
+    # string, stage 2 clears it, and the document must still be parsed. This pins
+    # the two-stage contract in the direction the deep-payload test cannot.
+    calls = []
+    real = sutra.engine.json.loads
+
+    def counting(text, *args, **kwargs):
+        calls.append(text)
+        return real(text, *args, **kwargs)
+
+    monkeypatch.setattr(sutra.engine.json, "loads", counting)
+    payload = '{"k":"' + "[" * 40 + '"}'
+    assert sutra.engine._deep_by_bytes(payload) is True
+    assert sutra.engine._deep_exactly(payload) is False
+    assert sutra.engine._parse_json_document(payload) == {"k": "[" * 40}
+    assert calls, "the parser was not reached for a document stage 2 cleared"
+
+
 def test_the_guard_does_not_refuse_a_bracket_inside_a_string(sutra):
     # The cheap stage counts brackets blindly, so it says "maybe" here. The exact
     # stage must clear it: the brackets are string content, not nesting.
