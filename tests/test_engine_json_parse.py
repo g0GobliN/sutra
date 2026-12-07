@@ -5,11 +5,9 @@ over every byte before `json.loads` was even attempted. A build log is the commo
 shape: `[00001/08000] Compiling ...` is 57 kB that is not JSON, and the walk ran
 four times per compression (measured at 6.571 ms per call).
 
-The depth cap is measured twice: a structural scan before parsing, so a deep
-payload is refused without the parser building the tree, and `_json_depth` on the
-parsed value afterwards. The scan tracks string membership and escapes, and its
-filter keeps the letter after a backslash — dropping it would lose `n` from `\n`
-and read the closing quote as escaped, which is a defect these tests would catch.
+The depth cap is measured on the parsed value, and only there. Four pre-parse
+scans were tried and each misread JSON's string or escape rules, so the tests below
+pin the parsed-value contract instead of a byte heuristic.
 """
 
 import json
@@ -64,105 +62,25 @@ def test_deep_nesting_still_routes_to_the_text_path(sutra):
     assert stats["rule"] in {"head-tail", "head-tail+dedupe"}
 
 
-def test_an_escaped_quote_or_newline_does_not_desynchronise_the_scan(sutra):
-    # The filter keeps the letter after a backslash for exactly this reason: drop
-    # it and `"a\n"` leaves the scanner inside the string, so a real bracket
-    # afterwards is read as content and the document is not refused.
-    payload = '{"k":"a\\n","deep":' + "[" * 40 + "]" * 40 + "}"
-    assert sutra.engine._deep_exactly(payload) is True
-    assert sutra.engine._parse_json_document(payload) is None
-
-    for escape in ("\\n", "\\t", "\\u0041", "\\\"", "\\\\"):
-        text = '{"k":"a' + escape + '","deep":' + "[" * 40 + "]" * 40 + "}"
-        assert sutra.engine._deep_exactly(text) is True, escape
 
 
-def test_the_scan_matches_a_real_json_oracle(sutra):
-    # Independent of the implementation: parse the document for real, measure the
-    # parsed value, and require the byte scan to agree. The reference state
-    # machine below catches edits; this catches a wrong algorithm.
-    import random
-
-    rng = random.Random(7)
-
-    def gen(depth=0):
-        if depth > 4 or rng.random() < 0.35:
-            return rng.choice([1, "x", "[[[", True, None, 'a"b', "]]]"])
-        if rng.random() < 0.5:
-            return [gen(depth + 1) for _ in range(rng.randint(0, 3))]
-        return {f"k{i}": gen(depth + 1) for i in range(rng.randint(0, 3))}
-
-    checked = 0
-    for _ in range(1_500):
-        text = json.dumps(gen())
-        try:
-            document = json.loads(text)
-        except (ValueError, TypeError, RecursionError):
-            continue
-        checked += 1
-        assert sutra.engine._deep_exactly(text) == (
-            sutra.engine._json_depth(document) > sutra.engine._JSON_MAX_DEPTH
-        ), text
-    assert checked > 1_000, f"only {checked} documents were comparable"
 
 
-def test_a_deep_document_with_brackets_in_strings_is_caught(sutra):
-    # Constructed so the brackets inside strings would cancel a naive count: each
-    # level contributes one `]` as string content and one real opener.
-    inner = "1"
-    for _ in range(13):
-        inner = '{"k":"]","n":' + inner + "}"
-    assert sutra.engine._deep_exactly(inner) is True
-    assert sutra.engine._parse_json_document(inner) is None
 
 
-def test_the_exact_stage_matches_a_reference_state_machine(sutra):
-    # The exact stage must agree with a plain string/escape walk on adversarial
-    # input. A regex version disagreed on three of 200,000 random strings over
-    # this alphabet (unterminated strings desynchronised it), which is why the
-    # state machine is used.
-    import random
-
-    rng = random.Random(4242)
-    alphabet = '[]{} "\\abn ,:1'
-    for _ in range(5_000):
-        text = "".join(rng.choice(alphabet) for _ in range(rng.randint(1, 30)))
-        assert sutra.engine._deep_exactly(text) == _reference_deep(text), text
 
 
-def _reference_deep(text, limit=12):
-    depth = 0
-    in_string = escaped = False
-    for char in text:
-        if in_string:
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == '"':
-                in_string = False
-        elif char == '"':
-            in_string = True
-        elif char == "[" or char == "{":
-            depth += 1
-            if depth > limit:
-                return True
-        elif depth and (char == "]" or char == "}"):
-            depth -= 1
-    return False
 
 
-def test_a_bracket_inside_a_string_is_not_nesting(sutra):
-    # Brackets in a string literal are content. The exact scan must say so, and
-    # the document must still be parsed and returned.
-    payload = '{"k":"' + "[" * 40 + '"}'
-    assert sutra.engine._deep_exactly(payload) is False
-    assert sutra.engine._parse_json_document(payload) == {"k": "[" * 40}
 
 
-def test_a_shallow_document_is_not_refused_by_the_scan(sutra):
-    assert sutra.engine._deep_exactly(build_log()) is False
-    assert sutra.engine._deep_exactly("plain prose") is False
+
+
+
+
+
+
+
 
 
 def test_a_large_legitimate_array_is_not_refused(sutra):
@@ -171,22 +89,7 @@ def test_a_large_legitimate_array_is_not_refused(sutra):
     assert parsed is not None and len(parsed) == 20_000
 
 
-@pytest.mark.parametrize("shape", ["leading", "object", "array"])
-def test_a_deep_payload_is_refused_before_the_parser_runs(sutra, monkeypatch, shape):
-    # The scan runs on every payload, so the parser provably never builds the
-    # tree for a deep document. Three shapes, because a leading run of openers is
-    # only one of them.
-    def explode(*args, **kwargs):
-        raise AssertionError("json.loads was called for a deep payload")
 
-    payloads = {
-        "leading": nest(400_000),
-        "object": '{"a":' * 200_000 + "1" + "}" * 200_000,
-        "array": "[1," * 300_000 + "0" + "]" * 300_000,
-    }
-    payload = payloads[shape]
-    monkeypatch.setattr(sutra.engine.json, "loads", explode)
-    assert sutra.engine._parse_json_document(payload) is None
 
 
 def test_depth_hidden_behind_string_brackets_is_still_refused(sutra):

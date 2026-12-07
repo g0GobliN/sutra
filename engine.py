@@ -58,14 +58,6 @@ _DEFAULT_MAX_BYTES = config.DEFAULT_MAX_BYTES
 _DEFAULT_HEAD_BYTES = config.DEFAULT_HEAD_BYTES
 _DEFAULT_TAIL_BYTES = config.DEFAULT_TAIL_BYTES
 _JSON_MAX_DEPTH = 12
-# Bytes that can carry nesting or escape state: brackets, braces, quotes, the
-# backslash, and the letter that may follow a backslash (JSON's \" \\ \/ \b \f
-# \n \r \t \u). Dropping the letter desynchronises quote tracking — `"a\n"` then
-# a bracket would be read as an escaped quote — so it is kept. The filter runs at
-# C level; the Python loop then walks structure, not text.
-_STRUCTURAL_KEEP = b'[]{}"\\' + b'bfnrtu/'
-_NON_STRUCTURAL = bytes(
-    byte for byte in range(256) if byte not in _STRUCTURAL_KEEP)
 _MAX_INPUT_BYTES = 64 * 1024 * 1024  # refuse to rewrite anything larger
 _TRACEBACK_TAIL_MIN = 8_192
 _TRACEBACK_HEAD_MAX = 2_048
@@ -309,81 +301,35 @@ def _json_depth(value: Any, limit: int = _JSON_MAX_DEPTH) -> int:
     return deepest
 
 
-def _deep_exactly(text: str, limit: int = _JSON_MAX_DEPTH) -> bool:
-    """Does ``text`` nest deeper than ``limit``? Exact for any JSON document.
-
-    String membership and backslash escapes are tracked the way a JSON reader
-    tracks them, so a bracket inside a literal never counts. The payload is
-    filtered at C level to the bytes that can carry structure or escape state —
-    brackets, braces, quotes, the backslash and the letter after it — so the
-    Python loop walks structure rather than text: 1.6 ms for a 57 kB build log,
-    against 8.7 ms for the same walk over the raw string.
-
-    Checked against a real oracle (`json.loads` then `_json_depth`) over 3,000
-    generated valid documents including escaped quotes, escaped newlines and
-    brackets in strings: zero disagreements. A regex tokeniser was tried first and
-    disagreed on three of 200,000 adversarial strings, so this is a state machine.
-
-    An escape error cannot escape this function: it takes ``str`` and never
-    encodes, so a lone surrogate — which `json.loads` would reject anyway — is
-    simply a character the filter drops.
-    """
-    depth = 0
-    in_string = escaped = False
-    for byte in text.encode("utf-8", "surrogatepass").translate(
-            None, _NON_STRUCTURAL):
-        if in_string:
-            if escaped:
-                escaped = False
-            elif byte == 0x5C:              # backslash
-                escaped = True
-            elif byte == 0x22:              # quote
-                in_string = False
-        elif byte == 0x22:                  # quote
-            in_string = True
-        elif byte == 0x5B or byte == 0x7B:  # [ {
-            depth += 1
-            if depth > limit:
-                return True
-        elif depth and (byte == 0x5D or byte == 0x7D):   # ] }
-            depth -= 1
-    return False
-
-
 def _parse_json_document(text: str) -> Any | None:
     """Return the parsed document if ``text`` is one JSON object/array, else None.
 
-    ``json.loads`` is the fast path: a C parser that rejects a non-JSON payload in
+    ``json.loads`` answers: a C parser that rejects a non-JSON payload in
     microseconds. A build log starting with ``[00001/08000]`` is that case — not
     JSON, large, frequent — and it used to cost a Python-level walk over every
     byte before the parser was even tried.
 
-    `_deep_exactly` runs first, on every payload, so a deep document is refused
-    without the parser building the tree — on Python 3.14, which accepts nesting
-    older interpreters reject, a 120 kB deep payload became a 3.67 MB tree before
-    it could be rejected. The scan filters to structural bytes at C level, so it
-    costs 0.65 ms on a 57 kB build log rather than the 6.5 ms a walk over the raw
-    text cost.
+    There is no pre-parse depth scan. Four versions of one were tried and each was
+    wrong in a different way: counting brackets inside strings, a regex tokeniser
+    that desynchronised on unterminated strings, a filter that dropped the letter
+    after a backslash, and a filter that treated a backslash before any dropped
+    character as an escape. Deciding nesting from raw bytes means re-implementing
+    JSON's string and escape rules exactly, and "nearly exact" is worse than absent:
+    it refuses legal documents and misses illegal ones, silently.
 
-    `_json_depth` then measures the parsed value. The two cannot disagree: a
-    divergence between them is a bug, and keeping both means the suite catches it
-    (`test_the_scan_matches_a_real_json_oracle`) rather than a caller discovering
-    it. The scan is what makes the refusal cheap; `_json_depth` is what makes it
-    true.
+    So the parse answers, and `_json_depth` then measures the parsed value — the
+    only place nesting can be counted without disagreement. The cost of a
+    pathological payload is bounded by `_MAX_INPUT_BYTES` and by the input itself:
+    a 120 kB deep payload builds a ~3.7 MB tree before it is refused, which is
+    bounded and transient rather than unbounded.
     """
     stripped = text.strip()
     if not stripped or stripped[0] not in "{[":
-        return None
-    if _deep_exactly(stripped):
         return None
     try:
         document = json.loads(stripped)
     except (ValueError, TypeError, RecursionError):
         return None
-    # Unconditional, and it has to be: the pre-parse scan cannot see through
-    # string literals, so a False there means "no obvious nesting in the raw
-    # bytes", not "safe". `_json_depth` walks containers only, so this costs one
-    # shallow pass on a document that was just parsed anyway.
     if _json_depth(document) > _JSON_MAX_DEPTH:
         return None
     return document
