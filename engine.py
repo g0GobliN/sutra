@@ -325,14 +325,16 @@ def _parse_json_document(text: str) -> Any | None:
     # bytes gets them wrong (a `\n` escape loses its `n` but keeps its
     # backslash, which desynchronises quote tracking). Python 3.14's parser
     # accepts nesting older interpreters reject, so this keeps every
-    # interpreter on the same bounded text path.
-    # A leading run of openers is refused before the parser is asked to build it:
-    # no string can open before the first non-opener, so thirteen consecutive
-    # `[`/`{` characters mean depth > 12 with certainty — this cannot refuse a
-    # legal document, and it costs at most thirteen characters. That is the
-    # canonical pathological shape (`[[[[...`); nesting spread across a document
-    # is bounded by the parser's own recursion limit and by `_MAX_INPUT_BYTES`,
-    # and is then checked exactly below.
+    # interpreter on the same bounded text path. For an accepted document the
+    # walk visits every node once — that is the price of an exact answer, and it
+    # is the same order as the parse that just produced the tree.
+    # A leading run of openers short-circuits the canonical `[[[[...` shape:
+    # thirteen consecutive `{`/`[` before any other character mean depth > 12 with
+    # certainty, at most thirteen characters of work, and no legal document can
+    # match it. It is a shortcut for that one shape, not the general bound —
+    # nesting spread across a document (`{"a":{"b":...}}`) still reaches the
+    # parser, and work there is bounded by the parser's own recursion limit and by
+    # `_MAX_INPUT_BYTES`. `_json_depth` below is what enforces the cap exactly.
     run = 0
     for char in stripped:
         if char not in "{[":
