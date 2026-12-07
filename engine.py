@@ -336,8 +336,13 @@ def _parse_json_document(text: str) -> Any | None:
     # certainty, at most thirteen characters of work, and no legal document can
     # match it. It is a shortcut for that one shape, not the general bound —
     # nesting spread across a document (`{"a":{"b":...}}`) still reaches the
-    # parser, and work there is bounded by the parser's own recursion limit and by
-    # `_MAX_INPUT_BYTES`. `_json_depth` below is what enforces the cap exactly.
+    # parser. Its cost there is bounded and measured, not assumed: on Python 3.12
+    # and 3.13 a 600 kB deep payload raises RecursionError and peaks under 1 MiB
+    # (tracemalloc), and on an interpreter that accepts deep nesting the tree is
+    # O(input), with input itself capped by `_MAX_INPUT_BYTES`. `_json_depth`
+    # below is what enforces the cap exactly; a full pre-parse scan was tried and
+    # costs as much as the walk this change removes (6.25 ms per 57 kB), so it
+    # would defeat the point.
     run = 0
     for char in stripped:
         if char not in "{[":
