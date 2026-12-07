@@ -114,11 +114,13 @@ fn may_contain_diff(candidate: &str) -> bool {
     // The `change-command` path (`2c2` + `< ` + `> `) needs none of the markers
     // above. Its `< ` row starts a line, so match it there and not anywhere: a
     // build log with `error: < foo` in prose should still take the fast path.
-    // Line endings that count as "start of line" are exactly the ones
-    // `split_lines` honours and that can precede a row: LF, CR, and byte zero.
-    candidate.starts_with("< ")
-        || candidate.contains("\n< ")
-        || candidate.contains("\r< ")
+    //
+    // Exactly two positions are possible, matching `lt_re`'s `(?m)^` and nothing
+    // more: byte zero, or after an LF (which covers CRLF, since the LF is what
+    // anchors). A bare CR is *not* a line start to Python's multiline `^`, so it
+    // is deliberately not admitted — slack here would only widen the filter past
+    // what the reference can accept, which is the direction that hides bugs.
+    candidate.starts_with("< ") || candidate.contains("\n< ")
 }
 
 fn candidate_is_patch(candidate: &str) -> bool {
@@ -247,7 +249,9 @@ mod prefilter_tests {
         // A real row, at byte zero and after LF and CR.
         assert!(may_contain_diff("< old\n> new\n"));
         assert!(may_contain_diff("2c2\n< old\n> new\n"));
-        assert!(may_contain_diff("2c2\r< old\r> new\r"));
+        assert!(may_contain_diff("2c2\r\n< old\r\n> new\r\n"));
+        // A bare CR is not a line start to `(?m)^`, so it is not admitted.
+        assert!(!may_contain_diff("2c2\r< old\r> new\r"));
     }
 
     #[test]

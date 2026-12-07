@@ -128,6 +128,9 @@ def test_the_prefilter_admits_every_row_position_the_check_accepts(sutra):
     real patch would be classified as text.
     """
     detector = rust_detector(sutra.engine)
+    # The separators Python's `(?m)^` actually honours, plus the ones that must
+    # *not* be treated as line starts. Bare CR, VT and FF are in the list so the
+    # test proves the filter does not invent a row position for them.
     separators = ["\n", "\r\n", "\r", "\x0b", "\x0c", " ", "\n\n"]
 
     checked = 0
