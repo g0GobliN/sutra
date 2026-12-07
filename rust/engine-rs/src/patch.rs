@@ -83,12 +83,17 @@ fn split_lines(s: &str) -> Vec<&str> {
 
 /// Literal substrings any `diff_re` match must contain.
 ///
-/// `diff_re` is anchored with `(?m)^`, so a match starts at a line beginning
-/// and one of these literals must appear in the text for the regex to have
-/// anything to find. Checking them first turns the common case — a payload with
-/// no patch marker at all — into a memchr scan instead of a line-by-line regex
-/// pass: measured 3.1x faster on a 57 kB build log, and exact by the argument
-/// above rather than by sampling alone.
+/// `diff_re` is anchored with `(?m)^`, so a match starts at a line beginning and
+/// one of these literals must appear for the regex to have anything to find.
+/// Checking them first turns the common case — a payload with no marker at all —
+/// into a memchr scan instead of a line-by-line regex pass: measured 3.1x faster
+/// on a 57 kB build log.
+///
+/// This is a **superset filter, never a decider**. It may admit a payload the
+/// checks then reject — that direction is safe and costs only a wasted regex.
+/// The direction that must never happen is rejecting one the checks would accept,
+/// which is what the parity tests in `tests/test_patch_detector_parity.py` exist
+/// to catch. A new literal is safe to add only if the checks can consume it.
 const PATCH_LITERALS: [&str; 4] = [
     "diff --git ",
     "--- a/",
