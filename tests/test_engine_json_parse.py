@@ -132,3 +132,9 @@ def test_the_fast_path_does_not_change_which_documents_are_treated_as_json(sutra
 def test_depth_of_non_containers_is_not_reported_as_deep(sutra, value):
     # A scalar root legitimately reports 0 and must never be read as "deep".
     assert sutra.engine._json_depth(value) <= 1
+
+
+@pytest.mark.parametrize("text", ["5", '"text"', "null", "true", " 5 "])
+def test_a_bare_scalar_is_not_a_document(sutra, text):
+    # Only an object or an array is a document; a scalar is left to the text path.
+    assert sutra.engine._parse_json_document(text) is None
