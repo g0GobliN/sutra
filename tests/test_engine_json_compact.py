@@ -200,7 +200,7 @@ def test_field_path_accounting_matches_the_reported_bytes(sutra):
     # `omitted_bytes` must equal the size delta of the document whose
     # `compressed_bytes` is reported, or a caller comparing the two cannot
     # reconcile them. A field rewrite re-encodes the whole document, so the
-    # delta is measured on the document, not on the field subtotal.
+    # delta is measured on the document.
     payload = json.dumps({"body": "z" * 40_000}, indent=2)
     ref = sutra.engine.Ref("su_" + "b" * 32, 168)
 
