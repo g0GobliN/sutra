@@ -99,6 +99,37 @@ def test_a_document_under_the_cap_still_parses(sutra):
     assert sutra.engine._parse_json_document(json.dumps(big)) is not None
 
 
+def test_a_wide_oversized_payload_is_not_parsed(sutra, monkeypatch):
+    # The size cap, exercised on its own: a wide, shallow array over the cap has no
+    # nesting at all, so only the cap can stop it. This is the realistic case — a
+    # huge tool result, not a pathological one.
+    def explode(*args, **kwargs):
+        raise AssertionError("json.loads was called for an oversized wide payload")
+
+    cap = sutra.engine._JSON_PARSE_MAX_BYTES
+    wide = "[" + ",".join(str(i) for i in range(cap // 3)) + "]"
+    assert len(wide.encode()) > cap
+    assert sutra.engine._json_depth(json.loads(wide)) == 1  # shallow
+
+    monkeypatch.setattr(sutra.engine.json, "loads", explode)
+    assert sutra.engine._parse_json_document(wide) is None
+
+
+def test_a_document_between_the_cap_and_64_MiB_takes_the_text_path(sutra):
+    # Pinning the deliberate routing change: a valid document over the parse cap is
+    # not a JSON document as far as this function is concerned, and the text path
+    # compresses it without building a tree.
+    cap = sutra.engine._JSON_PARSE_MAX_BYTES
+    rows = [f"row {i} " + "x" * 40 for i in range(cap // 40)]
+    big = "[\n" + ",\n".join(f'"{r}"' for r in rows) + "\n]"
+    assert cap < len(big.encode()) < sutra.engine._MAX_INPUT_BYTES
+
+    assert sutra.engine._parse_json_document(big) is None
+    out, stats = sutra.engine.compress(big, max_bytes=24_576,
+                                       head_bytes=12_288, tail_bytes=6_144)
+    assert stats["changed"] is True and len(out.encode()) < len(big.encode())
+
+
 def test_deep_nesting_still_routes_to_the_text_path(sutra):
     out, stats = sutra.engine.compress(nest(100_000))
     assert stats["rule"] in {"head-tail", "head-tail+dedupe"}
