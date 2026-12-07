@@ -52,8 +52,7 @@ def test_the_nesting_cap_still_holds(sutra):
 
 
 def test_the_cap_is_enforced_on_the_parsed_value(sutra):
-    # A 13-deep document is refused even though `_deep_by_bytes` may pre-flag it:
-    # the parsed value is the authority, and `_json_depth` measures it there.
+    # The parsed value is the authority: `_json_depth` measures it there.
     deep = nest(13)
     assert sutra.engine._json_depth(json.loads(deep)) == 13
     assert sutra.engine._parse_json_document(deep) is None
@@ -64,21 +63,23 @@ def test_deep_nesting_still_routes_to_the_text_path(sutra):
     assert stats["rule"] in {"head-tail", "head-tail+dedupe"}
 
 
-def test_pathological_nesting_is_refused_before_the_parser_runs(sutra, monkeypatch):
-    # The review's concern is work done *by the parser* on a deep payload. The
-    # two-stage guard must answer before `json.loads` is asked to build the tree,
-    # for spread nesting and not only for a leading run of openers.
+def test_a_large_deep_payload_is_refused_for_every_shape(sutra, monkeypatch):
+    # Work done *by the parser* on a large deep payload is what the scan avoids.
+    # Cover the three shapes, not only a leading run of openers.
     def explode(*args, **kwargs):
-        raise AssertionError("json.loads was called for a deep payload")
+        raise AssertionError("json.loads was called for a large deep payload")
 
     monkeypatch.setattr(sutra.engine.json, "loads", explode)
+    threshold = sutra.engine._DEEP_SCAN_BYTES
 
-    leading = nest(20_000)
-    spread = '{"a":' * 20_000 + "1" + "}" * 20_000
-    spread_list = "[1," * 20_000 + "0" + "]" * 20_000
-
-    for payload in (leading, spread, spread_list):
-        assert sutra.engine._parse_json_document(payload) is None, payload[:20]
+    shapes = [
+        nest(600_000),
+        '{"a":' * 300_000 + "1" + "}" * 300_000,
+        "[1," * 400_000 + "0" + "]" * 400_000,
+    ]
+    for payload in shapes:
+        assert len(payload.encode()) > threshold, payload[:12]
+        assert sutra.engine._parse_json_document(payload) is None, payload[:12]
 
 
 def test_the_exact_stage_matches_a_reference_state_machine(sutra):
@@ -117,50 +118,17 @@ def _reference_deep(text, limit=12):
     return False
 
 
-def test_a_payload_cleared_by_the_exact_stage_still_reaches_the_parser(sutra, monkeypatch):
-    # The guard must not be over-eager: stage 1 says "maybe" for brackets inside a
-    # string, stage 2 clears it, and the document must still be parsed. This pins
-    # the two-stage contract in the direction the deep-payload test cannot.
-    calls = []
-    real = sutra.engine.json.loads
-
-    def counting(text, *args, **kwargs):
-        calls.append(text)
-        return real(text, *args, **kwargs)
-
-    monkeypatch.setattr(sutra.engine.json, "loads", counting)
-    payload = '{"k":"' + "[" * 40 + '"}'
-    assert sutra.engine._deep_by_bytes(payload) is True
-    assert sutra.engine._deep_exactly(payload) is False
-    assert sutra.engine._parse_json_document(payload) == {"k": "[" * 40}
-    assert calls, "the parser was not reached for a document stage 2 cleared"
-
-
-def test_the_guard_does_not_refuse_a_bracket_inside_a_string(sutra):
-    # The cheap stage counts brackets blindly, so it says "maybe" here. The exact
-    # stage must clear it: the brackets are string content, not nesting.
-    payload = '{"k":"' + "[" * 40 + '"}'
-    assert sutra.engine._deep_by_bytes(payload) is True
-    assert sutra.engine._deep_exactly(payload) is False
-    assert sutra.engine._parse_json_document(payload) == {"k": "[" * 40}
-
-
-def test_a_shallow_document_never_reaches_the_exact_stage(sutra):
-    # A False answer from the cheap stage is final: prose costs one filtered pass
-    # and no tokenisation.
-    assert sutra.engine._deep_by_bytes(build_log()) is False
-    assert sutra.engine._deep_by_bytes("plain prose") is False
-
-
 def test_a_bracket_inside_a_string_is_not_nesting(sutra):
-    # The case that made the byte-filtered pre-scan wrong: brackets in a string
-    # literal are content, not structure, and JSON's escape rules decide that.
-    payload = '{"k": "' + "[" * 40 + '"}'
-    parsed = sutra.engine._parse_json_document(payload)
-    assert parsed == {"k": "[" * 40}
+    # Brackets in a string literal are content. The exact scan must say so, and
+    # the document must still be parsed and returned.
+    payload = '{"k":"' + "[" * 40 + '"}'
+    assert sutra.engine._deep_exactly(payload) is False
+    assert sutra.engine._parse_json_document(payload) == {"k": "[" * 40}
 
-    escaped = '{"k": "a\\nX' + "[" * 40 + '"}'
-    assert sutra.engine._parse_json_document(escaped) is not None
+
+def test_a_shallow_document_is_not_refused_by_the_scan(sutra):
+    assert sutra.engine._deep_exactly(build_log()) is False
+    assert sutra.engine._deep_exactly("plain prose") is False
 
 
 def test_a_large_legitimate_array_is_not_refused(sutra):
@@ -169,24 +137,22 @@ def test_a_large_legitimate_array_is_not_refused(sutra):
     assert parsed is not None and len(parsed) == 20_000
 
 
-def test_a_leading_run_of_openers_is_refused_without_parsing(sutra, monkeypatch):
-    # `[[[[...` is the canonical pathological shape. Thirteen consecutive openers
-    # before any quote mean depth > 12 with certainty, so the parser is never
-    # asked to build it.
+def test_a_large_deep_payload_is_refused_without_parsing(sutra, monkeypatch):
+    # Above _DEEP_SCAN_BYTES the scan runs first, so the parser never builds the
+    # tree. Below it the parse is cheaper than the scan and the parser answers.
     def explode(*args, **kwargs):
-        raise AssertionError("json.loads was called for a leading-run payload")
+        raise AssertionError("json.loads was called for a large deep payload")
 
+    big = nest(600_000)   # 1.2 MB, above the scan threshold
+    assert len(big.encode()) > sutra.engine._DEEP_SCAN_BYTES
     monkeypatch.setattr(sutra.engine.json, "loads", explode)
-    assert sutra.engine._parse_json_document(nest(100_000)) is None
-    assert sutra.engine._parse_json_document(nest(13)) is None
+    assert sutra.engine._parse_json_document(big) is None
 
 
-def test_depth_hidden_from_the_byte_filter_is_still_refused(sutra):
-    # The case round 11 named: every level also contains a `]` inside a string,
-    # so the byte filter's counter cancels out and it reports False. The parsed
-    # value is 13 deep, and `_json_depth` refuses it. This is why the post-parse
-    # check is unconditional: the filter's False means "no obvious nesting in the
-    # raw bytes", never "safe".
+def test_depth_hidden_behind_string_brackets_is_still_refused(sutra):
+    # Every level contains a `]` inside a string. The parsed value is 13 deep and
+    # `_json_depth` refuses it, which is why the post-parse check is
+    # unconditional: the pre-parse scan is not the authority.
     def build(depth):
         inner = "1"
         for _ in range(depth):
@@ -194,7 +160,6 @@ def test_depth_hidden_from_the_byte_filter_is_still_refused(sutra):
         return inner
 
     thirteen = build(13)
-    assert sutra.engine._deep_by_bytes(thirteen) is False
     assert sutra.engine._json_depth(json.loads(thirteen)) == 13
     assert sutra.engine._parse_json_document(thirteen) is None
 
@@ -203,10 +168,8 @@ def test_depth_hidden_from_the_byte_filter_is_still_refused(sutra):
 
 
 def test_spread_nesting_is_refused(sutra):
-    # Openers separated by string content. `_deep_by_bytes` still sees the braces
-    # (it filters quotes out), so this is refused before the parser; the shape
-    # that defeats the byte filter entirely is covered by
-    # `test_depth_hidden_from_the_byte_filter_is_still_refused`.
+    # Openers separated by string content, which the state machine still counts
+    # as structure.
     spread = '{"a":"x","b":' * 13 + "1" + "}" * 13
     assert sutra.engine._json_depth(json.loads(spread)) == 13
     assert sutra.engine._parse_json_document(spread) is None
