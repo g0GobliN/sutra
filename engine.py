@@ -63,7 +63,8 @@ _JSON_MAX_DEPTH = 12
 # proportional to its input before it can be refused; capping the input bounds
 # that tree. 1 MiB is far above any real tool result (the default budget is 24 KB)
 # and bounds the worst-case tree to a few tens of megabytes. A larger document is
-# still compressed by the text path.
+# still compressed by the text path — this is a deliberate routing change, not an
+# accident: a multi-megabyte document is not worth a tree that size.
 _JSON_PARSE_MAX_BYTES = 1 << 20
 _MAX_INPUT_BYTES = 64 * 1024 * 1024  # refuse to rewrite anything larger
 _TRACEBACK_TAIL_MIN = 8_192
@@ -330,8 +331,13 @@ def _parse_json_document(text: str) -> Any | None:
     a tree proportional to its input before it can be refused. So the input this
     function will parse is capped at `_JSON_PARSE_MAX_BYTES` (1 MiB): far above any
     real tool result, and small enough that the worst-case tree is tens of
-    megabytes. A larger document is not refused — it is handled by the text path,
-    which does not build a tree at all.
+    megabytes.
+
+    That cap is a deliberate routing change: a document between 1 MiB and
+    `_MAX_INPUT_BYTES` no longer takes the JSON path. It is not refused — the text
+    path compresses it and builds no tree — but a multi-megabyte document is not
+    worth the tree, and `test_a_document_between_the_cap_and_64_MiB_takes_the_text_path`
+    pins the behaviour rather than leaving it implied.
     """
     stripped = text.strip()
     if not stripped or stripped[0] not in "{[":
