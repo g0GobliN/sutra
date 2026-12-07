@@ -269,36 +269,55 @@ def _looks_like_patch_python(text: str) -> bool:
     return False
 
 
+def _json_depth(value: Any, limit: int = _JSON_MAX_DEPTH) -> int:
+    """Nesting depth of a parsed document, capped at ``limit``.
+
+    Uses an explicit stack so the check itself cannot hit the recursion limit a
+    pathological document would trigger. Returns as soon as ``limit`` is
+    exceeded, so a deeply nested value costs one walk, not a full one.
+    """
+    stack: list[tuple[Any, int]] = [(value, 1)]
+    deepest = 0
+    while stack:
+        current, depth = stack.pop()
+        if not isinstance(current, (dict, list)):
+            continue
+        if depth > deepest:
+            deepest = depth
+            if deepest > limit:
+                return deepest
+        child = depth + 1
+        if isinstance(current, dict):
+            stack.extend((item, child) for item in current.values())
+        else:
+            stack.extend((item, child) for item in current)
+    return deepest
+
+
 def _parse_json_document(text: str) -> Any | None:
-    """Return the parsed document if ``text`` is one JSON object/array, else None."""
+    """Return the parsed document if ``text`` is one JSON object/array, else None.
+
+    ``json.loads`` runs first: it is a C parser that rejects a non-JSON payload
+    in microseconds, where a Python-level character walk over the same bytes
+    costs milliseconds. A build log starting with ``[00001/08000]`` is the case
+    that matters — it is not JSON, it is large, and it is the common shape.
+
+    The depth cap still applies, and still bounds work on every interpreter:
+    Python 3.14's parser accepts nesting older ones reject with RecursionError,
+    so the parsed value is measured afterwards with an explicit stack. A
+    document deeper than ``_JSON_MAX_DEPTH`` returns None here, which keeps the
+    engine on its bounded text path.
+    """
     stripped = text.strip()
     if not stripped or stripped[0] not in "{[":
         return None
-    # Python 3.14's parser handles nesting that older interpreters reject with
-    # RecursionError. Refuse pathological depth here so it takes the same
-    # bounded text path on every supported interpreter.
-    depth = 0
-    in_string = escaped = False
-    for char in stripped:
-        if in_string:
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == "\"":
-                in_string = False
-        elif char == "\"":
-            in_string = True
-        elif char in "{[":
-            depth += 1
-            if depth > _JSON_MAX_DEPTH:
-                return None
-        elif char in "}]":
-            depth = max(0, depth - 1)
     try:
-        return json.loads(stripped)
+        document = json.loads(stripped)
     except (ValueError, TypeError, RecursionError):
         return None
+    if _json_depth(document) > _JSON_MAX_DEPTH:
+        return None
+    return document
 
 
 def _parses_as_json(text: str) -> bool:
