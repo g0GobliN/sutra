@@ -5,9 +5,10 @@ over every byte before `json.loads` was even attempted. A build log is the commo
 shape: `[00001/08000] Compiling ...` is 57 kB that is not JSON, and the walk ran
 four times per compression (measured at 6.571 ms per call).
 
-These tests pin the behaviour that must not change while the fast path stays
-fast: real documents parse, the nesting cap still holds on every interpreter, and
-the cost of a miss stays far below the cost of the walk it replaced.
+The depth cap is measured on the *parsed* value, because deciding it from the raw
+bytes means re-implementing JSON's string and escape rules — and a filter that
+drops non-structural bytes gets them wrong (a `\\n` escape loses its `n` but keeps
+its backslash, desynchronising quote tracking).
 """
 
 import json
@@ -50,67 +51,44 @@ def test_the_nesting_cap_still_holds(sutra):
     assert sutra.engine._parse_json_document(nest(100_000)) is None
 
 
+def test_the_cap_is_enforced_on_the_parsed_value(sutra):
+    # The guard that matters: `_json_depth` runs on what the parser returned, so a
+    # 13-deep document is refused even when the raw bytes do not look suspicious.
+    deep = nest(13)
+    assert sutra.engine._json_depth(json.loads(deep)) == 13
+    assert sutra.engine._parse_json_document(deep) is None
+
+
 def test_deep_nesting_still_routes_to_the_text_path(sutra):
     out, stats = sutra.engine.compress(nest(100_000))
     assert stats["rule"] in {"head-tail", "head-tail+dedupe"}
 
 
-def test_rejecting_a_large_non_json_payload_never_reaches_the_parser(sutra, monkeypatch):
-    # Deterministic, not timing-based. The guarantee is that the cost of deciding
-    # "not JSON" is proportional to the structural characters, not to the text:
-    # a 57 kB build log leaves only its brackets behind, so the Python-level walk
-    # is over 2,800 characters instead of 57,689.
-    payload = build_log()
-    assert len(payload.encode()) > 50_000
+def test_a_bracket_inside_a_string_is_not_nesting(sutra):
+    # The case that made the byte-filtered pre-scan wrong: brackets in a string
+    # literal are content, not structure, and JSON's escape rules decide that.
+    payload = '{"k": "' + "[" * 40 + '"}'
+    parsed = sutra.engine._parse_json_document(payload)
+    assert parsed == {"k": "[" * 40}
 
-    structural = payload.encode().translate(None, sutra.engine._STRUCTURAL_DROP)
-    assert len(structural) < len(payload) // 10, (
-        f"filter kept {len(structural)} of {len(payload)} characters; the walk "
-        "is no longer proportional to structure alone")
-    assert not sutra.engine._structural_depth_exceeds(payload)
-    assert sutra.engine._parse_json_document(payload) is None
-
-
-def test_pathological_nesting_is_refused_before_the_parser_allocates(sutra, monkeypatch):
-    # 100k deep must be refused without the parser being asked to build it: the
-    # allocation is exactly what this prevents. The sentinel proves the parser
-    # was never called for that input.
-    def explode(*args, **kwargs):
-        raise AssertionError("json.loads was called for a 100k-deep payload")
-
-    deep = nest(100_000)
-    monkeypatch.setattr(sutra.engine.json, "loads", explode)
-
-    assert sutra.engine._parse_json_document(deep) is None
-
-
-def test_spread_deep_nesting_is_also_refused_pre_parse(sutra, monkeypatch):
-    # The shape BOT-REVIEW named: `[1,[2,[3,...]]]` has no leading run of openers,
-    # so a leading-run guard cannot see it. It must be refused before the parser
-    # is asked to build it — including below the old 65,536-byte threshold, which
-    # is the case that used to slip through.
-    small = "[1," * 1_000 + "0" + "]" * 1_000
-    assert len(small.encode()) < 65_536
-
-    def explode(*args, **kwargs):
-        raise AssertionError("json.loads was called for spread deep nesting")
-
-    monkeypatch.setattr(sutra.engine.json, "loads", explode)
-    assert sutra.engine._parse_json_document(small) is None
+    escaped = '{"k": "a\\nX' + "[" * 40 + '"}'
+    assert sutra.engine._parse_json_document(escaped) is not None
 
 
 def test_a_large_legitimate_array_is_not_refused(sutra):
-    # The guard must not cost correctness: a wide (not deep) array is a normal
-    # document and parses.
     wide = "[" + ",".join(str(i) for i in range(20_000)) + "]"
-    assert not sutra.engine._structural_depth_exceeds(wide)
     parsed = sutra.engine._parse_json_document(wide)
     assert parsed is not None and len(parsed) == 20_000
 
 
+def test_a_wide_array_is_cheap_to_depth_check(sutra):
+    # `_json_depth` walks containers, not bytes; a 20k-element array costs one
+    # shallow pass, which is the price of an exact answer.
+    wide = list(range(20_000))
+    assert sutra.engine._json_depth(wide) == 1
+
+
 def test_the_fast_path_does_not_change_which_documents_are_treated_as_json(sutra):
-    # Anything the old pre-scan accepted must still be a document, and anything
-    # it refused must still be refused.
     accepted = ['{"a": 1}', "[1, 2, 3]", '  {"a": {"b": [true, null]}}  ']
     for text in accepted:
         assert sutra.engine._parse_json_document(text) is not None, text
@@ -122,6 +100,5 @@ def test_the_fast_path_does_not_change_which_documents_are_treated_as_json(sutra
 
 @pytest.mark.parametrize("value", [{"a": 1}, [1, 2], "text", 5, None])
 def test_depth_of_non_containers_is_not_reported_as_deep(sutra, value):
-    # `_json_depth` counts container nesting; a scalar root legitimately reports 0
-    # and must never be read as "deep".
+    # A scalar root legitimately reports 0 and must never be read as "deep".
     assert sutra.engine._json_depth(value) <= 1
