@@ -27,12 +27,12 @@ Measured through `scripts/sutra-cli.py compress` with an isolated `HERMES_HOME`
 | Input | Bytes in | Bytes out | Visible copy |
 |---|---:|---:|---|
 | 8,000 objects `{"id": i, "tag": "x"}` | 206,890 | 206,890 | byte-identical; 8,000 elements, every one an object |
-| 8,000 objects, `indent=2` | 318,892 | 206,890 | re-rendered without indentation (`json-compact`): 8,000 elements, every key and value unchanged |
+| 8,000 objects, `indent=2` | 318,892 | 318,892 | byte-identical: the compact form is 206,890 bytes, still over the 24,576-byte cap, so it is declined (`json-kept`) |
 | 4 long strings, 800 lines each | 31,568 | 21,528 | 4 elements, every one still a string; the marker is inside the first |
 
 For the first, the CLI reports `changed: false` and `id: null`; the benchmark
-reports the rule as `json-kept`. For the second the rule is `json-compact` and
-`id` is still `null`, because dropping indentation omits nothing and needs no
+reports the rule as `json-kept`. For the second the rule is also `json-kept` and
+`id` is `null`: compaction would omit nothing and need no
 recovery entry. For the third, the CLI reports
 `changed: true` and an id; `sutra restore --id <id> --mode full --max-bytes 65536` returns
 `status: ok`, `sha256_verified: true`, and the exact original text. The default
@@ -101,12 +101,13 @@ out" guard cannot detect this.
 - **Field-level compression (shipped).** Rewrite long string values in place.
   This keeps the array's length, element types and keys, and the original bytes
   remain recoverable. It is the only array compression SUTRA performs.
-- **Minify pretty-printed JSON (deferred, separate decision).** The 318,892-byte
-  pretty fixture would become 206,890 bytes (35.1% smaller) by re-encoding with
-  compact separators. That is not a preview and it keeps every value, but it
-  changes payloads that are currently returned byte-identically, changes
-  formatting, and inherits the existing duplicate-key normalization. It needs
-  its own decision and benchmark row; it is not part of this one.
+- **Minify pretty-printed JSON (shipped, bounded by the cap).** An over-budget
+  document whose bytes are mostly indentation is re-encoded with compact
+  separators, keeping every value. It applies only when the result fits
+  `max_bytes`: the 318,892-byte fixture above compacts to 206,890 bytes and is
+  therefore declined, while a 29,374-byte document compacts to 23,132 and is
+  returned rewritten. It changes formatting for the documents it does rewrite
+  and inherits the existing duplicate-key normalization.
 - **Opt-in element elision (deferred).** It needs a host-provided metadata
   channel or a consumer-declared schema that says the shortened array is
   acceptable. Neither exists today.

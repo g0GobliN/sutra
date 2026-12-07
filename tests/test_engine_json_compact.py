@@ -11,7 +11,7 @@ import json
 
 
 
-def document(records: int = 400) -> list:
+def document(records: int = 240) -> list:
     return [
         {
             "id": index,
@@ -69,7 +69,10 @@ def test_a_reference_is_never_spent_on_a_lossless_rewrite(sutra):
 
 
 def test_an_already_compact_document_is_left_alone(sutra):
-    payload = json.dumps(document(), separators=(",", ":"))
+    # 400 compact records are 38,718 bytes: over the cap with nothing to
+    # rewrite (no long string field, no indentation), so it is returned
+    # byte-identical and reported as `json-kept`.
+    payload = json.dumps(document(400), separators=(",", ":"))
 
     out, stats = compress(sutra, payload)
 
@@ -127,34 +130,33 @@ def test_a_document_that_cannot_be_measured_is_declined(sutra):
     assert stats == {}
 
 
-def test_a_compacted_document_may_still_exceed_the_budget(sutra):
-    # Nothing in this document is omission-able: every string is short, so the
-    # only available rewrite is to drop indentation. That rewrite is smaller but
-    # still over the cap, and the engine says so instead of implying a fit.
+def test_a_document_that_cannot_fit_keeps_its_original_bytes(sutra):
+    # Every string here is short, so indentation is the only thing that can go.
+    # 400 records compact to 38,718 bytes against a 24,576-byte cap, so the
+    # rewrite cannot honour the cap and the engine keeps the original instead of
+    # returning a document larger than the caller asked for.
     payload = json.dumps(document(400), indent=2)
     assert len(payload.encode()) > 24_576
 
     out, stats = compress(sutra, payload, max_bytes=24_576)
 
-    assert stats["rule"] == "json-compact"
-    assert len(out.encode()) > 24_576
-    assert stats["over_budget"] is True
-    assert len(out.encode()) < len(payload.encode())
-    assert json.loads(out) == json.loads(payload)
+    assert stats["rule"] == "json-kept"
+    assert stats["changed"] is False
+    assert out == payload
 
 
-def test_a_document_that_fits_after_compaction_is_not_flagged(sutra):
-    # The same rewrite on a document small enough to fit: `over_budget` must be
-    # False, or a caller cannot use the flag to tell the two cases apart.
-    # 120 records are 14,614 bytes pretty-printed and 11,492 compact.
-    payload = json.dumps(document(120), indent=2)
-    assert len(payload.encode()) > 12_288
+def test_a_document_that_fits_after_compaction_is_rewritten(sutra):
+    # 240 records are 29,374 bytes pretty-printed and 23,132 compact: over the
+    # 24,576-byte cap before the rewrite, under it after. That is the case
+    # compaction exists for.
+    payload = json.dumps(document(240), indent=2)
+    assert len(payload.encode()) > 24_576
 
-    out, stats = compress(sutra, payload, max_bytes=12_288)
+    out, stats = compress(sutra, payload, max_bytes=24_576)
 
     assert stats["rule"] == "json-compact"
-    assert stats["over_budget"] is False
-    assert len(out.encode()) <= 12_288
+    assert stats["changed"] is True
+    assert len(out.encode()) <= 24_576
     assert json.loads(out) == json.loads(payload)
 
 
@@ -171,17 +173,15 @@ def test_a_long_field_still_takes_the_field_path(sutra):
     assert stats["rule"] == "json-fields"
     assert stats["omitted_bytes"] > 0
     assert stats["partial"] is True
-    assert stats["over_budget"] is False
     assert ref.id in out
     assert json.loads(out) is not None
 
 
-def test_a_field_rewrite_over_budget_is_not_clobbered_by_compaction(sutra):
+def test_a_field_rewrite_that_cannot_fit_keeps_the_original(sutra):
     # The field path can rewrite every field and still not fit: 96 prose fields
-    # come to 28.6 kB against a 24,576-byte cap. Compacting afterwards would
-    # re-render the *un-rewritten* document and report `json-compact` with
-    # `omitted_bytes: 0` for work that did omit bytes. The smaller field rewrite
-    # is returned instead, so the markers and the recovery ids survive.
+    # come to 28.6 kB against a 24,576-byte cap. Returning that rewrite would
+    # hand the caller a document larger than the cap it asked for, so the
+    # original is kept and no partial result is claimed.
     payload = json.dumps(
         {f"f{i}": "the deployment failed because the database was "
                  "unreachable. " * 160 for i in range(96)}, indent=2)
@@ -189,14 +189,11 @@ def test_a_field_rewrite_over_budget_is_not_clobbered_by_compaction(sutra):
 
     out, stats = compress(sutra, payload, ref=ref, max_bytes=24_576)
 
-    assert stats["rule"] == "json-fields"
-    assert stats["omitted_bytes"] > 0
-    assert stats["partial"] is True
-    assert stats["over_budget"] is True
-    assert "[sutra:" in out
-    assert ref.id in out
-    assert len(out.encode()) < len(payload.encode())
-    assert json.loads(out) is not None
+    assert stats["rule"] == "json-kept"
+    assert stats["changed"] is False
+    assert out == payload
+    assert "[sutra:" not in out
+    assert ref.id not in out
 
 
 def test_a_document_the_field_path_cannot_touch_is_still_compacted(sutra):
