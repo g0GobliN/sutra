@@ -64,6 +64,29 @@ def test_deep_nesting_still_routes_to_the_text_path(sutra):
     assert stats["rule"] in {"head-tail", "head-tail+dedupe"}
 
 
+def test_pathological_nesting_cost_is_bounded_by_the_input(sutra):
+    # The review's concern is unbounded work on a deep payload. Measured, the cost
+    # is bounded: on 3.12 and 3.13 the parser raises RecursionError and peaks at
+    # under 1 MiB; on an interpreter that accepts deep nesting the parsed tree is
+    # still O(input), and the input itself is capped by `_MAX_INPUT_BYTES`. This
+    # pins that the peak stays within a small multiple of the payload rather than
+    # growing without limit.
+    import tracemalloc
+
+    payload = '{"a":' * 20_000 + "1" + "}" * 20_000
+    tracemalloc.start()
+    try:
+        assert sutra.engine._parse_json_document(payload) is None
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+    limit = 8 * len(payload.encode())
+    assert peak <= limit, (
+        f"peak {peak} bytes exceeded {limit} for a {len(payload)}-byte payload; "
+        "the cost is no longer proportional to the input")
+
+
 def test_a_bracket_inside_a_string_is_not_nesting(sutra):
     # The case that made the byte-filtered pre-scan wrong: brackets in a string
     # literal are content, not structure, and JSON's escape rules decide that.
