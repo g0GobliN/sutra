@@ -1,8 +1,8 @@
-"""The Rust patch detector stays exact after its literal prefilter.
+"""The Rust patch detector stays a superset of the Python reference.
 
 `looks_like_patch` checks four literals (`diff --git `, `--- a/`, `+++ b/`,
-`@@ `), a `--- `/`+++ ` pair, and a `< ` at a line start, before it runs the
-anchored regexes. Measured 1.037 ms -> 0.041 ms on a 57 kB build log (25x): the
+`@@ `), a `--- `/`+++ ` pair, and a `< ` at byte zero or after an LF, before it
+runs the anchored regexes. Measured 1.037 ms -> 0.041 ms on a 57 kB build log (25x): the
 common payload has no marker at all, so the literals turn a line-by-line regex
 pass into a memchr scan.
 
