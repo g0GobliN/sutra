@@ -58,6 +58,13 @@ _DEFAULT_MAX_BYTES = config.DEFAULT_MAX_BYTES
 _DEFAULT_HEAD_BYTES = config.DEFAULT_HEAD_BYTES
 _DEFAULT_TAIL_BYTES = config.DEFAULT_TAIL_BYTES
 _JSON_MAX_DEPTH = 12
+# Above this size a payload gets a structural-only depth pre-scan before the
+# parser is asked to build it. Below it, json.loads is cheap enough that the
+# scan would cost more than the parse it guards.
+_DEEP_SCAN_BYTES = 65_536
+_STRUCTURAL_ONLY = str.maketrans("", "", "".join(
+    chr(code) for code in range(0x10000)
+    if chr(code) not in '{}[]"\\'))
 _MAX_INPUT_BYTES = 64 * 1024 * 1024  # refuse to rewrite anything larger
 _TRACEBACK_TAIL_MIN = 8_192
 _TRACEBACK_HEAD_MAX = 2_048
@@ -296,6 +303,41 @@ def _json_depth(value: Any, limit: int = _JSON_MAX_DEPTH) -> int:
     return deepest
 
 
+def _structural_depth_exceeds(text: str, limit: int = _JSON_MAX_DEPTH) -> bool:
+    """True when ``text`` nests deeper than ``limit``, measured structurally.
+
+    Only braces, brackets, quotes and the backslash survive the ``str.translate``
+    filter, so the Python-level walk afterwards is proportional to the number of
+    structural characters rather than to the payload's text. A 57 kB build log
+    keeps 2,800 of them; prose keeps none. The filter itself is C-level.
+
+    String state is preserved (quotes and escapes are kept), so a brace inside a
+    string literal does not count as nesting. No escape handling is needed for
+    correctness here: an over-counted depth only refuses a document that the
+    real parser would also have had to walk.
+    """
+    depth = 0
+    in_string = escaped = False
+    for char in text.translate(_STRUCTURAL_ONLY):
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char in "{[":
+            depth += 1
+            if depth > limit:
+                return True
+        elif char in "}]":
+            if depth:
+                depth -= 1
+    return False
+
+
 def _parse_json_document(text: str) -> Any | None:
     """Return the parsed document if ``text`` is one JSON object/array, else None.
 
@@ -313,21 +355,21 @@ def _parse_json_document(text: str) -> Any | None:
     stripped = text.strip()
     if not stripped or stripped[0] not in "{[":
         return None
-    # `[[[[[...` (or `{{{...`) is the pathological shape that makes a parser
-    # allocate a deeply nested structure before any cap can be applied. Twelve
-    # openers in a row already exceed `_JSON_MAX_DEPTH`, so counting the leading
-    # run costs at most thirteen characters and refuses the shape before the
-    # parser is asked to build it. Nesting that is spread out instead of
-    # consecutive is caught by the depth check below, or by the RecursionError
-    # the parser raises on interpreters that recurse.
-    if len(stripped) > 0:
-        run = 0
-        for char in stripped:
-            if char not in "{[":
-                break
-            run += 1
-            if run > _JSON_MAX_DEPTH:
-                return None
+    # Refuse a pathological shape before the parser builds it. Two cheap guards:
+    # a leading run of openers (`[[[[...`) is caught in at most thirteen
+    # characters, and a large payload gets a structural-only walk whose cost is
+    # proportional to the number of braces, not to the payload's text. Small
+    # inputs skip the second guard: json.loads is cheap on them, and its own
+    # recursion limit already bounds the allocation.
+    run = 0
+    for char in stripped:
+        if char not in "{[":
+            break
+        run += 1
+        if run > _JSON_MAX_DEPTH:
+            return None
+    if len(stripped) > _DEEP_SCAN_BYTES and _structural_depth_exceeds(stripped):
+        return None
     try:
         document = json.loads(stripped)
     except (ValueError, TypeError, RecursionError):
