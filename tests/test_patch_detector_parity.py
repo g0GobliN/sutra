@@ -58,8 +58,38 @@ def test_the_two_implementations_agree_on_random_payloads(sutra):
     rng = random.Random(11)
     alphabet = "ab \n-+@dfitg/.0123|<>c\r\t"
 
-    for _ in range(20_000):
+    for _ in range(50_000):
         text = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 45)))
+        assert detector.looks_like_patch(text) == \
+            sutra.engine._looks_like_patch_python(text), repr(text)
+
+
+def test_the_two_implementations_agree_on_change_command_blocks(sutra):
+    """The regression class, fuzzed rather than hand-picked.
+
+    A random byte alphabet almost never produces `NcN` + `< ` + `> `, which is
+    exactly the shape the first prefilter dropped. This generator emits it
+    directly, with CRLF variants, so the class is covered by fuzzing and not only
+    by the two hand-written cases.
+    """
+    detector = rust_detector(sutra.engine)
+    rng = random.Random(23)
+    for _ in range(2_000):
+        eol = rng.choice(["\n", "\r\n"])
+        n = rng.randint(1, 40)
+        command = rng.choice([
+            f"{n}c{n}", f"{n}a{n + 1}", f"{n}d{n - 1}",
+            f"{n},{n + 2}c{n},{n + 2}", f"1,2d0",
+        ])
+        rows = []
+        kind = rng.choice(["both", "lt", "gt", "none"])
+        if kind in ("both", "lt"):
+            rows.append(f"< old {n}")
+        if kind == "both":
+            rows.append("---")
+        if kind in ("both", "gt"):
+            rows.append(f"> new {n}")
+        text = eol.join([command, *rows, ""])
         assert detector.looks_like_patch(text) == \
             sutra.engine._looks_like_patch_python(text), repr(text)
 
@@ -88,7 +118,8 @@ def test_the_switch_selects_the_python_path(sutra):
     """`SUTRA_RUST_PATCH=0` still forces the reference implementation."""
     probe = (
         "import sutra.engine as e;"
-        "print(e._RUST_PATCH is None)"
+        "print(e._RUST_PATCH is None, e._looks_like_patch('diff --git a/x b/x'),"
+        " e._looks_like_patch('plain text'))"
     )
     result = subprocess.run(
         [sys.executable, "-c", probe], capture_output=True, text=True, timeout=120,
@@ -96,4 +127,6 @@ def test_the_switch_selects_the_python_path(sutra):
         env={**__import__("os").environ, "PYTHONPATH": str(REPO_ROOT),
              "SUTRA_RUST_PATCH": "0"})
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "True", result.stdout
+    # The flag is off, and the public entry point still answers correctly
+    # through the Python reference.
+    assert result.stdout.strip() == "True True False", result.stdout

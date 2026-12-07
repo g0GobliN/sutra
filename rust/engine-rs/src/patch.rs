@@ -89,30 +89,30 @@ fn split_lines(s: &str) -> Vec<&str> {
 /// no patch marker at all — into a memchr scan instead of a line-by-line regex
 /// pass: measured 3.1x faster on a 57 kB build log, and exact by the argument
 /// above rather than by sampling alone.
-const PATCH_LITERALS: [&str; 7] = [
+const PATCH_LITERALS: [&str; 4] = [
     "diff --git ",
     "--- a/",
     "+++ b/",
     "@@ ",
-    "--- ",
-    "+++ ",
-    // The `change-command` path (`2c2` + `\n< ` + `\n> `) needs none of the
-    // markers above, so `<` at a line start must also survive the filter:
-    // `"2c2\n< old\n---\n> new"` is a patch with no other marker in it.
-    "\n< ",
 ];
 
 fn may_contain_diff(candidate: &str) -> bool {
-    if PATCH_LITERALS
-        .iter()
-        .any(|literal| candidate.contains(literal))
+    // The two-line head check needs `--- ` *and* `+++ `, so requiring both is
+    // still a superset of it and stops a lone `--- ` (a markdown horizontal rule)
+    // from paying for the regexes.
+    let head = candidate.contains("--- ") && candidate.contains("+++ ");
+    if head
+        || PATCH_LITERALS
+            .iter()
+            .any(|literal| candidate.contains(literal))
     {
         return true;
     }
-    // `\n< ` cannot see a `< ` at the very start of the payload, and a change
-    // command block can begin there: `"< old\n> new"` with `2c2` above it is
-    // the same shape one line later.
-    candidate.starts_with("< ")
+    // The `change-command` path (`2c2` + `< ` + `> `) needs none of the markers
+    // above. A `< ` row can sit at byte zero or after any line ending, so a
+    // plain `contains` is what covers it — the empty-line and CRLF cases both
+    // work because the character after `<` is what matters, not what precedes it.
+    candidate.contains("< ")
 }
 
 fn candidate_is_patch(candidate: &str) -> bool {
@@ -216,25 +216,28 @@ mod prefilter_tests {
     }
 
     #[test]
-    fn every_literal_belongs_to_one_of_the_three_paths() {
-        // Each literal must be consumed by something in `candidate_is_patch`, or
-        // it widens the filter for no reason. Three paths exist: `diff_re`,
-        // the two-line `--- `/`+++ ` head check, and the change-command `< `.
-        let head = ["--- ", "+++ "];
+    fn every_literal_is_one_the_regex_can_consume() {
+        // The head check and the change-command row are handled separately, so
+        // every entry here must be a literal one of `diff_re`'s alternatives
+        // contains — otherwise it only widens the filter.
         for literal in PATCH_LITERALS {
-            if head.contains(&literal) || literal == "\n< " {
-                continue;
-            }
             let sample = format!("{literal}payload");
             assert!(
                 super::diff_re().is_match(&sample),
-                "{literal:?} is not matched by diff_re and is not a head literal"
+                "{literal:?} is not matched by diff_re"
             );
         }
-        // And the regex alternatives themselves are all covered.
         for literal in ["diff --git ", "--- a/", "+++ b/", "@@ "] {
             assert!(PATCH_LITERALS.contains(&literal), "{literal:?} missing");
         }
+    }
+
+    #[test]
+    fn a_markdown_horizontal_rule_does_not_bypass_the_filter() {
+        // A lone `--- ` used to pass the head literals and pay for the regexes.
+        assert!(!may_contain_diff("# Title\n\n---\n\nprose\n"));
+        // Both head literals still do.
+        assert!(may_contain_diff("--- a\n+++ b\n"));
     }
 
     #[test]
