@@ -780,23 +780,26 @@ def _field_path(path: str, key: Any, index: int | None = None) -> str | None:
     return new
 
 
-def _compact_json(value: Any, text: str, ref: Ref | None, max_bytes: int
+def _compact_json(value: Any, text: str, ref: Ref | None
         ) -> tuple[str | None, dict[str, Any]]:
     """Render one document without its pretty-print whitespace.
 
     A pretty-printed document spends a third of its bytes on indentation and
     newlines that no JSON reader needs. Dropping them is a representation
     change, not an information loss: the decoded value is identical, the
-    top-level type is unchanged, and the result re-parses. It is therefore the
-    one rewrite the engine can make on a JSON document without a recovery
-    map — and the only way a document whose *strings* are all short still fits
-    a budget it currently fails.
+    top-level type is unchanged, and the result re-parses.
 
     Returns ``(rewritten, stats)``; ``(None, {})`` means "leave it alone",
     which is what a caller gets when the compact form is not smaller, does not
-    parse, changes the top-level type, or still exceeds the budget. A document
-    that already is compact never reaches here with a win, so the `json-kept`
-    rule keeps meaning "nothing safe was available".
+    parse, or changes the top-level type. A document that already is compact
+    never reaches here with a win, so the `json-kept` rule keeps meaning
+    "nothing safe was available".
+
+    The budget is deliberately not checked. This runs only after the field path
+    declined, which means the original was already over budget; a smaller
+    document that is still over budget is closer to the cap than the original,
+    never further from it, and the caller still sees the marker-less document it
+    would have seen either way.
     """
     # No recovery entry is needed or offered: the decoded document is
     # unchanged, so nothing is lost and the caller can re-serialize itself.
@@ -813,13 +816,31 @@ def _compact_json(value: Any, text: str, ref: Ref | None, max_bytes: int
         # reader rejects it. Refusing here leaves such a document alone.
         encoded = json.dumps(
             value, ensure_ascii=False, separators=(", ", ": "), allow_nan=False)
-    except (TypeError, ValueError):
+        # A decoded document can carry a lone surrogate, which ``json.dumps``
+        # wrote into ``encoded`` happily and this module then cannot measure.
+        # Declining keeps a half-written, unmeasurable rewrite from becoming the
+        # output; the caller keeps the original bytes instead.
+        compact_bytes = len(encoded.encode("utf-8"))
+    except (TypeError, ValueError, UnicodeEncodeError):
         return None, {}
-    compact_bytes = len(encoded.encode("utf-8"))
-    original_bytes = len(text.encode("utf-8", "replace"))
+    # Same basis on both sides: the input is a str, so ``replace`` would be a
+    # no-op that only makes the comparison look safer than it is. An input that
+    # cannot be measured is not one this rewrite can be shown to shorten.
+    try:
+        original_bytes = len(text.encode("utf-8"))
+    except UnicodeEncodeError:
+        return None, {}
     if compact_bytes >= original_bytes:
         return None, {}
-    if type(json.loads(encoded)) is not type(value):
+    # ``json.dumps`` of a value it just accepted preserves the top-level type by
+    # construction, so this is a guard against a future caller passing something
+    # already serialised. It shares the failure mode it guards: an encoding this
+    # module can write but not read back is declined, not raised.
+    try:
+        reparsed = json.loads(encoded)
+    except ValueError:
+        return None, {}
+    if type(reparsed) is not type(value):
         return None, {}
     return encoded, {
         "compressed_bytes": compact_bytes,
@@ -1017,7 +1038,7 @@ def _compress_impl(text: str, *, max_bytes: int | None = None, head_bytes: int |
             if share <= 256:
                 break
             share = max(256, int(share * 0.75))
-        compact, compact_stats = _compact_json(cls.document, text, ref, max_bytes)
+        compact, compact_stats = _compact_json(cls.document, text, ref)
         if compact is not None:
             stats.update(**compact_stats)
             return compact, stats

@@ -106,11 +106,41 @@ def test_non_finite_numbers_are_never_compacted(sutra):
     document = sutra.engine._parse_json_document(payload)
     assert document is not None
 
-    compacted, stats = sutra.engine._compact_json(
-        document, payload, None, 24_576)
+    compacted, stats = sutra.engine._compact_json(document, payload, None)
 
     assert compacted is None
     assert stats == {}
+
+
+def test_a_document_that_cannot_be_measured_is_declined(sutra):
+    # `json.dumps` writes a lone surrogate into its output happily, but this
+    # module cannot measure that output, and neither can it measure the input.
+    # Declining keeps the caller's original bytes; raising here would become the
+    # argument of a `TypeError` no caller of the document path expects.
+    payload = '{\n  "note": "bad \\ud800 text",\n  "padding": "short"\n}'
+    document = sutra.engine._parse_json_document(payload)
+    assert document is not None
+
+    compacted, stats = sutra.engine._compact_json(document, payload, None)
+
+    assert compacted is None
+    assert stats == {}
+
+
+def test_a_compacted_document_may_still_exceed_the_budget(sutra):
+    # The compact form is not required to fit: the helper runs only after the
+    # field path declined, so the input was already over budget and a smaller
+    # document is closer to the cap, never further from it. Refusing this would
+    # hand back the full pretty-printed bytes instead.
+    payload = json.dumps(document(400), indent=2)
+    assert len(payload.encode()) > 24_576
+
+    out, stats = compress(sutra, payload, max_bytes=24_576)
+
+    assert stats["rule"] == "json-compact"
+    assert len(out.encode()) > 24_576
+    assert len(out.encode()) < len(payload.encode())
+    assert json.loads(out) == json.loads(payload)
 
 
 def test_a_long_field_still_takes_the_field_path(sutra):
