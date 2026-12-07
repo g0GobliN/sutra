@@ -81,11 +81,41 @@ def test_a_large_legitimate_array_is_not_refused(sutra):
     assert parsed is not None and len(parsed) == 20_000
 
 
+def test_a_leading_run_of_openers_is_refused_without_parsing(sutra, monkeypatch):
+    # `[[[[...` is the canonical pathological shape. Thirteen consecutive openers
+    # before any quote mean depth > 12 with certainty, so the parser is never
+    # asked to build it.
+    def explode(*args, **kwargs):
+        raise AssertionError("json.loads was called for a leading-run payload")
+
+    monkeypatch.setattr(sutra.engine.json, "loads", explode)
+    assert sutra.engine._parse_json_document(nest(100_000)) is None
+    assert sutra.engine._parse_json_document(nest(13)) is None
+
+
+def test_a_document_at_the_cap_is_not_caught_by_the_leading_run_guard(sutra):
+    # Exactly 12 leading openers is legal and must reach the parser.
+    assert sutra.engine._parse_json_document(nest(12)) is not None
+
+
+def test_a_payload_that_fails_late_is_still_rejected(sutra):
+    # The C parser scans to the syntax error, so "too fast to matter" only holds
+    # for early failures. A long valid prefix with trailing garbage must still be
+    # rejected, not accepted or truncated.
+    payload = '{"a": [' + ",".join(str(i) for i in range(5_000)) + "]}x"
+    assert sutra.engine._parse_json_document(payload) is None
+
+    ok = '{"a": [' + ",".join(str(i) for i in range(5_000)) + "]}"
+    assert sutra.engine._parse_json_document(ok) is not None
+
+
 def test_a_wide_array_is_cheap_to_depth_check(sutra):
-    # `_json_depth` walks containers, not bytes; a 20k-element array costs one
-    # shallow pass, which is the price of an exact answer.
-    wide = list(range(20_000))
-    assert sutra.engine._json_depth(wide) == 1
+    # Depth of a wide array is 1 regardless of width: `_json_depth` descends but
+    # never accumulates, so the answer is the same for 10 elements and 20,000.
+    assert sutra.engine._json_depth(list(range(10))) == 1
+    assert sutra.engine._json_depth(list(range(20_000))) == 1
+    # And nesting, not width, is what raises it.
+    assert sutra.engine._json_depth([[[[1]]]]) == 4
 
 
 def test_the_fast_path_does_not_change_which_documents_are_treated_as_json(sutra):
