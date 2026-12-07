@@ -47,16 +47,22 @@ def test_every_public_name_resolves(sutra):
     assert missing == [], f"public names do not resolve: {missing}"
 
 
+def test_the_backward_compatible_alias_resolves(sutra):
+    # `compress_result` predates the seam extraction and is still exported; it is
+    # an alias of `core.process_result`, so a rename there would break it silently.
+    assert sutra.compress_result is sutra.core.process_result
+
+
 def test_a_name_resolves_through_attribute_access_and_from_import(sutra):
     # Attribute access goes through __getattr__.
     assert callable(sutra.process_result)
     assert callable(sutra.compress)
 
-    # `from sutra import X` also works: Python falls back to __getattr__ for the
-    # module attribute after the import machinery has the module.
-    namespace: dict = {}
-    exec("from sutra import process_result", namespace)
-    assert namespace["process_result"] is sutra.process_result
+    # `from sutra import X` also works — that is the form every host and adapter
+    # uses, and it is the one a lazy table is most likely to break.
+    from sutra import process_result as imported
+
+    assert imported is sutra.process_result
 
 
 def test_a_lazy_name_is_cached_after_the_first_read(sutra):
