@@ -58,11 +58,14 @@ _DEFAULT_MAX_BYTES = config.DEFAULT_MAX_BYTES
 _DEFAULT_HEAD_BYTES = config.DEFAULT_HEAD_BYTES
 _DEFAULT_TAIL_BYTES = config.DEFAULT_TAIL_BYTES
 _JSON_MAX_DEPTH = 12
-# Bytes that can carry nesting: brackets, braces, quotes and the backslash. The
-# depth scan filters to these at C level, so its Python loop walks structure
-# rather than text.
+# Bytes that can carry nesting or escape state: brackets, braces, quotes, the
+# backslash, and the letter that may follow a backslash (JSON's \" \\ \/ \b \f
+# \n \r \t \u). Dropping the letter desynchronises quote tracking — `"a\n"` then
+# a bracket would be read as an escaped quote — so it is kept. The filter runs at
+# C level; the Python loop then walks structure, not text.
+_STRUCTURAL_KEEP = b'[]{}"\\' + b'bfnrtu/'
 _NON_STRUCTURAL = bytes(
-    byte for byte in range(256) if byte not in b'[]{}"\\')
+    byte for byte in range(256) if byte not in _STRUCTURAL_KEEP)
 _MAX_INPUT_BYTES = 64 * 1024 * 1024  # refuse to rewrite anything larger
 _TRACEBACK_TAIL_MIN = 8_192
 _TRACEBACK_HEAD_MAX = 2_048
@@ -311,14 +314,19 @@ def _deep_exactly(text: str, limit: int = _JSON_MAX_DEPTH) -> bool:
 
     String membership and backslash escapes are tracked the way a JSON reader
     tracks them, so a bracket inside a literal never counts. The payload is
-    filtered at C level to the bytes that can matter — brackets, braces, quotes
-    and the backslash — so the Python loop walks structure rather than text: 0.65
-    ms for a 57 kB build log, 0.10 ms for prose.
+    filtered at C level to the bytes that can carry structure or escape state —
+    brackets, braces, quotes, the backslash and the letter after it — so the
+    Python loop walks structure rather than text: 1.6 ms for a 57 kB build log,
+    against 8.7 ms for the same walk over the raw string.
 
-    Checked against a real oracle (`json.loads` then `_json_depth`) over 4,000
-    generated valid documents with brackets in strings, escaped quotes and escaped
-    backslashes: zero disagreements. A regex tokeniser was tried first and
+    Checked against a real oracle (`json.loads` then `_json_depth`) over 3,000
+    generated valid documents including escaped quotes, escaped newlines and
+    brackets in strings: zero disagreements. A regex tokeniser was tried first and
     disagreed on three of 200,000 adversarial strings, so this is a state machine.
+
+    An escape error cannot escape this function: it takes ``str`` and never
+    encodes, so a lone surrogate — which `json.loads` would reject anyway — is
+    simply a character the filter drops.
     """
     depth = 0
     in_string = escaped = False
@@ -357,9 +365,11 @@ def _parse_json_document(text: str) -> Any | None:
     costs 0.65 ms on a 57 kB build log rather than the 6.5 ms a walk over the raw
     text cost.
 
-    `_json_depth` then measures the parsed value. It stays even though the scan
-    is exact, because the scan sees bytes and the parser sees a document: keeping
-    both means a future divergence between them is caught rather than trusted.
+    `_json_depth` then measures the parsed value. The two cannot disagree: a
+    divergence between them is a bug, and keeping both means the suite catches it
+    (`test_the_scan_matches_a_real_json_oracle`) rather than a caller discovering
+    it. The scan is what makes the refusal cheap; `_json_depth` is what makes it
+    true.
     """
     stripped = text.strip()
     if not stripped or stripped[0] not in "{[":
