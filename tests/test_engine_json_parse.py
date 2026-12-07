@@ -121,6 +121,30 @@ def test_deep_nesting_still_routes_to_the_text_path(sutra):
     assert stats["rule"] in {"head-tail", "head-tail+dedupe"}
 
 
+def test_a_document_under_the_cap_still_parses(sutra):
+    # The cap must not interfere with real documents: the largest benchmark
+    # fixture is a 206 kB array.
+    big = [{"id": i, "tag": "x"} for i in range(8_000)]
+    text = json.dumps(big)
+    assert len(text.encode()) > 200_000
+    assert sutra.engine._parse_json_document(text) is not None
+
+
+def test_the_cap_is_measured_in_bytes_not_characters(sutra, monkeypatch):
+    # A payload short in characters but long in bytes (CJK) must be measured in
+    # bytes: `len(str)` would let ~3 MiB through under a "1 MiB" cap.
+    def explode(*args, **kwargs):
+        raise AssertionError("json.loads called for an oversized multibyte payload")
+
+    cap = sutra.engine._JSON_PARSE_MAX_BYTES
+    payload = "[" + ",".join(["\u65e5"] * (cap // 3 + 100)) + "]"
+    assert len(payload) < cap
+    assert len(payload.encode()) > cap
+
+    monkeypatch.setattr(sutra.engine.json, "loads", explode)
+    assert sutra.engine._parse_json_document(payload) is None
+
+
 def test_a_large_legitimate_array_is_not_refused(sutra):
     wide = "[" + ",".join(str(i) for i in range(20_000)) + "]"
     parsed = sutra.engine._parse_json_document(wide)

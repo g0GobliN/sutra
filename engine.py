@@ -353,7 +353,13 @@ def _parse_json_document(text: str) -> Any | None:
             break
         if index == _JSON_MAX_DEPTH:
             return None
-    if len(stripped) > _JSON_PARSE_MAX_BYTES:
+    # A UTF-8 character is at most 4 bytes, so a payload no longer than cap//4
+    # characters cannot exceed the byte cap: that answers the common case without
+    # encoding. Anything longer is measured exactly, because the constant is a
+    # byte bound and a CJK or emoji payload can be short in characters and several
+    # megabytes in bytes.
+    if len(stripped) > _JSON_PARSE_MAX_BYTES // 4 and len(
+            stripped.encode("utf-8", "surrogatepass")) > _JSON_PARSE_MAX_BYTES:
         return None
     try:
         document = json.loads(stripped)
