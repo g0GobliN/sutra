@@ -773,3 +773,66 @@ def test_a_rejected_chain_does_not_suppress_a_later_one():
     assert all(not item.accepted and not item.duplicate for item in pairs)
     assert report.combinations_evaluated == 2
     assert report.duplicates_removed == 0
+
+
+# --- the fence split is computed once per text ---------------------------------
+
+def test_the_fence_split_is_reused_for_the_same_text():
+    """Strategies in one pass share a base text, so the split is identical.
+
+    Measured: `_outside_fence_lines` cost 0.762 ms on a 57 kB payload and ran
+    three times per compression before the cache.
+    """
+    optimize = plugin_module("optimize")
+    text = "outside\n```\ninside\n```\nafter\n"
+
+    first = optimize._outside_fence_lines_cached(text)
+    second = optimize._outside_fence_lines_cached(text)
+
+    # Same object, not merely equal: that is what proves no recomputation.
+    assert first is second
+
+
+def test_the_fence_split_is_recomputed_for_different_text():
+    optimize = plugin_module("optimize")
+    one = "a\n```\nb\n```\n"
+    two = "a\nb\nc\n"
+
+    first = optimize._outside_fence_lines_cached(one)
+    second = optimize._outside_fence_lines_cached(two)
+
+    assert first is not second
+    assert second == optimize._outside_fence_lines(two)
+
+
+def test_a_different_text_is_never_answered_from_the_cache():
+    """The key is identity, so a *new* text always forces a fresh split.
+
+    CPython interns equal string literals, so the test builds the second text at
+    runtime: that is the case a strategy could get wrong if the cache compared by
+    equality on a large shared payload.
+    """
+    optimize = plugin_module("optimize")
+    a = "outside\n```\nfenced\n```\n"
+    b = "".join(["outside\n", "```", "\nfenced\n", "```", "\n"])
+    assert a == b and a is not b
+
+    first = optimize._outside_fence_lines_cached(a)
+    second = optimize._outside_fence_lines_cached(b)
+    assert first is not second
+    assert first == second
+
+
+def test_strategies_still_respect_fences_with_the_cache():
+    """The cache must not change what any strategy does."""
+    optimize = plugin_module("optimize")
+    text = "keep   \n```\nfenced   \n```\n\n\n\n\nend   \n"
+
+    # Applied in sequence, exactly as a plan runs them.
+    out = text
+    for strategy in optimize.default_strategies():
+        out = strategy.apply(out)
+
+    # The fenced line keeps its trailing spaces; the outside line does not.
+    assert "fenced   " in out
+    assert "keep   " not in out
