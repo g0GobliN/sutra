@@ -64,27 +64,37 @@ def test_deep_nesting_still_routes_to_the_text_path(sutra):
     assert stats["rule"] in {"head-tail", "head-tail+dedupe"}
 
 
-def test_pathological_nesting_cost_is_bounded_by_the_input(sutra):
-    # The review's concern is unbounded work on a deep payload. Measured, the cost
-    # is bounded: on 3.12 and 3.13 the parser raises RecursionError and peaks at
-    # under 1 MiB; on an interpreter that accepts deep nesting the parsed tree is
-    # still O(input), and the input itself is capped by `_MAX_INPUT_BYTES`. This
-    # pins that the peak stays within a small multiple of the payload rather than
-    # growing without limit.
-    import tracemalloc
+def test_pathological_nesting_is_refused_before_the_parser_runs(sutra, monkeypatch):
+    # The review's concern is work done *by the parser* on a deep payload. The
+    # two-stage guard must answer before `json.loads` is asked to build the tree,
+    # for spread nesting and not only for a leading run of openers.
+    def explode(*args, **kwargs):
+        raise AssertionError("json.loads was called for a deep payload")
 
-    payload = '{"a":' * 20_000 + "1" + "}" * 20_000
-    tracemalloc.start()
-    try:
-        assert sutra.engine._parse_json_document(payload) is None
-        peak = tracemalloc.get_traced_memory()[1]
-    finally:
-        tracemalloc.stop()
+    monkeypatch.setattr(sutra.engine.json, "loads", explode)
 
-    limit = 8 * len(payload.encode())
-    assert peak <= limit, (
-        f"peak {peak} bytes exceeded {limit} for a {len(payload)}-byte payload; "
-        "the cost is no longer proportional to the input")
+    leading = nest(20_000)
+    spread = '{"a":' * 20_000 + "1" + "}" * 20_000
+    spread_list = "[1," * 20_000 + "0" + "]" * 20_000
+
+    for payload in (leading, spread, spread_list):
+        assert sutra.engine._parse_json_document(payload) is None, payload[:20]
+
+
+def test_the_guard_does_not_refuse_a_bracket_inside_a_string(sutra):
+    # The cheap stage counts brackets blindly, so it says "maybe" here. The exact
+    # stage must clear it: the brackets are string content, not nesting.
+    payload = '{"k":"' + "[" * 40 + '"}'
+    assert sutra.engine._deep_by_bytes(payload) is True
+    assert sutra.engine._deep_exactly(payload) is False
+    assert sutra.engine._parse_json_document(payload) == {"k": "[" * 40}
+
+
+def test_a_shallow_document_never_reaches_the_exact_stage(sutra):
+    # A False answer from the cheap stage is final: prose costs one filtered pass
+    # and no tokenisation.
+    assert sutra.engine._deep_by_bytes(build_log()) is False
+    assert sutra.engine._deep_by_bytes("plain prose") is False
 
 
 def test_a_bracket_inside_a_string_is_not_nesting(sutra):
