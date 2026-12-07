@@ -570,6 +570,87 @@ def optimize(
         _clear_fence_cache()
 
 
+def _search_chains(
+    current: str,
+    text: str,
+    candidates: Sequence[Strategy],
+    check: Callable[[str, str], tuple[bool, list[str]]],
+    min_saved_bytes: int,
+    triple: bool,
+    moved: bool,
+    memo: _Memo | None,
+) -> tuple[list[Evaluation], str | None, str | None, int, str | None]:
+    """Enumerate pair and triple chains when no single strategy was accepted.
+
+    Returns ``(evaluations, chosen_text, chosen_name, combinations_evaluated,
+    skip_reason)``. ``chosen_text`` is None when nothing beat the input, and
+    ``skip_reason`` is set when the search was skipped for a recorded reason.
+
+    A chain applies its strategies in order, each to the text the previous one
+    produced, so when no single strategy changed this text no pair or triple can
+    differ from it either: enumerating them could only reproduce the input and be
+    rejected for saving nothing. ``moved`` is the singles pass over the same
+    ``candidates`` sequence the pair and triple loops iterate, so the conclusion
+    covers exactly the chains that would run. With a zero minimum an unchanged
+    candidate counts as accepted, so the skip would change the recorded applied
+    list and is not taken.
+    """
+    evaluations: list[Evaluation] = []
+    if min_saved_bytes > 0 and not moved:
+        return evaluations, None, None, 0, "skipped: no single strategy changes this text"
+
+    # One cache serves both phases: the triple phase runs only when no pair was
+    # accepted, so ``current`` cannot have moved between them.
+    prefixes = _Applied(current, memo)
+    combinations = 0
+    pairs: list[tuple[Evaluation, str]] = []
+    pair_seen: dict[str, str] = {}
+    for first in candidates:
+        for second in candidates:
+            if first is second:
+                continue
+            pair_evaluation, pair_text = _evaluate_chain(
+                current, text, (first, second), check,
+                min_saved_bytes, prefixes, pair_seen)
+            evaluations.append(pair_evaluation)
+            if not pair_evaluation.reason.startswith(_DUPLICATE_PREFIX):
+                combinations += 1
+            if pair_text is not None:
+                pairs.append((pair_evaluation, pair_text))
+
+    if not pairs and triple and _size(current) <= TRIPLE_MAX_BYTES:
+        triples: list[tuple[Evaluation, str]] = []
+        triple_seen: dict[str, str] = {}
+        for first in candidates:
+            for second in candidates:
+                if second is first:
+                    continue
+                for third in candidates:
+                    if third is first or third is second:
+                        continue
+                    combo_evaluation, combo_text = _evaluate_chain(
+                        current, text, (first, second, third),
+                        check, min_saved_bytes, prefixes, triple_seen)
+                    evaluations.append(combo_evaluation)
+                    if not combo_evaluation.reason.startswith(_DUPLICATE_PREFIX):
+                        combinations += 1
+                    if combo_text is not None:
+                        triples.append((combo_evaluation, combo_text))
+        if triples:
+            best, best_text = min(
+                triples,
+                key=lambda item: (
+                    -_seof(item[0].saved_bytes, _size(text)), item[0].name))
+            return evaluations, best_text, best.name, combinations, None
+
+    if pairs:
+        best, best_text = min(
+            pairs,
+            key=lambda item: (-_seof(item[0].saved_bytes, _size(text)), item[0].name))
+        return evaluations, best_text, best.name, combinations, None
+    return evaluations, None, None, combinations, None
+
+
 def _optimize(
     text: str,
     *,
@@ -618,80 +699,17 @@ def _optimize(
                 accepted.append((evaluation, candidate))
         if not accepted:
             if combine and _size(current) <= PAIR_MAX_BYTES:
-                # A chain applies its strategies in order, each to the text the
-                # previous one produced, so when no single strategy changed this
-                # text no pair or triple can differ from it either: enumerating
-                # them could only reproduce the input and be rejected for saving
-                # nothing. ``moved`` is the singles pass above, over the same
-                # ``candidates`` sequence the pair and triple loops iterate, so
-                # the conclusion covers exactly the chains that would run.
-                # With a zero minimum an unchanged candidate counts as accepted,
-                # so the skip would change the recorded applied list and is not
-                # taken.
-                if min_saved_bytes > 0 and not moved:
-                    evaluations.append(Evaluation(
-                        "combination", 0, 0.0, False,
-                        "skipped: no single strategy changes this text"))
+                chain_evals, chosen, chosen_name, combos, skip = _search_chains(
+                    current, text, candidates, check, min_saved_bytes,
+                    triple, moved, memo)
+                evaluations.extend(chain_evals)
+                combinations_evaluated += combos
+                if skip is not None:
+                    evaluations.append(Evaluation("combination", 0, 0.0, False, skip))
                     break
-                # One cache serves both phases: the triple phase runs only when
-                # no pair was accepted (``if not pairs``), so ``current`` cannot
-                # have moved between them.
-                prefixes = _Applied(current, memo)
-                pairs: list[tuple[Evaluation, str]] = []
-                pair_seen: dict[str, str] = {}
-                for first in candidates:
-                    for second in candidates:
-                        if first is second:
-                            continue
-                        pair_evaluation, pair_text = _evaluate_chain(
-                            current, text, (first, second), check,
-                            min_saved_bytes, prefixes, pair_seen)
-                        evaluations.append(pair_evaluation)
-                        if not pair_evaluation.reason.startswith(_DUPLICATE_PREFIX):
-                            combinations_evaluated += 1
-                        if pair_text is not None:
-                            pairs.append((pair_evaluation, pair_text))
-                if not pairs and triple and _size(current) <= TRIPLE_MAX_BYTES:
-                    triples: list[tuple[Evaluation, str]] = []
-                    triple_seen: dict[str, str] = {}
-                    for first in candidates:
-                        for second in candidates:
-                            if second is first:
-                                continue
-                            for third in candidates:
-                                if third is first or third is second:
-                                    continue
-                                combo_evaluation, combo_text = _evaluate_chain(
-                                    current, text, (first, second, third),
-                                    check, min_saved_bytes, prefixes,
-                                    triple_seen)
-                                evaluations.append(combo_evaluation)
-                                if not combo_evaluation.reason.startswith(
-                                        _DUPLICATE_PREFIX):
-                                    combinations_evaluated += 1
-                                if combo_text is not None:
-                                    triples.append((combo_evaluation, combo_text))
-                    if triples:
-                        best, best_text = min(
-                            triples,
-                            key=lambda item: (
-                                -_seof(item[0].saved_bytes, _size(text)),
-                                item[0].name,
-                            ),
-                        )
-                        current = best_text
-                        applied.append(best.name)
-                        continue
-                if pairs:
-                    best, best_text = min(
-                        pairs,
-                        key=lambda item: (
-                            -_seof(item[0].saved_bytes, _size(text)),
-                            item[0].name,
-                        ),
-                    )
-                    current = best_text
-                    applied.append(best.name)
+                if chosen is not None and chosen_name is not None:
+                    current = chosen
+                    applied.append(chosen_name)
                     continue
             break
         best, best_text = min(
