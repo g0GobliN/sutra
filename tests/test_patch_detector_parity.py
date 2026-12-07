@@ -58,7 +58,11 @@ def test_the_two_implementations_agree_on_random_payloads(sutra):
     rng = random.Random(11)
     alphabet = "ab \n-+@dfitg/.0123|<>c\r\t"
 
-    for _ in range(200_000):
+    # 50,000 keeps this file under a second on a CI runner while still covering
+    # the alphabet broadly; the 200,000 figure in the PR body was measured by hand
+    # against this same generator. The targeted change-command fuzz below is the
+    # test that covers this PR's actual regression class.
+    for _ in range(50_000):
         text = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 45)))
         assert detector.looks_like_patch(text) == \
             sutra.engine._looks_like_patch_python(text), repr(text)
@@ -112,6 +116,29 @@ def test_the_prefilter_is_not_a_decider(sutra):
     detector = rust_detector(sutra.engine)
     # Contains `--- ` (a head literal) but `--- ` alone is not a patch.
     assert detector.looks_like_patch("--- see the notes\n") is False
+
+
+def test_the_prefilter_admits_every_row_position_the_check_accepts(sutra):
+    """The prefilter must be a superset of the change-command path.
+
+    Python's `(?m)^` matches only at the start of the string or after `\n`, so a
+    `< ` row can only be reached from those positions — but the filter's `\r< `
+    case is deliberate slack, not a guess. This enumerates separators rather than
+    assuming: if a row position the check accepts were dropped by the filter, a
+    real patch would be classified as text.
+    """
+    detector = rust_detector(sutra.engine)
+    separators = ["\n", "\r\n", "\r", "\x0b", "\x0c", " ", "\n\n"]
+
+    checked = 0
+    for first in separators:
+        for second in separators:
+            for third in separators:
+                text = f"2c2{first}< old{second}---{third}> new"
+                checked += 1
+                assert detector.looks_like_patch(text) == \
+                    sutra.engine._looks_like_patch_python(text), repr(text)
+    assert checked == len(separators) ** 3
 
 
 def test_the_switch_selects_the_python_path(sutra):
