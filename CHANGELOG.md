@@ -5,18 +5,15 @@
 ### Added
 
 - An over-budget JSON document that is mostly indentation now comes back without it
-  (`json-compact`): a 318,892-byte array is 206,890 bytes (35.1 % saved) and a
-  35,892-byte document 27,090 (24.5 %), with the same element count, keys, values and
-  separators, so a text search for `"id": 4` still finds it. Nothing is omitted, so no
-  recovery id is quoted and the store is not touched; a document that cannot be
-  re-encoded faithfully (`Infinity`, changed top-level type, not smaller) is left
-  untouched and still reports `json-kept`. Compaction only runs for a document the
-  field path could not touch at all: if a field rewrite applied but the result is still
-  over the cap, that smaller rewrite is returned with its markers and recovery ids
-  rather than re-rendering the un-rewritten document and reporting that nothing was
-  omitted. A rewrite that cannot fit because nothing in the document is omission-able
-  (the 8,000-object array is one) reports `over_budget: true` instead of implying the
-  cap was met; every rewrite that does fit reports `false`.
+  (`json-compact`): a 240-record document is 29,374 bytes pretty-printed and 23,132
+  compact, so a document that was over the 24,576-byte cap fits it afterwards, with the
+  same element count, keys and values, re-encoded with Python's default
+  `(", ", ": ")` separators so a text search for `"id": 4` still finds it. Nothing is
+  omitted, so no recovery id is quoted and the store is not touched. A rewrite that
+  cannot honour the cap is never returned: a document whose strings alone exceed it
+  (the 8,000-object array compacts to 206,890) keeps its original bytes and reports
+  `json-kept`, and a document that cannot be re-encoded faithfully (`Infinity`,
+  changed top-level type, not smaller) is left untouched the same way.
 
 - The compression engine has a Rust core behind the same Python API. `rust/parsers-rs`
   scans a tool result for the 26 supported families in one pass (`parsers.find` 56.17 ms →
