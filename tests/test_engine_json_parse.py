@@ -93,6 +93,18 @@ def test_a_leading_run_of_openers_is_refused_without_parsing(sutra, monkeypatch)
     assert sutra.engine._parse_json_document(nest(13)) is None
 
 
+def test_the_cap_is_enforced_by_json_depth_for_spread_nesting(sutra):
+    # The leading-run shortcut cannot see this shape (its leading run is 1), so
+    # this one is refused by `_json_depth` on the parsed value. It is the test
+    # that proves the cap has a real authority rather than only a shortcut.
+    spread = '{"a":' * 13 + "1" + "}" * 13
+    assert sutra.engine._json_depth(json.loads(spread)) == 13
+    assert sutra.engine._parse_json_document(spread) is None
+
+    legal = '{"a":' * 12 + "1" + "}" * 12
+    assert sutra.engine._parse_json_document(legal) is not None
+
+
 def test_a_document_at_the_cap_is_not_caught_by_the_leading_run_guard(sutra):
     # Exactly 12 leading openers is legal and must reach the parser.
     assert sutra.engine._parse_json_document(nest(12)) is not None
@@ -128,10 +140,16 @@ def test_the_fast_path_does_not_change_which_documents_are_treated_as_json(sutra
         assert sutra.engine._parse_json_document(text) is None, text
 
 
-@pytest.mark.parametrize("value", [{"a": 1}, [1, 2], "text", 5, None])
+@pytest.mark.parametrize("value", ["text", 5, None, 3.5, True])
 def test_depth_of_non_containers_is_not_reported_as_deep(sutra, value):
-    # A scalar root legitimately reports 0 and must never be read as "deep".
-    assert sutra.engine._json_depth(value) <= 1
+    # A scalar root reports 0: there is no container to nest.
+    assert sutra.engine._json_depth(value) == 0
+
+
+@pytest.mark.parametrize("value", [{"a": 1}, [1, 2]])
+def test_a_container_root_reports_depth_one(sutra, value):
+    # The root container counts as level 1, which is the convention the cap uses.
+    assert sutra.engine._json_depth(value) == 1
 
 
 @pytest.mark.parametrize("text", ["5", '"text"', "null", "true", " 5 "])
