@@ -326,6 +326,16 @@ def _parse_json_document(text: str) -> Any | None:
     stripped = text.strip()
     if not stripped or stripped[0] not in "{[":
         return None
+    # One cheap prefix check, which is exact by construction: thirteen consecutive
+    # openers before any other character mean depth > 12, because no string
+    # literal can begin before the first non-opener. It costs at most thirteen
+    # characters and cannot misread an escape. It only short-circuits the
+    # canonical `[[[[...` shape; everything else is measured after the parse.
+    for index, char in enumerate(stripped[: _JSON_MAX_DEPTH + 1]):
+        if char not in "{[":
+            break
+        if index == _JSON_MAX_DEPTH:
+            return None
     try:
         document = json.loads(stripped)
     except (ValueError, TypeError, RecursionError):
