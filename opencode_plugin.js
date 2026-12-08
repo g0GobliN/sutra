@@ -19,6 +19,13 @@
 // The evidence tools are skipped so a second pass cannot re-compress them.
 
 import { spawn } from "node:child_process"
+import { createRequire } from "node:module"
+import { fileURLToPath } from "node:url"
+
+// A CommonJS `require` and this module's own directory. The compiled core is a
+// `.node` file, which only `require` can load from an ES module.
+const requireFromHere = createRequire(import.meta.url)
+const PLUGIN_DIR = fileURLToPath(new URL(".", import.meta.url))
 
 const PYTHON = __SUTRA_PYTHON__
 const SUTRA_HOME = __SUTRA_HOME__
@@ -28,6 +35,132 @@ const MAX_BUFFER = 8 * 1024 * 1024
 function thresholdBytes() {
   const configured = Number(process.env.SUTRA_MAX_BYTES)
   return Number.isFinite(configured) && configured > 0 ? configured : 24576
+}
+
+// --- the compiled core, when it is installed -------------------------------
+//
+// Spawning Python costs ~500 ms per tool result on a prose payload; the napi
+// binding answers the same text in ~5 ms. The binding is optional: a checkout
+// without a build, or a platform with no prebuilt binary, falls back to the
+// subprocess silently, because a missing accelerator must never change a result.
+let nativeCore
+function loadNativeCore() {
+  if (nativeCore !== undefined) return nativeCore
+  nativeCore = null
+  try {
+    const { existsSync } = requireFromHere("node:fs")
+    const { join } = requireFromHere("node:path")
+    const candidates = [
+      join(PLUGIN_DIR, "sutra_node.node"),
+      join(PLUGIN_DIR, "rust", "sutra-node", "sutra_node.node"),
+      join(PLUGIN_DIR, "..", "rust", "sutra-node", "sutra_node.node"),
+    ]
+    for (const candidate of candidates) {
+      if (!existsSync(candidate)) continue
+      const loaded = requireFromHere(candidate)
+      if (loaded && typeof loaded.processResult === "function") {
+        nativeCore = loaded
+        break
+      }
+    }
+  } catch {
+    nativeCore = null
+  }
+  return nativeCore
+}
+
+// `sutra config --json` prints `~/.hermes/cache/sutra-store`; the binding takes
+// that as a literal directory name, so it must be expanded here.
+function expandHome(value) {
+  if (typeof value !== "string" || value === "") return ""
+  if (value !== "~" && !value.startsWith("~/")) return value
+  const { homedir } = requireFromHere("node:os")
+  const { join } = requireFromHere("node:path")
+  return value === "~" ? homedir() : join(homedir(), value.slice(2))
+}
+
+// The limits the seam would use, read once per process.
+let seamLimits
+function readSeamLimits() {
+  if (seamLimits !== undefined) return Promise.resolve(seamLimits)
+  if (!loadNativeCore()) {
+    seamLimits = null
+    return Promise.resolve(null)
+  }
+  return run(["config", "--json"], "").then(
+    (reply) => {
+      try {
+        const parsed = JSON.parse(reply)
+        seamLimits = {
+          maxBytes: parsed.max_bytes,
+          headBytes: parsed.head_bytes,
+          tailBytes: parsed.tail_bytes,
+          ttlHours: parsed.store_ttl_hours,
+          storeDir: expandHome(parsed.store_dir),
+        }
+        if (
+          !Number.isFinite(seamLimits.maxBytes) ||
+          !Number.isFinite(seamLimits.headBytes) ||
+          !Number.isFinite(seamLimits.tailBytes) ||
+          !seamLimits.storeDir
+        ) {
+          seamLimits = null
+        } else {
+          // The binding does not create the store directory; the Python store
+          // does. Without this it declines every payload and silently falls back.
+          const { mkdirSync } = requireFromHere("node:fs")
+          try {
+            mkdirSync(seamLimits.storeDir, { recursive: true })
+          } catch {
+            seamLimits = null
+          }
+        }
+      } catch {
+        seamLimits = null
+      }
+      return seamLimits
+    },
+    () => {
+      seamLimits = null
+      return null
+    },
+  )
+}
+
+// One compression, native first and subprocess second.
+//
+// The binding answers `{text, changed, id}` and the subprocess answers
+// `{output, changed, ...}`; the callers read `output`, so the mapping happens
+// here. `undefined` from the native path means "let the subprocess answer".
+async function compressOnce(toolName, text) {
+  const core = loadNativeCore()
+  if (core) {
+    const limits = await readSeamLimits()
+    if (limits) {
+      try {
+        const reply = core.processResult(
+          text,
+          limits.maxBytes,
+          limits.headBytes,
+          limits.tailBytes,
+          limits.storeDir,
+          limits.ttlHours,
+          String(toolName ?? "").slice(0, 64),
+          "",
+        )
+        if (reply && typeof reply === "object") {
+          return {
+            output: typeof reply.text === "string" ? reply.text : text,
+            changed: reply.changed === true,
+            id: reply.id,
+          }
+        }
+      } catch {
+        // Fall through to the subprocess.
+      }
+    }
+  }
+  return parse(await run(["compress", "--tool", String(toolName ?? "").slice(0, 64)], text))
 }
 
 function promptThresholdBytes() {
@@ -198,7 +331,7 @@ export const Sutra = async () => ({
     const tool = typeof input?.tool === "string" ? input.tool : ""
     if (tool.includes("sutra_restore") || tool.includes("sutra_compress")) return
     try {
-      const result = parse(await run(["compress", "--tool", tool.slice(0, 64)], output.output))
+      const result = await compressOnce(tool, output.output)
       if (result.changed === true && typeof result.output === "string"
           && result.output !== output.output) {
         // The contract: the hook returns void and the pipeline keeps this object.

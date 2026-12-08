@@ -1,0 +1,150 @@
+"""The OpenClaw plugin uses the compiled core when it is installed.
+
+Spawning Python costs ~500 ms per tool result; the napi binding answers the same
+payload in ~5 ms. The binding is optional and must never change behaviour, so
+these tests pin both directions:
+
+* with the binding present, the native path answers and the reply is mapped to
+  the shape the callers read (`text` -> `output`);
+* without it, the subprocess path answers exactly as before;
+* a payload a parser recognises still goes to Python, because the per-document
+  parser limits are not modelled in Rust.
+
+The third one is the interesting case: `process_text` returns `None` for any
+payload `scan::try_find` matches, so a build log keeps the seam by design. A test
+that only checked "native is faster" would have missed that the binding declines
+half the traffic.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+BINDING = REPO_ROOT / "rust" / "sutra-node" / "sutra_node.node"
+
+NATIVE_PROBE = """
+const assert = require("node:assert/strict")
+const plugin = require(process.env.PLUGIN_PATH)
+const probe = plugin._probe
+assert.ok(probe, "the plugin must expose its internals for this probe")
+
+const core = probe.loadNativeCore()
+const expectCore = process.env.EXPECT_CORE === "1"
+assert.equal(!!core, expectCore, `core loaded: ${!!core}, wanted ${expectCore}`)
+
+if (!expectCore) {
+  process.stdout.write(JSON.stringify({ core: false }))
+  process.exit(0)
+}
+
+const long = "The deployment failed because the database was unreachable. ".repeat(600)
+probe.readSeamLimits().then((limits) => {
+  assert.ok(limits, "limits must resolve when the core is present")
+  assert.ok(!String(limits.storeDir).startsWith("~"),
+            "the store directory must be expanded, not a literal ~")
+  return probe.nativeCompress("bash", "native-probe", long)
+}).then((reply) => {
+  assert.ok(reply, "the native path must answer for prose")
+  assert.equal(reply.changed, true)
+  assert.equal(typeof reply.text, "string")
+  // A parser-shaped payload must be declined, so Python keeps its limits.
+  const build = Array.from({ length: 1200 },
+    (_, i) => `[${String(i).padStart(5, "0")}/08000] Compiling src/module_${i}.c`).join("\\n")
+  return probe.nativeCompress("bash", "native-probe", build)
+}).then((declined) => {
+  assert.equal(declined, undefined,
+               "a parser-shaped payload must fall back to the subprocess")
+  process.stdout.write(JSON.stringify({ core: true }))
+})
+"""
+
+
+@pytest.fixture
+def plugin_dir(tmp_path):
+    """A rendered plugin, optionally with the binding beside it."""
+    from sutra import openclaw
+
+    directory = tmp_path / "plugin"
+    directory.mkdir()
+    text = openclaw.render(
+        python=os.environ.get("PYTHON", "python3"),
+        home=str(tmp_path / "home"),
+        pythonpath=str(REPO_ROOT),
+    )
+    (directory / "plugin.js").write_text(text, encoding="utf-8")
+    return directory
+
+
+def run_probe(directory: Path, expect_core: bool) -> dict:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    result = subprocess.run(
+        [node, "-e", NATIVE_PROBE],
+        capture_output=True, text=True, timeout=180,
+        cwd=str(directory),
+        env={**os.environ, "PLUGIN_PATH": str(directory / "plugin.js"),
+             "EXPECT_CORE": "1" if expect_core else "0"},
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    return json.loads(result.stdout.strip().splitlines()[-1])
+
+
+def test_the_native_path_answers_when_the_binding_is_present(plugin_dir):
+    if not BINDING.exists():
+        pytest.skip("the napi binding is not built in this checkout")
+    shutil.copy2(BINDING, plugin_dir / "sutra_node.node")
+    assert run_probe(plugin_dir, expect_core=True)["core"] is True
+
+
+def test_the_subprocess_path_is_used_when_the_binding_is_absent(plugin_dir):
+    assert run_probe(plugin_dir, expect_core=False)["core"] is False
+
+
+OPENCODE_PROBE = """
+import assert from "node:assert/strict"
+import { Sutra } from "./plugin.mjs"
+
+const hooks = await Sutra()
+const prose = "The deployment failed because the database was unreachable. ".repeat(600)
+const output = { output: prose, title: "bash", metadata: { exit: 0 } }
+await hooks["tool.execute.after"]({ tool: "bash" }, output)
+assert.notEqual(output.output, prose, "the payload must be rewritten")
+assert.match(output.output, /\[sutra:/)
+assert.equal(output.title, "bash")
+assert.equal(output.metadata.exit, 0)
+process.stdout.write(JSON.stringify({ ok: true }))
+"""
+
+
+def test_the_opencode_plugin_rewrites_through_the_native_path(tmp_path):
+    from sutra import opencode
+
+    if not BINDING.exists():
+        pytest.skip("the napi binding is not built in this checkout")
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+
+    directory = tmp_path / "oc"
+    directory.mkdir()
+    (directory / "plugin.mjs").write_text(
+        opencode.render(python=os.environ.get("PYTHON", "python3"),
+                        home=str(tmp_path / "home")),
+        encoding="utf-8",
+    )
+    shutil.copy2(BINDING, directory / "sutra_node.node")
+
+    script = directory / "probe.mjs"
+    script.write_text(OPENCODE_PROBE, encoding="utf-8")
+    result = subprocess.run(
+        [node, str(script)], capture_output=True, text=True, timeout=180,
+        cwd=str(directory), env={**os.environ},
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads(result.stdout.strip().splitlines()[-1])["ok"] is True
