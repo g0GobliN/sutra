@@ -7,8 +7,14 @@ The target is one command, then normal agent work:
 ```bash
 sutra detect           # read-only: what is installed, and what it can support
 sutra install          # detect and configure every safely supported client
+sutra setup            # guided install: detect, configure every client, and verify
 sutra doctor             # prove every client path, including host limits
 ```
+
+`sutra setup` combines `sutra detect`, `sutra install`, and `sutra doctor`
+into a single guided command. It is non-interactive when stdin is not a TTY
+(so CI and scripts cannot hang), accepts `--client/--all/--yes/--dry-run/
+--config/--json`, and writes nothing in `--dry-run` mode.
 
 `sutra install` never asks the user to edit JSON, register an MCP server by
 hand, or launch a second process. `sutra uninstall` removes only what SUTRA
