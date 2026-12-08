@@ -326,7 +326,7 @@ fn salient_middle(body: &str, limit: usize, suppressed: bool) -> String {
 }
 
 /// `engine._elide_middle_python` with `pattern=None`, on LF-only text.
-fn elide_middle(
+pub fn elide_middle(
     text: &str,
     head_bytes: usize,
     tail_bytes: usize,
