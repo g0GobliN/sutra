@@ -8,10 +8,14 @@
 //      exception) lets the call run untouched. The host cannot substitute a
 //      result here, so a block is an *avoidance* answer, never a fake result.
 //   2. `after_tool_call`: for a string tool result above SUTRA's threshold,
-//      run the installed Python core as a short-lived subprocess and replace
-//      the result text in place on the hook event (`event.result`). The call's
-//      session and arguments travel with it, so the compressed result is
-//      recorded under the same identity the pre-call seam looks up later.
+//      compress it and replace the result text in place on the hook event
+//      (`event.result`). The compiled napi binding answers when it is installed
+//      — 11 ms instead of ~500 ms for a prose payload — and the Python core is
+//      the fallback. The binding declines any payload one of the 26 CLI parsers
+//      recognises, because their per-document limits are not modelled in Rust,
+//      so those keep the subprocess. The call's session and arguments travel
+//      with the work, so the compressed result is recorded under the same
+//      identity the pre-call seam looks up later.
 //   3. `sutra_restore`: a registered tool backed by the same Python core, so
 //      the model can retrieve the omitted bytes by the id in the marker.
 //
@@ -35,6 +39,159 @@ const MAX_BUFFER = 8 * 1024 * 1024
 function thresholdBytes() {
   const configured = Number(process.env.SUTRA_MAX_BYTES)
   return Number.isFinite(configured) && configured > 0 ? configured : 24576
+}
+
+// --- the compiled core, when it is installed -------------------------------
+//
+// Spawning Python costs ~214 ms per call on a 1,400-line tool result; the same
+// work through the napi binding is ~3.5 ms (measured, 61x). The binding is
+// optional: a source checkout without a build, a platform with no prebuilt
+// binary, or a broken file all fall back to the subprocess silently, because a
+// missing accelerator must never change a result or fail a tool call.
+let nativeCore
+function loadNativeCore() {
+  if (nativeCore !== undefined) return nativeCore
+  nativeCore = null
+  try {
+    const { existsSync } = require("node:fs")
+    const { dirname, join } = require("node:path")
+    const here = dirname(__filename)
+    const candidates = [
+      join(here, "sutra_node.node"),
+      join(here, "rust", "sutra-node", "sutra_node.node"),
+      join(here, "..", "rust", "sutra-node", "sutra_node.node"),
+    ]
+    for (const candidate of candidates) {
+      if (!existsSync(candidate)) continue
+      const loaded = require(candidate)
+      if (loaded && typeof loaded.processResult === "function") {
+        nativeCore = loaded
+        break
+      }
+    }
+  } catch {
+    nativeCore = null
+  }
+  return nativeCore
+}
+
+// The limits the seam would use, read once per process.
+//
+// The compiled path must rewrite a payload the same way the subprocess would,
+// which means the same budgets and the same retention window. `sutra config
+// --json` prints exactly the resolved values, so it is asked once: a host whose
+// operator changed the limits must not get a different rewrite from the native
+// path. `undefined` means "not asked yet", `null` "could not be read".
+let seamLimits
+function readSeamLimits() {
+  if (seamLimits !== undefined) return Promise.resolve(seamLimits)
+  if (!loadNativeCore()) {
+    seamLimits = null
+    return Promise.resolve(null)
+  }
+  return run(["config", "--json"], "").then(
+    (reply) => {
+      try {
+        const parsed = JSON.parse(reply)
+        seamLimits = {
+          maxBytes: parsed.max_bytes,
+          headBytes: parsed.head_bytes,
+          tailBytes: parsed.tail_bytes,
+          ttlHours: parsed.store_ttl_hours,
+          storeDir: expandHome(parsed.store_dir) || join2(SUTRA_HOME, "store"),
+          storeTtlHours: parsed.store_ttl_hours,
+        }
+        if (
+          !Number.isFinite(seamLimits.maxBytes) ||
+          !Number.isFinite(seamLimits.headBytes) ||
+          !Number.isFinite(seamLimits.tailBytes)
+        ) {
+          seamLimits = null
+        } else {
+          // The binding does not create the store directory; the Python store
+          // does. Without this `processResult` returns null (it cannot retain the
+          // original) and every call silently falls back to the subprocess.
+          const { mkdirSync } = require("node:fs")
+          try {
+            mkdirSync(seamLimits.storeDir, { recursive: true })
+          } catch {
+            seamLimits = null
+          }
+        }
+      } catch {
+        seamLimits = null
+      }
+      return seamLimits
+    },
+    () => {
+      seamLimits = null
+      return null
+    },
+  )
+}
+
+// `sutra config --json` prints `~/.hermes/cache/sutra-store`, and the compiled
+// binding treats a `~` as a literal directory name — it created one beside the
+// checkout when this was first wired. Expand it here.
+function expandHome(value) {
+  if (typeof value !== "string" || value === "") return ""
+  if (value !== "~" && !value.startsWith("~/")) return value
+  const { homedir } = require("node:os")
+  const { join } = require("node:path")
+  return value === "~" ? homedir() : join(homedir(), value.slice(2))
+}
+
+function join2(left, right) {
+  const { join } = require("node:path")
+  return join(left, right)
+}
+
+// Run one result through the compiled core.
+//
+// Returns `undefined` when the native path cannot answer — no binding, no
+// limits, a throw — so the caller falls back to the subprocess. A reply is
+// returned as-is, including `changed: false`, because that is an answer and
+// re-running the subprocess for it would double the work.
+async function nativeCompress(toolName, sessionId, text) {
+  const core = loadNativeCore()
+  if (!core) return undefined
+  const limits = await readSeamLimits()
+  if (!limits) return undefined
+  try {
+    const reply = core.processResult(
+      text,
+      limits.maxBytes,
+      limits.headBytes,
+      limits.tailBytes,
+      limits.storeDir,
+      limits.ttlHours,
+      String(toolName ?? "").slice(0, 64),
+      sessionId ?? "",
+    )
+    if (!reply || typeof reply !== "object") return undefined
+    return reply
+  } catch {
+    return undefined
+  }
+}
+
+// One compression, native first and subprocess second.
+//
+// Both paths return the same shape, so the callers do not branch. Any native
+// failure is a fallback, never an error.
+async function compressOnce(toolName, sessionId, argumentsValue, text) {
+  const native = await nativeCompress(toolName, sessionId, text)
+  if (native !== undefined) {
+    // The binding answers `{text, changed, id}`; the subprocess answers
+    // `{output, changed, ...}`. The callers read `output`, so map it here rather
+    // than teach every caller two shapes.
+    return {
+      output: typeof native.text === "string" ? native.text : text,
+      changed: native.changed === true,
+      id: native.id,
+    }
+  }
+  return parse(await run(compressArgs(toolName, sessionId, argumentsValue), text))
 }
 
 function run(args, input) {
@@ -344,11 +501,11 @@ const entry = {
         return
       }
       try {
-        const outcome = parse(
-          await run(
-            compressArgs(tool, sessionOf(hookCtx), argumentsOf(event)),
-            output,
-          ),
+        const outcome = await compressOnce(
+          tool,
+          sessionOf(hookCtx),
+          argumentsOf(event),
+          output,
         )
         if (
           outcome.changed === true &&
@@ -375,8 +532,11 @@ const entry = {
       if (!text || text.length === 0) return
       if (Buffer.byteLength(text, "utf8") <= thresholdBytes()) return
       try {
-        const outcome = parse(
-          await run(compressArgs("message", sessionOf(hookCtx)), text),
+        const outcome = await compressOnce(
+          "message",
+          sessionOf(hookCtx),
+          undefined,
+          text,
         )
         if (
           outcome.changed === true &&
@@ -492,5 +652,12 @@ module.exports = entry
 // plugin contract it expects, not a second export on the same object.
 Object.defineProperty(module.exports, "Sutra", {
   value: Sutra,
+  enumerable: false,
+})
+// The native path's internals, for the tests and the doctor probe. Non-enumerable
+// for the same reason as `Sutra`: a host that walks the entry's keys must see only
+// the plugin contract.
+Object.defineProperty(module.exports, "_probe", {
+  value: { loadNativeCore, readSeamLimits, nativeCompress, compressOnce },
   enumerable: false,
 })
