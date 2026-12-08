@@ -193,12 +193,20 @@ def test_setup_dsh_doctor_report_is_non_empty(monkeypatch, capsys, tmp_path):
     _install_fakes(monkeypatch)
     monkeypatch.setattr(installer, "detect_clients", lambda: ["dsh"])
 
+    # Simulate dsh.doctor()'s real shape: a report WITHOUT a "client" key
+    # (dsh.doctor() returns {"status":..., "bundle":..., ...}). _doctor must
+    # setdefault the client name so _setup's lookup can match it.
+    real_dsh_shape = {"status": "fail", "bundle": "...", "problems": []}
+    monkeypatch.setattr(cli.dsh, "doctor", lambda **_kwargs: dict(real_dsh_shape))
+
     assert cli.main(["setup", "--client", "dsh", "--dry-run", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
     report = data["results"][0]["doctor"]
-    # The dsh branch of _doctor must produce a report, never {}.
+    # The doctor field must be a non-null, non-empty object matched by name,
+    # and setup must not count an unverifiable client as done.
     assert report
     assert report["client"] == "dsh"
+    assert data["results"][0]["installed"] is False
 
 
 def test_setup_missing_doctor_report_is_not_ok(monkeypatch, capsys, tmp_path):

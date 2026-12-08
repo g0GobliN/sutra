@@ -645,9 +645,10 @@ def _doctor(as_json: bool = False, clients: list[str] | None = None) -> int:
                     shutil.which("openclaw") or openclaw.plugin_path().exists())
                     else _not_installed(client))
             elif client == "dsh":
-                reports.append(dsh.doctor() if (
-                    shutil.which("dsh") or dsh.configured())
-                    else _not_installed(client))
+                report = dsh.doctor() if (shutil.which("dsh") or dsh.configured()) \
+                    else _not_installed(client)
+                report.setdefault("client", "dsh")
+                reports.append(report)
         except Exception as exc:  # a broken adapter must not hide the other three
             reports.append({"client": client, "status": "fail", "ok": False,
                             "automatic": False,
