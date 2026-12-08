@@ -65,6 +65,10 @@ sutra detect
 sutra install --dry-run
 sutra install
 
+# Or run the guided install (detect, configure, verify in one command)
+sutra setup --dry-run
+sutra setup
+
 # Verify the installed integrations
 sutra doctor
 ```

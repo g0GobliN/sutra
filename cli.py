@@ -22,6 +22,7 @@ import logging
 import os
 import shutil
 import sys
+import types
 from pathlib import Path
 
 from . import __version__, dsh, installer, openclaw, runner
@@ -51,6 +52,9 @@ usage:
   sutra uninstall [--client hermes|claude|opencode|openclaw|codex|dsh]... [--all] [--config PATH] [--dry-run] [--json]
   sutra detect [--client NAME]... [--json]   (read-only client discovery)
   sutra status [--json]
+  sutra setup [--client hermes|claude|opencode|openclaw|codex|dsh]... [--all] [--yes] [--config PATH] [--dry-run] [--json]
+        (guided install: detect supported hosts, install each adapter, and
+         verify with `sutra doctor`; never interactive when stdin is not a TTY)
   sutra doctor [--client hermes|claude|opencode|openclaw|codex|dsh]... [--json]  (prove integrations)
   sutra compress [--tool NAME] [--file PATH]   (stdin otherwise)
   sutra restore --id ID [--mode bytes|lines|search|full] ...
@@ -89,6 +93,12 @@ usage:
 
 `install` auto-detects installed clients unless a `--client` is named. It
 writes a backup beside every file it edits and a dry run writes nothing.
+
+`setup` auto-detects installed clients unless `--client` or `--all` names
+them, installs the selected adapters, and verifies with `sutra doctor`. It
+prompts once on a TTY and never prompts when stdin is piped, so CI and
+scripts cannot hang. `--dry-run` writes nothing; `--json` prints one
+machine-readable result object and nothing else.
 """
 
 
@@ -708,6 +718,179 @@ def _doctor(as_json: bool = False, clients: list[str] | None = None) -> int:
         title="SUTRA DOCTOR REPORT",
     )
     return 1 if failed else 0
+
+
+def _setup(argv: list[str]) -> int:
+    """Guided install: detect supported hosts, install each adapter, verify.
+
+    A thin composition of `installer.detect_clients()`, the installer's apply
+    path (`_install_one`) and `_doctor`. No discovery or install logic is
+    duplicated here.
+    """
+    parser = argparse.ArgumentParser(
+        prog="sutra setup",
+        description="Detect supported agent hosts, install the SUTRA adapter "
+                    "for each selected client, and verify with `sutra doctor`.")
+    parser.add_argument("--client", action="append",
+                        choices=list(installer.CLIENTS) + list(MANUAL_CLIENTS),
+                        help="limit setup to this client (repeatable)")
+    parser.add_argument("--all", action="store_true",
+                        help="every supported client, present or not")
+    parser.add_argument("--yes", action="store_true",
+                        help="skip the confirmation prompt and proceed")
+    parser.add_argument("--config", default=None,
+                        help="override the OpenCode config path")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="print what would change; write nothing")
+    parser.add_argument("--json", action="store_true",
+                        help="machine-readable output")
+    args = parser.parse_args(argv)
+
+    json_mode = args.json or _json_env()
+
+    if args.client:
+        selected = list(dict.fromkeys(args.client))
+        required = True
+    elif args.all:
+        selected = list(installer.CLIENTS)
+        required = False
+    elif args.config:
+        # Backward-compatible: --config has always meant OpenCode.
+        selected = ["opencode"]
+        required = False
+    else:
+        selected = installer.detect_clients()
+        required = False
+
+    if not selected:
+        message = ("no supported client detected; name one with --client "
+                   "(hermes, claude, opencode, openclaw, codex, dsh); cursor and "
+                   "windsurf are MCP-only and configured by hand")
+        if json_mode:
+            emit_json(status="fail", message=message,
+                      error={"category": "no-clients", "message": message})
+            return 1
+        print_error(message)
+        return 1
+
+    # Confirm interactively only when the user did not pick the clients
+    # themselves: piped or CI runs (stdin is not a TTY) must never hang.
+    if (not args.client and not args.all and not args.config and not args.yes
+            and sys.stdin.isatty()):
+        joined = ", ".join(selected)
+        try:
+            answer = input(f"sutra setup: detected {joined}. Set them up now? [Y/n] ")
+        except EOFError:
+            answer = "n"
+        if answer.strip().lower() in ("n", "no"):
+            print_error("setup cancelled; nothing was changed")
+            return 1
+
+    results: dict[str, int] = {}
+    install_output = io.StringIO()
+    for client in selected:
+        # Reuse the installer's apply path verbatim: the same code `install`
+        # calls, including its dry-run (no writes) and manual-client handling.
+        namespace = types.SimpleNamespace(
+            client=args.client, config=args.config,
+            dry_run=args.dry_run, json=args.json, all=args.all)
+        try:
+            if json_mode:
+                # Keep stdout machine-readable: the adapters print their own
+                # progress; discard it and let this command emit one object.
+                with contextlib.redirect_stdout(install_output):
+                    code = _install_one(client, namespace, required=required)
+            else:
+                code = _install_one(client, namespace, required=required)
+        except Exception as exc:  # one broken adapter must not block the others
+            friendly = (f"{client} setup failed: "
+                        f"{type(exc).__name__}: {exc}\n"
+                        f"💡 Run `sutra doctor --client {client}` to diagnose.")
+            print_error(friendly)
+            code = 1
+        results[client] = code
+
+    doctor_output = io.StringIO()
+    try:
+        if json_mode:
+            with contextlib.redirect_stdout(doctor_output):
+                doctor_code = _doctor(as_json=True, clients=selected)
+            try:
+                reports = json.loads(doctor_output.getvalue() or "[]")
+            except (json.JSONDecodeError, ValueError):
+                reports = [{"client": "setup", "status": "fail", "ok": False,
+                            "error": "doctor output could not be parsed"}]
+        else:
+            doctor_code = _doctor(as_json=False, clients=selected)
+            reports = []
+    except Exception as exc:  # doctor must not crash setup
+        doctor_code = 1
+        reports = [{"client": "setup", "status": "fail", "ok": False,
+                    "error": f"{type(exc).__name__}: {exc}"}]
+
+    entries: list[dict] = []
+    for client in selected:
+        code = results[client]
+        report = next((r for r in reports
+                       if isinstance(r, dict) and r.get("client") == client), {})
+        installed = (code == 0
+                     and report.get("status") not in ("not-installed", "manual")
+                     and not report.get("error")
+                     and report.get("ok") is not False)
+        entries.append({
+            "client": client,
+            "installed": installed,
+            "install_code": code,
+            "doctor": report,
+        })
+
+    all_installed = all(entry["installed"] for entry in entries)
+    failed = any(entry["install_code"] != 0 for entry in entries) \
+        or doctor_code != 0
+    if args.dry_run:
+        status = "partial"
+        message = "dry run: nothing was written"
+    elif failed:
+        status = "fail"
+        message = "setup failed for one or more clients"
+    elif all_installed:
+        status = "ok"
+        message = "setup complete"
+    else:
+        status = "partial"
+        message = "some selected clients were not installed"
+
+    if json_mode:
+        emit_json(
+            command="setup",
+            dry_run=args.dry_run,
+            status=status,
+            message=message,
+            clients=selected,
+            results=entries,
+            failed=sum(1 for entry in entries if not entry["installed"]),
+            ok=sum(1 for entry in entries if entry["installed"]),
+            next_steps=(["Run `sutra doctor` to verify the installation"]
+                        if status == "ok" else
+                        ["Install the missing hosts, then re-run `sutra setup`",
+                         "Run `sutra doctor --client <name>` to diagnose"]),
+        )
+        # A dry run or a partial result kept its promise (previewed / honestly
+        # reported); only a failure is a non-zero exit.
+        return 0 if status in ("ok", "partial") else 1
+
+    labels = []
+    for entry in entries:
+        if entry["install_code"] != 0:
+            labels.append(f"{entry['client']}=failed")
+        elif entry["installed"]:
+            labels.append(f"{entry['client']}=configured")
+        else:
+            labels.append(f"{entry['client']}=skipped")
+    print("sutra: setup summary: " + " ".join(labels))
+    if not args.dry_run:
+        print("sutra: run `sutra doctor` to verify the installed paths")
+    return 0 if status in ("ok", "partial") else 1
 
 
 def _map(argv: list[str]) -> int:
@@ -1870,6 +2053,8 @@ def main(argv: list[str] | None = None) -> int:
         action = argv[0]
         args = _parser(action).parse_args(argv[1:])
         return _apply(action, args)
+    if argv[:1] == ["setup"]:
+        return _setup(argv[1:])
     if argv[:1] == ["status"]:
         parser = argparse.ArgumentParser(prog="sutra status",
                                          description="Report detected client integrations.")
