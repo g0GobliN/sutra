@@ -84,9 +84,31 @@ def _install_fakes(monkeypatch, present=()):
 
 
 def _hermetic(monkeypatch, tmp_path):
-    """Isolate HOME/PATH so nothing touches the real home directory."""
+    """Isolate HOME/PATH and every path input the adapters read.
+
+    Setting HOME alone is not enough: installer.opencode_config() prefers
+    XDG_CONFIG_HOME over ~/.config, and the adapters also honour
+    HERMES_HOME/CODEX_HOME/etc. Clear them all so nothing leaks into the
+    developer's real config directories and the test follows the same
+    precedence the code does regardless of the CI environment.
+    """
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    for name in (
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_CACHE_HOME",
+        "SUTRA_OPENCODE_CONFIG",
+        "SUTRA_OPENCODE_HOME",
+        "SUTRA_OPENCLAW_CONFIG",
+        "SUTRA_OPENCLAW_HOME",
+        "HERMES_HOME",
+        "CODEX_HOME",
+        "DSH_HOME",
+        "DSH_PROFILE",
+        "CLAUDE_CONFIG_DIR",
+    ):
+        monkeypatch.delenv(name, raising=False)
 
 
 def test_setup_with_no_detected_client_exits_nonzero_and_explains(
@@ -130,7 +152,10 @@ def test_setup_dry_run_json_reports_detected_client_and_writes_nothing(
 def test_setup_yes_installs_and_doctor_reports_ok(monkeypatch, capsys, tmp_path):
     _hermetic(monkeypatch, tmp_path)
     _install_fakes(monkeypatch, present=("opencode",))
-    config = tmp_path / ".config" / "opencode" / "opencode.jsonc"
+    # Compute the config path through the product's own resolver so the test
+    # follows the same precedence (HOME/.config/opencode once XDG_CONFIG_HOME
+    # is cleared) that the installer code uses.
+    config = installer.opencode_config()
     config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text('{}', encoding="utf-8")
     monkeypatch.setattr(installer, "detect_clients", lambda: ["opencode"])
@@ -146,6 +171,36 @@ def test_setup_yes_installs_and_doctor_reports_ok(monkeypatch, capsys, tmp_path)
     assert installer.opencode_configured(config)
     # And the adapter's install really ran (it writes the plugin).
     assert (tmp_path / ".sutra-fake" / "plugins" / "sutra.js").is_file()
+
+
+def test_setup_respects_xdg_config_home(monkeypatch, capsys, tmp_path):
+    """Regression: with XDG_CONFIG_HOME set (CI condition), setup still
+    installs into the resolver's chosen config and asserts pass.
+
+    Reproduces the GitHub Actions failure where XDG_CONFIG_HOME was set but
+    the test asserted against ~/.config/opencode/opencode.jsonc instead of
+    $XDG_CONFIG_HOME/opencode/opencode.jsonc.
+    """
+    _hermetic(monkeypatch, tmp_path)
+    xdg = tmp_path / "xdg" / "config"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
+    _install_fakes(monkeypatch, present=("opencode",))
+    # Even though HOME points at tmp_path, opencode_config() must prefer
+    # XDG_CONFIG_HOME.
+    config = installer.opencode_config()
+    assert config.parent == xdg / "opencode"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text('{}', encoding="utf-8")
+    monkeypatch.setattr(installer, "detect_clients", lambda: ["opencode"])
+
+    assert cli.main(["setup", "--client", "opencode", "--yes", "--json"]) == 0
+
+    data = json.loads(capsys.readouterr().out)
+    assert data["status"] == "ok"
+    assert data["results"][0]["installed"] is True
+    # The entry landed in XDG_CONFIG_HOME, not ~/.config.
+    assert installer.opencode_configured(config)
+    assert not (tmp_path / ".config" / "opencode" / "opencode.jsonc").exists()
 
 
 def test_setup_json_is_exactly_one_object(monkeypatch, capsys, tmp_path):
