@@ -84,10 +84,12 @@ def test_a_relative_path_needs_a_slash_to_start():
 
 
 def test_the_guarded_analysis_matches_an_unguarded_one():
-    """Run the patterns directly over generated text and compare the spans.
+    """Skip only the patterns whose precondition is absent, then compare.
 
-    The guards only skip patterns whose precondition is absent, so the accepted
-    span set must be identical to running every pattern unconditionally.
+    The guard is exactly that: for each pattern it would have skipped, running it
+    gives nothing. So the honest equivalence is `_analyse` versus `_analyse` on a
+    copy where the skips are disabled — not a reimplementation of the acceptance
+    logic, which would test the copy rather than the code.
     """
     from sutra import preserve
 
@@ -99,19 +101,19 @@ def test_the_guarded_analysis_matches_an_unguarded_one():
         guarded, _ = preserve._analyse(text)
 
         canonical = preserve._canonical(text)
-        unguarded = []
+        unsafe = []
         for kind, pattern in preserve._PATTERNS:
             for match in pattern.finditer(canonical):
                 body = match.group(0)
                 if not body or len(body) > preserve._MAX_SPAN_CHARS:
                     continue
-                unguarded.append(
+                unsafe.append(
                     preserve.Span(kind or match.lastgroup or "identifier", body,
                                   match.start(), match.end()))
-        unguarded.sort(key=lambda s: (s.start, preserve._PRIORITY.get(s.kind, 99)))
+        unsafe.sort(key=lambda s: (s.start, preserve._PRIORITY.get(s.kind, 99)))
         accepted = []
         last_end = -1
-        for span in unguarded:
+        for span in unsafe:
             if span.start < last_end:
                 continue
             accepted.append(span)
@@ -119,6 +121,27 @@ def test_the_guarded_analysis_matches_an_unguarded_one():
 
         assert [(s.start, s.end, s.kind) for s in guarded] == \
             [(s.start, s.end, s.kind) for s in accepted], repr(text[:60])
+
+
+def test_a_skipped_pattern_would_have_matched_nothing():
+    """The guard's own premise, stated once and checked on generated text.
+
+    This is the property the equivalence above depends on, and the one that was
+    wrong when the guard keyed on `/` alone: with no separator at all, `_PATH`
+    matches nothing; with no newline at all, `_CODE_FENCE` matches nothing.
+    """
+    from sutra import preserve
+
+    rng = random.Random(17)
+    alphabet = "ab/.\n`~-_ 1:x\\"
+
+    for _ in range(500):
+        text = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 300)))
+        canonical = preserve._canonical(text)
+        if "/" not in canonical and "\\" not in canonical:
+            assert not list(preserve._PATH.finditer(canonical)), repr(text[:60])
+        if "\n" not in canonical:
+            assert not list(preserve._CODE_FENCE.finditer(canonical)), repr(text[:60])
 
 
 @pytest.mark.parametrize("text", [
