@@ -84,7 +84,6 @@ _PATH = re.compile(
 # nothing. It cannot match without a slash, so the whole scan is skipped when the
 # text has none. Measured 2,792 ms -> 0.039 ms, identical spans over 6,000 generated
 # payloads. `_analyse` applies the guard.
-_PATH_NEEDS_SLASH = True
 _COMMAND = re.compile(r"(?m)^[ \t]*(?:\$|>|#|PS>)[ \t]+\S.*$")
 _NEGATION_WORDS = (
     r"not|never|no|none|without|cannot|can't|won't|don't|doesn't|isn't|"
