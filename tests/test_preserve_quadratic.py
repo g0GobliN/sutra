@@ -123,6 +123,30 @@ def test_the_guarded_analysis_matches_an_unguarded_one():
             [(s.start, s.end, s.kind) for s in accepted], repr(text[:60])
 
 
+def test_the_url_guard_rests_on_a_literal_that_is_required():
+    """`_URL` cannot match without one of `_URL_LITERALS`; checked, not assumed."""
+    from sutra import preserve
+
+    rng = random.Random(23)
+    alphabet = "ab/.\n`~-_ 1:w"
+
+    for _ in range(20_000):
+        text = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 60)))
+        canonical = preserve._canonical(text)
+        if not any(lit in canonical for lit in preserve._URL_LITERALS):
+            assert not list(preserve._URL.finditer(canonical)), repr(text)
+
+
+def test_a_real_url_is_still_found():
+    from sutra import preserve
+
+    for text in ("see https://example.com/x for details",
+                 "clone git@github.com:o/r.git please",
+                 "visit www.example.org today"):
+        found, _ = preserve._analyse(text)
+        assert "url" in {span.kind for span in found}, text
+
+
 def test_a_skipped_pattern_would_have_matched_nothing():
     """The guard's own premise, stated once and checked on generated text.
 
