@@ -198,6 +198,9 @@ def test_setup_dsh_doctor_report_is_non_empty(monkeypatch, capsys, tmp_path):
     # setdefault the client name so _setup's lookup can match it.
     real_dsh_shape = {"status": "fail", "bundle": "...", "problems": []}
     monkeypatch.setattr(cli.dsh, "doctor", lambda **_kwargs: dict(real_dsh_shape))
+    # dsh is on PATH in this environment, so _doctor detects it; make the
+    # fake look configured so the simulated doctor is exercised.
+    monkeypatch.setattr(cli.dsh, "configured", lambda: True)
 
     assert cli.main(["setup", "--client", "dsh", "--dry-run", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
@@ -206,7 +209,29 @@ def test_setup_dsh_doctor_report_is_non_empty(monkeypatch, capsys, tmp_path):
     # and setup must not count an unverifiable client as done.
     assert report
     assert report["client"] == "dsh"
+    assert report["status"] == "fail"
     assert data["results"][0]["installed"] is False
+
+
+def test_setup_healthy_doctor_report_counts_as_installed(
+    monkeypatch, capsys, tmp_path,
+):
+    _hermetic(monkeypatch, tmp_path)
+    _install_fakes(monkeypatch)
+    monkeypatch.setattr(installer, "detect_clients", lambda: ["opencode"])
+
+    # Simulate a healthy doctor report: ok: True + status "ok".
+    def fake_doctor(as_json=False, clients=None):
+        if as_json:
+            print(json.dumps([{"client": "opencode", "ok": True, "status": "ok"}]))
+        return 0
+
+    monkeypatch.setattr(cli, "_doctor", fake_doctor)
+    assert cli.main(["setup", "--client", "opencode", "--yes", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["status"] == "ok"
+    assert data["results"][0]["installed"] is True
+    assert data["results"][0]["doctor"]["status"] == "ok"
 
 
 def test_setup_missing_doctor_report_is_not_ok(monkeypatch, capsys, tmp_path):

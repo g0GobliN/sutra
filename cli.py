@@ -653,6 +653,13 @@ def _doctor(as_json: bool = False, clients: list[str] | None = None) -> int:
             reports.append({"client": client, "status": "fail", "ok": False,
                             "automatic": False,
                             "error": f"{type(exc).__name__}: {exc}"})
+    # Normalize the success signal so every client's report carries a
+    # consistent `ok`: dsh reports status="pass" with no ok key, while the
+    # other adapters (and _not_installed/_manual_client_report) always set
+    # ok explicitly.
+    for report in reports:
+        if isinstance(report, dict) and "ok" not in report:
+            report["ok"] = report.get("status") == "pass"
     failed_count = sum(
         1 for report in reports
         if report.get("error")
@@ -838,12 +845,12 @@ def _setup(argv: list[str]) -> int:
         code = results[client]
         report = next((r for r in reports
                        if isinstance(r, dict) and r.get("client") == client), None)
-        # A verification step that cannot verify must say so: a missing or
-        # empty doctor report means the client is not set up, never "done."
+        # Positive assertion: only a verified, healthy doctor report counts
+        # as installed. Anything absent, unknown, fail, partial, limited,
+        # manual or not-installed is not installed.
         installed = bool(report) and code == 0 \
-            and report.get("status") not in ("not-installed", "manual") \
-            and not report.get("error") \
-            and report.get("ok") is not False
+            and report.get("ok") is True \
+            and report.get("status") in ("ok", "pass")
         entries.append({
             "client": client,
             "installed": installed,
