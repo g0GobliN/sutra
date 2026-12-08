@@ -100,13 +100,29 @@ names the Python API uses. The module is opt-in: no host adapter calls it yet, s
 a Node host still goes through the Python CLI. Wiring an adapter is a separate
 change and needs its own measurement.
 
+The binding has an npm package shape at `rust/sutra-node/package.json`:
+`@sutra/core`, version `0.1.0`, `main: index.js`, an `napi` block listing the
+five build triples (`x86_64-unknown-linux-gnu`, `x86_64-apple-darwin`,
+`aarch64-apple-darwin`, `x86_64-pc-windows-msvc`,
+`aarch64-unknown-linux-gnu`) with `sutra_node.node` and `prebuilds/**` in
+`files`, and optional per-triple dependency stubs exactly as `napi prepublish`
+generates them. The shape is not published: nothing is pushed to npm yet.
+
+Prebuilt binaries come from `.github/workflows/prebuild.yml`, which builds the
+five triples on `v*` tags and on `workflow_dispatch` and uploads them as
+workflow artifacts. It never runs `npm publish` or `napi publish` and needs no
+registry token; publishing is a later, credentialed step.
+
 ## Limits
 
 - CI builds the extensions on Linux only. The macOS job is skipped on pull
   requests, and the Windows runners test the Python fallback, so the native path
   is verified on Linux x86-64 and unverified elsewhere.
-- There are no prebuilt wheels or npm packages; both bindings are built from
-  source today.
+- The Node binding has a package shape (`@sutra/core` at
+  `rust/sutra-node/package.json`) and a tag/dispatch prebuild workflow
+  (`.github/workflows/prebuild.yml`), but nothing is published: both bindings
+  are still built from source by end users, and publishing `@sutra/core` to npm
+  needs credentials that step 5 of the packaging order has not been given.
 - The Node binding covers detection, patch classification and the wording passes.
   Storage, recovery and marker rendering are still Python, so a Node host cannot
   yet drop the Python process without reimplementing them.
