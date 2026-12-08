@@ -616,7 +616,7 @@ def _manual_client_report(client: str) -> dict:
 def _doctor(as_json: bool = False, clients: list[str] | None = None) -> int:
     import shutil
 
-    from . import claude_code, codex, hermes, opencode, openclaw
+    from . import claude_code, codex, dsh, hermes, opencode, openclaw
 
     selected = clients or ["claude", "opencode", "hermes", "codex", "openclaw"]
     reports = []
@@ -643,6 +643,10 @@ def _doctor(as_json: bool = False, clients: list[str] | None = None) -> int:
             elif client == "openclaw":
                 reports.append(openclaw.doctor(node=shutil.which("node")) if (
                     shutil.which("openclaw") or openclaw.plugin_path().exists())
+                    else _not_installed(client))
+            elif client == "dsh":
+                reports.append(dsh.doctor() if (
+                    shutil.which("dsh") or dsh.configured())
                     else _not_installed(client))
         except Exception as exc:  # a broken adapter must not hide the other three
             reports.append({"client": client, "status": "fail", "ok": False,
@@ -832,11 +836,13 @@ def _setup(argv: list[str]) -> int:
     for client in selected:
         code = results[client]
         report = next((r for r in reports
-                       if isinstance(r, dict) and r.get("client") == client), {})
-        installed = (code == 0
-                     and report.get("status") not in ("not-installed", "manual")
-                     and not report.get("error")
-                     and report.get("ok") is not False)
+                       if isinstance(r, dict) and r.get("client") == client), None)
+        # A verification step that cannot verify must say so: a missing or
+        # empty doctor report means the client is not set up, never "done."
+        installed = bool(report) and code == 0 \
+            and report.get("status") not in ("not-installed", "manual") \
+            and not report.get("error") \
+            and report.get("ok") is not False
         entries.append({
             "client": client,
             "installed": installed,
@@ -875,9 +881,13 @@ def _setup(argv: list[str]) -> int:
                         ["Install the missing hosts, then re-run `sutra setup`",
                          "Run `sutra doctor --client <name>` to diagnose"]),
         )
-        # A dry run or a partial result kept its promise (previewed / honestly
-        # reported); only a failure is a non-zero exit.
-        return 0 if status in ("ok", "partial") else 1
+        # --dry-run is a read-only preview: nothing was asked to succeed or
+        # fail, so an honest preview exits 0. Scripts should read the
+        # machine-readable status/failed/ok fields instead of the exit code.
+        # Without --dry-run, only a fully verified setup is exit 0.
+        if args.dry_run:
+            return 0
+        return 0 if status == "ok" else 1
 
     labels = []
     for entry in entries:
@@ -890,7 +900,12 @@ def _setup(argv: list[str]) -> int:
     print("sutra: setup summary: " + " ".join(labels))
     if not args.dry_run:
         print("sutra: run `sutra doctor` to verify the installed paths")
-    return 0 if status in ("ok", "partial") else 1
+    # --dry-run is a read-only preview: exit 0. Without --dry-run, only a
+    # fully verified setup is exit 0; partial results are non-zero so scripts
+    # can tell setup did not complete.
+    if args.dry_run:
+        return 0
+    return 0 if status == "ok" else 1
 
 
 def _map(argv: list[str]) -> int:
