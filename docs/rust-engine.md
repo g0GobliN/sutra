@@ -110,8 +110,13 @@ generates them. The shape is not published: nothing is pushed to npm yet.
 
 Prebuilt binaries come from `.github/workflows/prebuild.yml`, which builds the
 five triples on `v*` tags and on `workflow_dispatch` and uploads them as
-workflow artifacts. It never runs `npm publish` or `napi publish` and needs no
-registry token; publishing is a later, credentialed step.
+workflow artifacts. `index.js` resolves the binary in order: a root
+`sutra_node.node` (the from-source build), then
+`prebuilds/<triple>/sutra_node.node` for the current platform (derived from
+`process.platform`/`process.arch`), and throws naming both paths and
+`scripts/build_node_binding.sh` when neither exists. The workflow never runs
+`npm publish` or `napi publish` and needs no registry token; publishing is a
+later, credentialed step.
 
 ## Limits
 

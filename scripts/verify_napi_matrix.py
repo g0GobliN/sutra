@@ -20,7 +20,6 @@ It prints one OK line per check and exits non-zero on any mismatch.
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 
 import yaml
@@ -109,6 +108,34 @@ def main() -> int:
             fail(f"napi triples are {triples}, expected {EXPECTED_TRIPLES}")
         else:
             ok(f"napi triples list the five goal7 triples ({len(triples)})")
+
+        # Every triple the package ships must also be a case in index.js's
+        # platform/arch -> triple mapping, so the two cannot drift.
+        index_text = (
+            ROOT / "rust" / "sutra-node" / "index.js"
+        ).read_text(encoding="utf-8")
+        import re as _re
+
+        index_triples = sorted(
+            {
+                match
+                for match in _re.findall(
+                    r'"([a-z0-9_]+-[a-z0-9-]+-(?:gnu|msvc|darwin))"', index_text
+                )
+            }
+        )
+        if not index_triples:
+            fail("index.js prebuild resolution table found no triples")
+        else:
+            missing = [t for t in triples if t not in index_triples]
+            if missing:
+                fail(
+                    f"package.json triples {missing} are missing from index.js resolution"
+                )
+            else:
+                ok(
+                    f"index.js prebuild resolution covers all {len(triples)} package triples"
+                )
 
     optional = package.get("optionalDependencies", {})
     expected_deps = {t: triple_to_optional_dep(t) for t in EXPECTED_TRIPLES}
