@@ -87,7 +87,7 @@ function readSeamLimits() {
     seamLimits = null
     return Promise.resolve(null)
   }
-  return run(["config", "--json"], "").then(
+  const pending = run(["config", "--json"], "").then(
     (reply) => {
       try {
         const parsed = JSON.parse(reply)
@@ -125,6 +125,11 @@ function readSeamLimits() {
       return null
     },
   )
+  // Cache the promise itself: a burst of hook calls on a cold process would
+  // otherwise each spawn `sutra config`.
+  seamLimits = pending
+  pending.then((value) => { seamLimits = value })
+  return pending
 }
 
 // One compression, native first and subprocess second.
@@ -132,7 +137,7 @@ function readSeamLimits() {
 // The binding answers `{text, changed, id}` and the subprocess answers
 // `{output, changed, ...}`; the callers read `output`, so the mapping happens
 // here. `undefined` from the native path means "let the subprocess answer".
-async function compressOnce(toolName, text) {
+async function compressOnce(toolName, text, sessionId) {
   const core = loadNativeCore()
   if (core) {
     const limits = await readSeamLimits()
@@ -146,7 +151,7 @@ async function compressOnce(toolName, text) {
           limits.storeDir,
           limits.ttlHours,
           String(toolName ?? "").slice(0, 64),
-          "",
+          String(sessionId ?? ""),
         )
         if (reply && typeof reply === "object") {
           return {
@@ -160,7 +165,9 @@ async function compressOnce(toolName, text) {
       }
     }
   }
-  return parse(await run(["compress", "--tool", String(toolName ?? "").slice(0, 64)], text))
+  const args = ["compress", "--tool", String(toolName ?? "").slice(0, 64)]
+  if (sessionId) args.push("--session-id", String(sessionId))
+  return parse(await run(args, text))
 }
 
 function promptThresholdBytes() {
@@ -331,7 +338,11 @@ export const Sutra = async () => ({
     const tool = typeof input?.tool === "string" ? input.tool : ""
     if (tool.includes("sutra_restore") || tool.includes("sutra_compress")) return
     try {
-      const result = await compressOnce(tool, output.output)
+      const result = await compressOnce(
+        tool,
+        output.output,
+        typeof input?.sessionID === "string" ? input.sessionID : "",
+      )
       if (result.changed === true && typeof result.output === "string"
           && result.output !== output.output) {
         // The contract: the hook returns void and the pipeline keeps this object.

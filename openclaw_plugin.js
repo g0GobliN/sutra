@@ -89,7 +89,7 @@ function readSeamLimits() {
     seamLimits = null
     return Promise.resolve(null)
   }
-  return run(["config", "--json"], "").then(
+  const pending = run(["config", "--json"], "").then(
     (reply) => {
       try {
         const parsed = JSON.parse(reply)
@@ -128,6 +128,11 @@ function readSeamLimits() {
       return null
     },
   )
+  // Cache the promise itself: a burst of hook calls on a cold process would
+  // otherwise each spawn `sutra config`.
+  seamLimits = pending
+  pending.then((value) => { seamLimits = value })
+  return pending
 }
 
 // `sutra config --json` prints `~/.hermes/cache/sutra-store`, and the compiled
