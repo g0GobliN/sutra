@@ -186,3 +186,32 @@ def test_setup_with_a_manual_client_explains_instead_of_installing(
     err = capsys.readouterr().err
     assert "no SUTRA installer" in err
     assert "MCP-only" in err
+
+
+def test_setup_dsh_doctor_report_is_non_empty(monkeypatch, capsys, tmp_path):
+    _hermetic(monkeypatch, tmp_path)
+    _install_fakes(monkeypatch)
+    monkeypatch.setattr(installer, "detect_clients", lambda: ["dsh"])
+
+    assert cli.main(["setup", "--client", "dsh", "--dry-run", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    report = data["results"][0]["doctor"]
+    # The dsh branch of _doctor must produce a report, never {}.
+    assert report
+    assert report["client"] == "dsh"
+
+
+def test_setup_missing_doctor_report_is_not_ok(monkeypatch, capsys, tmp_path):
+    _hermetic(monkeypatch, tmp_path)
+    _install_fakes(monkeypatch)
+    monkeypatch.setattr(installer, "detect_clients", lambda: ["opencode"])
+
+    # Simulate a doctor that ran but reported nothing for the selected client.
+    def fake_doctor(as_json=False, clients=None):
+        if as_json:
+            print("[]")
+        return 0
+
+    monkeypatch.setattr(cli, "_doctor", fake_doctor)
+    # Without --dry-run, an unverifiable client is non-ok: non-zero exit.
+    assert cli.main(["setup", "--client", "opencode", "--yes"]) != 0
