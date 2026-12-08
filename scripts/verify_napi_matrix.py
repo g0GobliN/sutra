@@ -20,6 +20,7 @@ It prints one OK line per check and exits non-zero on any mismatch.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import yaml
@@ -157,6 +158,60 @@ def main() -> int:
         fail(f"workflow matrix triples are {matrix_triples}, expected {EXPECTED_TRIPLES}")
     else:
         ok(f"workflow prebuild matrix builds the same five triples ({len(matrix_triples)})")
+
+    text = WORKFLOW.read_text(encoding="utf-8")
+
+    # The Build step and the Stage step must agree on where cargo puts the
+    # artifact: if Build writes to rust/sutra-node/target (no cd) but Stage
+    # copies from target at repo root, every job fails at cp. Parse the two
+    # run blocks out of the workflow and assert the stage copy sources live
+    # under the build target directory.
+    import re as _re
+
+    def step_section(step_name: str, text: str) -> str:
+        marker = f"\n      - name: {step_name}"
+        start = text.find(marker)
+        if start == -1:
+            return ""
+        end = text.find("\n      - ", start + len(marker))
+        if end == -1:
+            end = len(text)
+        return text[start:end]
+
+    build_section = step_section("Build the binding", text)
+    stage_section = step_section("Stage the artifact", text)
+
+    build_ok = bool(build_section) and bool(stage_section)
+    if not build_section:
+        fail("could not locate 'Build the binding' step in prebuild.yml")
+    if not stage_section:
+        fail("could not locate 'Stage the artifact' step in prebuild.yml")
+    if build_ok:
+        manifest = _re.search(r"--manifest-path\s+(\S+)", build_section)
+        if not manifest:
+            fail("Build step does not pass --manifest-path; cannot verify stage paths")
+            build_ok = False
+        else:
+            build_target = os.path.join(os.path.dirname(manifest.group(1)), "target")
+            if "cd " in build_section:
+                fail("Build step changes directory; stage copy source may not match cargo's target dir")
+                build_ok = False
+            artifacts = _re.findall(r'artifact="([^"]+)"', stage_section)
+            if not artifacts:
+                fail("Stage step defines no artifact= copy source")
+                build_ok = False
+            else:
+                bad = [a for a in artifacts if not a.startswith(build_target + "/")]
+                if bad:
+                    fail(f"Stage copy sources {bad} are not under build target dir {build_target}")
+                    build_ok = False
+    if build_ok:
+        manifest = _re.search(r"--manifest-path\s+(\S+)", build_section)
+        build_target = os.path.join(os.path.dirname(manifest.group(1)), "target")
+        ok(
+            f"Build target dir {build_target} and Stage copy sources agree: no `cd`, "
+            f"{len(artifacts)} artifact(s) under cargo target dir"
+        )
 
     text = WORKFLOW.read_text(encoding="utf-8")
     code_lines = [

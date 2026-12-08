@@ -55,21 +55,20 @@ jobs:
         shell: bash
       - name: Build the binding for ${{ matrix.triple }}
         run: |
-          cd rust/sutra-node
-          cargo build --release --target ${{ matrix.triple }}
+          cargo build --release --manifest-path rust/sutra-node/Cargo.toml --target ${{ matrix.triple }}
         shell: bash
       - name: Stage the artifact as sutra_node.node
         run: |
           mkdir -p "prebuilds/${{ matrix.triple }}"
           case "${{ matrix.triple }}" in
             *-pc-windows-msvc)
-              artifact="target/${{ matrix.triple }}/release/sutra_node.dll"
+              artifact="rust/sutra-node/target/${{ matrix.triple }}/release/sutra_node.dll"
               ;;
             *-apple-darwin)
-              artifact="target/${{ matrix.triple }}/release/libsutra_node.dylib"
+              artifact="rust/sutra-node/target/${{ matrix.triple }}/release/libsutra_node.dylib"
               ;;
             *)
-              artifact="target/${{ matrix.triple }}/release/libsutra_node.so"
+              artifact="rust/sutra-node/target/${{ matrix.triple }}/release/libsutra_node.so"
               ;;
           esac
           cp -f "$artifact" "prebuilds/${{ matrix.triple }}/sutra_node.node"
