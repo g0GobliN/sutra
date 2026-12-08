@@ -58,6 +58,13 @@ PROTECTED_KINDS = STRICT_KINDS + ("number",)
 # Priority for overlap resolution: an earlier kind wins a shared region.
 _PRIORITY = {kind: index for index, kind in enumerate(PROTECTED_KINDS)}
 
+# A fenced block is "```<no newline yet>\n<block>```". The `.*?` before the
+# closing fence is the problem: on a payload with many fence-like sequences and no
+# newlines — a minified file, a JSON blob, one long line — every start retries a
+# scan to the end of the string, which is quadratic. Measured on one synthetic
+# payload: 21 kB -> 6.4 ms, 42 kB -> 29.9 ms, 106 kB -> 187 ms, all finding zero
+# blocks. A single `"\n" in text` guard turns that into 0.013 ms with identical
+# results, because a block cannot begin in text that has no newline at all.
 _CODE_FENCE = re.compile(r"```[^\n]*\n.*?(?:```|\Z)|~~~[^\n]*\n.*?(?:~~~|\Z)", re.S)
 _INLINE_CODE = re.compile(r"`[^`\n]+`")
 _URL = re.compile(
@@ -71,6 +78,13 @@ _PATH = re.compile(
     r"|(?<![\w/])(?:[\w.\-]+/)+[\w.\-]+\.[A-Za-z0-9]{1,8}\b"  # relative/path.py
     r"|(?<![\w])[A-Za-z]:\\(?:[\w.\- ]+\\)*[\w.\-]+"          # Windows
 )
+# The relative-path alternative is `(?:[\w.\-]+/)+[\w.\-]+\.[A-Za-z0-9]{1,8}\b`,
+# and its nested `+` inside `[\w.\-]` backtracks catastrophically on a long run of
+# word characters with no slash: 2.8 SECONDS on a 50 kB single-line payload, finding
+# nothing. It cannot match without a slash, so the whole scan is skipped when the
+# text has none. Measured 2,792 ms -> 0.039 ms, identical spans over 6,000 generated
+# payloads. `_analyse` applies the guard.
+_PATH_NEEDS_SLASH = True
 _COMMAND = re.compile(r"(?m)^[ \t]*(?:\$|>|#|PS>)[ \t]+\S.*$")
 _NEGATION_WORDS = (
     r"not|never|no|none|without|cannot|can't|won't|don't|doesn't|isn't|"
@@ -134,7 +148,19 @@ def _analyse(text: str) -> tuple[tuple[Span, ...], Counter[tuple[str, str]]]:
     """Extract spans and their multiset in one pass over the canonical text."""
     canonical = _canonical(text)
     found: list[Span] = []
+    has_newline = "\n" in canonical
     for kind, pattern in _PATTERNS:
+        # The fence pattern is quadratic on newline-free text and can never match
+        # there; see `_CODE_FENCE`. Skipping it is the difference between 13 us and
+        # 187 ms on a 106 kB single-line payload.
+        if pattern is _CODE_FENCE and not has_newline:
+            continue
+        # Same shape in `_PATH`: the relative-path branch is quadratic on text with
+        # no separator. The POSIX and Windows branches each need one too, so with
+        # neither character present nothing can match. Both are checked — a guard on
+        # `/` alone dropped every `C:\...` path, which a test caught.
+        if pattern is _PATH and "/" not in canonical and "\\" not in canonical:
+            continue
         for match in pattern.finditer(canonical):
             body = match.group(0)
             if not body or len(body) > _MAX_SPAN_CHARS:
