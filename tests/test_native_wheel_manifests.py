@@ -78,15 +78,35 @@ def test_the_crate_declares_a_pymodule_called_native(crate):
     assert "#[pymodule]" in lib, f"{crate}: no #[pymodule]"
 
     # Take the attribute block that ends at the `fn` following `#[pymodule]`.
-    match = re.search(
-        r"#\[pymodule\](?P<attrs>(?:\s*\n\s*#\[[^\]]+\])*)\s*\n\s*"
-        r"(?:pub )?fn (?P<fn>\w+)",
-        lib,
-    )
-    assert match, f"{crate}: #[pymodule] is not followed by a fn"
+    # Line-based rather than one regex: `(?:\s*\n\s*#\[[^\]]+\])*` backtracks
+    # exponentially on a string of `#[:pymodule]` followed by many blank-line-
+    # separated attribute lines. CodeQL flagged exactly that in the first version
+    # of this test — the same class as the quadratic patterns fixed in preserve.py.
+    lines = lib.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.strip() == "#[pymodule]")
+    attrs = []
+    index = start + 1
+    while index < len(lines):
+        stripped = lines[index].strip()
+        if stripped.startswith("#[") and stripped.endswith("]"):
+            attrs.append(stripped)
+            index += 1
+            continue
+        if stripped == "":
+            index += 1
+            continue
+        break
+    assert index < len(lines), f"{crate}: #[pymodule] is not followed by a fn"
+    fn_match = re.match(r"(?:pub )?fn (\w+)", lines[index].strip())
+    assert fn_match, f"{crate}: #[pymodule] is not followed by a fn"
 
-    named = re.search(r'#\[pyo3\(name = "([^"]+)"\)\]', match.group("attrs") or "")
-    registered = named.group(1) if named else match.group("fn")
+    named = None
+    for attribute in attrs:
+        found = re.match(r'#\[pyo3\(name = "([^"]+)"\)\]', attribute)
+        if found:
+            named = found.group(1)
+            break
+    registered = named if named else fn_match.group(1)
     assert registered == "_native", (
         f"{crate}: the pymodule registers as {registered!r}, "
         "but module-name expects `_native`")
