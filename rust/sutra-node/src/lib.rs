@@ -7,6 +7,7 @@ mod chars;
 #[path = "../../core-rs/src/compress.rs"]
 mod compress;
 mod host;
+mod json_fields;
 #[path = "../../engine-rs/src/patch.rs"]
 mod patch;
 #[allow(dead_code)] // the port keeps helpers Python uses but Node does not expose yet

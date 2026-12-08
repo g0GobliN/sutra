@@ -16,8 +16,10 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use crate::compress::{Plan, compress_plain};
+use crate::json_fields::compress_json_document;
 use crate::patch::looks_like_patch;
 use crate::scan;
+use serde_json::Value;
 
 /// One text block's outcome: the text a host should hand back.
 #[derive(Debug)]
@@ -324,6 +326,23 @@ pub fn process_text(
     if text.is_empty() {
         return None;
     }
+    let id = recovery_id(text);
+    // A JSON object with one large string field is compressed natively
+    // (issue #285). It is tried before the parser scan so a read_file document
+    // whose content happens to look like a parser output still compresses here
+    // instead of falling through to the Python seam.
+    if let Ok(Value::Object(_)) = serde_json::from_str::<Value>(text.trim()) {
+        if let Some(mut plan) = compress_json_document(text, max_bytes, &id, ttl_hours) {
+            // Run the same formatting + wording search Python applies to the
+            // re-encoded document; adopt the result only when it is smaller and
+            // still quotes the id the marker was rendered with.
+            if plan.omitted > 0 || plan.deduped {
+                plan = search_layer(&plan.text, text, &id, plan.omitted, plan.deduped)
+                    .unwrap_or(plan);
+            }
+            return render(text, &plan, &id, store, tool_name, session_id);
+        }
+    }
     // A parser match means the engine would have handed this payload to one of
     // the 26 CLI parsers, and their per-document limits are not modelled here.
     // Those results keep the Python seam.
@@ -333,7 +352,6 @@ pub fn process_text(
     {
         return None;
     }
-    let id = recovery_id(text);
     let plan = compress_plain(
         text,
         max_bytes,

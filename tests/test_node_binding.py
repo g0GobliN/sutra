@@ -242,6 +242,97 @@ def _python_format(text: str) -> str:
         text = strategy.apply(text)
     return text
 
+# Issue #285: the native JSON single-large-field path.
+
+# The _node_process helper passes the whole payload as one argv, which the OS
+# rejects for multi-hundred-KB documents ("argument list too long"). This
+# variant writes the base64 payload to a temp file instead.
+def _node_process_file(text: str, store: Path, *, max_bytes: int = 24_576,
+                       head: int = 12_288, tail: int = 6_144, ttl: int = 168,
+                       tool: str = "read_file", session: str = "s1"):
+    script = (
+        "const b = require(process.argv[1]);"
+        "const fs = require('fs');"
+        "const text = fs.readFileSync(process.argv[2], 'utf8');"
+        "const res = b.processResult(text, 24576, 12288, 6144,"
+        " process.argv[3], 168, process.argv[4], process.argv[5]);"
+        "process.stdout.write(JSON.stringify(res));"
+    )
+    # The payload is passed as a file path so multi-hundred-KB documents do
+    # not hit the OS argv length limit that _node_process does.
+    store.mkdir(parents=True, exist_ok=True)
+    tf = store / "_input.txt"
+    tf.write_text(text)
+    out = subprocess.run(
+        ["node", "-e", script, str(MODULE), str(tf), str(store), tool, session],
+        check=True, capture_output=True, text=True,
+    )
+    return json.loads(out.stdout)
+
+
+def _read_file_document(lines: int = 3000) -> str:
+    """A read_file-shaped JSON document: one large ``content`` field plus small metadata."""
+    content = "\n".join(
+        f"src/sutra/test_module_{i:03d}.py::{i} PASSED in {i%17}ms"
+        for i in range(lines)
+    )
+    return json.dumps({
+        "content": content,
+        "total_lines": lines,
+        "file_size": len(content),
+        "truncated": False,
+        "hint": "read_file",
+        "tool": "read_file",
+        "path": f"/app/t{lines}.py",
+    })
+
+
+@pytest.mark.parametrize("lines", [1200, 3000])
+def test_json_single_large_field_is_byte_identical_to_python(tmp_path, lines):
+    """Issue #285: the native JSON path matches Python's json-fields output byte for byte."""
+    store = tmp_path / "store"
+    text = _read_file_document(lines)
+    native = _node_process_file(text, store)
+
+    assert native is not None, "native declined a compressible JSON document"
+    assert native["changed"] is True
+    expected = core.process_text(
+        text, cfg=config.resolve(), tool_name="read_file", session_id="s1")
+    assert native["text"] == expected.output
+    assert native["id"] == expected.id
+    assert native["id"].startswith("su_")
+
+    # The rewrite re-parses as JSON, keeps the document shape, and the
+    # rewritten field carries a field-scoped recovery marker quoting the id.
+    parsed = json.loads(native["text"])
+    assert isinstance(parsed, dict)
+    assert parsed["total_lines"] == lines
+    assert parsed["path"] == f"/app/t{lines}.py"
+    assert "[sutra:" in native["text"]
+    # The marker lives inside the rewritten ``content`` string value, where
+    # JSON escaping turns its quotes into ``\\"``; check the unescaped field.
+    assert 'field="/content"' in parsed["content"]
+    assert native["id"] in native["text"]
+
+
+def test_json_decline_cases_still_return_null(tmp_path):
+    """List root, zero fields, two-plus fields, invalid JSON and small fields decline."""
+    store = tmp_path / "store"
+    content = "\n".join(
+        f"src/sutra/test_module_{i:03d}.py::{i} PASSED in {i%17}ms"
+        for i in range(400)
+    )
+    cases = {
+        "list root": json.dumps([{"content": content}]),
+        "zero qualifying fields": json.dumps({"status": "ok", "path": "/app/x.py"}),
+        "two qualifying fields": json.dumps({"content": content, "log": content}),
+        "invalid JSON": "{broken",
+        "small field": json.dumps({"content": "x" * 1000, "n": 1}),
+        "document under budget": json.dumps({"content": "tiny", "n": 1}),
+    }
+    for name, text in cases.items():
+        assert _node_process(text, store) is None, f"native did not decline: {name}"
+
 
 FORMAT_CASES = [
     "a\r\nb\r\nline with trailing spaces   \nend",
