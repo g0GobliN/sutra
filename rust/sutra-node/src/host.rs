@@ -328,18 +328,18 @@ pub fn process_text(
     }
     let id = recovery_id(text);
     // A JSON object with one large string field is compressed natively
-    // (issue #285). It is tried before the parser scan so a read_file document
-    // whose content happens to look like a parser output still compresses here
-    // instead of falling through to the Python seam.
+    // (issue #285). It is tried before the parser scan. This ordering is
+    // safe: no parser's line-start pattern matches a leading `{`, so a JSON
+    // object is never claimed by a parser, and the engine would never hand a
+    // JSON object to a parser either. A JSON document whose content contains
+    // parser-marker lines (e.g. `npm ERR!`) or a traceback still declines
+    // here — the field text is opaque, and the enclosing JSON shape means
+    // the engine routes it to the JSON branch, not a parser.
     if let Ok(Value::Object(_)) = serde_json::from_str::<Value>(text.trim()) {
-        if let Some(mut plan) = compress_json_document(text, max_bytes, &id, ttl_hours) {
-            // Run the same formatting + wording search Python applies to the
-            // re-encoded document; adopt the result only when it is smaller and
-            // still quotes the id the marker was rendered with.
-            if plan.omitted > 0 || plan.deduped {
-                plan = search_layer(&plan.text, text, &id, plan.omitted, plan.deduped)
-                    .unwrap_or(plan);
-            }
+        if let Some(plan) = compress_json_document(text, max_bytes, &id, ttl_hours) {
+            // Formatting + wording passes run per-field inside
+            // compress_json_document (mirroring Python's _apply_search per
+            // field), so skip search_layer here.
             return render(text, &plan, &id, store, tool_name, session_id);
         }
     }

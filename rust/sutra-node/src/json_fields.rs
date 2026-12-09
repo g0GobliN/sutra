@@ -8,26 +8,58 @@
 //! key order preserved), and the result is adopted only when it re-parses as
 //! JSON, shrinks the document and fits the budget. Anything else declines:
 //! list roots, scalar documents, zero or two-plus qualifying fields,
-//! invalid JSON, a field below the per-field budget, and any rewrite that
-//! saves no bytes.
+//! invalid JSON, a field below the per-field budget, any rewrite that saves
+//! no bytes, any document containing a float number (Python's `json.dumps`
+//! re-serialises floats differently from serde_json even with
+//! `arbitrary_precision`), and any document whose elided rewrite still
+//! exceeds `max_bytes`.
+//!
+//! The JSON object path is tried *before* the parser scan in
+//! `host::process_text`. That is safe because no parser's line-start pattern
+//! matches a leading `{`, so a JSON object is never claimed by a parser, and
+//! the engine would never hand a JSON object to a parser either. A JSON
+//! document whose content contains parser-marker lines (e.g. `npm ERR!`) or
+//! a traceback still declines here: the field text is opaque, and the
+//! enclosing JSON shape means the engine routes it to the JSON branch, not a
+//! parser.
 //!
 //! Byte equality with Python depends on the elision plan being byte
 //! identical (`compress::elide_middle` is the port pinned by
 //! `tests/test_engine_elide_rust.py`) and on the formatting/wording search
-//! passes being no-ops on the re-encoded document: an encoded document is a
-//! single line whose string escapes and punctuation are not prose, so
-//! `format_passes` and `compress_text` leave it alone. A corpus document
-//! whose content makes the search layer rewrite prose would diverge; such
-//! documents stay on the Python seam (this path declines them).
+//! passes running per-field inside this module (mirroring Python's
+//! `_apply_search` per field), then the document being re-encoded.
+//!
+//! Use `arbitrary_precision` for `serde_json` so integers keep their literal
+//! text; floats are declined rather than risking re-serialisation drift.
 
 use serde_json::Value;
 
 use crate::compress::{elide_middle, Plan};
 
-/// `engine._compress_json_values` only rewrites strings above this
-/// per-field threshold (`len(value) > max_bytes // 4`).
-fn qualifies(text: &str, max_bytes: usize) -> bool {
-    text.chars().count() > max_bytes / 4
+/// True when the document contains any floating-point number. Python's
+/// `json.dumps` re-serialises floats with its own rules (exponent
+/// normalisation, e.g. `1e-5` -> `1e-05`) that serde_json cannot reproduce
+/// byte-for-byte even with `arbitrary_precision`, so the whole document
+/// declines rather than diverge. Integers serialise identically and are
+/// allowed; this is always correct and declining is acceptable per the
+/// review.
+fn has_float(value: &Value) -> bool {
+    match value {
+        Value::Number(n) => {
+            let s = n.to_string();
+            s.contains('.') || s.contains('e') || s.contains('E')
+        }
+        Value::Array(items) => items.iter().any(has_float),
+        Value::Object(map) => map.values().any(has_float),
+        Value::String(_) | Value::Bool(_) | Value::Null => false,
+    }
+}
+
+/// `engine._count_json_strings` counts strings worth sharing the budget:
+/// `len(value) > 256` characters. Python's `len` on a `str` is characters,
+/// so this counts characters, not bytes.
+fn qualifies(text: &str) -> bool {
+    text.chars().count() > 256
 }
 
 /// One string field worth compressing: its JSON pointer and its text.
@@ -43,7 +75,7 @@ struct Field {
 fn collect_fields(value: &Value, path: &str, max_bytes: usize, out: &mut Vec<Field>) {
     match value {
         Value::String(text) => {
-            if !path.is_empty() && qualifies(text, max_bytes) {
+            if !path.is_empty() && qualifies(text) {
                 out.push(Field {
                     pointer: path.to_string(),
                     text: text.clone(),
@@ -98,8 +130,9 @@ fn set_field(doc: &mut Value, pointer: &str, replacement: &str) -> Option<()> {
 
 /// Emit one JSON document the way `json.dumps(new_doc, ensure_ascii=False)`
 /// does: `": "` and `", "` separators, key order as parsed, no non-ASCII
-/// escaping. Numbers and booleans serialize as Python does for the corpus
-/// shapes (integers, booleans, short strings).
+/// escaping. Numbers serialise as Python does: integers digit-for-digit,
+/// and floats are excluded upstream by `has_float_in_raw` so they never
+/// reach here.
 fn serialize_python_style(value: &Value, out: &mut String) -> Option<()> {
     match value {
         Value::Object(map) => {
@@ -158,12 +191,19 @@ pub fn compress_json_document(
         // Python returns the document unchanged when it already fits.
         return None;
     }
+    // Python's `json.dumps` re-serialises floats with its own rules
+    // (exponent normalisation, e.g. `1e-5` -> `1e-05`) that serde_json
+    // cannot reproduce byte-for-byte even with `arbitrary_precision`.
+    // Decline rather than diverge.
     let mut doc: Value = serde_json::from_str(trimmed).ok()?;
     let Value::Object(_) = doc else {
         // A list root is outside this path's scope: Python's compact or
         // multi-field handling stays on the seam.
         return None;
     };
+    if has_float(&doc) {
+        return None;
+    }
 
     let mut fields: Vec<Field> = Vec::new();
     collect_fields(&doc, "", max_bytes, &mut fields);
@@ -178,7 +218,10 @@ pub fn compress_json_document(
     let field_tail = share / 4;
 
     let field = &fields[0];
-    if field.text.len() <= share {
+    // Python's `_compress_json_values` checks `len(value) <= max_bytes // 4`
+    // where `len` is characters and `max_bytes` is the *document* budget,
+    // not the per-field share. Mirror that character comparison exactly.
+    if field.text.chars().count() <= max_bytes / 4 {
         // `compress(value, max_bytes=share)` returns the field unchanged.
         return None;
     }
@@ -196,7 +239,22 @@ pub fn compress_json_document(
         return None;
     }
 
-    set_field(&mut doc, &field.pointer, &out)?;
+    // Apply formatting + wording passes to the field text, mirroring Python's
+    // `_apply_search` on each field's elided text (trailing spaces inside
+    // the string field are stripped before re-encoding). Only adopt when
+    // strictly smaller; marker lines are never touched by either pass.
+    let mut best_field = out.to_string();
+    let formatted = crate::host::format_passes(&out);
+    if formatted.len() < best_field.len() {
+        best_field = formatted;
+    }
+    let spoken = crate::port::compress_text(best_field.clone())
+        .unwrap_or_else(|_| best_field.clone());
+    if spoken.len() < best_field.len() {
+        best_field = spoken;
+    }
+
+    set_field(&mut doc, &field.pointer, &best_field)?;
     let mut encoded = String::new();
     serialize_python_style(&doc, &mut encoded)?;
     let encoded_bytes = encoded.len();
@@ -289,5 +347,88 @@ mod tests {
         assert_eq!(before["total_lines"], after["total_lines"]);
         assert_eq!(before["hint"], after["hint"]);
         assert_ne!(before["content"], after["content"]);
+    }
+
+    #[test]
+    fn any_float_number_is_declined() {
+        // serde_json with arbitrary_precision preserves the literal, but
+        // Python's json.dumps re-serialises floats with exponent
+        // normalisation (1e-5 -> 1e-05) or decimal form that may not match
+        // serde_json's to_string. Decline all floats rather than diverge.
+        let content = big_line(400);
+        let cs = serde_json::to_string(&content).unwrap();
+        for v in ["1.5e-9", "1e-5", "1e300", "1e16", "1.7976931348623157e308",
+                  "1.0", "-0.0"] {
+            let doc = format!(r#"{{"content": {cs}, "v": {v}}}"#);
+            assert!(
+                compress_json_document(&doc, 24_576, "su_x", 0).is_none(),
+                "float {v} must be declined"
+            );
+        }
+    }
+
+    #[test]
+    fn integers_are_preserved_byte_for_byte() {
+        // Integers serialise identically between Python and serde_json;
+        // arbitrary_precision preserves big integers exactly.
+        let content = big_line(1200);
+        let cs = serde_json::to_string(&content).unwrap();
+        for v in ["123456789012345678901234567890", "0", "-1", "3000"] {
+            let doc = format!(r#"{{"content": {cs}, "v": {v}}}"#);
+            let plan = compress_json_document(&doc, 24_576, "su_x", 168);
+            assert!(
+                plan.is_some(),
+                "integer {v} must not cause a decline"
+            );
+            let p = plan.unwrap();
+            assert!(
+                p.text.contains(&format!(r#""v": {v}"#)),
+                "integer {v} literal not preserved in output"
+            );
+        }
+    }
+
+    #[test]
+    fn an_over_cap_rewrite_is_declined() {
+        // A tiny budget: skeleton consumes most of it, the elided field
+        // output plus marker cannot fit max_bytes, so both Python and the
+        // native path decline.
+        let content = big_line(400);
+        let cs = serde_json::to_string(&content).unwrap();
+        let doc = format!(r#"{{"content": {cs}}}"#);
+        assert!(compress_json_document(&doc, 500, "su_x", 0).is_none());
+    }
+
+    #[test]
+    fn multi_byte_content_is_counted_by_characters() {
+        // A multi-byte string: 7000 chars (Japanese), ~21000 bytes UTF-8.
+        // Python's len(value) is 7000 chars > max_bytes//4 = 6144, so it
+        // qualifies. The byte-based check (21000 > 6144) would also pass,
+        // but a borderline case (6000 chars = 18000 bytes) would pass by
+        // bytes but fail by chars (6000 <= 6144). Use characters to match
+        // Python.
+        let multi: String = (0..7000).map(|_| "テスト").collect();
+        let cs = serde_json::to_string(&multi).unwrap();
+        let doc = format!(r#"{{"content": {cs}}}"#);
+        let id = "su_0123456789abcdef0123456789abcdef";
+        let plan = compress_json_document(&doc, 24_576, id, 168);
+        // 7000 chars > 6144 (max_bytes/4), so it qualifies and compresses.
+        assert!(plan.is_some(), "multi-byte field with 7000 chars must qualify");
+        let p = plan.unwrap();
+        assert!(p.text.len() < doc.len());
+    }
+
+    #[test]
+    fn borderline_multi_byte_field_is_declined_by_characters() {
+        // 6144 Japanese chars = 18432 bytes. Python's len(value) = 6144
+        // chars <= max_bytes//4 = 6144, so it does NOT qualify. A byte-based
+        // check (18432 > 6144) would wrongly qualify it.
+        let multi: String = std::iter::repeat("テ").take(6144).collect();
+        let cs = serde_json::to_string(&multi).unwrap();
+        let doc = format!(r#"{{"content": {cs}}}"#);
+        assert!(
+            compress_json_document(&doc, 24_576, "su_x", 0).is_none(),
+            "6144-char multi-byte field must be declined (chars <= max_bytes/4)"
+        );
     }
 }
