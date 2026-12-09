@@ -334,6 +334,116 @@ def test_json_decline_cases_still_return_null(tmp_path):
         assert _node_process(text, store) is None, f"native did not decline: {name}"
 
 
+@pytest.mark.parametrize("number", ["1.5e-9", "1e-5", "1e300", "1e16", "1.7976931348623157e308",
+                                    "1.0", "-0.0"])
+def test_json_float_number_is_declined(tmp_path, number):
+    """Any float serialises differently in Python vs serde_json (exponent
+    normalisation or decimal form), so the document must decline rather than
+    diverge byte-for-byte."""
+    store = tmp_path / "store"
+    # 1200 lines ≈ 57KB > max_bytes = 24576, so Python would compress but
+    # the native path must decline to avoid float re-serialisation drift.
+    content = "\n".join(
+        f"src/sutra/test_module_{i:03d}.py::{i} PASSED in {i%17}ms"
+        for i in range(1200)
+    )
+    # Embed `number` as a raw JSON number literal so `has_float` can detect it.
+    text = '{"content": ' + json.dumps(content) + ', "v": ' + number + '}'
+    assert _node_process(text, store) is None, f"float {number} must be declined"
+
+
+def test_json_integer_number_passes_through(tmp_path):
+    """Integers serialise identically between Python and serde_json; a number
+    must not cause a decline on its own, and its literal text must be
+    preserved byte-for-byte. Floats are always declined."""
+    store = tmp_path / "store"
+    # 1200 lines ≈ 57KB > max_bytes = 24576, so the document is over budget
+    # and the field qualifies for compression.
+    content = "\n".join(
+        f"src/sutra/test_module_{i:03d}.py::{i} PASSED in {i%17}ms"
+        for i in range(1200)
+    )
+    for number in ["123456789012345678901234567890", "0", "-1", "3000"]:
+        # Embed `number` as a raw JSON number literal so its text is preserved.
+        text = '{"content": ' + json.dumps(content) + ', "v": ' + number + '}'
+        result = _node_process(text, store)
+        assert result is not None, f"number {number} must not cause a decline"
+        # The result must re-parse as JSON and the number literal preserved.
+        parsed = json.loads(result["text"])
+        assert parsed["v"] == json.loads(f"{number}")
+
+
+def test_json_multi_byte_content_byte_identical(tmp_path):
+    """Multi-byte (Japanese) content must be byte-identical to Python."""
+    store = tmp_path / "store"
+    # 10000 chars ≈ 30000 bytes > max_bytes = 24576, so the document is over
+    # budget and 10000 chars > max_bytes//4 = 6144, so the field qualifies.
+    content = "テスト行 " * 2000
+    doc = {
+        "content": content,
+        "total_lines": 2000,
+        "file_size": len(content),
+        "truncated": False,
+        "hint": "read_file",
+        "tool": "read_file",
+        "path": "/app/t.py",
+    }
+    text = json.dumps(doc)
+    native = _node_process_file(text, store)
+    assert native is not None, "native declined multi-byte JSON document"
+    assert native["changed"] is True
+    expected = core.process_text(
+        text, cfg=config.resolve(), tool_name="read_file", session_id="s1")
+    assert native["text"] == expected.output
+    assert native["id"] == expected.id
+
+
+def test_json_parser_marker_declined_natively(tmp_path):
+    """A JSON object whose content contains parser-marker lines (npm ERR!)
+    still returns null natively: the JSON path is tried first, but if it
+    declines (small field) the parser scan claims it. Behaviour is preserved
+    relative to the pre-#285 binding."""
+    store = tmp_path / "store"
+    # Small content field: below the per-field budget, so the JSON path
+    # declines and the parser scan claims the npm ERR! marker.
+    text = json.dumps({
+        "content": "npm ERR! code ELIFECYCLE\nnpm ERR! syscall spawn\n",
+        "n": 1,
+    })
+    assert _node_process(text, store) is None, "npm ERR! JSON must be declined"
+
+
+def test_json_traceback_declined_natively(tmp_path):
+    """A JSON object whose content contains a traceback returns null
+    natively: behaviour preserved relative to the pre-#285 binding."""
+    store = tmp_path / "store"
+    text = json.dumps({
+        "content": "Traceback (most recent call last):\n  File \"x.py\", line 1, in <module>\nValueError: boom\n",
+        "n": 1,
+    })
+    assert _node_process(text, store) is None, "traceback JSON must be declined"
+
+
+def test_json_over_cap_declined(tmp_path):
+    """When the elided rewrite still exceeds max_bytes, both Python and the
+    native path decline (the rewrite is not handed back)."""
+    store = tmp_path / "store"
+    content = "\n".join(
+        f"src/sutra/test_module_{i:03d}.py::{i} PASSED in {i%17}ms"
+        for i in range(400)
+    )
+    text = json.dumps({"content": content})
+    native = _node_process_file(text, store, max_bytes=500)
+    assert native is None, "over-cap rewrite must be declined natively"
+
+    # Python must also decline: rule stays "none" or "json-kept", output
+    # unchanged.
+    expected = core.process_text(
+        text, cfg=config.resolve(), tool_name="read_file", session_id="s1")
+    assert not expected.changed, "Python must not compress an over-cap JSON document"
+    assert expected.output == text
+
+
 FORMAT_CASES = [
     "a\r\nb\r\nline with trailing spaces   \nend",
     "a\rb\rstray carriage returns",
