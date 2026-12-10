@@ -173,6 +173,11 @@ than faked.
   `_native` artifact, and that a native wheel ships exactly its own crate's
   `_native.abi3.so`. Proven on real wheels: `python -m build` for the pure
   wheel, maturin for `rust/core-rs`.
+- The dependency audit (`.github/workflows/security.yml`) skips the `native`
+  extra when building `audit-requirements.txt`: the `sutra-agent-native-*`
+  distributions are unpublished until packaging step 5, and `pip_audit --strict`
+  treats an unresolvable requirement as a failure. Remove that exclusion when
+  the native distributions are on PyPI.
 - What still needs credentials: publishing `sutra-agent-native-*` to PyPI
   (step 5 of the packaging order). Nothing is pushed to any registry in this
   change.
