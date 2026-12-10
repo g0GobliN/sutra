@@ -229,7 +229,7 @@ function run(args, input) {
   return new Promise((resolve, reject) => {
     let child
     try {
-      const env = { ...process.env, HERMES_HOME: SUTRA_HOME }
+      const env = { ...process.env, HERMES_HOME: SUTRA_HOME, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" }
       if (PYTHONPATH) env.PYTHONPATH = PYTHONPATH
       child = spawn(PYTHON, ["-m", "sutra.cli", ...args], {
         env,

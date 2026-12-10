@@ -211,7 +211,7 @@ function run(args, input) {
     let child
     try {
       child = spawn(PYTHON, ["-m", "sutra.cli", ...args], {
-        env: { ...process.env, HERMES_HOME: SUTRA_HOME },
+        env: { ...process.env, HERMES_HOME: SUTRA_HOME, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" },
         stdio: ["pipe", "pipe", "pipe"],
       })
     } catch (error) {

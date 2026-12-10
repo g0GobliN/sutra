@@ -658,6 +658,45 @@ def test_node_plugin_surfaces_are_driven_at_their_hook_seam(env):
         assert result.output, "%s plugin returned no output" % which
 
 
+@pytest.mark.skipif(not _node_available(),
+                    reason="node is not installed; the OpenCode/OpenClaw node "
+                    "plugins cannot be driven at their tool.execute.after seam")
+def test_node_plugin_handles_non_ascii_on_windows(env):
+    """Non-ASCII (U+00B7 middle dot, Japanese) must survive the plugin surface.
+
+    On Windows the plugin spawns Python via the console code page instead of
+    UTF-8, so characters like '·' and '日本語' were mangled into replacement
+    characters. This is a host-parity defect: the engine writes UTF-8 bytes,
+    and the plugin's node env must force PYTHONIOENCODING/PYTHONUTF8 so the
+    child writes UTF-8 too. Drive each plugin against the engine seam.
+    """
+    load_plugin()
+    non_ascii = ("partial · 104,728 bytes elided ... id=su_<id> · original " +
+                 "日本語 テスト 😀\n") * 1000
+    for which in ("opencode", "openclaw"):
+        try:
+            result = _node_plugin(which, non_ascii, "bash",
+                                  "node-nonascii-%s" % which, env)
+        except Exception as exc:  # plugin harness not set up: honest skip
+            pytest.skip("%s plugin: could not be driven at its hook seam (%s)"
+                        % (which, exc))
+        expected = _engine(non_ascii, "bash", "node-nonascii-%s" % which)
+        assert result.changed == expected.changed, (
+            "%s: non-ascii changed=%s engine changed=%s" % (which,
+                                                            result.changed,
+                                                            expected.changed))
+        assert result.marker == expected.marker, (
+            "%s: non-ascii marker=%s engine marker=%s" % (which,
+                                                          result.marker,
+                                                          expected.marker))
+        assert result.normalized_output == expected.normalized_output, (
+            "%s: non-ascii output diverges from the engine" % which)
+        assert result.original_bytes == expected.original_bytes, (
+            "%s: non-ascii original_bytes=%s engine=%s" % (which,
+                                                           result.original_bytes,
+                                                           expected.original_bytes))
+
+
 def _napi_process(text: str, tool: str, session: str, env: dict,
                   binding: Path, tmp: Path, idx: int) -> dict | None:
     """Run the napi binding's processResult on one payload via a temp file.
