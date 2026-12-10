@@ -216,13 +216,16 @@ def _check_pure_wheel(archive: zipfile.ZipFile, names: list[str],
         if line not in entry_points:
             _fail(problems, f"wheel: entry point {line!r} is missing")
 
-        # The dist-info version must agree with the packaged __version__ so a
-        # wheel whose METADATA disagrees with sutra.__version__ cannot pass.
-        init_py = reader(f"{IMPORT_NAME}/__init__.py").decode("utf-8", "replace")
-        match = re.search(r'^__version__\s*=\s*["\']([^"\']+)', init_py, re.MULTILINE)
-        if match and match.group(1) != version:
-            _fail(problems, f"wheel: dist-info version {version!r} disagrees "
-                          f"with packaged __version__ {match.group(1)!r}")
+    # The dist-info version must agree with the packaged __version__ so a
+    # wheel whose METADATA disagrees with sutra.__version__ cannot pass.
+    # Runs once, outside the entry-points loop.
+    init_py = reader(f"{IMPORT_NAME}/__init__.py").decode("utf-8", "replace")
+    match = re.search(r'^__version__\s*=\s*["\']([^"\']+)', init_py, re.MULTILINE)
+    if match is None:
+        _fail(problems, f"wheel: could not read __version__ from {IMPORT_NAME}/__init__.py")
+    elif match.group(1) != version:
+        _fail(problems, f"wheel: dist-info version {version!r} disagrees "
+                      f"with packaged __version__ {match.group(1)!r}")
 
     # Pure wheel: no compiled artifact at all.
     _pure_wheel_forbids_native(names, problems)
