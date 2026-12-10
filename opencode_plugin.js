@@ -150,37 +150,45 @@ function readSeamLimits() {
 async function compressOnce(toolName, text, sessionId) {
   const core = loadNativeCore()
   if (core) {
-    const limits = await readSeamLimits()
-    if (limits) {
-      try {
-        const reply = core.processResult(
-          text,
-          limits.maxBytes,
-          limits.headBytes,
-          limits.tailBytes,
-          limits.storeDir,
-          limits.ttlHours,
-          String(toolName ?? "").slice(0, 64),
-          String(sessionId ?? ""),
-          limits.mode,
-          limits.policyMode,
-          limits.searchMode,
-          limits.searchPasses !== undefined ? limits.searchPasses : null,
-          limits.searchBudgetMs !== undefined ? limits.searchBudgetMs : null,
-          limits.searchOverhead,
-          limits.jsonItems !== undefined ? limits.jsonItems : null,
-          limits.reuse !== undefined ? limits.reuse : null,
-          limits.maxTokens !== undefined ? limits.maxTokens : null,
-        )
-        if (reply && typeof reply === "object") {
-          return {
-            output: typeof reply.text === "string" ? reply.text : text,
-            changed: reply.changed === true,
-            id: reply.id,
+    // Guard against an older 8-argument binding build: it would silently drop
+    // the new settings arguments and run the old, non-declining path, exactly
+    // the divergence we are removing. Refuse to call it.
+    if (typeof core.processResultArity !== "function"
+        || core.processResultArity() < 18) {
+      // fall through to the subprocess
+    } else {
+      const limits = await readSeamLimits()
+      if (limits) {
+        try {
+          const reply = core.processResult(
+            text,
+            limits.maxBytes,
+            limits.headBytes,
+            limits.tailBytes,
+            limits.storeDir,
+            limits.ttlHours,
+            String(toolName ?? "").slice(0, 64),
+            String(sessionId ?? ""),
+            limits.mode,
+            limits.policyMode,
+            limits.searchMode,
+            limits.searchPasses !== undefined ? limits.searchPasses : null,
+            limits.searchBudgetMs !== undefined ? limits.searchBudgetMs : null,
+            limits.searchOverhead,
+            limits.jsonItems !== undefined ? limits.jsonItems : null,
+            limits.reuse !== undefined ? limits.reuse : null,
+            limits.maxTokens !== undefined ? limits.maxTokens : null,
+          )
+          if (reply && typeof reply === "object") {
+            return {
+              output: typeof reply.text === "string" ? reply.text : text,
+              changed: reply.changed === true,
+              id: reply.id,
+            }
           }
+        } catch {
+          // Fall through to the subprocess.
         }
-      } catch {
-        // Fall through to the subprocess.
       }
     }
   }

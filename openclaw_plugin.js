@@ -172,6 +172,13 @@ async function nativeCompress(toolName, sessionId, text) {
   if (!core) return undefined
   const limits = await readSeamLimits()
   if (!limits) return undefined
+  // Guard against an older 8-argument binding build: it would silently drop
+  // the new settings arguments and run the old, non-declining path, exactly
+  // the divergence we are removing. Refuse to call it.
+  if (typeof core.processResultArity !== "function"
+      || core.processResultArity() < 18) {
+    return undefined
+  }
   try {
     const reply = core.processResult(
       text,
