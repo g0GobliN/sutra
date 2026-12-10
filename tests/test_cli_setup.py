@@ -297,6 +297,28 @@ def test_setup_healthy_doctor_report_counts_as_installed(
     assert data["results"][0]["doctor"]["status"] == "ok"
 
 
+def test_setup_ok_status_without_ok_key_is_installed(
+    monkeypatch, capsys, tmp_path,
+):
+    # Regression for cli.py: a doctor report {"status": "ok"} with NO "ok"
+    # key must still count as installed. _doctor normalizes ok from status.
+    _hermetic(monkeypatch, tmp_path)
+    _install_fakes(monkeypatch)
+    monkeypatch.setattr(installer, "detect_clients", lambda: ["opencode"])
+
+    def fake_doctor(as_json=False, clients=None):
+        if as_json:
+            print(json.dumps([{"client": "opencode", "status": "ok"}]))
+        return 0
+
+    monkeypatch.setattr(cli, "_doctor", fake_doctor)
+    assert cli.main(["setup", "--client", "opencode", "--yes", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["status"] == "ok"
+    assert data["results"][0]["installed"] is True
+    assert data["results"][0]["doctor"]["status"] == "ok"
+
+
 def test_setup_missing_doctor_report_is_not_ok(monkeypatch, capsys, tmp_path):
     _hermetic(monkeypatch, tmp_path)
     _install_fakes(monkeypatch)
