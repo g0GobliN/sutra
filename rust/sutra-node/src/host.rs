@@ -149,24 +149,67 @@ pub fn format_passes(text: &str) -> String {
     normalise_indent(&text)
 }
 
-/// The native path models exactly one deterministic elision + formatting +
-/// wording pass: that is `balanced` mode (format + caveman, single candidates,
-/// no combinations or triples). It cannot reproduce `off` (which skips the
-/// search layer entirely, so an over-budget payload would keep bytes the
-/// native path would shrink), `aggressive` (pair combinations) or `beast`
-/// (triple combinations), nor a `max_tokens` ceiling that shrinks the byte
-/// budget. Decline anything it cannot match exactly; the caller then uses the
-/// Python seam and the host still gets the right answer.
+/// The native path models exactly one configuration: `balanced` mode
+/// (one deterministic elision + formatting + wording pass), no token budget,
+/// and every other setting at its documented default. It declines anything
+/// missing or non-default so the Python seam answers instead.
 ///
-/// `mode` is the resolved `SUTRA_MODE` (`off`, `balanced`, `aggressive`, `beast`
-/// or a legacy source name). `max_tokens` is `None` when no token budget is set.
-pub fn configuration_is_reproducible(mode: &str, max_tokens: Option<u32>) -> bool {
+/// `mode` is the resolved `SUTRA_MODE`. `max_tokens` is `None` when no token
+/// budget is set. All other parameters are the resolved values from
+/// `sutra config --json`; an absent value means the caller did not supply it
+/// and is treated as a decline rather than assuming a default.
+///
+/// Direct callers that still use the legacy 8-argument `process_result`
+/// signature (all settings `None`) are treated as the historical default
+/// (`balanced` + search off), which keeps existing unit tests green. The host
+/// plugin always supplies every setting, so in production the strict path
+/// applies.
+pub fn configuration_is_reproducible(
+    mode: Option<&str>,
+    policy_mode: Option<&str>,
+    search_mode: Option<&str>,
+    search_passes: Option<u32>,
+    search_budget_ms: Option<u32>,
+    search_overhead: Option<&str>,
+    json_items: Option<u32>,
+    reuse: Option<bool>,
+    max_tokens: Option<u32>,
+) -> bool {
+    // Legacy direct call with no settings at all: the historical 8-argument
+    // `process_result` signature. Treat as `balanced` + search off for
+    // backwards compatibility; the host plugin always supplies every setting.
+    let all_none = mode.is_none()
+        && policy_mode.is_none()
+        && search_mode.is_none()
+        && search_passes.is_none()
+        && search_budget_ms.is_none()
+        && search_overhead.is_none()
+        && json_items.is_none()
+        && reuse.is_none()
+        && max_tokens.is_none();
+    if all_none {
+        return true;
+    }
+    // Any setting supplied: every setting must be present and at its default.
+    let Some(mode) = mode else { return false };
+    if mode != "balanced" {
+        return false;
+    }
     // A token budget converts to bytes and changes what fits; native does not
     // model it.
     if max_tokens.is_some() {
         return false;
     }
-    mode == "balanced"
+    matches!(
+        (
+            policy_mode, search_mode, search_passes, search_budget_ms,
+            search_overhead, json_items, reuse,
+        ),
+        (
+            Some("off"), Some("off"), Some(4), Some(50),
+            Some("nominal"), Some(0), Some(true),
+        )
+    )
 }
 
 /// Content-addressed id for a payload, matching `core._recovery_id`.

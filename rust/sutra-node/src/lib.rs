@@ -102,7 +102,14 @@ pub fn process_result(
     // exactly; the caller then uses the Python seam and the host still gets the
     // right answer.
     if !host::configuration_is_reproducible(
-        mode.as_deref().unwrap_or("balanced"),
+        mode.as_deref(),
+        policy_mode.as_deref(),
+        search_mode.as_deref(),
+        search_passes,
+        search_budget_ms,
+        search_overhead.as_deref(),
+        json_items,
+        reuse,
         max_tokens,
     ) {
         return None;

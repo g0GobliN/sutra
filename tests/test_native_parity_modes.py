@@ -8,11 +8,14 @@ a mode's search), assert the host still gets the Python seam's answer.
 
 The fast path (default config, prose payload) must still answer natively:
 assert `changed`/bytes match Python and no subprocess ran.
+
+The native path models exactly one configuration: `balanced` mode + search off
++ every setting at its documented default. Anything missing or non-default
+declines, so the host falls back to the Python seam and stays correct.
 """
 
 from __future__ import annotations
 
-import base64
 import importlib
 import json
 import shutil
@@ -35,21 +38,24 @@ pytestmark = pytest.mark.skipif(
 MODES = ["off", "balanced", "aggressive", "beast"]
 SEARCH_MODES = ["off", "balanced"]
 
-# The native path reproduces one deterministic elision + formatting + wording
-# pass, which is exactly `balanced` mode. It declines `off` (skips the search
-# layer, so an over-budget payload would keep bytes native shrinks),
-# `aggressive` (pair combinations) and `beast` (triple combinations).
-ANSWERS_NATIVELY = {"balanced"}
-DECLINES = {"off", "aggressive", "beast"}
+# The native path reproduces one configuration: balanced mode + search off +
+# defaults for every other setting. It declines anything missing or non-default.
+ANSWERS_NATIVELY = {("balanced", "off")}
+DECLINES = {
+    (mode, search) for mode in MODES for search in SEARCH_MODES
+} - ANSWERS_NATIVELY
 
-# A plain log payload large enough to trigger elision but with no filler
-# prose, so the single native pass (elision + formatting + wording) matches
-# Python's `balanced` mode exactly — no filler phrases to word, no repeated
-# lines to collapse, just head/tail elision.
-PROSE = "\n".join(
-    f"2026-01-01T00:00:00Z worker {index % 7} line {index} some log text here"
-    for index in range(700)
-)
+# Filler prose where the wording/search layer demonstrably changes output:
+# caveman compresses "In order to" / "it is important to note that", and
+# search strips filler. Python's balanced/search-off compresses this far below
+# max_bytes, while off/search-off keeps it. Repeated 300x so the payload
+# exceeds the 24,576 byte budget and the elision path fires.
+FILLER = (
+    "In order to do the thing, it is important to note that this is due to the fact that "
+    "it is cold outside. In order to make the change, you must first run the build, which "
+    "is very slow and takes a long time. It is important to note that this is fine and "
+    "there is nothing to worry about at all. The deployment completed successfully. "
+) * 300
 
 
 def _node_process(text: str, store: Path, *, mode: str, search_mode: str,
@@ -63,14 +69,17 @@ def _node_process(text: str, store: Path, *, mode: str, search_mode: str,
     """Call `processResult` on the built binding with the full settings block.
 
     Returns the parsed reply, or None when the binding declined.
+
+    The payload is written to a temp file so large documents do not hit the OS
+    argv length limit.
     """
     script = (
         "const b = require(process.argv[1]);"
-        "const text = Buffer.from(process.argv[2], 'base64').toString('utf8');"
-        "const store = process.argv[3];"
+        "const fs = require('fs');"
+        "const text = fs.readFileSync(process.argv[2], 'utf8');"
         "process.stdout.write(JSON.stringify(b.processResult(text,"
-        " Number(process.argv[4]), Number(process.argv[5]),"
-        " Number(process.argv[6]), store, Number(process.argv[7]),"
+        " Number(process.argv[3]), Number(process.argv[4]),"
+        " Number(process.argv[5]), process.argv[6], Number(process.argv[7]),"
         " process.argv[8], process.argv[9],"
         " process.argv[10], process.argv[11], process.argv[12],"
         " process.argv[13] === 'null' ? null : Number(process.argv[13]),"
@@ -80,11 +89,12 @@ def _node_process(text: str, store: Path, *, mode: str, search_mode: str,
         " process.argv[17] === 'null' ? null : process.argv[17] === 'true',"
         " process.argv[18] === 'null' ? null : Number(process.argv[18]))));"
     )
+    store.mkdir(parents=True, exist_ok=True)
+    tf = store / "_input.txt"
+    tf.write_text(text, encoding="utf-8")
     args = [
-        "node", "-e", script, str(MODULE),
-        base64.b64encode(text.encode()).decode(),
-        str(store),
-        str(max_bytes), str(head), str(tail), str(ttl),
+        "node", "-e", script, str(MODULE), str(tf),
+        str(max_bytes), str(head), str(tail), str(store), str(ttl),
         tool, session,
         mode, policy_mode, search_mode,
         "null" if search_passes is None else str(search_passes),
@@ -122,28 +132,29 @@ def test_native_parity_per_mode_and_search(tmp_path, mode, search_mode):
     store = tmp_path / "store"
     store.mkdir(parents=True, exist_ok=True)
 
-    python = _python_process(PROSE, mode, search_mode, store,
+    python = _python_process(FILLER, mode, search_mode, store,
                              session=f"{mode}-{search_mode}")
 
     native = _node_process(
-        PROSE, store, mode=mode, search_mode=search_mode,
+        FILLER, store, mode=mode, search_mode=search_mode,
         search_passes=4, search_budget_ms=50, ttl=0,
         session=f"{mode}-{search_mode}",
     )
 
-    if mode in DECLINES:
+    if (mode, search_mode) in DECLINES:
         # The binding cannot reproduce this configuration; the host falls back
         # to the seam, so Python's answer is still delivered.
         assert native is None, (
             f"{mode}/{search_mode}: native must decline a configuration it "
             "cannot reproduce exactly"
         )
-        assert python.output == PROSE or python.changed, (
+        # Python must still produce a usable answer so the host stays correct.
+        assert python.output == FILLER or python.changed, (
             f"{mode}/{search_mode}: Python must still produce an answer"
         )
         return
 
-    # `balanced` is answered natively and must match the seam byte-for-byte.
+    # `balanced`/`off` is answered natively and must match the seam byte-for-byte.
     assert native is not None, (
         f"{mode}/{search_mode}: native must answer the configuration it models"
     )
@@ -153,7 +164,7 @@ def test_native_parity_per_mode_and_search(tmp_path, mode, search_mode):
     assert native["changed"] is python.changed, (
         f"{mode}/{search_mode}: native changed flag diverges from Python"
     )
-    assert native["id"] == core._recovery_id(PROSE), (
+    assert native["id"] == core._recovery_id(FILLER), (
         f"{mode}/{search_mode}: native id does not match the content-addressed id"
     )
 
@@ -170,18 +181,19 @@ def test_default_fast_path_answers_natively(tmp_path):
     os.environ["SUTRA_SEARCH"] = "off"
     cfg = config.resolve()
     cfg = dataclasses.replace(cfg, store_dir=str(store),
-                              store_enabled=True, store_ttl_hours=0)
-    python = core.process_text(PROSE, cfg=cfg, tool_name="bash", session_id="fast")
+                              store_enabled=True, store_ttl_hours=0,
+                              reuse=False)
+    python = core.process_text(FILLER, cfg=cfg, tool_name="bash", session_id="fast")
 
     native = _node_process(
-        PROSE, store, mode="balanced", search_mode="off",
+        FILLER, store, mode="balanced", search_mode="off",
         search_passes=4, search_budget_ms=50, ttl=0, session="fast",
     )
 
     assert native is not None, "default fast path must be answered natively"
     assert native["text"] == python.output
     assert native["changed"] is python.changed
-    assert native["id"] == core._recovery_id(PROSE)
+    assert native["id"] == core._recovery_id(FILLER)
 
 
 def test_native_declines_aggressive_and_beast(tmp_path):
@@ -193,7 +205,7 @@ def test_native_declines_aggressive_and_beast(tmp_path):
     for mode in ["aggressive", "beast"]:
         for search_mode in SEARCH_MODES:
             native = _node_process(
-                PROSE, store, mode=mode, search_mode=search_mode,
+                FILLER, store, mode=mode, search_mode=search_mode,
                 search_passes=4, search_budget_ms=50, ttl=0,
                 session=f"decline-{mode}-{search_mode}",
             )
@@ -203,10 +215,10 @@ def test_native_declines_aggressive_and_beast(tmp_path):
             )
             # Python must still answer so the host stays correct.
             python = _python_process(
-                PROSE, mode, search_mode, store,
+                FILLER, mode, search_mode, store,
                 session=f"py-{mode}-{search_mode}",
             )
-            assert python.output == PROSE or python.changed, (
+            assert python.output == FILLER or python.changed, (
                 f"{mode}/{search_mode}: Python must still produce an answer"
             )
 
@@ -218,13 +230,13 @@ def test_native_declines_with_token_budget(tmp_path):
     store.mkdir(parents=True, exist_ok=True)
 
     native = _node_process(
-        PROSE, store, mode="balanced", search_mode="off",
+        FILLER, store, mode="balanced", search_mode="off",
         search_passes=4, search_budget_ms=50, max_tokens=1000,
         session="tokens",
     )
     assert native is None, "native must decline when max_tokens is set"
 
     python = _python_process(
-        PROSE, "balanced", "off", store, session="py-tokens",
+        FILLER, "balanced", "off", store, session="py-tokens",
     )
-    assert python.output == PROSE or python.changed
+    assert python.output == FILLER or python.changed

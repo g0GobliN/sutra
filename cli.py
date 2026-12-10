@@ -1719,9 +1719,8 @@ def _explain_pipeline() -> dict:
 def _redact_path(value: str) -> str:
     """Replace the home directory, which names a person and not a setting.
 
-    Only path-like values (absolute paths or ``~``-relative) are redacted;
-    mode names, search sources and other plain strings are returned as-is so
-    they round-trip unchanged through `sutra config --json`.
+    Redacts any path-like value (absolute or ``~``-relative), whatever its
+    config key — the key list below must not leak a future path field.
 
     The comparison uses the resolved home so `~/work/../sutra` and a symlinked
     home are redacted too; a path that resolves outside it is printed as given,
@@ -2037,10 +2036,7 @@ def _config_show(argv: list[str]) -> int:
     for key, value in vars(cfg).items():
         if key.startswith("_"):
             continue
-        if isinstance(value, str) and key in {
-            "stats_path", "store_dir", "ledger_path", "replay_path",
-            "telemetry_endpoint",
-        }:
+        if isinstance(value, str):
             value = _redact_path(value)
         payload[key] = value
     if args.json:
