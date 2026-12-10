@@ -732,7 +732,8 @@ def test_napi_surface_matches_the_engine(env, name, text, tool):
             "napi's json-fields byte count drifts from the engine's: "
             "(51 bytes: 3473 vs 3422 compressed; '55,395' vs '55,445 bytes "
             "elided'). Same id and marker, same changed flag; only the "
-            "elision-count arithmetic differs. See divergences.md / "
+            "elision-count arithmetic differs. Tracked as #297 (owner "
+            "reproduced at budget 4096); see divergences.md / "
             "json_single_field divergence.")
     if name == "git_diff":
         # With the patch guard merged (rust/sutra-node/src/host.rs declines
