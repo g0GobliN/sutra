@@ -100,6 +100,16 @@ function readSeamLimits() {
           ttlHours: parsed.store_ttl_hours,
           storeDir: expandHome(parsed.store_dir) || join2(SUTRA_HOME, "store"),
           storeTtlHours: parsed.store_ttl_hours,
+          // Result-affecting settings the native path must match exactly.
+          mode: parsed.mode,
+          policyMode: parsed.policy_mode,
+          searchMode: parsed.search_mode,
+          searchPasses: parsed.search_passes,
+          searchBudgetMs: parsed.search_budget_ms,
+          searchOverhead: parsed.search_overhead,
+          jsonItems: parsed.json_items,
+          reuse: parsed.reuse,
+          maxTokens: parsed.max_tokens,
         }
         if (
           !Number.isFinite(seamLimits.maxBytes) ||
@@ -172,6 +182,15 @@ async function nativeCompress(toolName, sessionId, text) {
       limits.ttlHours,
       String(toolName ?? "").slice(0, 64),
       sessionId ?? "",
+      limits.mode,
+      limits.policyMode,
+      limits.searchMode,
+      limits.searchPasses !== undefined ? limits.searchPasses : null,
+      limits.searchBudgetMs !== undefined ? limits.searchBudgetMs : null,
+      limits.searchOverhead,
+      limits.jsonItems !== undefined ? limits.jsonItems : null,
+      limits.reuse !== undefined ? limits.reuse : null,
+      limits.maxTokens !== undefined ? limits.maxTokens : null,
     )
     if (!reply || typeof reply !== "object") return undefined
     return reply
