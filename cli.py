@@ -659,7 +659,7 @@ def _doctor(as_json: bool = False, clients: list[str] | None = None) -> int:
     # ok explicitly.
     for report in reports:
         if isinstance(report, dict) and "ok" not in report:
-            report["ok"] = report.get("status") == "pass"
+            report["ok"] = report.get("status") in ("ok", "pass")
     failed_count = sum(
         1 for report in reports
         if report.get("error")
@@ -804,7 +804,7 @@ def _setup(argv: list[str]) -> int:
         # Reuse the installer's apply path verbatim: the same code `install`
         # calls, including its dry-run (no writes) and manual-client handling.
         namespace = types.SimpleNamespace(
-            client=args.client, config=args.config,
+            client=client, config=args.config,
             dry_run=args.dry_run, json=args.json, all=args.all)
         try:
             if json_mode:
@@ -845,6 +845,10 @@ def _setup(argv: list[str]) -> int:
         code = results[client]
         report = next((r for r in reports
                        if isinstance(r, dict) and r.get("client") == client), None)
+        # Normalize ok from status (dsh and other adapters report status
+        # "ok"/"pass" with no ok key) before the positive assertion.
+        if isinstance(report, dict) and "ok" not in report:
+            report["ok"] = report.get("status") in ("ok", "pass")
         # Positive assertion: only a verified, healthy doctor report counts
         # as installed. Anything absent, unknown, fail, partial, limited,
         # manual or not-installed is not installed.
