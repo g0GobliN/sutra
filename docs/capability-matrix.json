@@ -17,7 +17,7 @@
     "engine": "engine (core.process_result)",
     "cli": "CLI (scripts/sutra-cli.py)",
     "mcp": "MCP (scripts/sutra-mcp-server.py)",
-    "hermes": "Hermes (plugin/__init__.py)",
+    "hermes": "Hermes (__init__.py)",
     "claude_code": "Claude Code hook (scripts/sutra-claude-code-hook.py)",
     "openclaw": "OpenClaw plugin (openclaw_plugin.js)",
     "opencode": "OpenCode plugin (opencode_plugin.js)",
@@ -49,7 +49,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:188 tool_execution -> sutra.core.process_result; off mode (passes=0) skips search (orchestrator.py:136)",
+          "evidence": "__init__.py:188 tool_execution -> sutra.core.process_result; off mode (passes=0) skips search (orchestrator.py:136)",
           "note": "SUTRA_MODE read per call via config.resolve()"
         },
         "claude_code": {
@@ -79,7 +79,7 @@
         },
         "napi": {
           "status": "missing",
-          "evidence": "rust/sutra-node/src/lib.rs:129 process_result and rust/sutra-node/src/host.rs:266 process_text take fixed max_bytes/head_bytes/tail_bytes; no mode parameter and no off/balanced/aggressive/beast selection",
+          "evidence": "rust/sutra-node/src/lib.rs:70 process_result and rust/sutra-node/src/host.rs:314 process_text take fixed max_bytes/head_bytes/tail_bytes; no mode parameter and no off/balanced/aggressive/beast selection",
           "note": "napi performs one deterministic elision + formatting + wording pass; mode is a Python-seam concept"
         }
       }
@@ -107,7 +107,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:188 tool_execution -> seam; balanced search runs for text payloads",
+          "evidence": "__init__.py:188 tool_execution -> seam; balanced search runs for text payloads",
           "note": ""
         },
         "claude_code": {
@@ -137,7 +137,7 @@
         },
         "napi": {
           "status": "missing",
-          "evidence": "rust/sutra-node/src/host.rs:266 process_text has no mode concept",
+          "evidence": "rust/sutra-node/src/host.rs:314 process_text has no mode concept",
           "note": "single deterministic pass only"
         }
       }
@@ -165,7 +165,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:188 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
@@ -195,7 +195,7 @@
         },
         "napi": {
           "status": "missing",
-          "evidence": "rust/sutra-node/src/host.rs:266 process_text has no mode concept",
+          "evidence": "rust/sutra-node/src/host.rs:314 process_text has no mode concept",
           "note": "single deterministic pass only"
         }
       }
@@ -223,7 +223,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:188 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
@@ -253,7 +253,7 @@
         },
         "napi": {
           "status": "missing",
-          "evidence": "rust/sutra-node/src/host.rs:266 process_text has no mode concept",
+          "evidence": "rust/sutra-node/src/host.rs:314 process_text has no mode concept",
           "note": "single deterministic pass only"
         }
       }
@@ -281,7 +281,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:188 tool_execution -> seam search",
+          "evidence": "__init__.py:188 tool_execution -> seam search",
           "note": ""
         },
         "claude_code": {
@@ -306,12 +306,12 @@
         },
         "dsh": {
           "status": "partial",
-          "evidence": "native path runs port::compress_text (the caveman wording pass) via rust/sutra-node/src/host.rs:294; Python seam runs full search",
+          "evidence": "native path runs port::compress_text (the caveman wording pass) via rust/sutra-node/src/host.rs:297; Python seam runs full search",
           "note": "DSH does not gate caveman by mode; post-execute passes configured SUTRA_MODE"
         },
         "napi": {
           "status": "partial",
-          "evidence": "rust/sutra-node/src/lib.rs:121 compress_text exposes port::compress_text (caveman wording) as an napi function",
+          "evidence": "rust/sutra-node/src/lib.rs:59 compress_text exposes port::compress_text (caveman wording) as an napi function",
           "note": "napi exposes the pass but does not mode-gate or combine it; called explicitly by the host"
         }
       }
@@ -339,7 +339,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:188 tool_execution calls replay.store.lookup BEFORE next_call (replay.py:259) and returns the stored value on a hit; orchestrator.py:619 decide_execution / redundancy.py:224 classify gate SAFE_TO_REUSE/REQUIRES_REVALIDATION",
+          "evidence": "__init__.py:188 tool_execution calls replay.store.lookup BEFORE next_call (replay.py:259) and returns the stored value on a hit; orchestrator.py:619 decide_execution / redundancy.py:224 classify gate SAFE_TO_REUSE/REQUIRES_REVALIDATION",
           "note": "Hermes tool_execution is the only shipped pre-dispatch frame (integrations.md)"
         },
         "claude_code": {
@@ -397,7 +397,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:188 tool_execution -> seam; request_middleware preserves recovery ids (plugin/__init__.py:229)",
+          "evidence": "__init__.py:188 tool_execution -> seam; request_middleware preserves recovery ids (__init__.py:229)",
           "note": ""
         },
         "claude_code": {
@@ -422,12 +422,12 @@
         },
         "dsh": {
           "status": "partial",
-          "evidence": "Python seam validates; native path host.rs:312 render only guards marker/id and size, not SPC spans",
+          "evidence": "Python seam validates; native path host.rs:241 render only guards marker/id and size, not SPC spans",
           "note": "no preservation_ok port in napi"
         },
         "napi": {
           "status": "missing",
-          "evidence": "rust/sutra-node/src/host.rs:266 process_text / :312 render checks marker id and size only; no preserve.preservation_ok port",
+          "evidence": "rust/sutra-node/src/host.rs:314 process_text / :312 render checks marker id and size only; no preserve.preservation_ok port",
           "note": "formatting passes are span-safe by construction but not SPC-checked"
         }
       }
@@ -455,7 +455,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:188 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
@@ -480,12 +480,12 @@
         },
         "dsh": {
           "status": "partial",
-          "evidence": "Python seam applies SROF; native host.rs:266 process_text has no net-benefit check",
+          "evidence": "Python seam applies SROF; native host.rs:314 process_text has no net-benefit check",
           "note": "native path is size-only"
         },
         "napi": {
           "status": "missing",
-          "evidence": "rust/sutra-node/src/host.rs:266 process_text has no SROF",
+          "evidence": "rust/sutra-node/src/host.rs:314 process_text has no SROF",
           "note": "size-only decision"
         }
       }
@@ -513,7 +513,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:188 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
@@ -538,12 +538,12 @@
         },
         "dsh": {
           "status": "partial",
-          "evidence": "Python seam applies SEOF; native host.rs:266 process_text has no SEOF",
+          "evidence": "Python seam applies SEOF; native host.rs:314 process_text has no SEOF",
           "note": "native path is size-only"
         },
         "napi": {
           "status": "missing",
-          "evidence": "rust/sutra-node/src/host.rs:266 process_text has no SEOF",
+          "evidence": "rust/sutra-node/src/host.rs:314 process_text has no SEOF",
           "note": "size-only decision"
         }
       }
@@ -571,7 +571,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:188 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
@@ -596,12 +596,12 @@
         },
         "dsh": {
           "status": "partial",
-          "evidence": "Python seam applies SACE; native host.rs:266 process_text has no SACE",
+          "evidence": "Python seam applies SACE; native host.rs:314 process_text has no SACE",
           "note": "native path is size-only"
         },
         "napi": {
           "status": "missing",
-          "evidence": "rust/sutra-node/src/host.rs:266 process_text has no SACE",
+          "evidence": "rust/sutra-node/src/host.rs:314 process_text has no SACE",
           "note": "size-only decision"
         }
       }
@@ -629,7 +629,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:188 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
@@ -654,12 +654,12 @@
         },
         "dsh": {
           "status": "partial",
-          "evidence": "Python seam applies SMESP; native host.rs:266 process_text has no SMESP",
+          "evidence": "Python seam applies SMESP; native host.rs:314 process_text has no SMESP",
           "note": "native path is size-only"
         },
         "napi": {
           "status": "missing",
-          "evidence": "rust/sutra-node/src/host.rs:266 process_text has no SMESP",
+          "evidence": "rust/sutra-node/src/host.rs:314 process_text has no SMESP",
           "note": "size-only decision"
         }
       }
@@ -687,7 +687,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:188 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
@@ -717,7 +717,7 @@
         },
         "napi": {
           "status": "missing",
-          "evidence": "rust/sutra-node/src/host.rs:266 process_text applies one formatting pass and one wording pass; no pairs/triples",
+          "evidence": "rust/sutra-node/src/host.rs:314 process_text applies one formatting pass and one wording pass; no pairs/triples",
           "note": "no combination search in napi"
         }
       }
@@ -745,7 +745,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:188 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
@@ -770,12 +770,12 @@
         },
         "dsh": {
           "status": "partial",
-          "evidence": "Python seam classifies; native path host.rs:278 bails to Python when a parser match is found but otherwise elides as plain text",
+          "evidence": "Python seam classifies; native path host.rs:334 bails to Python when a parser match is found but otherwise elides as plain text",
           "note": "native path has no classification"
         },
         "napi": {
           "status": "partial",
-          "evidence": "rust/sutra-node/src/lib.rs:33 find and :43 parser_order expose parser detection; lib.rs:115 looks_like_patch exposes patch detection",
+          "evidence": "rust/sutra-node/src/lib.rs:23 find and :34 parser_order expose parser detection; lib.rs:53 looks_like_patch exposes patch detection",
           "note": "no full empty/json/traceback/text classification napi function"
         }
       }
@@ -803,7 +803,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:188 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
@@ -828,12 +828,12 @@
         },
         "dsh": {
           "status": "partial",
-          "evidence": "native path host.rs:278 bails to Python when scan::try_find finds parser hits; Python seam runs the 26 parsers",
+          "evidence": "native path host.rs:334 bails to Python when scan::try_find finds parser hits; Python seam runs the 26 parsers",
           "note": "native path does not compress parser output itself"
         },
         "napi": {
           "status": "partial",
-          "evidence": "rust/sutra-node/src/lib.rs:33 find and :43 parser_order wrap the Rust scanner (parsers-rs) and are exposed as napi functions",
+          "evidence": "rust/sutra-node/src/lib.rs:23 find and :43 parser_order wrap the Rust scanner (parsers-rs) and are exposed as napi functions",
           "note": "detection exposed, but process_text bails parser-matched payloads to Python rather than compressing them natively"
         }
       }
@@ -861,7 +861,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:188 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
@@ -891,7 +891,7 @@
         },
         "napi": {
           "status": "unverified",
-          "evidence": "rust/sutra-node/src/core-rs/src/compress.rs exists but its ANSI handling was not traced to the napi surface; host.rs:266 process_text does not call strip_ansi directly",
+          "evidence": "rust/sutra-node/src/core-rs/src/compress.rs exists but its ANSI handling was not traced to the napi surface; host.rs:314 process_text does not call strip_ansi directly",
           "note": "no direct evidence ANSI is handled identically in the napi path"
         }
       }
@@ -919,7 +919,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:188 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
@@ -977,7 +977,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:188 tool_execution -> seam; markers quoted so Hermes Tool Search can restore",
+          "evidence": "__init__.py:188 tool_execution -> seam; markers quoted so Hermes Tool Search can restore",
           "note": ""
         },
         "claude_code": {
@@ -1007,8 +1007,8 @@
         },
         "napi": {
           "status": "partial",
-          "evidence": "rust/sutra-node/src/host.rs:332 process_text runs compress_plain which performs head/tail elision and retains the original under a content-addressed id (host.rs:127 recovery_id, host.rs:197 retain)",
-          "note": "JSON/traceback/parser payloads bail to Python (host.rs:278); no traceback-salient or JSON-field elision in napi"
+          "evidence": "rust/sutra-node/src/host.rs:337 process_text runs compress_plain which performs head/tail elision and retains the original under a content-addressed id (host.rs:336 recovery_id, host.rs:190 retain)",
+          "note": "JSON/traceback/parser payloads bail to Python (host.rs:334); no traceback-salient or JSON-field elision in napi"
         }
       }
     },
@@ -1035,7 +1035,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:188 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
@@ -1060,12 +1060,12 @@
         },
         "dsh": {
           "status": "partial",
-          "evidence": "Python seam handles JSON; native host.rs:266 process_text has no json-fields/json-compact/json-kept",
+          "evidence": "Python seam handles JSON; native host.rs:314 process_text has no json-fields/json-compact/json-kept",
           "note": "native path elides JSON as plain text"
         },
         "napi": {
           "status": "missing",
-          "evidence": "rust/sutra-node/src/host.rs:266 process_text has no JSON branch; it elides JSON documents as plain text with no field pointer and no json-kept guard",
+          "evidence": "rust/sutra-node/src/host.rs:314 process_text has no JSON branch; it elides JSON documents as plain text with no field pointer and no json-kept guard",
           "note": "no JSON handling in napi"
         }
       }
@@ -1093,7 +1093,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:188 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
@@ -1123,7 +1123,7 @@
         },
         "napi": {
           "status": "partial",
-          "evidence": "rust/sutra-node/src/host.rs:266 process_text has no traceback-specific branch; traceback text is elided as plain text if no parser matches",
+          "evidence": "rust/sutra-node/src/host.rs:314 process_text has no traceback-specific branch; traceback text is elided as plain text if no parser matches",
           "note": "no traceback tail-min or salient lines in napi"
         }
       }
@@ -1151,7 +1151,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:188 tool_execution -> seam; Hermes read_file N| prefixes handled by _LINE_NUMBER_PREFIX_RE (engine.py:264)",
+          "evidence": "__init__.py:188 tool_execution -> seam; Hermes read_file N| prefixes handled by _LINE_NUMBER_PREFIX_RE (engine.py:264)",
           "note": ""
         },
         "claude_code": {
@@ -1176,12 +1176,12 @@
         },
         "dsh": {
           "status": "partial",
-          "evidence": "Python seam protects diffs; native host.rs:331 search_layer returns None for patches but compress_plain can still elide a patch's middle pre-search",
+          "evidence": "Python seam protects diffs; native host.rs:281 search_layer returns None for patches but compress_plain can still elide a patch's middle pre-search",
           "note": "native diff protection incomplete"
         },
         "napi": {
           "status": "partial",
-          "evidence": "rust/sutra-node/src/lib.rs:115 looks_like_patch exposed and host.rs:331 search_layer guards patches; compress_plain itself has no diff guard",
+          "evidence": "rust/sutra-node/src/lib.rs:53 looks_like_patch exposed and host.rs:281 search_layer guards patches; compress_plain itself has no diff guard",
           "note": "patch guard applies only in the search layer, not the initial elision"
         }
       }
@@ -1209,7 +1209,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:188 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
@@ -1234,12 +1234,12 @@
         },
         "dsh": {
           "status": "partial",
-          "evidence": "Python seam detects patches; native host.rs:278 bails parser/patch-matched payloads to Python",
+          "evidence": "Python seam detects patches; native host.rs:334 bails parser/patch-matched payloads to Python",
           "note": "native patch detection exposed but not gating the initial elision"
         },
         "napi": {
           "status": "full",
-          "evidence": "rust/sutra-node/src/lib.rs:115 looks_like_patch napi function wraps engine-rs patch.rs; used by host.rs:331 search_layer",
+          "evidence": "rust/sutra-node/src/lib.rs:53 looks_like_patch napi function wraps engine-rs patch.rs; used by host.rs:281 search_layer",
           "note": "detection function exposed and used"
         }
       }
@@ -1267,7 +1267,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:188 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
@@ -1297,7 +1297,7 @@
         },
         "napi": {
           "status": "missing",
-          "evidence": "rust/sutra-node/src/host.rs:266 process_text has no preservation_ok port; only marker/id/size guards",
+          "evidence": "rust/sutra-node/src/host.rs:314 process_text has no preservation_ok port; only marker/id/size guards",
           "note": "no protected-span validation in napi"
         }
       }
@@ -1325,7 +1325,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:188 tool_execution try/except fail-open; request_middleware try/except returns None (plugin/__init__.py:229)",
+          "evidence": "__init__.py:188 tool_execution try/except fail-open; request_middleware try/except returns None (__init__.py:229)",
           "note": ""
         },
         "claude_code": {
@@ -1355,7 +1355,7 @@
         },
         "napi": {
           "status": "partial",
-          "evidence": "rust/sutra-node/src/host.rs:266 process_text returns None (keep original) on any failure; native falls back to Python seam",
+          "evidence": "rust/sutra-node/src/host.rs:314 process_text returns None (keep original) on any failure; native falls back to Python seam",
           "note": "no span validation; size/marker guards only"
         }
       }
@@ -1383,7 +1383,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:305 register registers sutra_restore with TOOL_SCHEMA (recovery.py:72) -> recovery.handle_tool_call (recovery.py:356)",
+          "evidence": "__init__.py:305 register registers sutra_restore with TOOL_SCHEMA (recovery.py:72) -> recovery.handle_tool_call (recovery.py:356)",
           "note": ""
         },
         "claude_code": {
@@ -1413,7 +1413,7 @@
         },
         "napi": {
           "status": "partial",
-          "evidence": "rust/sutra-node/src/host.rs:197 retain writes entries to the store (with ttl_hours), but host.rs exposes no sutra_restore entry point; restore is Python CLI/MCP only",
+          "evidence": "rust/sutra-node/src/host.rs:190 retain writes entries to the store (with ttl_hours), but host.rs exposes no sutra_restore entry point; restore is Python CLI/MCP only",
           "note": "napi retains originals but cannot restore them"
         }
       }
@@ -1441,7 +1441,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:188 tool_execution -> seam; store under $HERMES_HOME/cache/sutra-store (config.py:hermes_home/cache_dir)",
+          "evidence": "__init__.py:188 tool_execution -> seam; store under $HERMES_HOME/cache/sutra-store (config.py:hermes_home/cache_dir)",
           "note": ""
         },
         "claude_code": {
@@ -1466,12 +1466,12 @@
         },
         "dsh": {
           "status": "partial",
-          "evidence": "Python seam store; native host.rs:197 retain writes entries to the configured store dir (dsh_host_index.js seam SUTRA_STORE_DIR)",
+          "evidence": "Python seam store; native host.rs:190 retain writes entries to the configured store dir (dsh_host_index.js seam SUTRA_STORE_DIR)",
           "note": "native retain has no TTL/quota/prune enforcement"
         },
         "napi": {
           "status": "partial",
-          "evidence": "rust/sutra-node/src/host.rs:197 retain writes data+meta files atomically and content-addresses by id; no TTL, quota, entry cap, or prune in napi",
+          "evidence": "rust/sutra-node/src/host.rs:190 retain writes data+meta files atomically and content-addresses by id; no TTL, quota, entry cap, or prune in napi",
           "note": "writes entries but enforces no retention policy"
         }
       }
@@ -1499,7 +1499,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:188 tool_execution -> seam; replay store is separate Ponytail (see ponytail row)",
+          "evidence": "__init__.py:188 tool_execution -> seam; replay store is separate Ponytail (see ponytail row)",
           "note": "exact-duplicate reuse cache runs in the seam"
         },
         "claude_code": {
@@ -1529,7 +1529,7 @@
         },
         "napi": {
           "status": "missing",
-          "evidence": "rust/sutra-node/src/host.rs:266 process_text has no reuse cache",
+          "evidence": "rust/sutra-node/src/host.rs:314 process_text has no reuse cache",
           "note": "no reuse cache in napi"
         }
       }
@@ -1557,7 +1557,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:188 tool_execution uses replay.store.lookup before next_call; decide_execution/classify gate the deny (orchestrator.py:619)",
+          "evidence": "__init__.py:188 tool_execution uses replay.store.lookup before next_call; decide_execution/classify gate the deny (orchestrator.py:619)",
           "note": ""
         },
         "claude_code": {
@@ -1615,7 +1615,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:155 metrics_snapshot; api_usage (plugin/__init__.py:286) record_provider_usage; record_request_rewrite (metrics.py:127)",
+          "evidence": "__init__.py:155 metrics_snapshot; api_usage (__init__.py:286) record_provider_usage; record_request_rewrite (metrics.py:127)",
           "note": ""
         },
         "claude_code": {
@@ -1645,7 +1645,7 @@
         },
         "napi": {
           "status": "missing",
-          "evidence": "rust/sutra-node/src/host.rs:266 process_text has no telemetry",
+          "evidence": "rust/sutra-node/src/host.rs:314 process_text has no telemetry",
           "note": "no telemetry in napi"
         }
       }
@@ -1673,7 +1673,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:142 configuration() -> config.resolve(); per call",
+          "evidence": "__init__.py:142 configuration() -> config.resolve(); per call",
           "note": ""
         },
         "claude_code": {
@@ -1703,7 +1703,7 @@
         },
         "napi": {
           "status": "partial",
-          "evidence": "rust/sutra-node/src/lib.rs:129 process_result takes explicit max_bytes/head_bytes/tail_bytes/ttl_hours; no config.resolve() or env precedence in napi",
+          "evidence": "rust/sutra-node/src/lib.rs:70 process_result takes explicit max_bytes/head_bytes/tail_bytes/ttl_hours; no config.resolve() or env precedence in napi",
           "note": "host passes resolved values explicitly; napi has no config precedence of its own"
         }
       }
@@ -1731,7 +1731,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:229 request_middleware (llm_request frame) -> prompt.py:837 prepare; opt-in SUTRA_PROMPT (config.py); mode-capped previews (config.py PROMPT_CAPS_BY_MODE)",
+          "evidence": "__init__.py:229 request_middleware (llm_request frame) -> prompt.py:837 prepare; opt-in SUTRA_PROMPT (config.py); mode-capped previews (config.py PROMPT_CAPS_BY_MODE)",
           "note": "verified by tests/test_hermes_dispatch.py (opt-in)"
         },
         "claude_code": {
@@ -1789,7 +1789,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "plugin/__init__.py:188 tool_execution -> seam search with ledger",
+          "evidence": "__init__.py:188 tool_execution -> seam search with ledger",
           "note": ""
         },
         "claude_code": {
@@ -1819,7 +1819,7 @@
         },
         "napi": {
           "status": "missing",
-          "evidence": "rust/sutra-node/src/host.rs:266 process_text has no ledger",
+          "evidence": "rust/sutra-node/src/host.rs:314 process_text has no ledger",
           "note": "no failure tracking in napi"
         }
       }
@@ -1832,7 +1832,7 @@
       "surfaces": {
         "engine": {
           "status": "full",
-          "evidence": "store.py:129 _write_lock (RLock) and :103 _ACCOUNTING_LOCK; reuse.py:49 _LOCK; optimize.py:97 _FENCE_LOCK; host temp uniqueness rust/sutra-node/src/host.rs:48 TEMP_COUNTER atomic",
+          "evidence": "store.py:129 _write_lock (RLock) and :103 _ACCOUNTING_LOCK; reuse.py:49 _LOCK; optimize.py:97 _FENCE_LOCK; host temp uniqueness rust/sutra-node/src/host.rs:31 TEMP_COUNTER atomic",
           "note": ""
         },
         "cli": {
@@ -1877,7 +1877,7 @@
         },
         "napi": {
           "status": "partial",
-          "evidence": "in-process; TEMP_COUNTER atomic (host.rs:48) but host.rs:197 retain has no cross-call lock on the store",
+          "evidence": "in-process; TEMP_COUNTER atomic (host.rs:31) but host.rs:190 retain has no cross-call lock on the store",
           "note": "store retention not locked in napi"
         }
       }
