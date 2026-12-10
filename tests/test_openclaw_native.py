@@ -106,6 +106,49 @@ def test_the_subprocess_path_is_used_when_the_binding_is_absent(plugin_dir):
     assert run_probe(plugin_dir, expect_core=False)["core"] is False
 
 
+def test_the_plugin_falls_back_to_the_seam_with_an_old_8arg_binding(plugin_dir):
+    """An older 8-argument binding must not be called with the new settings
+    block: it would silently drop them and run the old non-declining path.
+
+    The plugin must detect the missing/short `processResultArity` and refuse
+    to call `processResult`, falling back to the Python seam.
+    """
+    if not BINDING.exists():
+        pytest.skip("the napi binding is not built in this checkout")
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+
+    # Copy the real binding into the plugin dir so loadNativeCore() finds it,
+    # then delete processResultArity to simulate an old 8-argument build.
+    shutil.copy2(BINDING, plugin_dir / "sutra_node.node")
+    old_binding = """
+const assert = require("node:assert/strict")
+const plugin = require(process.env.PLUGIN_PATH)
+const probe = plugin._probe
+const core = probe.loadNativeCore()
+assert.ok(core, "binding must load")
+delete core.processResultArity
+assert.equal(typeof core.processResultArity, "undefined",
+             "old binding must not expose processResultArity")
+;(async () => {
+  const long = "The deployment failed because the database was unreachable. ".repeat(600)
+  const reply = await probe.nativeCompress("bash", "native-probe", long)
+  assert.equal(reply, undefined,
+               "plugin must refuse to call an old 8-argument binding")
+  process.stdout.write(JSON.stringify({ fallback: true }))
+})()
+"""
+    result = subprocess.run(
+        [node, "-e", old_binding],
+        capture_output=True, text=True, timeout=180,
+        cwd=str(plugin_dir),
+        env={**os.environ, "PLUGIN_PATH": str(plugin_dir / "plugin.js")},
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads(result.stdout.strip().splitlines()[-1])["fallback"] is True
+
+
 OPENCODE_PROBE = """
 import assert from "node:assert/strict"
 import { Sutra } from "./plugin.mjs"

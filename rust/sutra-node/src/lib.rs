@@ -61,6 +61,16 @@ pub fn compress_text(text: String) -> napi::Result<String> {
     port::compress_text(text).map_err(|reason| napi::Error::from_reason(reason))
 }
 
+/// The number of `processResult` parameters the binding implements.
+/// Host plugins check this before calling with the full settings block: an
+/// older 8-argument build silently drops the extra arguments and would run the
+/// old, non-declining path, so a mismatch must make the plugin fall back to
+/// the Python seam.
+#[napi]
+pub fn processResultArity() -> u32 {
+    18
+}
+
 /// Compress one tool result the way `sutra process-result` does, in process.
 ///
 /// `store` is the directory `sutra restore` reads (the same one Python uses);
