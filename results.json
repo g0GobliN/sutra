@@ -1,9 +1,9 @@
 {
   "metadata": {
     "version": "v0.6.3",
-    "generated_at": "2026-12-10T00:11:49+00:00",
+    "generated_at": "2026-12-10T00:33:12+00:00",
     "python_version": "3.13.18",
-    "platform": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43"
+    "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.43"
   },
   "summary": {
     "total_fixtures": 47,
@@ -39,9 +39,9 @@
           "tokens_after": 66,
           "tokens_saved": 1,
           "tokens_saved_pct": 1.5,
-          "latency_ms": 0.491,
-          "latency_min_ms": 0.474838999991789,
-          "latency_max_ms": 0.5338590000008026
+          "latency_ms": 1.026,
+          "latency_min_ms": 1.0107380000050625,
+          "latency_max_ms": 1.0624149999927113
         }
       ]
     },
@@ -67,9 +67,9 @@
           "tokens_after": 56,
           "tokens_saved": 0,
           "tokens_saved_pct": 0.0,
-          "latency_ms": 0.053,
-          "latency_min_ms": 0.051257000009741205,
-          "latency_max_ms": 0.06459799999447569
+          "latency_ms": 0.116,
+          "latency_min_ms": 0.11300100000255497,
+          "latency_max_ms": 0.1530460000083167
         },
         {
           "case": "general/git_diff/git_diff_unstaged.txt",
@@ -85,9 +85,9 @@
           "tokens_after": 56,
           "tokens_saved": 0,
           "tokens_saved_pct": 0.0,
-          "latency_ms": 0.051,
-          "latency_min_ms": 0.04969500000129301,
-          "latency_max_ms": 0.05280000000595919
+          "latency_ms": 0.117,
+          "latency_min_ms": 0.11108799999703933,
+          "latency_max_ms": 0.12549400000239075
         },
         {
           "case": "general/git_status/git_log.txt",
@@ -103,9 +103,9 @@
           "tokens_after": 12,
           "tokens_saved": 0,
           "tokens_saved_pct": 0.0,
-          "latency_ms": 0.15,
-          "latency_min_ms": 0.14806499999053813,
-          "latency_max_ms": 0.17172999999104377
+          "latency_ms": 0.33,
+          "latency_min_ms": 0.31590100000755683,
+          "latency_max_ms": 0.3405060000005733
         },
         {
           "case": "general/git_status/git_status_clean.txt",
@@ -121,9 +121,9 @@
           "tokens_after": 12,
           "tokens_saved": 0,
           "tokens_saved_pct": 0.0,
-          "latency_ms": 0.164,
-          "latency_min_ms": 0.1568469999995159,
-          "latency_max_ms": 0.19340299999726085
+          "latency_ms": 0.34,
+          "latency_min_ms": 0.3354570000055901,
+          "latency_max_ms": 0.3837670000024218
         },
         {
           "case": "general/git_status/git_status_mixed.txt",
@@ -139,9 +139,9 @@
           "tokens_after": 15,
           "tokens_saved": 1,
           "tokens_saved_pct": 6.2,
-          "latency_ms": 0.267,
-          "latency_min_ms": 0.26472100000773935,
-          "latency_max_ms": 0.29129100001057395
+          "latency_ms": 0.583,
+          "latency_min_ms": 0.5644949999918936,
+          "latency_max_ms": 0.596024000003581
         },
         {
           "case": "general/git_status/git_status_verbose.txt",
@@ -157,9 +157,9 @@
           "tokens_after": 108,
           "tokens_saved": 0,
           "tokens_saved_pct": 0.0,
-          "latency_ms": 0.208,
-          "latency_min_ms": 0.2062029999905235,
-          "latency_max_ms": 0.23221200000023146
+          "latency_ms": 0.452,
+          "latency_min_ms": 0.43528300000161835,
+          "latency_max_ms": 0.4622240000031752
         }
       ]
     },
@@ -185,9 +185,9 @@
           "tokens_after": 127771,
           "tokens_saved": 0,
           "tokens_saved_pct": 0.0,
-          "latency_ms": 29.277,
-          "latency_min_ms": 29.03879699999834,
-          "latency_max_ms": 29.921203000000673
+          "latency_ms": 57.298,
+          "latency_min_ms": 57.17354899999805,
+          "latency_max_ms": 59.25881499999264
         }
       ]
     },
@@ -213,9 +213,9 @@
           "tokens_after": 139,
           "tokens_saved": 0,
           "tokens_saved_pct": 0.0,
-          "latency_ms": 0.304,
-          "latency_min_ms": 0.2972300000010364,
-          "latency_max_ms": 0.38069600000767423
+          "latency_ms": 0.664,
+          "latency_min_ms": 0.6463769999953684,
+          "latency_max_ms": 0.8320040000029394
         },
         {
           "case": "javascript/node/node_reference_error.txt",
@@ -286,9 +286,9 @@
           "tokens_after": 124,
           "tokens_saved": 0,
           "tokens_saved_pct": 0.0,
-          "latency_ms": 0.17,
-          "latency_min_ms": 0.1688060000049063,
-          "latency_max_ms": 0.1793720000051735
+          "latency_ms": 0.356,
+          "latency_min_ms": 0.3386930000033317,
+          "latency_max_ms": 0.36760700000115776
         },
         {
           "case": "python/traceback/python_importerror.txt",
@@ -918,9 +918,9 @@
       "tokens_after": 66,
       "tokens_saved": 1,
       "tokens_saved_pct": 1.5,
-      "latency_ms": 0.491,
-      "latency_min_ms": 0.474838999991789,
-      "latency_max_ms": 0.5338590000008026
+      "latency_ms": 1.026,
+      "latency_min_ms": 1.0107380000050625,
+      "latency_max_ms": 1.0624149999927113
     },
     {
       "case": "general/git_diff/git_diff_staged.txt",
@@ -936,9 +936,9 @@
       "tokens_after": 56,
       "tokens_saved": 0,
       "tokens_saved_pct": 0.0,
-      "latency_ms": 0.053,
-      "latency_min_ms": 0.051257000009741205,
-      "latency_max_ms": 0.06459799999447569
+      "latency_ms": 0.116,
+      "latency_min_ms": 0.11300100000255497,
+      "latency_max_ms": 0.1530460000083167
     },
     {
       "case": "general/git_diff/git_diff_unstaged.txt",
@@ -954,9 +954,9 @@
       "tokens_after": 56,
       "tokens_saved": 0,
       "tokens_saved_pct": 0.0,
-      "latency_ms": 0.051,
-      "latency_min_ms": 0.04969500000129301,
-      "latency_max_ms": 0.05280000000595919
+      "latency_ms": 0.117,
+      "latency_min_ms": 0.11108799999703933,
+      "latency_max_ms": 0.12549400000239075
     },
     {
       "case": "general/git_status/git_log.txt",
@@ -972,9 +972,9 @@
       "tokens_after": 12,
       "tokens_saved": 0,
       "tokens_saved_pct": 0.0,
-      "latency_ms": 0.15,
-      "latency_min_ms": 0.14806499999053813,
-      "latency_max_ms": 0.17172999999104377
+      "latency_ms": 0.33,
+      "latency_min_ms": 0.31590100000755683,
+      "latency_max_ms": 0.3405060000005733
     },
     {
       "case": "general/git_status/git_status_clean.txt",
@@ -990,9 +990,9 @@
       "tokens_after": 12,
       "tokens_saved": 0,
       "tokens_saved_pct": 0.0,
-      "latency_ms": 0.164,
-      "latency_min_ms": 0.1568469999995159,
-      "latency_max_ms": 0.19340299999726085
+      "latency_ms": 0.34,
+      "latency_min_ms": 0.3354570000055901,
+      "latency_max_ms": 0.3837670000024218
     },
     {
       "case": "general/git_status/git_status_mixed.txt",
@@ -1008,9 +1008,9 @@
       "tokens_after": 15,
       "tokens_saved": 1,
       "tokens_saved_pct": 6.2,
-      "latency_ms": 0.267,
-      "latency_min_ms": 0.26472100000773935,
-      "latency_max_ms": 0.29129100001057395
+      "latency_ms": 0.583,
+      "latency_min_ms": 0.5644949999918936,
+      "latency_max_ms": 0.596024000003581
     },
     {
       "case": "general/git_status/git_status_verbose.txt",
@@ -1026,9 +1026,9 @@
       "tokens_after": 108,
       "tokens_saved": 0,
       "tokens_saved_pct": 0.0,
-      "latency_ms": 0.208,
-      "latency_min_ms": 0.2062029999905235,
-      "latency_max_ms": 0.23221200000023146
+      "latency_ms": 0.452,
+      "latency_min_ms": 0.43528300000161835,
+      "latency_max_ms": 0.4622240000031752
     },
     {
       "case": "general/large_json/large_json_api_response.txt",
@@ -1044,9 +1044,9 @@
       "tokens_after": 127771,
       "tokens_saved": 0,
       "tokens_saved_pct": 0.0,
-      "latency_ms": 29.277,
-      "latency_min_ms": 29.03879699999834,
-      "latency_max_ms": 29.921203000000673
+      "latency_ms": 57.298,
+      "latency_min_ms": 57.17354899999805,
+      "latency_max_ms": 59.25881499999264
     },
     {
       "case": "general/long_stack_trace/node_async_stack.txt",
@@ -1062,9 +1062,9 @@
       "tokens_after": 139,
       "tokens_saved": 0,
       "tokens_saved_pct": 0.0,
-      "latency_ms": 0.304,
-      "latency_min_ms": 0.2972300000010364,
-      "latency_max_ms": 0.38069600000767423
+      "latency_ms": 0.664,
+      "latency_min_ms": 0.6463769999953684,
+      "latency_max_ms": 0.8320040000029394
     },
     {
       "case": "general/long_stack_trace/python_recursion_error.txt",
@@ -1080,9 +1080,9 @@
       "tokens_after": 124,
       "tokens_saved": 0,
       "tokens_saved_pct": 0.0,
-      "latency_ms": 0.17,
-      "latency_min_ms": 0.1688060000049063,
-      "latency_max_ms": 0.1793720000051735
+      "latency_ms": 0.356,
+      "latency_min_ms": 0.3386930000033317,
+      "latency_max_ms": 0.36760700000115776
     },
     {
       "case": "general/repeated_test_output/repeated_pytest_output.txt",
