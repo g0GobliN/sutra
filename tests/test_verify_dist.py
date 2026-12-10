@@ -41,7 +41,10 @@ def _metadata(name: str, version: str) -> str:
 
 
 def build_pure_wheel(
-    tmp_path: pathlib.Path, dist_version: str, init_version: str
+    tmp_path: pathlib.Path,
+    dist_version: str,
+    init_version: str,
+    include_entry_points: bool = True,
 ) -> pathlib.Path:
     """A structurally valid pure sutra-agent wheel.
 
@@ -61,11 +64,12 @@ def build_pure_wheel(
     entries[f"{distinfo}/METADATA"] = _metadata("sutra-agent", dist_version)
     entries[f"{distinfo}/WHEEL"] = "Wheel-Version: 1.0\n"
     entries[f"{distinfo}/RECORD"] = ""
-    entries[f"{distinfo}/entry_points.txt"] = (
-        "sutra = sutra.cli:main\n"
-        "sutra-mcp = sutra.mcp:main\n"
-        "sutra-hook = sutra.hook:main\n"
-    )
+    if include_entry_points:
+        entries[f"{distinfo}/entry_points.txt"] = (
+            "sutra = sutra.cli:main\n"
+            "sutra-mcp = sutra.mcp:main\n"
+            "sutra-hook = sutra.hook:main\n"
+        )
     return _zip(wheel, entries)
 
 
@@ -124,3 +128,55 @@ def test_native_wheel_abi3_artifact_validates(tmp_path: pathlib.Path) -> None:
     wheel = build_native_wheel(tmp_path, artifact="_native.abi3.so")
     problems = run(wheel)
     assert not problems, problems
+
+
+def test_version_mismatch_fails_independent_of_entry_points(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Even when entry_points.txt has no expected lines, a version mismatch
+    still fails (the check runs outside the entry-points loop)."""
+    distinfo = "sutra_agent-0.6.3.dist-info"
+    wheel = tmp_path / "sutra_agent-0.6.3-py3-none-any.whl"
+    entries: dict[str, str | bytes] = {
+        "sutra/__init__.py": '__version__ = "0.6.2"\n',
+        f"{distinfo}/METADATA": _metadata("sutra-agent", "0.6.3"),
+        f"{distinfo}/WHEEL": "Wheel-Version: 1.0\n",
+        f"{distinfo}/RECORD": "",
+        # entry_points.txt present but with no expected entry point lines
+        f"{distinfo}/entry_points.txt": "other = something.else:main\n",
+    }
+    with zipfile.ZipFile(wheel, "w") as archive:
+        for name, content in entries.items():
+            archive.writestr(
+                name, content if isinstance(content, bytes) else content.encode("utf-8")
+            )
+    problems = run(wheel)
+    assert problems, "expected failures"
+    assert any(
+        "disagrees with packaged __version__" in problem for problem in problems
+    ), problems
+
+
+def test_missing_packaged_version_fails(tmp_path: pathlib.Path) -> None:
+    """A wheel whose __init__.py has no __version__ fails."""
+    distinfo = "sutra_agent-0.6.3.dist-info"
+    wheel = tmp_path / "sutra_agent-0.6.3-py3-none-any.whl"
+    entries: dict[str, str | bytes] = {
+        "sutra/__init__.py": "# no __version__ here\n",
+        f"{distinfo}/METADATA": _metadata("sutra-agent", "0.6.3"),
+        f"{distinfo}/WHEEL": "Wheel-Version: 1.0\n",
+        f"{distinfo}/RECORD": "",
+        f"{distinfo}/entry_points.txt": (
+            "sutra = sutra.cli:main\n"
+            "sutra-mcp = sutra.mcp:main\n"
+            "sutra-hook = sutra.hook:main\n"
+        ),
+    }
+    with zipfile.ZipFile(wheel, "w") as archive:
+        for name, content in entries.items():
+            archive.writestr(name, content if isinstance(content, bytes) else content.encode("utf-8"))
+    problems = run(wheel)
+    assert problems, "expected a missing-__version__ failure"
+    assert any(
+        "could not read __version__" in problem for problem in problems
+    ), problems
