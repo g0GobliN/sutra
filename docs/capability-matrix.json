@@ -9,8 +9,8 @@
   "cells": 320,
   "counts": {
     "full": 178,
-    "partial": 106,
-    "missing": 34,
+    "partial": 110,
+    "missing": 30,
     "unverified": 2
   },
   "surfaces": {
@@ -78,9 +78,9 @@
           "note": "DSH applies one configured mode; no per-call mode selection exposed"
         },
         "napi": {
-          "status": "missing",
-          "evidence": "rust/sutra-node/src/lib.rs:70 process_result and rust/sutra-node/src/host.rs:314 process_text take fixed max_bytes/head_bytes/tail_bytes; no mode parameter and no off/balanced/aggressive/beast selection",
-          "note": "napi performs one deterministic elision + formatting + wording pass; mode is a Python-seam concept"
+          "status": "partial",
+          "evidence": "rust/sutra-node/src/lib.rs:70 process_result takes mode, policy_mode, search_mode, search_passes, search_budget_ms, search_overhead, json_items, reuse and max_tokens; host.rs:314 process_text reproduces balanced-mode elision+formatting+wording byte for byte and declines any other mode or a max_tokens budget",
+          "note": "answers balanced mode exactly; declines off/aggressive/beast so the Python seam answers instead"
         }
       }
     },
@@ -136,9 +136,9 @@
           "note": "no per-call selection"
         },
         "napi": {
-          "status": "missing",
-          "evidence": "rust/sutra-node/src/host.rs:314 process_text has no mode concept",
-          "note": "single deterministic pass only"
+          "status": "partial",
+          "evidence": "rust/sutra-node/src/host.rs:314 process_text reproduces balanced-mode elision+formatting+wording byte for byte and declines any other mode or a max_tokens budget",
+          "note": "answers balanced mode exactly; declines off/aggressive/beast so the Python seam answers instead"
         }
       }
     },
@@ -194,9 +194,9 @@
           "note": "no per-call selection"
         },
         "napi": {
-          "status": "missing",
-          "evidence": "rust/sutra-node/src/host.rs:314 process_text has no mode concept",
-          "note": "single deterministic pass only"
+          "status": "partial",
+          "evidence": "rust/sutra-node/src/host.rs:314 process_text reproduces balanced-mode elision+formatting+wording byte for byte and declines any other mode or a max_tokens budget",
+          "note": "answers balanced mode exactly; declines off/aggressive/beast so the Python seam answers instead"
         }
       }
     },
@@ -252,9 +252,9 @@
           "note": "no per-call selection"
         },
         "napi": {
-          "status": "missing",
-          "evidence": "rust/sutra-node/src/host.rs:314 process_text has no mode concept",
-          "note": "single deterministic pass only"
+          "status": "partial",
+          "evidence": "rust/sutra-node/src/host.rs:314 process_text reproduces balanced-mode elision+formatting+wording byte for byte and declines any other mode or a max_tokens budget",
+          "note": "answers balanced mode exactly; declines off/aggressive/beast so the Python seam answers instead"
         }
       }
     },

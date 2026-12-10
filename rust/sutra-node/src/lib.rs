@@ -67,6 +67,14 @@ pub fn compress_text(text: String) -> napi::Result<String> {
 /// when it is left empty the rewrite is refused rather than emitted with a
 /// marker that points nowhere. Returns the text to hand back, whether it
 /// changed, and the recovery id.
+///
+/// The binding answers only for the configuration it can reproduce exactly:
+/// a single deterministic elision + formatting + wording pass. It declines
+/// (`None`) for any mode the Python seam resolves differently
+/// (aggressive/beast run combination/triple search the native path does not
+/// model) and when a token budget would alter the byte budget (native does not
+/// model `max_tokens`). Declining is always correct: the caller falls back to
+/// the Python seam and the host still gets the right answer.
 #[napi]
 pub fn process_result(
     text: String,
@@ -77,7 +85,28 @@ pub fn process_result(
     ttl_hours: u32,
     tool_name: Option<String>,
     session_id: Option<String>,
+    mode: Option<String>,
+    policy_mode: Option<String>,
+    search_mode: Option<String>,
+    search_passes: Option<u32>,
+    search_budget_ms: Option<u32>,
+    search_overhead: Option<String>,
+    json_items: Option<u32>,
+    reuse: Option<bool>,
+    max_tokens: Option<u32>,
 ) -> Option<HostResult> {
+    // Compatibility check: the native path models one deterministic elision +
+    // formatting + wording pass. It cannot reproduce Python's mode-dependent
+    // search (aggressive/beast run combination/triple search) nor a token
+    // budget that shrinks the byte budget. Decline anything it cannot match
+    // exactly; the caller then uses the Python seam and the host still gets the
+    // right answer.
+    if !host::configuration_is_reproducible(
+        mode.as_deref().unwrap_or("balanced"),
+        max_tokens,
+    ) {
+        return None;
+    }
     let store_path = store
         .as_deref()
         .map(str::trim)

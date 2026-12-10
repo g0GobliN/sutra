@@ -118,6 +118,23 @@ workflow artifacts. `index.js` resolves the binary in order: a root
 `npm publish` or `napi publish` and needs no registry token; publishing is a
 later, credentialed step.
 
+### Native-path compatibility rule
+
+The binding answers only for the configuration it can reproduce exactly: `balanced`
+mode (one deterministic elision + formatting + wording pass) with no token budget.
+`host::configuration_is_reproducible` returns `false` for `off` (which skips the
+search layer and would keep bytes the native path shrinks), `aggressive` (pair
+combinations), `beast` (triple combinations), and whenever `max_tokens` is set
+(the native path does not model a token budget).
+
+When the binding cannot reproduce the configuration it declines and returns
+`None`; the host adapter then runs the Python seam (`core.process_result`) and
+the host still gets the right answer. Declining is always correct — a silently
+different answer is not.
+
+That refusal is the parity guarantee, not a gap: the native path never returns
+a result that differs from the Python seam for the same config.
+
 ## Limits
 
 - CI builds the extensions on Linux only. The macOS job is skipped on pull

@@ -149,6 +149,26 @@ pub fn format_passes(text: &str) -> String {
     normalise_indent(&text)
 }
 
+/// The native path models exactly one deterministic elision + formatting +
+/// wording pass: that is `balanced` mode (format + caveman, single candidates,
+/// no combinations or triples). It cannot reproduce `off` (which skips the
+/// search layer entirely, so an over-budget payload would keep bytes the
+/// native path would shrink), `aggressive` (pair combinations) or `beast`
+/// (triple combinations), nor a `max_tokens` ceiling that shrinks the byte
+/// budget. Decline anything it cannot match exactly; the caller then uses the
+/// Python seam and the host still gets the right answer.
+///
+/// `mode` is the resolved `SUTRA_MODE` (`off`, `balanced`, `aggressive`, `beast`
+/// or a legacy source name). `max_tokens` is `None` when no token budget is set.
+pub fn configuration_is_reproducible(mode: &str, max_tokens: Option<u32>) -> bool {
+    // A token budget converts to bytes and changes what fits; native does not
+    // model it.
+    if max_tokens.is_some() {
+        return false;
+    }
+    mode == "balanced"
+}
+
 /// Content-addressed id for a payload, matching `core._recovery_id`.
 pub fn recovery_id(text: &str) -> String {
     let digest = Sha256::digest(text.as_bytes());
