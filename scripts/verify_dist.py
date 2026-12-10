@@ -134,8 +134,11 @@ def check_wheel(wheel: pathlib.Path, problems: list[str]) -> str | None:
 
         distinfos = {n.split("/")[0] for n in archive.namelist() if n.split("/")[0].endswith(".dist-info")}
         version = None
-        for distinfo in distinfos:
-            match = re.search(r"-(\d+\.\d+\.\d+)\.dist-info/?$", distinfo)
+        for distinfo in sorted(distinfos):
+            match = re.search(
+                r"-((?:\d+!)?\d+(?:\.\d+)*(?:(?:a|b|rc)\d+)?(?:\.post\d+)?(?:\.dev\d+)?)\.dist-info/?$",
+                distinfo,
+            )
             if match:
                 version = match.group(1)
                 break
@@ -213,6 +216,14 @@ def _check_pure_wheel(archive: zipfile.ZipFile, names: list[str],
         if line not in entry_points:
             _fail(problems, f"wheel: entry point {line!r} is missing")
 
+        # The dist-info version must agree with the packaged __version__ so a
+        # wheel whose METADATA disagrees with sutra.__version__ cannot pass.
+        init_py = reader(f"{IMPORT_NAME}/__init__.py").decode("utf-8", "replace")
+        match = re.search(r'^__version__\s*=\s*["\']([^"\']+)', init_py, re.MULTILINE)
+        if match and match.group(1) != version:
+            _fail(problems, f"wheel: dist-info version {version!r} disagrees "
+                          f"with packaged __version__ {match.group(1)!r}")
+
     # Pure wheel: no compiled artifact at all.
     _pure_wheel_forbids_native(names, problems)
 
@@ -235,11 +246,16 @@ def _check_native_wheel(archive: zipfile.ZipFile, names: list[str],
         _fail(problems, f"native wheel ({crate}): must ship exactly one _native "
                         f"artifact, found {sorted(artifacts)}")
     else:
-        expected = f"{package_dir}/_native.abi3.so"
+        package_dir = artifacts[0].rsplit("/", 1)[0]
+        # Accept the abi3 shared object on POSIX and the extension module on Windows.
+        expected = (
+            f"{package_dir}/_native.abi3.so",
+            f"{package_dir}/_native.pyd",
+        )
         found = artifacts[0]
-        if found != expected:
-            _fail(problems, f"native wheel ({crate}): expected {expected!r}, "
-                      f"found {found!r}")
+        if found not in expected:
+            _fail(problems, f"native wheel ({crate}): expected one of {expected!r}, "
+                          f"found {found!r}")
 
     packaged = {n[len(package_dir) + 1:] for n in names
                 if package_dir and n.startswith(package_dir + "/")} if package_dir else set()
