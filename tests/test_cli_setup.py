@@ -20,16 +20,20 @@ CLIENTS = ("claude_code", "hermes", "codex", "opencode", "openclaw", "dsh")
 
 
 def _fake_client_module(name, *, binary=False, installed=False):
-    here = Path.home() / ".sutra-fake"
-    plugin = here / "plugins" / "sutra.js"
+    def _here():
+        # Resolve lazily so the fake follows the (hermetically patched)
+        # environment rather than a path captured at fixture time.
+        return Path.home() / ".sutra-fake"
 
     def install(dry_run=False, **_kwargs):
+        plugin = _here() / "plugins" / "sutra.js"
         if not dry_run:
             plugin.parent.mkdir(parents=True, exist_ok=True)
             plugin.write_text("// sutra fake plugin\n", encoding="utf-8")
         return 0
 
     def doctor(**_kwargs):
+        plugin = _here() / "plugins" / "sutra.js"
         if binary or plugin.exists():
             return {"client": name, "status": "ok", "ok": True,
                     "automatic": bool(binary)}
@@ -38,18 +42,18 @@ def _fake_client_module(name, *, binary=False, installed=False):
 
     return types.SimpleNamespace(
         binary=lambda: binary,
-        settings_path=lambda: here / f"{name}-settings.json",
-        config_path=lambda: here / f"{name}-config.json",
-        plugin_dir=lambda: here / "plugins",
-        plugin_path=lambda config_path=None: plugin,
-        default_home=lambda: here,
+        settings_path=lambda: _here() / f"{name}-settings.json",
+        config_path=lambda: _here() / f"{name}-config.json",
+        plugin_dir=lambda: _here() / "plugins",
+        plugin_path=lambda config_path=None: _here() / "plugins" / "sutra.js",
+        default_home=lambda: _here(),
         configured=lambda config_path=None: installed,
         install=install,
         uninstall=lambda dry_run=False, **_kwargs: 0,
         doctor=doctor,
         status=lambda: {"client": name},
-        bundle_dir=lambda home=None: here / "sutra-host",
-        home=lambda explicit=None: here,
+        bundle_dir=lambda home=None: _here() / "sutra-host",
+        home=lambda explicit=None: _here(),
         BUNDLE_FILES=("package.json", "cordis.patch.yml", "index.js"),
     )
 
@@ -87,13 +91,17 @@ def _hermetic(monkeypatch, tmp_path):
     """Isolate HOME/PATH and every path input the adapters read.
 
     Setting HOME alone is not enough: installer.opencode_config() prefers
-    XDG_CONFIG_HOME over ~/.config, and the adapters also honour
-    HERMES_HOME/CODEX_HOME/etc. Clear them all so nothing leaks into the
-    developer's real config directories and the test follows the same
-    precedence the code does regardless of the CI environment.
+    XDG_CONFIG_HOME over ~/.config, and Path.home() on Windows ignores HOME
+    and reads USERPROFILE/HOMEDRIVE+HOMEPATH instead. Clear them all so
+    nothing leaks into the developer's real config directories and the test
+    follows the same precedence the code does regardless of platform.
     """
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    # Windows uses USERPROFILE (or HOMEDRIVE+HOMEPATH) for Path.home().
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("HOMEDRIVE", str(tmp_path.drive or "C:"))
+    monkeypatch.setenv("HOMEPATH", "\\")
     for name in (
         "XDG_CONFIG_HOME",
         "XDG_DATA_HOME",
