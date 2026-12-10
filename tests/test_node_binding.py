@@ -222,6 +222,43 @@ def test_the_host_path_declines_a_payload_a_parser_claims(tmp_path):
     assert _node_process(claimed, store) is None
 
 
+def test_native_declines_a_git_diff_keeps_it_byte_identical(tmp_path):
+    """A git diff must be declined natively so the Python seam serves it
+    unchanged (rule `diff-kept`); eliding it would destroy content with no
+    recovery map. Regression: host.rs::process_text only guarded patches in
+    search_layer, too late — a big diff was elided instead of declined."""
+    store = tmp_path / "store"
+    diff = "\n".join(
+        "diff --git a/f%04d.ts b/f%04d.ts\n"
+        "--- a/f%04d.ts\n+++ b/f%04d.ts\n@@ -1 +1 @@\n"
+        "+const x%d = 1;" % (i, i, i, i, i)
+        for i in range(2000)
+    )
+    # The binding must decline it entirely.
+    assert _node_process_file(diff, store) is None
+    # The Python seam must keep it byte-identical under rule `diff-kept`.
+    cfg = dataclasses.replace(
+        config.resolve(), mode="off", store_enabled=True, store_dir=str(store),
+        store_ttl_hours=0,
+    )
+    outcome = core.process_text(diff, cfg=cfg, tool_name="bash", session_id="s1")
+    assert outcome.changed is False
+    assert outcome.rule == "diff-kept"
+    assert outcome.output == diff
+    assert len(diff.encode("utf-8")) > 100_000
+
+
+def test_native_answers_a_large_non_diff_payload(tmp_path):
+    """The patch guard is not a blanket decline: a large non-diff payload
+    still gets a native answer."""
+    store = tmp_path / "store"
+    prose = ("The deployment failed because the database was unreachable. " * 600)
+    result = _node_process(prose, store)
+    assert result is not None, "native declined a non-diff payload"
+    assert result["changed"] is True
+    assert result["id"].startswith("su_")
+
+
 def _node_format(text: str) -> str:
     """The formatting passes the Node host runs, through the built binding."""
     script = (

@@ -326,6 +326,13 @@ pub fn process_text(
     if text.is_empty() {
         return None;
     }
+    // A git diff / unified patch must be served byte-identical: eliding it
+    // would destroy content the engine preserves, and there is no recovery
+    // map for a diff. Decline here so the Python seam serves it unchanged
+    // (rule `diff-kept`) instead of the search layer declining too late.
+    if looks_like_patch(text) {
+        return None;
+    }
     let id = recovery_id(text);
     // A JSON object with one large string field is compressed natively
     // (issue #285). It is tried before the parser scan. This ordering is
