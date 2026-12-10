@@ -697,6 +697,39 @@ def test_node_plugin_handles_non_ascii_on_windows(env):
                                                            expected.original_bytes))
 
 
+def test_process_result_wire_is_pure_ascii(env):
+    """The compress reply on stdout must be pure ASCII even when the payload
+    contains non-ASCII characters.
+
+    This is the wire-level fix for the Windows parity defect: with
+    ``ensure_ascii=True`` on the JSON serialiser, '·' becomes \\u00b7 and
+    '日本語' becomes \\u escapes, so no console code page can corrupt them.
+    Node JSON.parse restores them exactly. Captures raw stdout bytes and
+    asserts every byte is < 0x80, then asserts the parsed value still contains
+    the original characters.
+    """
+    non_ascii = ("partial · 104,728 bytes elided ... id=su_<id> · original " +
+                 "日本語 テスト 😀\n") * 100
+    payload = {"tool_name": "bash", "session_id": "wire-ascii",
+               "texts": [non_ascii]}
+    result = subprocess.run(
+        [sys.executable, "-m", "sutra.cli", "process-result"],
+        input=json.dumps(payload).encode("utf-8"), capture_output=True,
+        timeout=120, env=env)
+    assert result.returncode == 0, (
+        "process-result failed (%d): %s" % (
+            result.returncode, result.stderr.decode("utf-8", "replace")))
+    raw = result.stdout
+    # Wire-level guarantee: pure ASCII on stdout regardless of host code page.
+    assert all(b < 0x80 for b in raw), (
+        "process-result emitted non-ASCII byte on the wire (first non-ASCII "
+        "at offset %d)" % next(i for i, b in enumerate(raw) if b >= 0x80))
+    report = json.loads(raw.decode("ascii"))
+    assert "日本語" in report["texts"][0]
+    assert "😀" in report["texts"][0]
+    assert "·" in report["texts"][0]
+
+
 def _napi_process(text: str, tool: str, session: str, env: dict,
                   binding: Path, tmp: Path, idx: int) -> dict | None:
     """Run the napi binding's processResult on one payload via a temp file.
