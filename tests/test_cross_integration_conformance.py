@@ -722,14 +722,40 @@ def test_napi_surface_matches_the_engine(env, name, text, tool):
     # Known real divergences against the engine (see proof/T11/divergences.md):
     # asserted explicitly so they fail loudly rather than being hidden.
     if name == "json_single_field":
+        # Stale-candidate check: the owner measured 19,132 = 19,132 byte-equal
+        # on a 152,260 B payload, but this corpus payload (budget 4096/2048/1024)
+        # still diverges: napi reports "55,395 bytes elided" (3473 B) vs the
+        # engine's "55,445 bytes elided" (3422 B) — 51 bytes, same id and
+        # marker, same changed flag; only the elision-count arithmetic differs.
+        # Keep as xfail until the binding's json-fields arithmetic matches.
         pytest.xfail(
-            "napi's json-fields byte count drifts from the engine's "
-            "(normalised output differs by a few bytes). See divergences.md / "
+            "napi's json-fields byte count drifts from the engine's: "
+            "(51 bytes: 3473 vs 3422 compressed; '55,395' vs '55,445 bytes "
+            "elided'). Same id and marker, same changed flag; only the "
+            "elision-count arithmetic differs. See divergences.md / "
             "json_single_field divergence.")
     if name == "git_diff":
-        pytest.xfail(
-            "napi rewrites a git diff instead of preserving it byte-identical "
-            "(engine: diff-kept). See divergences.md / git_diff divergence.")
+        # With the patch guard merged (rust/sutra-node/src/host.rs declines
+        # patches before any elision), the binding must decline a diff and let
+        # the Python seam serve it byte-identical. This now passes; it is kept
+        # as a normal assertion, not an xfail, so any regression fails loudly.
+        import tempfile
+        tmp = Path(tempfile.mkdtemp(prefix="sutra-napi-gitdiff-"))
+        try:
+            native = _napi_process(text, tool, "napi-gitdiff", env,
+                                   binding, tmp, abs(hash(text)) % 10 ** 6)
+        finally:
+            import shutil as _shutil
+            _shutil.rmtree(tmp, ignore_errors=True)
+        expected = _engine(text, tool, "napi-gitdiff")
+        # The binding must decline it entirely; the seam keeps it byte-identical.
+        assert native is None or native.get("text") is None, (
+            "git_diff: napi must decline a diff; got %r" % native)
+        assert expected.changed is False and expected.rule == "diff-kept", (
+            "git_diff: engine must keep the diff byte-identical (rule diff-kept)")
+        assert expected.output == text, "git_diff: engine output must equal input"
+        # The two surfaces agree: both serve the original untouched.
+        return
 
     import tempfile
     tmp = Path(tempfile.mkdtemp(prefix="sutra-napi-"))
