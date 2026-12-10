@@ -122,6 +122,12 @@ def main(argv: list[str] | None = None) -> int:
                 f"note: sutra.__version__ {root_version!r} != native "
                 f"lockstep version {version!r} (aligned at release)"
             )
+            print(
+                "note: this mismatch is intentional — the native crates and "
+                "sutra-agent are separate distributions; they are version-locked "
+                "to each other (this check) and aligned at release (step 5), "
+                "not required to share a version number."
+            )
 
     dist_dir = pathlib.Path(argv[0]) if argv else None
     if dist_dir is not None and dist_dir.is_dir():
