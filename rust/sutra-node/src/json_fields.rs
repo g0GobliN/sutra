@@ -34,7 +34,7 @@
 
 use serde_json::Value;
 
-use crate::compress::{elide_middle, Plan};
+use crate::compress::{elide_middle, limits_with_reserve, MARKER_BUDGET, Plan};
 
 /// True when the document contains any floating-point number. Python's
 /// `json.dumps` re-serialises floats with its own rules (exponent
@@ -214,8 +214,15 @@ pub fn compress_json_document(
     }
 
     let share = usize::max(256, (max_bytes.saturating_sub(skeleton(max_bytes))) / fields.len());
-    let field_head = share / 2;
-    let field_tail = share / 4;
+    // Mirror Python's per-field budget split exactly:
+    //   field_reserve = min(_MARKER_BUDGET, max(64, share // 2))
+    //   (head, tail)  = _limits(share, share // 2, share // 4, field_reserve)
+    // The marker reserve must be subtracted from the per-field share before
+    // the head/tail window is scaled down, otherwise the native elision
+    // counts bytes differently from Python.
+    let field_reserve = usize::min(MARKER_BUDGET, usize::max(64, share / 2));
+    let (field_head, field_tail) =
+        limits_with_reserve(share, share / 2, share / 4, field_reserve);
 
     let field = &fields[0];
     // Python's `_compress_json_values` checks `len(value) <= max_bytes // 4`

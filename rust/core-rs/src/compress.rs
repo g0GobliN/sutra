@@ -28,7 +28,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 
 /// Mirror of `engine._MARKER_BUDGET`.
-const MARKER_BUDGET: usize = 1_024;
+pub(crate) const MARKER_BUDGET: usize = 1_024;
 /// Mirror of `engine._SALIENT_MAX_BYTES` and `_SALIENT_LINE_BYTES`.
 const SALIENT_MAX_BYTES: usize = 1_024;
 const SALIENT_LINE_BYTES: usize = 400;
@@ -123,6 +123,30 @@ fn thousands(n: usize) -> String {
 /// `engine._limits`: clamp head/tail so the rewrite, marker included, fits.
 fn limits(max_bytes: usize, head_bytes: usize, tail_bytes: usize) -> (usize, usize) {
     let budget = max_bytes.saturating_sub(MARKER_BUDGET);
+    if budget < 64 {
+        return (0, 0);
+    }
+    let head = head_bytes;
+    let tail = tail_bytes;
+    if head + tail <= budget {
+        return (head, tail);
+    }
+    let configured = head + tail;
+    let scaled_head = budget * head / configured;
+    (scaled_head, budget - scaled_head)
+}
+
+/// `engine._limits(max_bytes, head_bytes, tail_bytes, reserve)` with an explicit
+/// marker reserve: one field's share of the document budget minus the room that
+/// field's own marker needs. Mirrors the per-field call in
+/// `engine._compress_json_values`, so the native head/tail window matches Python.
+pub(crate) fn limits_with_reserve(
+    max_bytes: usize,
+    head_bytes: usize,
+    tail_bytes: usize,
+    reserve: usize,
+) -> (usize, usize) {
+    let budget = max_bytes.saturating_sub(reserve);
     if budget < 64 {
         return (0, 0);
     }

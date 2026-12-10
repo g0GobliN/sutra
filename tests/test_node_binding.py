@@ -352,6 +352,91 @@ def test_json_single_large_field_is_byte_identical_to_python(tmp_path, lines):
     assert native["id"] in native["text"]
 
 
+# Budget × payload parity: the native JSON path must produce byte-identical
+# output (and the same elided count) to Python at every tested budget on the
+# same 1,200-line read_file payload. Regression guard for issue #285: an
+# arithmetic slip in `rust/sutra-node/src/json_fields.rs`'s per-field head/tail
+# split changed the elided count by 50 and the output by 51 at
+# max_bytes=4096 while 24,576 still agreed.
+
+
+def _node_process_file_with_budget(
+    text: str,
+    store: Path,
+    *,
+    max_bytes: int,
+    head_bytes: int,
+    tail_bytes: int,
+    ttl: int = 168,
+    tool: str = "read_file",
+    session: str = "s1",
+):
+    """Like `_node_process_file`, but with an explicit per-call byte budget."""
+    script = (
+        "const b = require(process.argv[1]);"
+        "const fs = require('fs');"
+        "const text = fs.readFileSync(process.argv[2], 'utf8');"
+        "const res = b.processResult(text, parseInt(process.argv[3]),"
+        " parseInt(process.argv[4]), parseInt(process.argv[5]),"
+        " process.argv[6], parseInt(process.argv[7]), process.argv[8],"
+        " process.argv[9]);"
+        "process.stdout.write(JSON.stringify(res));"
+    )
+    store.mkdir(parents=True, exist_ok=True)
+    tf = store / "_input.txt"
+    tf.write_text(text)
+    out = subprocess.run(
+        ["node", "-e", script, str(MODULE), str(tf),
+         str(max_bytes), str(head_bytes), str(tail_bytes), str(store),
+         str(ttl), tool, session],
+        check=True, capture_output=True, text=True,
+    )
+    return json.loads(out.stdout)
+
+
+@pytest.mark.parametrize("max_bytes", [2_048, 4_096, 8_192, 24_576])
+def test_json_byte_identical_at_every_budget(tmp_path, max_bytes):
+    """The native JSON path matches Python byte-for-byte at each budget.
+
+    Asserts identical output bytes *and* the same elided count, which is the
+    quantity the #285 regression corrupted. head/tail are half/quarter of the
+    document budget, matching the defect's limits (max_bytes=4096 head=2048
+    tail=1024).
+    """
+    import dataclasses  # noqa: E402  (kept local to avoid import-order churn)
+    store = tmp_path / "store"
+    text = _read_file_document(1200)
+    head_bytes = max_bytes // 2
+    tail_bytes = max_bytes // 4
+
+    native = _node_process_file_with_budget(
+        text, store, max_bytes=max_bytes, head_bytes=head_bytes,
+        tail_bytes=tail_bytes)
+
+    assert native is not None, "native declined a compressible JSON document"
+    assert native["changed"] is True
+
+    cfg = dataclasses.replace(
+        config.resolve(), max_bytes=max_bytes, head_bytes=head_bytes,
+        tail_bytes=tail_bytes, mode="off", search_mode="off",
+        policy_mode="off", store_ttl_hours=168,
+        store_dir=str(store), recovery_max_bytes=65536,
+    )
+    expected = core.process_text(
+        text, cfg=cfg, tool_name="read_file", session_id="s1")
+
+    assert native["text"] == expected.output, (
+        f"native and python output differ at max_bytes={max_bytes}")
+    assert native["id"] == expected.id
+    # Same elided count in both markers.
+    nat_mrk = re.search(rb"([\d,]+) bytes elided", native["text"].encode())
+    py_mrk = re.search(rb"([\d,]+) bytes elided", expected.output.encode())
+    assert nat_mrk and py_mrk, "both markers must carry an elided count"
+    assert nat_mrk.group(1) == py_mrk.group(1), (
+        f"elided count differs at max_bytes={max_bytes}: "
+        f"native={nat_mrk.group(1).decode()} python={py_mrk.group(1).decode()}")
+
+
 def test_json_decline_cases_still_return_null(tmp_path):
     """List root, zero fields, two-plus fields, invalid JSON and small fields decline."""
     store = tmp_path / "store"
