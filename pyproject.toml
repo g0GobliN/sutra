@@ -32,6 +32,12 @@ telemetry = [
     "opentelemetry-sdk>=1.24",
     "opentelemetry-exporter-otlp-proto-http>=1.24",
 ]
+native = [
+    "sutra-agent-native-core>=0.1.0",
+    "sutra-agent-native-engine>=0.1.0",
+    "sutra-agent-native-language>=0.1.0",
+    "sutra-agent-native-parsers>=0.1.0",
+]
 dev = [
     "pytest>=8",
     "pytest-cov>=4",

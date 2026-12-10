@@ -151,3 +151,28 @@ a result that differs from the Python seam for the same config.
 - Extensions are stateless. The scanner installs itself under a lock so two
   threads cannot race a rebuild into the same process; after replacing a `.so`
   on disk, restart the process.
+
+## Packaging status
+
+The `[native]` extra is declared in `pyproject.toml` as four plain published-
+name pins (no `file://`, no absolute paths):
+
+`sutra-agent-native-core>=0.1.0`, `sutra-agent-native-engine>=0.1.0`,
+`sutra-agent-native-language>=0.1.0`, `sutra-agent-native-parsers>=0.1.0`
+
+Those names are not on PyPI yet, so `pip install -e ".[native]"` does not
+resolve here — that is the honest, pre-publication state, documented rather
+than faked.
+
+- `scripts/check_native_lockstep.py` fails when the extra pin, a crate's
+  `Cargo.toml` version and the release line disagree. It passes against
+  `rust/*-rs` at `0.1.0`; `sutra.__version__` is `0.6.3` and the two are
+  aligned at release (step 5), which is exactly what the check guards against
+  drifting.
+- `scripts/verify_dist.py` asserts the pure `sutra-agent` wheel ships **no**
+  `_native` artifact, and that a native wheel ships exactly its own crate's
+  `_native.abi3.so`. Proven on real wheels: `python -m build` for the pure
+  wheel, maturin for `rust/core-rs`.
+- What still needs credentials: publishing `sutra-agent-native-*` to PyPI
+  (step 5 of the packaging order). Nothing is pushed to any registry in this
+  change.

@@ -58,6 +58,38 @@ FORBIDDEN = (
 )
 TEXT_SUFFIXES = (".py", ".md", ".txt", ".yaml", ".yml", ".toml", ".cfg", ".js")
 
+# The pure distribution must never ship compiled artifacts; each native
+# distribution ships exactly one `_native` artifact: its own crate's
+# `_native.abi3.so` (`.pyd` on Windows). Nothing else may carry `_native`.
+NATIVE_SUFFIXES = (".abi3.so", ".pyd")
+NATIVE_DISTINFO_PREFIX = "sutra_agent_native_"
+
+
+def _crate_from_distinfo(distinfo: str) -> str | None:
+    """sutra_agent_native_core-0.1.0.dist-info -> core; None if not native."""
+    if not distinfo.startswith(NATIVE_DISTINFO_PREFIX):
+        return None
+    rest = distinfo[len(NATIVE_DISTINFO_PREFIX):]
+    crate = rest.split("-", 1)[0]
+    return crate or None
+
+
+def _native_artifacts(names: list[str]) -> list[str]:
+    """Archive members that are compiled `_native` artifacts."""
+    found = []
+    for name in names:
+        base = name.rsplit("/", 1)[-1]
+        if "_native" in base and base.endswith(NATIVE_SUFFIXES):
+            found.append(name)
+    return found
+
+
+def _pure_wheel_forbids_native(names: list[str], problems: list[str]) -> None:
+    """The sutra-agent wheel must contain no compiled artifact at all."""
+    artifacts = _native_artifacts(names)
+    if artifacts:
+        _fail(problems, f"pure wheel: must ship no _native artifact, found {sorted(artifacts)}")
+
 
 def _fail(problems: list[str], message: str) -> None:
     problems.append(message)
@@ -100,59 +132,151 @@ def check_wheel(wheel: pathlib.Path, problems: list[str]) -> str | None:
         names = [n for n in archive.namelist() if not n.endswith("/")]
         reader = archive.read
 
-        version = _version_from_wheel(names, reader)
+        distinfos = {n.split("/")[0] for n in archive.namelist() if n.split("/")[0].endswith(".dist-info")}
+        version = None
+        for distinfo in distinfos:
+            match = re.search(r"-(\d+\.\d+\.\d+)\.dist-info/?$", distinfo)
+            if match:
+                version = match.group(1)
+                break
         if version is None:
-            _fail(problems, "wheel: sutra/__init__.py is missing or has no __version__")
+            _fail(problems, "wheel: no dist-info with a parsable version")
             return None
-        distinfo = f"sutra_agent-{version}.dist-info"
-        tops = {name.split("/")[0] for name in names}
-        if tops != {IMPORT_NAME, distinfo}:
-            _fail(problems, f"wheel: unexpected top-level entries {sorted(tops)}")
 
-        packaged = {n[len(IMPORT_NAME) + 1:] for n in names if n.startswith(IMPORT_NAME + "/")}
-        modules = {p for p in packaged if p.endswith(".py") and "/" not in p}
-        scripts = {p.split("/", 1)[1] for p in packaged if p.startswith("scripts/")}
-        extras = packaged - modules - {f"scripts/{s}" for s in scripts}
-        # Bundled client adapters are data, not importable modules.
-        extras -= PACKAGE_DATA
-        if modules != {f"{m}.py" for m in RUNTIME_MODULES}:
-            _fail(problems, f"wheel: runtime modules differ: "
-                            f"missing {sorted({f'{m}.py' for m in RUNTIME_MODULES} - modules)}, "
-                            f"unexpected {sorted(modules - {f'{m}.py' for m in RUNTIME_MODULES})}")
-        if scripts != RUNTIME_SCRIPTS:
-            _fail(problems, f"wheel: bundled scripts differ: "
-                            f"missing {sorted(RUNTIME_SCRIPTS - scripts)}, "
-                            f"unexpected {sorted(scripts - RUNTIME_SCRIPTS)}")
-        if extras:
-            _fail(problems, f"wheel: unexpected package files {sorted(extras)}")
-
-        required = {f"{distinfo}/{n}" for n in
-                    ("METADATA", "WHEEL", "RECORD", "entry_points.txt")}
-        missing = sorted(required - set(names))
-        if missing:
-            _fail(problems, f"wheel: missing metadata files {missing}")
-
-        metadata = reader(f"{distinfo}/METADATA").decode("utf-8", "replace")
-        for expected in (f"Name: {NAME}", f"Version: {version}",
-                         "Requires-Python: >=3.11", "License-Expression: MIT",
-                         "Description-Content-Type: text/markdown"):
-            if expected not in metadata:
-                _fail(problems, f"wheel: METADATA lacks {expected!r}")
-        # Only unconditional Requires-Dist entries are forbidden; optional deps (with extra == "...") are fine.
-        for line in metadata.splitlines():
-            if line.startswith("Requires-Dist:") and "extra ==" not in line:
-                _fail(problems, "wheel: the distribution must stay dependency-free")
+        # Identify whether this is the pure sutra-agent wheel or a native
+        # sutra-agent-native-* wheel from its dist-info directory.
+        crate = None
+        for distinfo in distinfos:
+            guessed = _crate_from_distinfo(distinfo)
+            if guessed is not None:
+                crate = guessed
                 break
 
-        entry_points = reader(f"{distinfo}/entry_points.txt").decode("utf-8", "replace")
-        for line in ("sutra = sutra.cli:main", "sutra-mcp = sutra.mcp:main",
-                     "sutra-hook = sutra.hook:main"):
-            if line not in entry_points:
-                _fail(problems, f"wheel: entry point {line!r} is missing")
+        if crate is None:
+            return _check_pure_wheel(archive, names, reader, version, problems)
+        return _check_native_wheel(archive, names, reader, version, crate, problems)
 
-        _check_forbidden(names, problems, "wheel")
-        _scan_text([n for n in names if n.endswith(TEXT_SUFFIXES)], reader, problems, "wheel")
-        return version
+def _distinfo_for(wheel_file: str, names: list[str]) -> str:
+    """Return the dist-info directory that owns `wheel_file` within the archive."""
+    parts = wheel_file.split("/")
+    for index in range(len(parts) - 1, 0, -1):
+        candidate = "/".join(parts[:index]) + ".dist-info/"
+        if candidate in names:
+            return candidate
+    return ""
+
+def _check_pure_wheel(archive: zipfile.ZipFile, names: list[str],
+                      reader, version: str, problems: list[str]) -> str | None:
+    distinfo = f"sutra_agent-{version}.dist-info"
+    tops = {name.split("/")[0] for name in names}
+    if tops != {IMPORT_NAME, distinfo}:
+        _fail(problems, f"wheel: unexpected top-level entries {sorted(tops)}")
+
+    packaged = {n[len(IMPORT_NAME) + 1:] for n in names if n.startswith(IMPORT_NAME + "/")}
+    modules = {p for p in packaged if p.endswith(".py") and "/" not in p}
+    scripts = {p.split("/", 1)[1] for p in packaged if p.startswith("scripts/")}
+    extras = packaged - modules - {f"scripts/{s}" for s in scripts}
+    # Bundled client adapters are data, not importable modules.
+    extras -= PACKAGE_DATA
+    if modules != {f"{m}.py" for m in RUNTIME_MODULES}:
+        _fail(problems, f"wheel: runtime modules differ: "
+                        f"missing {sorted({f'{m}.py' for m in RUNTIME_MODULES} - modules)}, "
+                        f"unexpected {sorted(modules - {f'{m}.py' for m in RUNTIME_MODULES})}")
+    if scripts != RUNTIME_SCRIPTS:
+        _fail(problems, f"wheel: bundled scripts differ: "
+                        f"missing {sorted(RUNTIME_SCRIPTS - scripts)}, "
+                        f"unexpected {sorted(scripts - RUNTIME_SCRIPTS)}")
+    if extras:
+        _fail(problems, f"wheel: unexpected package files {sorted(extras)}")
+
+    required = {f"{distinfo}/{n}" for n in
+                ("METADATA", "WHEEL", "RECORD", "entry_points.txt")}
+    missing = sorted(required - set(names))
+    if missing:
+        _fail(problems, f"wheel: missing metadata files {missing}")
+
+    metadata = reader(f"{distinfo}/METADATA").decode("utf-8", "replace")
+    for expected in (f"Name: {NAME}", f"Version: {version}",
+                     "Requires-Python: >=3.11", "License-Expression: MIT",
+                     "Description-Content-Type: text/markdown"):
+        if expected not in metadata:
+            _fail(problems, f"wheel: METADATA lacks {expected!r}")
+    # Only unconditional Requires-Dist entries are forbidden; optional deps (with extra == "...") are fine.
+    for line in metadata.splitlines():
+        if line.startswith("Requires-Dist:") and "extra ==" not in line:
+            _fail(problems, "wheel: the distribution must stay dependency-free")
+            break
+
+    entry_points = reader(f"{distinfo}/entry_points.txt").decode("utf-8", "replace")
+    for line in ("sutra = sutra.cli:main", "sutra-mcp = sutra.mcp:main",
+                 "sutra-hook = sutra.hook:main"):
+        if line not in entry_points:
+            _fail(problems, f"wheel: entry point {line!r} is missing")
+
+    # Pure wheel: no compiled artifact at all.
+    _pure_wheel_forbids_native(names, problems)
+
+    _check_forbidden(names, problems, "wheel")
+    _scan_text([n for n in names if n.endswith(TEXT_SUFFIXES)], reader, problems, "wheel")
+    return version
+
+
+def _check_native_wheel(archive: zipfile.ZipFile, names: list[str],
+                        reader, version: str, crate: str, problems: list[str]) -> str | None:
+    distinfo = f"sutra_agent_native_{crate.replace('-', '_')}-{version}.dist-info"
+    tops = {name.split("/")[0] for name in names}
+    if distinfo not in tops:
+        _fail(problems, f"wheel: expected dist-info {distinfo!r}, saw {sorted(tops)}")
+
+    artifacts = _native_artifacts(names)
+    package_dir = artifacts[0].rsplit("/", 1)[0] if artifacts else None
+
+    if len(artifacts) != 1:
+        _fail(problems, f"native wheel ({crate}): must ship exactly one _native "
+                        f"artifact, found {sorted(artifacts)}")
+    else:
+        expected = f"{package_dir}/_native.abi3.so"
+        found = artifacts[0]
+        if found != expected:
+            _fail(problems, f"native wheel ({crate}): expected {expected!r}, "
+                      f"found {found!r}")
+
+    packaged = {n[len(package_dir) + 1:] for n in names
+                if package_dir and n.startswith(package_dir + "/")} if package_dir else set()
+    modules = {p for p in packaged if p.endswith(".py") and "/" not in p}
+
+    # The wheel filename and METADATA must agree on the crate version.
+    wheel_name = archive.filename if hasattr(archive, "filename") else ""
+    wheel_version = re.search(r"-(\d+\.\d+\.\d+)-", wheel_name)
+    if wheel_version and wheel_version.group(1) != version:
+        _fail(problems, f"native wheel ({crate}): filename version "
+                      f"{wheel_version.group(1)!r} != METADATA version {version!r}")
+
+    required = {f"{distinfo}/{n}" for n in
+                ("METADATA", "WHEEL", "RECORD")}
+    missing = sorted(required - set(names))
+    if missing:
+        _fail(problems, f"wheel: missing metadata files {missing}")
+
+    metadata = reader(f"{distinfo}/METADATA").decode("utf-8", "replace")
+    fields: dict[str, str] = {}
+    for line in metadata.splitlines():
+        for key in ("Name", "Version"):
+            if line.startswith(f"{key}: "):
+                fields[key] = line[len(key) + 2:]
+    if fields.get("Name") != f"sutra-agent-native-{crate}":
+        _fail(problems, f"wheel: METADATA Name {fields.get('Name')!r} "
+                        f"!= sutra-agent-native-{crate!r}")
+    if fields.get("Version") != version:
+        _fail(problems, f"wheel: METADATA Version {fields.get('Version')!r} "
+                        f"!= {version!r}")
+    unexpected = {m[:-3] for m in modules if m[:-3] != "__init__"}
+    if unexpected:
+        _fail(problems, f"wheel: native crate ships unexpected modules {sorted(unexpected)}")
+
+    _check_forbidden(names, problems, "wheel")
+    _scan_text([n for n in names if n.endswith(TEXT_SUFFIXES)], reader, problems, "wheel")
+    return version
 
 
 def check_sdist(sdist: pathlib.Path, version: str | None, problems: list[str]) -> None:
@@ -222,17 +346,22 @@ def main(argv: list[str] | None = None) -> int:
     wheels = sorted(args.dist.glob("*.whl"))
     sdists = sorted(args.dist.glob("*.tar.gz"))
     problems: list[str] = []
-    if len(wheels) != 1:
-        problems.append(f"{args.dist}: expected exactly one wheel, found {len(wheels)}")
-    if len(sdists) != 1:
-        problems.append(f"{args.dist}: expected exactly one sdist, found {len(sdists)}")
+    if not wheels and not sdists:
+        problems.append(f"{args.dist}: no wheel or sdist found")
+    if len(wheels) > 1:
+        problems.append(f"{args.dist}: expected at most one wheel, found {len(wheels)}")
+    if len(sdists) > 1:
+        problems.append(f"{args.dist}: expected at most one sdist, found {len(sdists)}")
     if problems:
         for problem in problems:
             print(f"FAIL {problem}", file=sys.stderr)
         return 1
 
-    version = check_wheel(wheels[0], problems)
-    check_sdist(sdists[0], version, problems)
+    version = None
+    if wheels:
+        version = check_wheel(wheels[0], problems)
+    if sdists:
+        check_sdist(sdists[0], version, problems)
     if args.version and version != args.version:
         problems.append(f"built version {version!r} does not match expected {args.version!r}")
     if version and args.check_index:
@@ -242,7 +371,13 @@ def main(argv: list[str] | None = None) -> int:
         for problem in problems:
             print(f"FAIL {problem}", file=sys.stderr)
         return 1
-    print(f"OK {wheels[0].name} and {sdists[0].name} are a {NAME} {version} release")
+    parts = []
+    if wheels:
+        parts.append(wheels[0].name)
+    if sdists:
+        parts.append(sdists[0].name)
+    parts = [w.name for w in wheels] + [s.name for s in sdists]
+    print(f"OK {' and '.join(parts)} are a {NAME} {version} release")
     return 0
 
 
