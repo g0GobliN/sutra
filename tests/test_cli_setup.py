@@ -157,6 +157,25 @@ def test_setup_dry_run_json_reports_detected_client_and_writes_nothing(
     assert not (tmp_path / ".config").exists()
 
 
+def test_setup_all_includes_dsh_excludes_manual_clients(
+    monkeypatch, capsys, tmp_path,
+):
+    # --all runs every client in installer.CLIENTS (which includes dsh) and
+    # never the manual-only clients (cursor, windsurf).
+    _hermetic(monkeypatch, tmp_path)
+    _install_fakes(monkeypatch)
+
+    assert cli.main(["setup", "--all", "--dry-run", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["clients"] == list(installer.CLIENTS)
+    assert "dsh" in data["clients"]
+    assert "cursor" not in data["clients"]
+    assert "windsurf" not in data["clients"]
+    assert data["dry_run"] is True
+    assert data["status"] == "partial"
+    assert data["results"][0]["client"] in installer.CLIENTS
+
+
 def test_setup_yes_installs_and_doctor_reports_ok(monkeypatch, capsys, tmp_path):
     _hermetic(monkeypatch, tmp_path)
     _install_fakes(monkeypatch, present=("opencode",))

@@ -659,7 +659,8 @@ def _doctor(as_json: bool = False, clients: list[str] | None = None) -> int:
     # ok explicitly.
     for report in reports:
         if isinstance(report, dict) and "ok" not in report:
-            report["ok"] = report.get("status") in ("ok", "pass")
+            report["ok"] = not report.get("error") \
+                and report.get("status") in ("ok", "pass")
     failed_count = sum(
         1 for report in reports
         if report.get("error")
@@ -786,8 +787,10 @@ def _setup(argv: list[str]) -> int:
         return 1
 
     # Confirm interactively only when the user did not pick the clients
-    # themselves: piped or CI runs (stdin is not a TTY) must never hang.
-    if (not args.client and not args.all and not args.config and not args.yes
+    # themselves: `--config` only names the OpenCode path, it is not a
+    # self-selection, so a TTY user still gets asked before installing.
+    # Piped or CI runs (stdin is not a TTY) must never hang.
+    if (not args.client and not args.all and not args.yes
             and sys.stdin.isatty()):
         joined = ", ".join(selected)
         try:
@@ -847,8 +850,10 @@ def _setup(argv: list[str]) -> int:
                        if isinstance(r, dict) and r.get("client") == client), None)
         # Normalize ok from status (dsh and other adapters report status
         # "ok"/"pass" with no ok key) before the positive assertion.
+        # A contradictory report (error set) is never trusted as healthy.
         if isinstance(report, dict) and "ok" not in report:
-            report["ok"] = report.get("status") in ("ok", "pass")
+            report["ok"] = not report.get("error") \
+                and report.get("status") in ("ok", "pass")
         # Positive assertion: only a verified, healthy doctor report counts
         # as installed. Anything absent, unknown, fail, partial, limited,
         # manual or not-installed is not installed.
