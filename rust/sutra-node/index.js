@@ -74,6 +74,8 @@ module.exports = {
   looks_like_patch: binding.looksLikePatch,
   processResult: binding.processResult,
   process_result: binding.processResult,
+  processResultArity: binding.processResultArity,
+  process_result_arity: binding.processResultArity,
   compressText: binding.compressText,
   compress_text: binding.compressText,
   compressToolDescription: binding.compressToolDescription,
