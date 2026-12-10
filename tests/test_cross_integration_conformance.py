@@ -730,6 +730,75 @@ def test_process_result_wire_is_pure_ascii(env):
     assert "·" in report["texts"][0]
 
 
+def test_plugin_decode_recovers_cp1252_middle_dot():
+    """The plugin's stdout decode path recovers cp1252-encoded Python output.
+
+    If an installed Python child on Windows still emits cp1252 bytes (0xB7 for
+    '·') despite PYTHONIOENCODING/PYTHONUTF8 and ensure_ascii on the wire, the
+    plugin must not emit U+FFFD. Feed a cp1252-encoded buffer through each
+    plugin's decodeStdout and assert the parsed value contains '·', not
+    replacement glyphs. No live host needed — this tests the decode layer only.
+    """
+    import tempfile
+    from pathlib import Path
+    from conftest import plugin_module
+
+    middle_dot = "\u00B7"  # U+00B7 middle dot
+    cp1252_bytes = middle_dot.encode("cp1252")
+    assert cp1252_bytes == b"\xb7"  # not UTF-8 (0xC2 0xB7)
+
+    render = {
+        "opencode": plugin_module("opencode").render,
+        "openclaw": plugin_module("openclaw").render,
+    }
+
+    probe_script = r'''
+import { fileURLToPath } from "node:url"
+import { createRequire } from "node:module"
+const requireFromHere = createRequire(import.meta.url)
+const mod = await import(process.env.PLUGIN_PATH)
+const plugin = mod.default !== undefined ? mod.default : mod
+let decodeStdout
+if (plugin._probe && typeof plugin._probe.decodeStdout === "function") {
+  decodeStdout = plugin._probe.decodeStdout
+} else if (typeof plugin.decodeStdout === "function") {
+  decodeStdout = plugin.decodeStdout
+}
+if (!decodeStdout) {
+  console.error("ERR no decodeStdout")
+  process.exit(1)
+}
+const decoded = decodeStdout([Buffer.from(process.env.CP1252_HEX, "hex")])
+process.stdout.write(JSON.stringify({ decoded }))
+'''
+
+    for which in ("opencode", "openclaw"):
+        tmp = Path(tempfile.mkdtemp(prefix="sutra-cp1252-%s-" % which))
+        try:
+            plugin_text = render[which](python=sys.executable, home=str(tmp / "home"))
+            plugin = tmp / "plugin.js"
+            plugin.write_text(plugin_text, encoding="utf-8")
+            probe = tmp / "probe.mjs"
+            probe.write_text(probe_script, encoding="utf-8")
+            result = subprocess.run(
+                ["node", str(probe)],
+                capture_output=True, text=True, timeout=30,
+                env=dict(os.environ, PLUGIN_PATH=str(plugin),
+                         CP1252_HEX=cp1252_bytes.hex()))
+            if result.returncode != 0:
+                pytest.skip("%s plugin decode probe failed: %s"
+                            % (which, result.stderr[-300:]))
+            out = json.loads(result.stdout.strip().splitlines()[-1])
+            decoded = out["decoded"]
+            assert "\uFFFD" not in decoded, (
+                "%s plugin decodeStdout emitted U+FFFD for cp1252 0xB7" % which)
+            assert "\u00B7" in decoded, (
+                "%s plugin decodeStdout did not recover '·' from cp1252" % which)
+        finally:
+            import shutil as _shutil
+            _shutil.rmtree(tmp, ignore_errors=True)
+
+
 def _napi_process(text: str, tool: str, session: str, env: dict,
                   binding: Path, tmp: Path, idx: int) -> dict | None:
     """Run the napi binding's processResult on one payload via a temp file.

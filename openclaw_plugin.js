@@ -239,7 +239,7 @@ function run(args, input) {
       reject(error)
       return
     }
-    let stdout = ""
+    const stdoutChunks = []
     let stderr = ""
     let settled = false
     const timer = setTimeout(() => {
@@ -254,27 +254,43 @@ function run(args, input) {
       clearTimeout(timer)
       fn(value)
     }
-    child.stdout.setEncoding("utf8")
-    child.stderr.setEncoding("utf8")
     child.stdout.on("data", (chunk) => {
-      if (stdout.length + chunk.length > MAX_BUFFER) {
+      stdoutChunks.push(chunk)
+      const total = stdoutChunks.reduce((n, c) => n + c.length, 0)
+      if (total > MAX_BUFFER) {
         child.kill("SIGKILL")
         settle(reject, new Error("sutra output too large"))
         return
       }
-      stdout += chunk
     })
     child.stderr.on("data", (chunk) => {
       if (stderr.length < 8192) stderr += chunk
     })
     child.on("error", (error) => settle(reject, error))
     child.on("close", (code) => {
-      if (code === 0) settle(resolve, stdout)
+      if (code === 0) settle(resolve, decodeStdout(stdoutChunks))
       else settle(reject, new Error(stderr.trim() || `sutra exited ${code}`))
     })
     child.stdin.on("error", () => {}) // the child may have exited already
     child.stdin.end(input)
   })
+}
+
+function decodeStdout(chunks) {
+  // Collect the child's stdout as raw bytes, then decode. On Windows a Python
+  // child can still emit cp1252 (e.g. 0xB7 for '·') despite PYTHONIOENCODING,
+  // because an installed sutra predating ensure_ascii or a second Python hop
+  // may bypass it. UTF-8 turns those bytes into U+FFFD replacement glyphs;
+  // latin1 maps 0xA0-0xFF one-to-one, so re-decoding the same bytes as latin1
+  // recovers the intended character instead. Three layers: ensure_ascii=True
+  // on the wire, PYTHONIOENCODING/PYTHONUTF8 on the child, and this fallback.
+  const buf = Buffer.concat(chunks)
+  let text = buf.toString("utf8")
+  if (text.includes("\uFFFD")) {
+    // Invalid UTF-8 from a cp1252 Python child: recover the intended bytes.
+    text = buf.toString("latin1")
+  }
+  return text
 }
 
 function parse(raw) {
@@ -689,6 +705,6 @@ Object.defineProperty(module.exports, "Sutra", {
 // for the same reason as `Sutra`: a host that walks the entry's keys must see only
 // the plugin contract.
 Object.defineProperty(module.exports, "_probe", {
-  value: { loadNativeCore, readSeamLimits, nativeCompress, compressOnce },
+  value: { loadNativeCore, readSeamLimits, nativeCompress, compressOnce, decodeStdout },
   enumerable: false,
 })
