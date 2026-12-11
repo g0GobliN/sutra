@@ -332,6 +332,12 @@ def register(ctx) -> None:
         emoji="🔎",
     )
     policy.register(ctx)
+    from . import impact
+
+    try:
+        impact.start()
+    except (OSError, RuntimeError):
+        logger.warning("sutra: local impact reporting could not start")
 
 
 __all__ = [

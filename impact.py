@@ -1,0 +1,331 @@
+"""Opt-in aggregate reporting and the Enterprise transport client."""
+
+import argparse
+import atexit
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+import getpass
+import json
+import os
+from pathlib import Path
+import queue
+import sqlite3
+import threading
+import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+from uuid import uuid4
+
+
+METRICS = {
+    "tool_samples", "tool_rewrites", "tool_before_bytes", "tool_after_bytes",
+    "tool_processing_us", "tool_fail_open", "request_samples", "request_rewrites",
+    "request_before_bytes", "request_after_bytes", "restore_samples", "restore_ok",
+    "provider_samples", "provider_reported", "provider_input_tokens",
+    "provider_output_tokens", "provider_cache_read_tokens",
+    "provider_cache_write_tokens", "dropped_samples",
+}
+_pending: queue.Queue[tuple[datetime, dict[str, int]]] | None = None
+_worker: threading.Thread | None = None
+_stop = threading.Event()
+_start_lock = threading.Lock()
+_dropped = 0
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _hour(observed: datetime) -> str:
+    return observed.replace(minute=0, second=0, microsecond=0).isoformat()
+
+
+def _path() -> Path:
+    return Path(os.environ.get("SUTRA_IMPACT_DIR") or Path.home() / ".sutra" / "impact") / "impact.db"
+
+
+@contextmanager
+def _database():
+    path = _path()
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(path, os.O_CREAT | os.O_WRONLY, 0o600)
+    os.close(fd)
+    db = sqlite3.connect(path, timeout=2)
+    try:
+        with db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS batches (
+                    id TEXT PRIMARY KEY, hour TEXT NOT NULL, engine_version TEXT NOT NULL,
+                    counters TEXT NOT NULL, recipient TEXT, sent INTEGER NOT NULL DEFAULT 0
+                )
+            """)
+            db.execute("CREATE INDEX IF NOT EXISTS batches_hour ON batches(hour)")
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS enrollment (
+                    slot INTEGER PRIMARY KEY CHECK (slot = 1), url TEXT NOT NULL,
+                    deployment_id TEXT NOT NULL, token TEXT NOT NULL, activated TEXT NOT NULL
+                )
+            """)
+            yield db
+    finally:
+        db.close()
+
+
+def is_active() -> bool:
+    return _pending is not None
+
+
+def record(**counters: int) -> None:
+    """Called by accounting hooks with numeric fields only."""
+    global _dropped
+    pending = _pending
+    if pending is None:
+        return
+    try:
+        pending.put_nowait((_now(), {
+            key: min(value, 10**12) for key, value in counters.items()
+            if key in METRICS and type(value) is int and value >= 0
+        }))
+    except queue.Full:
+        _dropped += 1
+
+
+def _write(samples: list[tuple[datetime, dict[str, int]]]) -> None:
+    from . import __version__
+
+    with _database() as db:
+        # Serialize consent changes and the assignment of new batches.
+        db.execute("BEGIN IMMEDIATE")
+        entry = db.execute("SELECT deployment_id,activated FROM enrollment").fetchone()
+        activated = datetime.fromisoformat(entry[1]) if entry else None
+        rows: dict[tuple[str, str | None], dict[str, int]] = {}
+        for observed, values in samples:
+            recipient = entry[0] if entry and activated and observed >= activated else None
+            totals = rows.setdefault((_hour(observed), recipient), {})
+            for key, value in values.items():
+                totals[key] = totals.get(key, 0) + value
+        db.executemany(
+            "INSERT INTO batches(id,hour,engine_version,counters,recipient) VALUES (?,?,?,?,?)",
+            [(uuid4().hex, hour, __version__, json.dumps(values), recipient)
+             for (hour, recipient), values in rows.items()],
+        )
+        cutoff = (_now() - timedelta(days=30)).isoformat()
+        db.execute("DELETE FROM batches WHERE hour < ?", (cutoff,))
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _origin(value: str) -> str:
+    parsed = urlsplit(value)
+    loopback = parsed.hostname in {"127.0.0.1", "::1", "localhost"}
+    if (not parsed.hostname or parsed.username is not None or parsed.password is not None
+            or parsed.path not in {"", "/"} or parsed.query or parsed.fragment
+            or (parsed.scheme != "https" and not (loopback and parsed.scheme == "http"))):
+        raise ValueError("use an HTTPS origin or a loopback HTTP origin")
+    _ = parsed.port
+    return value.rstrip("/")
+
+
+def _post(origin: str, path: str, payload: dict, token: str | None = None) -> dict:
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    req = Request(origin + path, data=json.dumps(payload).encode(), headers=headers)
+    with build_opener(_NoRedirect()).open(req, timeout=3) as response:
+        data = response.read(16385)
+    if len(data) > 16384:
+        raise ValueError("Enterprise response exceeded the limit")
+    result = json.loads(data)
+    if not isinstance(result, dict):
+        raise ValueError("invalid Enterprise response")
+    return result
+
+
+def _forward(check_in: bool) -> bool:
+    cutoff = (_now() - timedelta(days=7)).isoformat()
+    with _database() as db:
+        entry = db.execute("SELECT url,deployment_id,token FROM enrollment").fetchone()
+        if entry is None:
+            return False
+        origin, deployment, token = entry
+        batch = db.execute(
+            """SELECT id,hour,engine_version,counters FROM batches
+               WHERE recipient = ? AND sent = 0 AND hour >= ? ORDER BY hour,rowid LIMIT 1""",
+            (deployment, cutoff),
+        ).fetchone()
+    if check_in:
+        from . import __version__
+        _post(origin, "/v1/check-in", {"engine_version": __version__}, token)
+    if batch is None:
+        return False
+    identifier, hour, version, counts = batch
+    result = _post(origin, "/v1/metrics", {
+        "schema_version": 1, "batch_id": identifier, "hour": hour,
+        "integration": "hermes", "engine_version": version, "counters": json.loads(counts),
+    }, token)
+    if result.get("batch_id") == identifier:
+        with _database() as db:
+            db.execute("UPDATE batches SET sent = 1 WHERE id = ? AND recipient = ?",
+                       (identifier, deployment))
+        return True
+    return False
+
+
+def _run(pending: queue.Queue) -> None:
+    global _dropped
+    samples: list[tuple[datetime, dict[str, int]]] = []
+    last_heartbeat = time.monotonic() - 60
+    while True:
+        stopping = _stop.wait(5)
+        while len(samples) < pending.maxsize:
+            try:
+                samples.append(pending.get_nowait())
+            except queue.Empty:
+                break
+        dropped = _dropped
+        if dropped:
+            samples.append((_now(), {"dropped_samples": dropped}))
+            _dropped -= dropped
+        if samples:
+            try:
+                _write(samples)
+            except (OSError, sqlite3.Error):
+                if len(samples) >= pending.maxsize:
+                    _dropped += len(samples)
+                    samples.clear()
+            else:
+                samples.clear()
+        if stopping:
+            return
+        try:
+            heartbeat = time.monotonic() - last_heartbeat >= 60
+            sent = _forward(heartbeat)
+            if heartbeat:
+                last_heartbeat = time.monotonic()
+            for _ in range(5):
+                if not sent or _stop.is_set():
+                    break
+                sent = _forward(False)
+        except (OSError, ValueError, sqlite3.Error):
+            # The same batch can be retried after a failed or lost acknowledgement.
+            pass
+
+
+def _shutdown() -> None:
+    global _pending
+    _pending = None
+    _stop.set()
+    if _worker is not None:
+        _worker.join(timeout=2)
+
+
+def start() -> None:
+    """Enable only in an explicitly configured Hermes plugin process."""
+    global _pending, _worker
+    if os.environ.get("SUTRA_IMPACT") != "1":
+        return
+    with _start_lock:
+        if _worker is not None:
+            return
+        pending = queue.Queue(maxsize=4096)
+        worker = threading.Thread(target=_run, args=(pending,), daemon=True,
+                                  name="sutra-impact")
+        worker.start()
+        _worker, _pending = worker, pending
+        atexit.register(_shutdown)
+
+
+def report(days: int) -> dict:
+    cutoff = (_now().replace(minute=0, second=0, microsecond=0)
+              - timedelta(days=days)).isoformat()
+    totals: dict[str, int] = {}
+    hours = set()
+    if _path().is_file():
+        with _database() as db:
+            for hour, counters in db.execute("SELECT hour,counters FROM batches WHERE hour >= ?",
+                                             (cutoff,)):
+                hours.add(hour)
+                for key, value in json.loads(counters).items():
+                    totals[key] = totals.get(key, 0) + value
+    return {"schema_version": 1, "integration": "hermes", "days": days,
+            "hours_with_data": len(hours), "counters": totals}
+
+
+def cli(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="sutra impact")
+    sub = parser.add_subparsers(dest="action", required=True)
+    local = sub.add_parser("report", help="Read locally collected impact measurements")
+    local.add_argument("--days", type=int, choices=range(1, 31), default=7,
+                       metavar="1-30")
+    local.add_argument("--json", action="store_true")
+    enroll = sub.add_parser("enroll", help="Opt in to upload future aggregates")
+    enroll.add_argument("url")
+    sub.add_parser("status", help="Show the enrollment and collection status")
+    sub.add_parser("preview", help="Show a sanitized aggregate payload")
+    sub.add_parser("disconnect", help="Stop uploads and locally remove credentials")
+    args = parser.parse_args(argv)
+    try:
+        if args.action == "report":
+            summary = report(args.days)
+            if args.json:
+                print(json.dumps(summary, indent=2))
+            else:
+                print(f"Last {args.days} days · {summary['hours_with_data']} hours with data")
+                for stage, title in (("tool", "Tool output"), ("request", "Model requests")):
+                    values = summary["counters"]
+                    before, after = values.get(stage + "_before_bytes"), values.get(stage + "_after_bytes")
+                    if before is None or after is None:
+                        print(f"{title}: no measured bytes")
+                    else:
+                        print(f"{title}: {before:,} → {after:,} bytes ({before - after:,} removed)")
+                print("Use --json for coverage and all observed counters.")
+        elif args.action == "enroll":
+            origin = _origin(args.url)
+            result = _post(origin, "/v1/enroll", {"code": getpass.getpass("Enrollment code: ")})
+            deployment, token = result.get("deployment_id"), result.get("token")
+            if not isinstance(deployment, str) or not isinstance(token, str):
+                raise ValueError("invalid enrollment response")
+            with _database() as db:
+                db.execute("INSERT OR REPLACE INTO enrollment VALUES (1,?,?,?,?)",
+                           (origin, deployment, token, _now().isoformat()))
+            print(f"Enrolled deployment {deployment}. Set SUTRA_IMPACT=1 in Hermes to collect.")
+        elif args.action == "disconnect":
+            with _database() as db:
+                entry = db.execute("SELECT url,token FROM enrollment").fetchone()
+                db.execute("DELETE FROM enrollment")
+            if entry:
+                try:
+                    _post(entry[0], "/v1/disconnect", {}, entry[1])
+                except (OSError, ValueError):
+                    print("Disconnected locally. Ask the organization operator to revoke the server credential.")
+                    return 0
+            print("Disconnected.")
+        else:
+            if args.action == "status" and not _path().is_file():
+                print("No enrollment. Start Hermes with SUTRA_IMPACT=1 to collect locally.")
+                return 0
+            with _database() as db:
+                entry = db.execute("SELECT url,deployment_id FROM enrollment").fetchone()
+                batch = db.execute(
+                    "SELECT hour,engine_version,counters FROM batches ORDER BY hour DESC,rowid DESC LIMIT 1"
+                ).fetchone() if args.action == "preview" else None
+            if args.action == "status":
+                print(f"Enrolled at {entry[0]} ({entry[1]})" if entry else "No enrollment.")
+                print("Collection is enabled in this environment."
+                      if os.environ.get("SUTRA_IMPACT") == "1" else "Collection is disabled in this environment.")
+            else:
+                print(json.dumps({"schema_version": 1, "integration": "hermes",
+                                  "hour": batch[0], "engine_version": batch[1],
+                                  "counters": json.loads(batch[2])} if batch else
+                                 {"schema_version": 1, "counters": {}}, indent=2))
+    except HTTPError as exc:
+        parser.exit(1, f"SUTRA Impact: Enterprise returned HTTP {exc.code}.\n")
+    except URLError:
+        parser.exit(1, "SUTRA Impact: could not connect to Enterprise.\n")
+    except (ValueError, OSError, sqlite3.Error, EOFError):
+        parser.exit(1, "SUTRA Impact: invalid input or local storage unavailable.\n")
+    return 0

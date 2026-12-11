@@ -75,6 +75,7 @@ usage:
   sutra context [--file PATH] [--budget N] [--unit tokens|bytes] [--near-duplicates] [--json]
   sutra cache [--json] [--write-cost W --read-cost R --miss-cost M --reuses N]
   sutra stats [--file PATH] [--json]   (aggregate the durable savings log)
+  sutra impact report [--days N] [--json]   (show opt-in impact measurements)
   sutra proxy [--host H] [--port P] [--upstream URL] [--verbose]
              (forward a host's requests through the request stage; point the host's
               base URL at it, e.g. ANTHROPIC_BASE_URL=http://127.0.0.1:8787)
@@ -2139,6 +2140,10 @@ def main(argv: list[str] | None = None) -> int:
         return _cost(argv[1:])
     if argv[:1] == ["stats"]:
         return _stats(argv[1:])
+    if argv[:1] == ["impact"]:
+        from .impact import cli as impact_cli
+
+        return impact_cli(argv[1:])
     if argv[:1] == ["shorten-results"]:
         return _shorten_results(argv[1:])
     if argv[:1] == ["process-result"]:
