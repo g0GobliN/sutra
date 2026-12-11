@@ -21,6 +21,8 @@ import threading
 import time
 from typing import Any
 
+from . import impact
+
 logger = logging.getLogger(__name__)
 
 _SCOPE_NOTE = ("Counters cover this Hermes plugin-host process only; they reset on "
@@ -152,6 +154,8 @@ def record_request_rewrite(decision: Any, *, mode: str = "",
             row["requests"] += 1
             row["rewritten"] += int(changed)
             row["saved_bytes"] += saved
+        impact.record(request_samples=1, request_rewrites=int(changed),
+                      request_before_bytes=before, request_after_bytes=after)
         path = getattr(config, "stats_path", "") if config is not None else ""
         if changed and path:
             _append_request_record(
@@ -186,6 +190,7 @@ def record_provider_usage(usage: Any) -> None:
             with _LOCK:
                 _PROVIDER["requests"] += 1
                 _PROVIDER["unreported"] += 1
+            impact.record(provider_samples=1, provider_reported=0)
             return
         counts = {name: _token(usage.get(name)) for name in _USAGE_FIELDS}
         with _LOCK:
@@ -195,6 +200,10 @@ def record_provider_usage(usage: Any) -> None:
                 _PROVIDER["cached_requests"] += 1
             for name, count in counts.items():
                 _PROVIDER[name] += count
+        impact.record(provider_samples=1, provider_reported=1, **{
+            f"provider_{name}": counts[name] for name in _USAGE_FIELDS
+            if name in usage
+        })
     except Exception:  # a metric must never break the hook
         logger.debug("sutra: could not record the provider usage metric",
                      exc_info=True)
@@ -225,6 +234,7 @@ def record_restore(response: dict[str, Any]) -> None:
         reason = _reason(response)
         with _LOCK:
             _RESTORES[reason] = _RESTORES.get(reason, 0) + 1
+        impact.record(restore_samples=1, restore_ok=int(reason == "ok"))
         if reason != "ok":
             logger.info("sutra: restore %s", reason)
     except Exception:  # a metric must never break the tool call
@@ -347,6 +357,15 @@ def record_compression(stats: dict[str, Any], cfg: Any) -> None:
         _note_compression(record)
     except Exception:
         logger.debug("sutra: could not count the compression metric", exc_info=True)
+    if impact.is_active():
+        duration = record.get("duration_ms")
+        timing = {"tool_processing_us": int(duration * 1000)} if (
+            isinstance(duration, (float, int)) and 0 <= duration <= 10**9
+        ) else {}
+        impact.record(tool_samples=1, tool_rewrites=int(record["changed"]),
+                      tool_before_bytes=record["original_bytes"],
+                      tool_after_bytes=record["compressed_bytes"],
+                      tool_fail_open=int(record["fail_open"]), **timing)
     if not record["changed"]:
         return
     try:
