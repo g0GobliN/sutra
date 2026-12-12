@@ -49,7 +49,7 @@ for manifest in rust/*-rs/Cargo.toml; do
 
     package=$(basename "$crate_dir" | sed 's/-rs$/_rs/')
     case "$built" in
-        *.dll) destination="$crate_dir/python/$package/_native.abi3.pyd" ;;
+        *.dll) destination="$crate_dir/python/$package/_native.pyd" ;;
         *)     destination="$crate_dir/python/$package/_native.abi3.so" ;;
     esac
     package_init="$crate_dir/python/$package/__init__.py"
