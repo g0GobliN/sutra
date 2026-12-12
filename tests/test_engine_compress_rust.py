@@ -252,3 +252,21 @@ def test_oversized_window_matches_python(monkeypatch):
     expected = engine.compress(body, **options)
     monkeypatch.setattr(engine, "_RUST_ELIDE", NATIVE)
     assert engine.compress(body, **options) == expected
+
+
+@pytest.mark.parametrize("ref", [None, REF])
+@pytest.mark.parametrize("budget", [1200, 4096, 24576])
+def test_traceback_frames_match_python(monkeypatch, ref, budget):
+    frames = "".join(f'  File "loop.py", line {i}, in loop\n' for i in range(800))
+    body = ("prefix\nTraceback (most recent call last):\n" + frames
+            + 'ERROR do not quote\n  File "unique.py", line 99, in handler\n'
+            + '    at unique (main.js:72)\n' + frames + "ValueError: final\n")
+    opts = dict(cfg=CFG, max_bytes=budget, ref=ref)
+    expected = engine.compress(body, **opts)
+    assert NATIVE.compress_traceback(body, budget, CFG.head_bytes, CFG.tail_bytes) is not None
+    monkeypatch.setattr(engine, "_RUST_ELIDE", NATIVE)
+    assert engine.compress(body, **opts) == expected
+    assert expected[0].endswith("ValueError: final\n")
+    assert "ERROR do not quote" not in expected[0]
+    if budget == 24576:
+        assert "unique.py" in expected[0] and "main.js:72" in expected[0]

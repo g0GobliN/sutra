@@ -700,3 +700,23 @@ def test_python_and_node_use_the_same_balanced_candidate(text, tmp_path):
     assert candidate[:2] == (native["text"], native["id"])
     assert candidate[1] == core._recovery_id(text)
     assert (tmp_path / "store" / f"{candidate[1]}.txt").read_bytes() == text.encode()
+
+
+def test_native_traceback_preserves_rare_frame_and_recovers_original(tmp_path, monkeypatch):
+    frames = "".join(f'  File "loop.py", line {i}, in loop\n' for i in range(800))
+    body = (frames + "Traceback (most recent call last):\n"
+            + 'ERROR earlier cause\n  File "unique.py", line 99, in handler\n'
+            + frames + "ValueError: final\n")
+    store = tmp_path / "node"
+    native = _node_process(body, store, ttl=168)
+    assert native is not None
+    monkeypatch.setattr(engine, "_RUST_ELIDE", None)
+    cfg = dataclasses.replace(config.resolve(), mode="balanced", store_enabled=True,
+                              store_dir=str(tmp_path / "python"), store_ttl_hours=168)
+    expected = core.process_text(body, cfg=cfg, tool_name="bash", session_id="s1")
+    assert native["text"] == expected.output
+    assert native["id"] == expected.id
+    assert "unique.py" in native["text"] and "ERROR earlier cause" not in native["text"]
+    assert native["text"].endswith("ValueError: final\n")
+    assert (store / f"{native['id']}.txt").read_bytes() == body.encode()
+    assert _node_process(body.replace("\n", "\r\n"), store) is None

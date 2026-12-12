@@ -394,7 +394,7 @@ CAPABILITIES = [
         "what_full": "Oversized results kept as head + marker + tail, marker quotes a recovery id; head/tail clamped to fit max_bytes including the marker; salient failure lines quoted from the elided middle for tracebacks.",
         "surfaces": {
             "engine": ("full",
-                       "engine.py:720 _elide_middle; engine.py:666 _limits clamps head/tail to the budget; engine.py:690 _traceback_limits keeps at least 1 KiB of the error end; engine.py:817-827 salient lines; markers via engine.py:_marker_line",
+                       "engine.py _compress_impl uses the shared Rust plan when eligible, with _limits, _traceback_limits, _elide_middle and _marker_line as fallback",
                        ""),
             "cli": ("full", "same seam (engine.py:1260)", ""),
             "mcp": ("full", "same seam (scripts/sutra-mcp-server.py:93)", ""),
@@ -436,7 +436,7 @@ CAPABILITIES = [
         "what_full": "Tracebacks detected and elided head/tail with a minimum 1 KiB error tail kept; salient differing lines from the elided middle quoted; recovery by byte range or line range.",
         "surfaces": {
             "engine": ("full",
-                       "engine.py:42 KIND_TRACEBACK; engine.py:690 _traceback_limits; engine.py:1130 traceback branch in _compress_impl uses _TRACEBACK_LINE_RE pattern for salient lines",
+                       "engine.py _compress_impl selects core_rs.compress_traceback with _traceback_limits and _TRACEBACK_LINE_RE as fallback",
                        ""),
             "cli": ("full", "same seam (engine.py:1260)", ""),
             "mcp": ("full", "same seam (scripts/sutra-mcp-server.py:93)", ""),
@@ -445,8 +445,8 @@ CAPABILITIES = [
             "openclaw": ("partial", "delegates to `sutra compress` seam (openclaw_plugin.js:500)", "plugin does not special-case tracebacks"),
             "opencode": ("partial", "delegates to `sutra compress` seam (opencode_plugin.js:335)", "plugin does not special-case tracebacks"),
             "codex": ("full", "scripts/sutra-codex-hook.py:96 -> seam", ""),
-            "dsh": ("partial", "Python seam handles tracebacks; native host.rs compress_plain head/tails without traceback tail-min or salient lines", "native traceback handling absent"),
-            "napi": ("partial", "rust/sutra-core/src/pipeline.rs process_text has no traceback-specific branch; traceback text is elided as plain text if no parser matches", "no traceback tail-min or salient lines in napi"),
+            "dsh": ("partial", "The native adapter uses the shared traceback planner and retains the original before returning a candidate", "unsupported line breaks and transformations use the Python seam"),
+            "napi": ("partial", "rust/sutra-core/src/plain.rs compress_traceback keeps the exception tail and quotes unique frames", "declines ANSI, unsupported line breaks and further search rewrites"),
         },
     },
     {

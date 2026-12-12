@@ -261,6 +261,15 @@ pub fn process_text(text: &str, limits: Limits) -> Option<Candidate> {
     if let Some(plan) = compress_json_document(text, max_bytes, &id, ttl_hours) {
         return candidate(text, plan, id);
     }
+    if let Some(plan) = crate::plain::compress_traceback(
+        text, max_bytes, head_bytes, tail_bytes, Some(&id), None, ttl_hours,
+    ) {
+        // Defer further transformations until their preservation checks agree.
+        if search_layer(&plan.text, text, &id, plan.omitted, plan.deduped).is_some() {
+            return None;
+        }
+        return candidate(text, plan, id);
+    }
     // A parser match means the engine would have handed this payload to one of
     // the 26 CLI parsers, and their per-document limits are not modelled here.
     // Those results keep the Python seam.
