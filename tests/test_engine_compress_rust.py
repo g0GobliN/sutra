@@ -52,6 +52,12 @@ CFG = config.resolve()
 REF = engine.Ref(id="su_" + "a" * 32, ttl_hours=0)
 
 
+@pytest.fixture(autouse=True)
+def independent_reference(monkeypatch):
+    # Never compare the native implementation with itself.
+    monkeypatch.setattr(engine, "_RUST_ELIDE", None)
+
+
 def _plan(text: str):
     """Ask the native helper, with the classification the engine itself uses."""
     kind = engine._classify_work(engine.strip_ansi(text)).kind
@@ -187,7 +193,7 @@ def test_generated_payloads_match_or_are_declined():
     rng = __import__("random").Random(20261206)
     answered = 0
     for case in range(60):
-        lines = rng.choice([300, 500, 700, 900])
+        lines = rng.choice([300, 1500, 1900, 2200])
         parts = []
         for index in range(lines):
             roll = rng.random()
@@ -209,3 +215,40 @@ def test_generated_payloads_match_or_are_declined():
         assert plan[1] == stats.rule, f"case {case}: rule differs"
         assert plan[2] == stats.omitted_bytes, f"case {case}: omitted differs"
     assert answered > 30, "the sweep mostly declined; the native path would be idle"
+
+
+@pytest.mark.parametrize("body", [
+    _log(1500), "same line\n" * 3200, _log(1500, "\u65e5\u672c"),
+    _log(1500).replace("\n", "\r\n"), _log(1500, "\x1b[31merror\x1b[0m"),
+])
+@pytest.mark.parametrize("ref", [None, REF])
+def test_production_route_matches_python(monkeypatch, body, ref):
+    expected = engine.compress(body, cfg=CFG, ref=ref)
+    monkeypatch.setattr(engine, "_RUST_ELIDE", NATIVE)
+    assert engine.compress(body, cfg=CFG, ref=ref) == expected
+
+
+def test_plain_plan_dispatch_and_fallback(monkeypatch):
+    from unittest.mock import Mock
+
+    body = _log(1500)
+    expected = engine.compress(body, cfg=CFG, ref=REF)
+    binding = Mock(wraps=NATIVE)
+    monkeypatch.setattr(engine, "_RUST_ELIDE", binding)
+    assert engine.compress(body, cfg=CFG, ref=REF) == expected
+    binding.compress_plain.assert_called_once()
+    binding.elide_middle.assert_not_called()
+    binding.compress_plain.side_effect = RuntimeError
+    assert engine.compress(body, cfg=CFG, ref=REF) == expected
+    binding.elide_middle.assert_called_once()
+    binding.reset_mock()
+    engine.compress(body, cfg=CFG, ref=REF, marker_reserve=100)
+    binding.compress_plain.assert_not_called()
+
+
+def test_oversized_window_matches_python(monkeypatch):
+    body = _log(1500)
+    options = dict(cfg=CFG, ref=REF, head_bytes=sys.maxsize, tail_bytes=sys.maxsize)
+    expected = engine.compress(body, **options)
+    monkeypatch.setattr(engine, "_RUST_ELIDE", NATIVE)
+    assert engine.compress(body, **options) == expected
