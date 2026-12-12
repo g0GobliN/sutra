@@ -122,18 +122,7 @@ fn thousands(n: usize) -> String {
 
 /// `engine._limits`: clamp head/tail so the rewrite, marker included, fits.
 fn limits(max_bytes: usize, head_bytes: usize, tail_bytes: usize) -> (usize, usize) {
-    let budget = max_bytes.saturating_sub(MARKER_BUDGET);
-    if budget < 64 {
-        return (0, 0);
-    }
-    let head = head_bytes;
-    let tail = tail_bytes;
-    if head + tail <= budget {
-        return (head, tail);
-    }
-    let configured = head + tail;
-    let scaled_head = budget * head / configured;
-    (scaled_head, budget - scaled_head)
+    limits_with_reserve(max_bytes, head_bytes, tail_bytes, MARKER_BUDGET)
 }
 
 /// `engine._limits(max_bytes, head_bytes, tail_bytes, reserve)` with an explicit
@@ -150,13 +139,13 @@ pub fn limits_with_reserve(
     if budget < 64 {
         return (0, 0);
     }
-    let head = head_bytes;
-    let tail = tail_bytes;
-    if head + tail <= budget {
-        return (head, tail);
+    // Public Python callers may specify a window as large as usize::MAX.
+    // Scale in a wider type so neither the sum nor the product wraps.
+    let configured = head_bytes as u128 + tail_bytes as u128;
+    if configured <= budget as u128 {
+        return (head_bytes, tail_bytes);
     }
-    let configured = head + tail;
-    let scaled_head = budget * head / configured;
+    let scaled_head = (budget as u128 * head_bytes as u128 / configured) as usize;
     (scaled_head, budget - scaled_head)
 }
 
@@ -291,18 +280,6 @@ fn collapse_repeats(
     out
 }
 
-/// `str.splitlines()` for LF-only text.
-fn split_lines(text: &str) -> Vec<&str> {
-    if text.is_empty() {
-        return Vec::new();
-    }
-    let mut lines: Vec<&str> = text.split('\n').collect();
-    if text.ends_with('\n') {
-        lines.pop();
-    }
-    lines
-}
-
 /// `engine._shape`.
 fn shape(line: &str) -> String {
     let stripped = line.trim();
@@ -315,8 +292,19 @@ fn salient_middle(body: &str, limit: usize, suppressed: bool) -> String {
     if limit == 0 || body.is_empty() || suppressed {
         return String::new();
     }
+    // Scan the contiguous region for the literals required by failure_re
+    // before dispatching a regex per line. False positives are harmless.
+    static ANCHOR: OnceLock<Regex> = OnceLock::new();
+    let anchor = ANCHOR.get_or_init(|| {
+        Regex::new("FAILED|ERROR|FATAL|CRITICAL|PANIC|AssertionError|Traceback").unwrap()
+    });
+    if !anchor.is_match(body) {
+        return String::new();
+    }
     let mut matched: Vec<String> = Vec::new();
-    for line in split_lines(body) {
+    // Stream the omitted region. A newline-dense input can have millions
+    // of lines even when there are no failures to quote.
+    for line in body.split_terminator('\n') {
         if line.trim().is_empty() || !failure_re().is_match(line) {
             continue;
         }
@@ -392,16 +380,13 @@ pub fn elide_middle(
     if !tail_raw.is_empty() {
         let tail_text = std::str::from_utf8(tail_raw).expect("kept slices are UTF-8");
         let clean = ansi_re().replace_all(tail_text, "");
-        let tail_lines: Vec<&str> = split_lines(&clean)
-            .into_iter()
-            .filter(|line| !line.trim().is_empty())
-            .collect();
-        let last = tail_lines
-            .last()
-            .map(|line| line.trim())
-            .unwrap_or_default();
-        suppressed = tail_lines.len() >= 2
-            && !last.is_empty()
+        let mut tail_lines = clean
+            .split_terminator('\n')
+            .rev()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let last = tail_lines.next().unwrap_or_default();
+        suppressed = tail_lines.next().is_some()
             && failure_re().is_match(last)
             && !last.starts_with("Traceback (most recent call last)");
     }
@@ -558,6 +543,28 @@ pub fn compress_plain(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oversized_windows_scale_without_wrapping() {
+        assert_eq!(limits(2048, usize::MAX, usize::MAX), (512, 512));
+        assert_eq!(limits(2048, usize::MAX, 0), (1024, 0));
+    }
+
+    #[test]
+    fn salient_filter_keeps_each_failure_family() {
+        for line in [
+            "FAILED a",
+            " ERROR b",
+            "FATAL c",
+            "CRITICAL d",
+            "PANIC e",
+            "E   AssertionError",
+            "Traceback (most recent call last)",
+            "module::case FAILED",
+        ] {
+            assert_eq!(salient_middle(line, 512, false), line);
+        }
+    }
 
     fn log(lines: usize) -> String {
         (0..lines)

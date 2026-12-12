@@ -1184,6 +1184,24 @@ def _compress_impl(text: str, *, max_bytes: int | None = None, head_bytes: int |
                              partial=True)
                 return out, stats
 
+    # Only unclaimed text with the standard marker budget is eligible.
+    # Structured parsers and nested JSON fields retain their own limits.
+    if parser is None and reserve == _MARKER_BUDGET and _RUST_ELIDE is not None:
+        try:
+            plan = _RUST_ELIDE.compress_plain(
+                text, max_bytes, head_bytes, tail_bytes,
+                ref.id if ref else None, ref.field if ref else None,
+                ref.ttl_hours if ref else 0,
+            )
+        except Exception:
+            logger.debug("sutra: native plain plan unavailable", exc_info=True)
+            plan = None
+        if plan is not None:
+            out, rule, omitted, deduped = plan
+            stats.update(compressed_bytes=len(out.encode("utf-8")), changed=out != text,
+                         rule=rule, omitted_bytes=omitted, partial=bool(omitted) or deduped)
+            return out, stats
+
     head, tail = _limits(max_bytes, head_bytes, tail_bytes, reserve)
     if head + tail <= 0:
         stats["rule"] = "budget-too-small"
