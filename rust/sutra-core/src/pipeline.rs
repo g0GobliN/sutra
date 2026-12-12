@@ -212,11 +212,27 @@ pub fn recovery_id(text: &str) -> String {
     id
 }
 
-/// Run the formatting and wording passes over an already-elided text.
-///
-/// The result is adopted only when it is smaller and still quotes the id the
-/// marker was rendered with; anything else keeps the plan untouched, which is
-/// the same guard `engine._apply_search` and `preserve.preservation_ok` apply.
+/// Validate each post-elision edit against the same visible input. An
+/// uncertain or rejected edit leaves the last verified version intact.
+pub(crate) fn refine(planned: &str) -> String {
+    let formatted = format_passes(planned);
+    let mut best = if formatted.len() < planned.len()
+        && crate::preserve::preserved(planned, &formatted) == Some(true)
+    {
+        formatted
+    } else {
+        planned.to_string()
+    };
+    if let Ok(spoken) = crate::wording::compress_text(best.clone()) {
+        if spoken.len() < best.len()
+            && crate::preserve::preserved(planned, &spoken) == Some(true)
+        {
+            best = spoken;
+        }
+    }
+    best
+}
+
 fn search_layer(
     planned: &str,
     original: &str,
@@ -227,16 +243,7 @@ fn search_layer(
     if looks_like_patch(original) {
         return None;
     }
-    let formatted = format_passes(planned);
-    let mut best = if formatted.as_bytes().len() < planned.len() {
-        formatted
-    } else {
-        planned.to_string()
-    };
-    let spoken = crate::wording::compress_text(best.clone()).unwrap_or_else(|_| best.clone());
-    if spoken.as_bytes().len() < best.len() {
-        best = spoken;
-    }
+    let best = refine(planned);
     if best == planned || !best.contains(&format!("id={id}")) {
         return None;
     }

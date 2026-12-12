@@ -285,6 +285,16 @@ def preservation_ok(original: str, candidate: str) -> tuple[bool, list[str]]:
             ]
         if candidate == original:
             return True, []
+        # A native pass needs no Python span objects. Rejections still go
+        # through the reference to preserve diagnostic samples and ordering.
+        try:
+            from . import engine
+
+            check = getattr(engine._RUST_PATCH, "preserved", None)
+            if check is not None and check(original, candidate) is True:
+                return True, []
+        except Exception:
+            logger.debug("sutra: native preservation unavailable")
         lost = _compare(_analyse(original), _analyse(candidate))
         if not lost:
             return True, []

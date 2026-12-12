@@ -32,6 +32,11 @@ fn format_strategy(name: &str, text: &str) -> Option<String> {
 }
 
 #[pyfunction]
+fn preserved(original: &str, candidate: &str) -> Option<bool> {
+    sutra_core::preserve::preserved(original, candidate)
+}
+
+#[pyfunction]
 fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
@@ -41,6 +46,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(looks_like_patch, module)?)?;
     module.add_function(wrap_pyfunction!(plan_balanced, module)?)?;
     module.add_function(wrap_pyfunction!(format_strategy, module)?)?;
+    module.add_function(wrap_pyfunction!(preserved, module)?)?;
     module.add_function(wrap_pyfunction!(version, module)?)?;
     Ok(())
 }
