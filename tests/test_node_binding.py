@@ -602,6 +602,11 @@ def test_json_over_cap_declined(tmp_path):
 
 
 FORMAT_CASES = [
+    "",
+    "\n\n\n\n",
+    "\r\n\r\r            雪  \n  ~~~  \n```\n\t \n~~~\n[sutra: id]   \n\n\n\n",
+    "\u200b~~~\n  unfinished\u2007   \n\n\n\n",
+    "           \tstart  \n\u3000\n\u3000\n\u3000\nend\n",
     "a\r\nb\r\nline with trailing spaces   \nend",
     "a\rb\rstray carriage returns",
     "text\u00a0with\u2009unicode\u3000spaces\u200b",
