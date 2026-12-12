@@ -21,121 +21,71 @@ pub struct Candidate {
     pub id: String,
 }
 
-/// Formatting passes a search runs before it decides what to keep.
-///
-/// They are exactly `optimize.default_strategies()`: CRLF and stray CR to LF,
-/// the unicode spaces to their ASCII forms, trailing spaces, runs of blank
-/// lines, and indentation deeper than eight spaces. Each is applied outside
-/// fenced blocks and outside existing markers, which is what `_outside_fence_lines`
-/// decides; a line that sits inside a fence is kept byte for byte.
-const FENCES: [&str; 2] = ["```", "~~~"];
+const FENCES: [&str; 2] = ["~~~", "```"];
 const MARKER_PREFIX: &str = "[sutra:";
 
-fn outside_fence_lines(text: &str) -> Vec<(String, bool)> {
-    let mut marked = Vec::new();
-    let mut fence: Option<String> = None;
-    for line in text.split('\n') {
-        let stripped = line.trim();
-        let head: String = stripped.chars().take(3).collect();
-        match &fence {
-            None => {
-                if FENCES.contains(&head.as_str()) {
-                    fence = Some(head);
-                    marked.push((line.to_string(), false));
-                } else if stripped.starts_with(MARKER_PREFIX) {
-                    marked.push((line.to_string(), false));
-                } else {
-                    marked.push((line.to_string(), true));
-                }
-            }
-            Some(open) => {
-                marked.push((line.to_string(), false));
-                if stripped.starts_with(open.as_str()) {
-                    fence = None;
-                }
-            }
-        }
-    }
-    marked
-}
-
-fn rewrite_outside(text: &str, transform: fn(&str) -> String) -> String {
-    outside_fence_lines(text)
-        .iter()
-        .map(|(line, outside)| {
-            if *outside {
-                transform(line)
-            } else {
-                line.clone()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn normalise_crlf(text: &str) -> String {
-    text.replace("\r\n", "\n").replace('\r', "\n")
-}
-
-fn normalise_unicode_space(text: &str) -> String {
-    [
-        ('\u{00a0}', ' '),
-        ('\u{2007}', ' '),
-        ('\u{202f}', ' '),
-        ('\u{2009}', ' '),
-        ('\u{200b}', '\0'),
-    ]
-    .iter()
-    .fold(text.to_string(), |acc, (old, new)| {
-        if *new == '\0' {
-            acc.replace(*old, "")
-        } else {
-            acc.replace(*old, &new.to_string())
-        }
-    })
-}
-
-fn strip_trailing_space(text: &str) -> String {
-    rewrite_outside(text, |line| line.trim_end_matches([' ', '\t']).to_string())
-}
-
-fn collapse_blank_runs(text: &str) -> String {
-    let mut out: Vec<String> = Vec::new();
-    let mut run = 0usize;
-    for (line, outside) in outside_fence_lines(text) {
-        if !outside || !line.trim().is_empty() {
-            out.push(line);
-            run = 0;
-            continue;
-        }
-        run += 1;
-        if run <= 2 {
-            out.push(line);
-        }
-    }
-    out.join("\n")
-}
-
-fn trim_indent(line: &str) -> String {
-    let stripped = line.trim_start_matches(' ');
-    let lead = line.chars().count() - stripped.chars().count();
-    if lead <= 8 {
-        return line.to_string();
-    }
-    format!("{}{}", " ".repeat(8), stripped)
-}
-
-fn normalise_indent(text: &str) -> String {
-    rewrite_outside(text, trim_indent)
-}
-
-/// Apply the formatting passes in their fixed evaluation order.
+/// Match the default formatting strategies. Newline and Unicode normalization
+/// apply globally, before fence detection. The remaining passes only change
+/// outside whitespace, so they can share one scan without changing boundaries.
 pub fn format_passes(text: &str) -> String {
-    let text = normalise_crlf(text);
-    let text = normalise_unicode_space(&text);
-    let text = strip_trailing_space(&text);
-    let text = collapse_blank_runs(&text);
-    normalise_indent(&text)
+    let mut normalized = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        normalized.push(match ch {
+            '\r' => {
+                chars.next_if_eq(&'\n');
+                '\n'
+            }
+            '\u{00a0}' | '\u{2007}' | '\u{202f}' | '\u{2009}' => ' ',
+            '\u{200b}' => continue,
+            other => other,
+        });
+    }
+
+    let mut out = String::with_capacity(normalized.len());
+    let mut fence: Option<&str> = None;
+    let mut blanks = 0;
+    for (index, mut line) in normalized.split('\n').enumerate() {
+        let start = line.trim_start();
+        let protected = if let Some(open) = fence {
+            if start.starts_with(open) {
+                fence = None;
+            }
+            true
+        } else {
+            fence = FENCES.into_iter().find(|prefix| start.starts_with(prefix));
+            fence.is_some() || start.starts_with(MARKER_PREFIX)
+        };
+
+        if !protected && start.is_empty() {
+            blanks += 1;
+            if blanks > 2 {
+                continue;
+            }
+        } else {
+            blanks = 0;
+        }
+        if !protected {
+            line = line.trim_end_matches([' ', '\t']);
+            let indent = line.len() - line.trim_start_matches(' ').len();
+            // Only ASCII spaces are removed, so this is a UTF-8 boundary.
+            line = &line[indent.saturating_sub(8)..];
+        }
+        // The first line is always emitted, even when empty.
+        if index != 0 {
+            out.push('\n');
+        }
+        out.push_str(line);
+    }
+    out
+}
+
+#[test]
+fn formatting_respects_fences_markers_and_empty_edges() {
+    let input = "\r\n\r\r            雪  \n  ~~~  \n```\n\t \n~~~\n[sutra: id]   \n\n\n\n";
+    let expected = "\n\n        雪\n  ~~~  \n```\n\t \n~~~\n[sutra: id]   \n\n";
+    assert_eq!(format_passes(input), expected);
+    assert_eq!(format_passes(&"\n".repeat(100_000)), "\n");
 }
 
 /// The native path models exactly one configuration: `balanced` mode
