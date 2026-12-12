@@ -10,8 +10,8 @@ to add it, which is the same path a user follows by hand.
 The bundle wires every stage this harness exposes:
 
 * ``tools/post-execute`` trims an oversized tool result before the model reads
-  it, through ``python -m sutra process-result`` (the same seam the other hosts
-  use), so the Python core stays the only implementation of the policy;
+  it, through ``python -m sutra process-result`` or the optional native binding
+  for eligible results;
 * ``mcpManager.register`` exposes the recovery server, so the id the marker
   quotes can be exchanged for the exact bytes the store kept.
 
@@ -215,6 +215,10 @@ def install(*, dry_run: bool = False, python: str | None = None,
             (target / filename).write_text(_patch_text(interpreter, path), encoding="utf-8")
         else:
             shutil.copyfile(sources[filename], target / filename)
+    if os.environ.get("SUTRA_NODE_NATIVE") == "1":
+        native = pathlib.Path(__file__).resolve().parent / "rust" / "sutra-node" / "sutra_node.node"
+        if native.is_file():
+            shutil.copyfile(native, target / native.name)
     print_success(f"sutra: wrote the host bundle at {target}")
     command = [*prefix, "plugin", "--profile", profile(name), "add", str(target)]
     try:
