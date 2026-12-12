@@ -46,6 +46,11 @@ pub fn format_strategy(name: &str, text: &str) -> Option<String> {
 }
 
 fn normalize(text: &str, newlines: bool, spaces: bool) -> String {
+    // Clean ASCII tool results are common. Avoid decoding and rebuilding
+    // every character just to find there is nothing to normalize.
+    if (!newlines || !text.contains('\r')) && (!spaces || text.is_ascii()) {
+        return text.to_owned();
+    }
     let mut normalized = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(ch) = chars.next() {
