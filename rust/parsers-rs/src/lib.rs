@@ -1,7 +1,6 @@
 //! PyO3 surface for the SUTRA parser scanner.
 
-mod chars;
-mod scan;
+use sutra_core::scan;
 
 use pyo3::prelude::*;
 

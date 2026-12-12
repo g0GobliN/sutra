@@ -54,7 +54,7 @@ def _node(name: str, text: str):
     )
     out = subprocess.run(
         ["node", "-e", script, str(MODULE), base64.b64encode(text.encode()).decode()],
-        check=True, capture_output=True, text=True,
+        check=True, capture_output=True, encoding="utf-8",
     )
     return json.loads(out.stdout)
 
@@ -70,7 +70,7 @@ def test_find_agrees_with_python(text: str) -> None:
              "const b = require(process.argv[1]);"
              "process.stdout.write(JSON.stringify(b.parserOrder()));",
              str(MODULE)],
-            check=True, capture_output=True, text=True,
+            check=True, capture_output=True, encoding="utf-8",
         ).stdout
     )
     index_of = {name: position for position, name in enumerate(order)}
@@ -135,19 +135,19 @@ def _node_process(text: str, store: Path, *, max_bytes: int = 24_576,
                   tool: str = "bash", session: str = "s1"):
     script = (
         "const b = require(process.argv[1]);"
-        "const args = JSON.parse(Buffer.from(process.argv[2], 'base64').toString('utf8'));"
-        "const text = Buffer.from(args.text, 'base64').toString('utf8');"
+        "const args = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));"
+        "const text = args.text;"
         "process.stdout.write(JSON.stringify(b.processResult(text, args.max, args.head,"
         " args.tail, args.store, args.ttl, args.tool, args.session)));"
     )
-    payload = base64.b64encode(json.dumps({
-        "text": base64.b64encode(text.encode()).decode(),
+    payload = json.dumps({
+        "text": text,
         "max": max_bytes, "head": head, "tail": tail,
         "store": str(store), "ttl": ttl, "tool": tool, "session": session,
-    }).encode()).decode()
+    })
     out = subprocess.run(
-        ["node", "-e", script, str(MODULE), payload],
-        check=True, capture_output=True, text=True,
+        ["node", "-e", script, str(MODULE)], input=payload,
+        check=True, capture_output=True, encoding="utf-8",
     )
     return json.loads(out.stdout)
 
@@ -268,7 +268,7 @@ def _node_format(text: str) -> str:
     )
     out = subprocess.run(
         ["node", "-e", script, str(MODULE), base64.b64encode(text.encode()).decode()],
-        check=True, capture_output=True, text=True,
+        check=True, capture_output=True, encoding="utf-8",
     )
     return json.loads(out.stdout)
 
@@ -299,10 +299,10 @@ def _node_process_file(text: str, store: Path, *, max_bytes: int = 24_576,
     # not hit the OS argv length limit that _node_process does.
     store.mkdir(parents=True, exist_ok=True)
     tf = store / "_input.txt"
-    tf.write_text(text)
+    tf.write_bytes(text.encode("utf-8"))
     out = subprocess.run(
         ["node", "-e", script, str(MODULE), str(tf), str(store), tool, session],
-        check=True, capture_output=True, text=True,
+        check=True, capture_output=True, encoding="utf-8",
     )
     return json.loads(out.stdout)
 
@@ -355,7 +355,7 @@ def test_json_single_large_field_is_byte_identical_to_python(tmp_path, lines):
 # Budget × payload parity: the native JSON path must produce byte-identical
 # output (and the same elided count) to Python at every tested budget on the
 # same 1,200-line read_file payload. Regression guard for issue #285: an
-# arithmetic slip in `rust/sutra-node/src/json_fields.rs`'s per-field head/tail
+# arithmetic slip in `rust/sutra-core/src/json_fields.rs`'s per-field head/tail
 # split changed the elided count by 50 and the output by 51 at
 # max_bytes=4096 while 24,576 still agreed.
 
@@ -384,12 +384,12 @@ def _node_process_file_with_budget(
     )
     store.mkdir(parents=True, exist_ok=True)
     tf = store / "_input.txt"
-    tf.write_text(text)
+    tf.write_bytes(text.encode("utf-8"))
     out = subprocess.run(
         ["node", "-e", script, str(MODULE), str(tf),
          str(max_bytes), str(head_bytes), str(tail_bytes), str(store),
          str(ttl), tool, session],
-        check=True, capture_output=True, text=True,
+        check=True, capture_output=True, encoding="utf-8",
     )
     return json.loads(out.stdout)
 
@@ -647,3 +647,21 @@ def test_the_native_reply_is_byte_identical_to_the_engine_and_restores():
     assert returned == expected_slice
     if end - start > limit:
         assert len(expected_slice.encode()) <= limit
+
+
+@pytest.mark.parametrize("text", [LOG, PROSE, _read_file_document(), "short", PAYLOADS[1]],
+                         ids=["log", "prose", "json", "short", "diff"])
+def test_python_and_node_use_the_same_balanced_candidate(text, tmp_path):
+    binding = getattr(engine._RUST_PATCH, "plan_balanced", None)
+    if binding is None:
+        pytest.skip("engine_rs with the shared planner is not built")
+    candidate = binding(text, 24_576, 12_288, 6_144, 168)
+    native = _node_process(text, tmp_path / "store", ttl=168)
+    if text in ("short", PAYLOADS[1]):
+        assert candidate is None and native is None
+        return
+    assert candidate is not None
+    assert native is not None
+    assert candidate[:2] == (native["text"], native["id"])
+    assert candidate[1] == core._recovery_id(text)
+    assert (tmp_path / "store" / f"{candidate[1]}.txt").read_bytes() == text.encode()
