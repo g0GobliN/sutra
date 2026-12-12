@@ -1,0 +1,12 @@
+[package]
+name = "sutra-store"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+license = "MIT"
+publish = false
+description = "Local SUTRA recovery storage"
+
+[dependencies]
+serde_json = "1"
+sha2 = "0.10"

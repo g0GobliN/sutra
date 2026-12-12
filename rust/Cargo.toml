@@ -1,0 +1,7 @@
+[workspace]
+resolver = "2"
+members = ["sutra-core", "sutra-store"]
+
+# Binding packages keep independent build profiles and artifact directories.
+# Several PyO3 packages intentionally produce a library named _native.
+exclude = ["core-rs", "engine-rs", "language-rs", "parsers-rs", "utf8-rs", "sutra-node"]

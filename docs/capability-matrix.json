@@ -1002,13 +1002,13 @@
         },
         "dsh": {
           "status": "partial",
-          "evidence": "Python seam head/tails via `python -m sutra process-result`; native host.rs:332 compress_plain performs head/tail elision",
-          "note": "native path skips parser/JSON/traceback-special handling"
+          "evidence": "Python seam head/tails via `python -m sutra process-result`; native sutra-core builds eligible candidates",
+          "note": "unhandled structured results use Python"
         },
         "napi": {
           "status": "partial",
-          "evidence": "rust/sutra-core/src/pipeline.rs process_text runs compress_plain which performs head/tail elision and retains the original under a content-addressed id (pipeline.rs recovery_id, host.rs retain)",
-          "note": "JSON/traceback/parser payloads bail to Python (host.rs:334); no traceback-salient or JSON-field elision in napi"
+          "evidence": "rust/sutra-core/src/pipeline.rs process_text runs compress_plain which performs head/tail elision and retains the original under a content-addressed id (pipeline.rs recovery_id, sutra_store::retain)",
+          "note": "unsupported documents, traces and parser payloads use Python"
         }
       }
     },
@@ -1413,7 +1413,7 @@
         },
         "napi": {
           "status": "partial",
-          "evidence": "rust/sutra-node/src/host.rs retain writes entries to the store (with ttl_hours), but host.rs exposes no sutra_restore entry point; restore is Python CLI/MCP only",
+          "evidence": "sutra_store::retain verifies original bytes and TTL on reuse. Restore uses Python CLI/MCP",
           "note": "napi retains originals but cannot restore them"
         }
       }
@@ -1466,13 +1466,13 @@
         },
         "dsh": {
           "status": "partial",
-          "evidence": "Python seam store; native host.rs retain writes entries to the configured store dir (dsh_host_index.js seam SUTRA_STORE_DIR)",
-          "note": "native retain has no TTL/quota/prune enforcement"
+          "evidence": "Python seam store; sutra_store::retain writes to the configured local directory",
+          "note": "native reuse checks TTL but lacks quota and pruning"
         },
         "napi": {
           "status": "partial",
-          "evidence": "rust/sutra-node/src/host.rs retain writes data+meta files atomically and content-addresses by id; no TTL, quota, entry cap, or prune in napi",
-          "note": "writes entries but enforces no retention policy"
+          "evidence": "rust/sutra-store/src/lib.rs validates the content ID, writes data before metadata and checks TTL on reuse",
+          "note": "native storage lacks quota and pruning"
         }
       }
     },
@@ -1832,7 +1832,7 @@
       "surfaces": {
         "engine": {
           "status": "full",
-          "evidence": "store.py:129 _write_lock (RLock) and :103 _ACCOUNTING_LOCK; reuse.py:49 _LOCK; optimize.py:97 _FENCE_LOCK; host temp uniqueness rust/sutra-node/src/host.rs TEMP_COUNTER atomic",
+          "evidence": "store.py:129 _write_lock (RLock) and :103 _ACCOUNTING_LOCK; reuse.py:49 _LOCK; optimize.py:97 _FENCE_LOCK; host temp uniqueness rust/sutra-store/src/lib.rs TEMP_COUNTER atomic",
           "note": ""
         },
         "cli": {
@@ -1877,7 +1877,7 @@
         },
         "napi": {
           "status": "partial",
-          "evidence": "in-process; TEMP_COUNTER atomic (host.rs:31) but host.rs retain has no cross-call lock on the store",
+          "evidence": "sutra_store::retain creates unique temp files and keeps concurrent writes recoverable",
           "note": "store retention not locked in napi"
         }
       }
