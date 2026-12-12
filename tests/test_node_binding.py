@@ -737,3 +737,16 @@ def test_build_progress_keeps_unique_compiler_error(tmp_path):
     assert native is not None
     assert lines[2000] in native["text"]
     assert (tmp_path / f"{native['id']}.txt").read_bytes() == body.encode()
+
+
+@pytest.mark.parametrize("envelope", [False, True])
+def test_native_refinement_preserves_inline_code(tmp_path, envelope):
+    protected = "`keep\u200bthis`"
+    body = "Run " + protected + "\n" + LOG
+    text = json.dumps({"content": body}) if envelope else body
+    native = _node_process(text, tmp_path / "store")
+    assert native is not None
+    visible = json.loads(native["text"])["content"] if envelope else native["text"]
+    assert protected in visible
+    saved = tmp_path / "store" / (native["id"] + ".txt")
+    assert saved.read_bytes() == text.encode()

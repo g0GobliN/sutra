@@ -10,3 +10,5 @@ mod json_fields;
 pub mod pipeline;
 pub mod patch;
 pub mod plain;
+#[cfg(feature = "pipeline")]
+pub mod preserve;

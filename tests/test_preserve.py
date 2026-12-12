@@ -1,6 +1,9 @@
 """SPC: protected spans are detected and every loss is named, never silent."""
 
+import random
 import time
+
+import pytest
 
 from conftest import load_plugin, plugin_module
 
@@ -130,3 +133,41 @@ def test_one_megabyte_is_checked_quickly():
     elapsed = time.monotonic() - started
     assert ok
     assert elapsed < 2.0, elapsed
+
+
+def test_shared_validator_matches_reference_decisions(monkeypatch):
+    engine = plugin_module("engine")
+    binding = engine._RUST_PATCH
+    if binding is None:
+        pytest.skip("optional engine extension unavailable")
+    monkeypatch.setattr(engine, "_RUST_PATCH", None)
+    rng = random.Random(4187)
+    parts = ["\n", "\t", " ", "a", "Z", "123", "/", "-", ",", ".", ":", "_",
+             "10.20", "file.py", "a_a", r"C:\dev\a", "never", "api_key", "timed out",
+             "ERROR", "testCase", "/etc/hosts", "·", "λ", "١", "雪", "\r", "1,2",
+             "PS> ", "# ", "$ git", "```", "~~~", "https://x.y", "git@h:a"]
+    for _ in range(500):
+        original = "".join(rng.choices(parts, k=20))
+        pos = rng.randrange(len(original))
+        candidate = original[:pos] + original[pos + rng.randrange(1, 9):]
+        expected, _ = preserve.preservation_ok(original, candidate)
+        assert binding.preserved(original, candidate) is expected
+    assert binding.preserved("a\u0301 b", "b") is None
+
+
+def test_uncertain_or_broken_native_checks_keep_diagnostics(monkeypatch):
+    engine = plugin_module("engine")
+    original = "token token"
+    monkeypatch.setattr(engine, "_RUST_PATCH", None)
+    expected = preserve.preservation_ok(original, "token")
+    assert not expected[0] and expected[1][0].startswith("security:")
+
+    class Binding:
+        @staticmethod
+        def preserved(before, after):
+            raise ValueError("unavailable")
+
+    monkeypatch.setattr(engine, "_RUST_PATCH", Binding())
+    assert preserve.preservation_ok(original, "token") == expected
+    monkeypatch.setattr(Binding, "preserved", staticmethod(lambda *_: None))
+    assert preserve.preservation_ok(original, "token") == expected

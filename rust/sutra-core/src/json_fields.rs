@@ -246,20 +246,7 @@ pub fn compress_json_document(
         return None;
     }
 
-    // Apply formatting + wording passes to the field text, mirroring Python's
-    // `_apply_search` on each field's elided text (trailing spaces inside
-    // the string field are stripped before re-encoding). Only adopt when
-    // strictly smaller; marker lines are never touched by either pass.
-    let mut best_field = out.to_string();
-    let formatted = crate::pipeline::format_passes(&out);
-    if formatted.len() < best_field.len() {
-        best_field = formatted;
-    }
-    let spoken = crate::wording::compress_text(best_field.clone())
-        .unwrap_or_else(|_| best_field.clone());
-    if spoken.len() < best_field.len() {
-        best_field = spoken;
-    }
+    let best_field = crate::pipeline::refine(&out);
 
     set_field(&mut doc, &field.pointer, &best_field)?;
     let mut encoded = String::new();
