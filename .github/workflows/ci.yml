@@ -41,8 +41,8 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
-      - name: Test shared Rust core
-        run: cargo test --locked --all-features --manifest-path rust/sutra-core/Cargo.toml
+      - name: Test shared Rust core and recovery store
+        run: cargo test --locked --workspace --all-features --manifest-path rust/Cargo.toml
       - name: Build the Rust extensions
         run: ./scripts/build_rust_extensions.sh
       - name: Build the Node bindings
