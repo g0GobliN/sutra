@@ -270,3 +270,21 @@ def test_traceback_frames_match_python(monkeypatch, ref, budget):
     assert "ERROR do not quote" not in expected[0]
     if budget == 24576:
         assert "unique.py" in expected[0] and "main.js:72" in expected[0]
+
+
+@pytest.mark.parametrize("diagnostic", [
+    "src/parser.c:412:5: error: 'node' undeclared",
+    r"C:\src\main.c:23: fatal error: missing header",
+    "lib/module.cc:21: error: invalid conversion",
+])
+def test_progress_log_keeps_compiler_location(monkeypatch, diagnostic):
+    lines = [f"[{i:05d}/04000] Compiling src/module_{i}.c" for i in range(4000)]
+    lines[2000] = diagnostic
+    lines[2001] = "note: error: unrelated prose"
+    body = "\n".join(lines)
+    expected, stats = engine.compress(body, cfg=CFG, ref=REF)
+    assert diagnostic in expected and "unrelated prose" not in expected
+    assert len(expected.encode()) <= CFG.max_bytes
+    assert _plan(body) is not None
+    monkeypatch.setattr(engine, "_RUST_ELIDE", NATIVE)
+    assert engine.compress(body, cfg=CFG, ref=REF) == (expected, stats)
