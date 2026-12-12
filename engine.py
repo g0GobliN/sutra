@@ -203,8 +203,7 @@ def strip_ansi(text: str) -> str:
 def _load_rust_patch_detector():
     """Import the optional compiled patch detector, or ``None``.
 
-    The module lives under ``rust/engine-rs/python`` in a source checkout; an
-    installed wheel ships no ``rust`` directory and keeps the Python path.
+    Prefer checkout builds, then the matching optional native wheel.
     ``SUTRA_RUST_PATCH=0`` forces that path to A/B the implementations.
     """
     if os.environ.get("SUTRA_RUST_PATCH", "1") == "0":
@@ -217,7 +216,11 @@ def _load_rust_patch_detector():
         / "engine_rs"
         / "__init__.py"
     )
-    if not init.is_file():
+    if not init.is_file() and __package__:
+        from ._native_bindings import installed_init
+
+        init = installed_init("engine")
+    if init is None or not init.is_file():
         return None
     artifacts = tuple(init.parent.glob("_native*.so")) + tuple(
         init.parent.glob("_native*.pyd")
@@ -668,8 +671,7 @@ def _salient_middle(body: str, *, limit: int,
 def _load_rust_elide():
     """Import the optional compiled elision helpers, or ``None``.
 
-    The extension lives under ``rust/core-rs/python`` in a source checkout; an
-    installed wheel ships no ``rust`` directory and keeps the Python path.
+    Prefer checkout builds, then the matching optional native wheel.
     ``SUTRA_RUST_ELIDE=0`` forces that path to A/B the implementations. The
     compiled helper declines any payload it cannot reproduce byte for byte and
     the caller then falls through to the Python implementation.
@@ -684,7 +686,11 @@ def _load_rust_elide():
         / "core_rs"
         / "__init__.py"
     )
-    if not init.is_file():
+    if not init.is_file() and __package__:
+        from ._native_bindings import installed_init
+
+        init = installed_init("core")
+    if init is None or not init.is_file():
         return None
     artifacts = tuple(init.parent.glob("_native*.so")) + tuple(
         init.parent.glob("_native*.pyd")

@@ -43,9 +43,8 @@ logger = logging.getLogger(__name__)
 def _load_rust_scanner():
     """Import the optional Rust scanner package, or ``None`` when unavailable.
 
-    The compiled module lives next to this file only in a source checkout
-    (``rust/parsers-rs/python``); an installed wheel has no ``rust`` directory
-    and therefore keeps using the pure-Python detectors. ``SUTRA_RUST_FIND=0``
+    Prefer checkout builds, then the matching optional native wheel.
+    ``SUTRA_RUST_FIND=0``
     forces that path to A/B the two implementations.
     """
     if os.environ.get("SUTRA_RUST_FIND", "1") == "0":
@@ -58,7 +57,11 @@ def _load_rust_scanner():
         / "parsers_rs"
         / "__init__.py"
     )
-    if not init.is_file():
+    if not init.is_file() and __package__:
+        from ._native_bindings import installed_init
+
+        init = installed_init("parsers")
+    if init is None or not init.is_file():
         return None
     artifacts = tuple(init.parent.glob("_native*.so")) + tuple(
         init.parent.glob("_native*.pyd")
