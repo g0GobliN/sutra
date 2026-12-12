@@ -486,7 +486,7 @@ CAPABILITIES = [
             "opencode": ("partial", "delegates to `sutra compress` seam (opencode_plugin.js:335)", "plugin does not detect patches itself"),
             "codex": ("full", "scripts/sutra-codex-hook.py:96 -> seam", ""),
             "dsh": ("partial", "Python seam detects patches; native host.rs:334 bails parser/patch-matched payloads to Python", "native patch detection exposed but not gating the initial elision"),
-            "napi": ("full", "rust/sutra-node/src/lib.rs:53 looks_like_patch napi function wraps engine-rs patch.rs; used by host.rs:281 search_layer", "detection function exposed and used"),
+            "napi": ("full", "rust/sutra-node/src/lib.rs:53 looks_like_patch napi function wraps sutra-core patch.rs; used by host.rs:281 search_layer", "detection function exposed and used"),
         },
     },
     {

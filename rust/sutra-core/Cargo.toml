@@ -1,0 +1,11 @@
+[package]
+name = "sutra-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "Host-independent SUTRA optimization decisions"
+license = "MIT"
+publish = false
+
+[dependencies]
+regex = "1"

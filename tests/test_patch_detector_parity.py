@@ -137,7 +137,7 @@ def test_every_rust_test_attribute_is_followed_by_a_test():
     a missing attribute did the same. Neither is a compile error, so this reads
     the source and checks the shape.
     """
-    source = (REPO_ROOT / "rust/engine-rs/src/patch.rs").read_text()
+    source = (REPO_ROOT / "rust/sutra-core/src/patch.rs").read_text()
     lines = source.splitlines()
 
     stacked = [

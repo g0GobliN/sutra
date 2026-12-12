@@ -1,6 +1,6 @@
 //! PyO3 surface for the SUTRA engine helpers.
 
-mod patch;
+use sutra_core::patch;
 
 use pyo3::prelude::*;
 
