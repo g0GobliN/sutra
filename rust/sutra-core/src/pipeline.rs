@@ -28,25 +28,55 @@ const MARKER_PREFIX: &str = "[sutra:";
 /// apply globally, before fence detection. The remaining passes only change
 /// outside whitespace, so they can share one scan without changing boundaries.
 pub fn format_passes(text: &str) -> String {
+    let normalized = normalize(text, true, true);
+    format_lines(&normalized, LinePass::All)
+}
+
+/// Search evaluates each transformation independently before choosing a plan.
+/// Unknown strategies belong to the caller (including user-defined strategies).
+pub fn format_strategy(name: &str, text: &str) -> Option<String> {
+    Some(match name {
+        "crlf" => normalize(text, true, false),
+        "unicode-space" => normalize(text, false, true),
+        "trailing-space" => format_lines(text, LinePass::Trailing),
+        "blank-runs" => format_lines(text, LinePass::Blanks),
+        "indent-trim" => format_lines(text, LinePass::Indent),
+        _ => return None,
+    })
+}
+
+fn normalize(text: &str, newlines: bool, spaces: bool) -> String {
     let mut normalized = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(ch) = chars.next() {
         normalized.push(match ch {
-            '\r' => {
+            '\r' if newlines => {
                 chars.next_if_eq(&'\n');
                 '\n'
             }
-            '\u{00a0}' | '\u{2007}' | '\u{202f}' | '\u{2009}' => ' ',
-            '\u{200b}' => continue,
+            '\u{00a0}' | '\u{2007}' | '\u{202f}' | '\u{2009}' if spaces => ' ',
+            '\u{200b}' if spaces => continue,
             other => other,
         });
     }
 
-    let mut out = String::with_capacity(normalized.len());
+    normalized
+}
+
+#[derive(Clone, Copy)]
+enum LinePass {
+    All,
+    Trailing,
+    Blanks,
+    Indent,
+}
+
+fn format_lines(text: &str, pass: LinePass) -> String {
+    let mut out = String::with_capacity(text.len());
     let mut fence: Option<&str> = None;
     let mut blanks = 0;
-    for (index, mut line) in normalized.split('\n').enumerate() {
-        let start = line.trim_start();
+    for (index, mut line) in text.split('\n').enumerate() {
+        let start = line.trim_start_matches(crate::chars::is_space);
         let protected = if let Some(open) = fence {
             if start.starts_with(open) {
                 fence = None;
@@ -57,7 +87,7 @@ pub fn format_passes(text: &str) -> String {
             fence.is_some() || start.starts_with(MARKER_PREFIX)
         };
 
-        if !protected && start.is_empty() {
+        if matches!(pass, LinePass::All | LinePass::Blanks) && !protected && start.is_empty() {
             blanks += 1;
             if blanks > 2 {
                 continue;
@@ -65,8 +95,10 @@ pub fn format_passes(text: &str) -> String {
         } else {
             blanks = 0;
         }
-        if !protected {
+        if !protected && matches!(pass, LinePass::All | LinePass::Trailing) {
             line = line.trim_end_matches([' ', '\t']);
+        }
+        if !protected && matches!(pass, LinePass::All | LinePass::Indent) {
             let indent = line.len() - line.trim_start_matches(' ').len();
             // Only ASCII spaces are removed, so this is a UTF-8 boundary.
             line = &line[indent.saturating_sub(8)..];
@@ -78,6 +110,19 @@ pub fn format_passes(text: &str) -> String {
         out.push_str(line);
     }
     out
+}
+
+#[test]
+fn single_strategies_preserve_unrelated_whitespace() {
+    let input = "          x  \r\n\n\n\n\u{a0}";
+    assert_eq!(format_strategy("custom", input), None);
+    let mut result = input.to_string();
+    for name in ["crlf", "unicode-space", "trailing-space", "blank-runs", "indent-trim"] {
+        result = format_strategy(name, &result).unwrap();
+    }
+    assert_eq!(result, format_passes(input));
+    assert_eq!(result, "        x\n\n");
+    assert_eq!(format_passes("\u{1c}~~~\n x   "), "\u{1c}~~~\n x   ");
 }
 
 #[test]

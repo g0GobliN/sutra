@@ -27,6 +27,11 @@ fn plan_balanced(
 }
 
 #[pyfunction]
+fn format_strategy(name: &str, text: &str) -> Option<String> {
+    pipeline::format_strategy(name, text)
+}
+
+#[pyfunction]
 fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
@@ -35,6 +40,7 @@ fn version() -> &'static str {
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(looks_like_patch, module)?)?;
     module.add_function(wrap_pyfunction!(plan_balanced, module)?)?;
+    module.add_function(wrap_pyfunction!(format_strategy, module)?)?;
     module.add_function(wrap_pyfunction!(version, module)?)?;
     Ok(())
 }

@@ -602,6 +602,7 @@ def test_json_over_cap_declined(tmp_path):
 
 
 FORMAT_CASES = [
+    "\x1c~~~\nprotected  \n~~~\nend  ",
     "",
     "\n\n\n\n",
     "\r\n\r\r            雪  \n  ~~~  \n```\n\t \n~~~\n[sutra: id]   \n\n\n\n",
@@ -621,8 +622,9 @@ FORMAT_CASES = [
 
 
 @pytest.mark.parametrize("text", FORMAT_CASES)
-def test_format_passes_agrees_with_the_python_strategies(text: str) -> None:
+def test_format_passes_agrees_with_the_python_strategies(text: str, monkeypatch) -> None:
     """The host's formatting copy must produce exactly what the desk produces."""
+    monkeypatch.setattr(engine, "_RUST_PATCH", None)
     assert _node_format(text) == _python_format(text)
 
 

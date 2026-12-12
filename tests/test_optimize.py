@@ -1,7 +1,10 @@
 """Tests for the optimize module: bounded maximum-effort post-compression optimization."""
 
 import gc
+import random
 import weakref
+
+import pytest
 
 from conftest import load_plugin, plugin_module
 
@@ -880,3 +883,45 @@ def test_a_raising_strategy_also_drops_the_cache():
     report = optimize.optimize(payload, strategies=(optimize.Strategy("boom", explode),))
     assert report.text == payload          # the failure is contained
     assert optimize._FENCE_CACHE == []     # and the payload is released
+
+
+def test_builtin_dispatch_and_fallback(monkeypatch):
+    engine = plugin_module("engine")
+    calls = []
+
+    class Binding:
+        @staticmethod
+        def format_strategy(name, text):
+            calls.append(name)
+            if name == "crlf":
+                return "native"
+            if name == "trailing-space":
+                raise ValueError("unsupported")
+            return None
+
+    monkeypatch.setattr(engine, "_RUST_PATCH", Binding())
+    strategies = {s.name: s for s in optimize.default_strategies()}
+    assert strategies["crlf"].apply("text") == "native"
+    assert strategies["trailing-space"].apply("x  ") == "x"
+    assert strategies["indent-trim"].apply("          x") == "        x"
+    custom = optimize.Strategy("crlf", lambda text: text, "caller-defined")
+    assert custom.apply("text") == "text"
+    assert calls == ["crlf", "trailing-space", "indent-trim"]
+    monkeypatch.setattr(engine, "_RUST_PATCH", object())
+    assert strategies["crlf"].apply("x\r\n") == "x\n"
+
+
+def test_native_formatting_matches_each_reference(monkeypatch):
+    engine = plugin_module("engine")
+    binding = engine._RUST_PATCH
+    if binding is None:
+        pytest.skip("optional engine extension unavailable")
+    rng = random.Random(459)
+    parts = ["", "\r", "\n", "\r\n", "~~~", "```", "[sutra:", "\u200b",
+             "\u00a0", "\u2007", "\u202f", "\u2009", "\u3000", "\x1c", "\t",
+             "   ", "           雪   ", "a\0b", "\n\n\n\n"]
+    monkeypatch.setattr(engine, "_RUST_PATCH", None)
+    for _ in range(300):
+        text = "".join(rng.choices(parts, k=40))
+        for strategy in optimize.default_strategies():
+            assert binding.format_strategy(strategy.name, text) == strategy.apply(text)

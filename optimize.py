@@ -45,6 +45,7 @@ import logging
 import threading
 import time
 from dataclasses import dataclass
+from functools import wraps
 from typing import Callable, Sequence
 
 from . import failure, preserve, scoring
@@ -229,6 +230,30 @@ def _rewrite_outside(text: str, transform: Callable[[str], str]) -> str:
     return "\n".join(out)
 
 
+def _shared_format(name: str):
+    """Use the optional engine binding for built-ins only, retaining the reference."""
+    def decorate(reference):
+        @wraps(reference)
+        def apply(text: str) -> str:
+            # Lazy import avoids the engine -> orchestrator -> optimize cycle.
+            from . import engine
+
+            native = getattr(engine._RUST_PATCH, "format_strategy", None)
+            if native is not None:
+                try:
+                    result = native(name, text)
+                    if isinstance(result, str):
+                        return result
+                except Exception:
+                    logger.debug("sutra: native formatting unavailable for %s", name)
+            return reference(text)
+
+        return apply
+
+    return decorate
+
+
+@_shared_format("crlf")
 def _apply_crlf(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
@@ -242,16 +267,19 @@ _UNICODE_SPACES = (
 )
 
 
+@_shared_format("unicode-space")
 def _apply_unicode_space(text: str) -> str:
     for old, new in _UNICODE_SPACES:
         text = text.replace(old, new)
     return text
 
 
+@_shared_format("trailing-space")
 def _apply_trailing_space(text: str) -> str:
     return _rewrite_outside(text, lambda line: line.rstrip(" \t"))
 
 
+@_shared_format("blank-runs")
 def _apply_blank_runs(text: str) -> str:
     out: list[str] = []
     run = 0
@@ -275,6 +303,7 @@ def _trim_indent(line: str) -> str:
     return " " * 8 + stripped
 
 
+@_shared_format("indent-trim")
 def _apply_indent_trim(text: str) -> str:
     return _rewrite_outside(text, _trim_indent)
 
