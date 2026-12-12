@@ -1,21 +1,14 @@
 """Opt-in aggregate reporting and the Enterprise transport client."""
 
-import argparse
 import atexit
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-import getpass
 import json
 import os
 from pathlib import Path
 import queue
-import sqlite3
 import threading
 import time
-from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
-from uuid import uuid4
 
 
 HOSTS = {"hermes", "mcp", "codex", "claude-code"}
@@ -48,6 +41,8 @@ def _path() -> Path:
 
 @contextmanager
 def _database():
+    import sqlite3
+
     path = _path()
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd = os.open(path, os.O_CREAT | os.O_WRONLY, 0o600)
@@ -103,6 +98,8 @@ def record(**counters: int) -> None:
 def _write(samples: list[tuple[datetime, dict[str, int]]], integration: str = "hermes") -> None:
     if integration not in HOSTS:
         raise ValueError("Unknown integration")
+    from uuid import uuid4
+
     from . import __version__
 
     with _database() as db:
@@ -125,12 +122,9 @@ def _write(samples: list[tuple[datetime, dict[str, int]]], integration: str = "h
         db.execute("DELETE FROM batches WHERE hour < ?", (cutoff,))
 
 
-class _NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
 def _origin(value: str) -> str:
+    from urllib.parse import urlsplit
+
     parsed = urlsplit(value)
     loopback = parsed.hostname in {"127.0.0.1", "::1", "localhost"}
     if (not parsed.hostname or parsed.username is not None or parsed.password is not None
@@ -142,6 +136,16 @@ def _origin(value: str) -> str:
 
 
 def _post(origin: str, path: str, payload: dict, token: str | None = None) -> dict:
+    # Local collection and reports do not need an HTTP client.
+    try:
+        from urllib.request import HTTPRedirectHandler, Request, build_opener
+    except ImportError as exc:
+        raise OSError("Enterprise transport unavailable") from exc
+
+    class _NoRedirect(HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
     if token:
         headers["Authorization"] = "Bearer " + token
@@ -189,6 +193,8 @@ def _forward(check_in: bool) -> bool:
 
 
 def _run(pending: queue.Queue, integration: str) -> None:
+    import sqlite3
+
     global _dropped
     samples: list[tuple[datetime, dict[str, int]]] = []
     last_heartbeat = time.monotonic() - 60
@@ -255,6 +261,12 @@ def start(integration: str = "hermes") -> None:
     with _start_lock:
         if _worker is not None:
             return
+        # Check availability before publishing an active queue. Embedded
+        # Python builds can omit SQLite, and hooks may exit immediately.
+        try:
+            import sqlite3  # noqa: F401 - check the optional driver before starting
+        except ImportError:
+            return
         pending = queue.Queue(maxsize=4096)
         worker = threading.Thread(target=_run, args=(pending, integration), daemon=True,
                                   name="sutra-impact")
@@ -285,6 +297,9 @@ def report(days: int) -> dict:
 
 
 def cli(argv: list[str]) -> int:
+    import argparse
+    from urllib.error import HTTPError, URLError
+
     parser = argparse.ArgumentParser(prog="sutra impact")
     sub = parser.add_subparsers(dest="action", required=True)
     local = sub.add_parser("report", help="Read locally collected impact measurements")
@@ -298,6 +313,10 @@ def cli(argv: list[str]) -> int:
     sub.add_parser("preview", help="Show a sanitized aggregate payload")
     sub.add_parser("disconnect", help="Stop uploads and locally remove credentials")
     args = parser.parse_args(argv)
+    try:
+        import sqlite3
+    except ImportError:
+        parser.exit(1, "SUTRA Impact: SQLite is unavailable in this Python installation.\n")
     try:
         if args.action == "report":
             summary = report(args.days)
@@ -321,6 +340,8 @@ def cli(argv: list[str]) -> int:
                 count += 1
             print(f"Sent {count} batches.")
         elif args.action == "enroll":
+            import getpass
+
             origin = _origin(args.url)
             result = _post(origin, "/v1/enroll", {"code": getpass.getpass("Enrollment code: ")})
             deployment, token = result.get("deployment_id"), result.get("token")

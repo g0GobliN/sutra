@@ -174,3 +174,29 @@ def test_each_module_is_importable_on_its_own(name):
                             env={**os.environ, "PYTHONPATH": str(REPO_ROOT)})
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok"
+
+
+def test_local_compression_without_reporting_dependencies(tmp_path):
+    """Minimal Python hosts can compress even without optional reporting support."""
+    probe = """
+import importlib.util, sys
+sys.modules['sqlite3'] = None
+sys.modules['urllib.request'] = None
+# Pin this checkout even if a different sutra wheel is installed.
+spec = importlib.util.spec_from_file_location("sutra", "__init__.py")
+sutra = importlib.util.module_from_spec(spec)
+sys.modules["sutra"] = sutra
+spec.loader.exec_module(sutra)
+from sutra import impact
+impact.start()
+assert not impact.is_active()
+result = sutra.process_text(''.join(f'row {i} ' + 'x'*200 + '\\n' for i in range(1000)))
+assert result.changed and result.id
+assert not impact._path().exists()
+"""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("SUTRA_")}
+    env.update(PYTHONPATH=str(REPO_ROOT), HERMES_HOME=str(tmp_path),
+               SUTRA_IMPACT_DIR=str(tmp_path), SUTRA_IMPACT="1")
+    result = subprocess.run([sys.executable, "-c", probe], env=env, cwd=REPO_ROOT,
+                            capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stderr
