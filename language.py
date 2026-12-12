@@ -304,8 +304,7 @@ def _compress_tool_description_python(text: str) -> str:
 def _load_rust_language():
     """Import the optional Rust port of this module, or ``None`` when absent.
 
-    The extension lives under ``rust/language-rs/python`` in a source checkout;
-    an installed wheel has no ``rust`` directory and keeps the Python path.
+    Prefer checkout builds, then the matching optional native wheel.
     ``SUTRA_RUST_LANGUAGE=0`` forces the Python path to A/B the two.
     """
     if os.environ.get("SUTRA_RUST_LANGUAGE", "1") == "0":
@@ -318,7 +317,11 @@ def _load_rust_language():
         / "language_rs"
         / "__init__.py"
     )
-    if not init.is_file():
+    if not init.is_file() and __package__:
+        from ._native_bindings import installed_init
+
+        init = installed_init("language")
+    if init is None or not init.is_file():
         return None
     if not list(init.parent.glob("_native*.so")) and not list(
         init.parent.glob("_native*.pyd")
