@@ -891,7 +891,7 @@
         },
         "napi": {
           "status": "unverified",
-          "evidence": "rust/sutra-node/src/core-rs/src/compress.rs exists but its ANSI handling was not traced to the napi surface; host.rs:314 process_text does not call strip_ansi directly",
+          "evidence": "rust/sutra-core/src/plain.rs exists but its ANSI handling was not traced to the napi surface; host.rs:314 process_text does not call strip_ansi directly",
           "note": "no direct evidence ANSI is handled identically in the napi path"
         }
       }
@@ -949,7 +949,7 @@
         },
         "napi": {
           "status": "unverified",
-          "evidence": "rust/sutra-node/src/core-rs/src/compress.rs may implement repeat collapse but it was not traced to the napi process_result path",
+          "evidence": "rust/sutra-core/src/plain.rs may implement repeat collapse but it was not traced to the napi process_result path",
           "note": "no direct evidence dedupe runs identically in napi"
         }
       }

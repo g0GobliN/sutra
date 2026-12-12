@@ -3,9 +3,7 @@
 #[allow(dead_code)] // the scanner compile-time constants are used by scan.rs
 #[path = "../../parsers-rs/src/chars.rs"]
 mod chars;
-#[allow(dead_code)] // the elision helpers are Python-side here; the plan uses its own
-#[path = "../../core-rs/src/compress.rs"]
-mod compress;
+use sutra_core::plain as compress;
 mod host;
 mod json_fields;
 use sutra_core::patch;

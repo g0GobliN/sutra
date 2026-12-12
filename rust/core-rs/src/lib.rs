@@ -2,10 +2,9 @@
 
 use pyo3::prelude::*;
 
-mod compress;
 mod elide;
 
-use compress::compress_plain as plan_plain;
+use sutra_core::plain::compress_plain as plan_plain;
 use elide::elide_middle;
 
 /// Reproduce `engine.compress`'s plain-text path, or `None` to let Python decide.
