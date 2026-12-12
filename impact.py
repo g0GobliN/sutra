@@ -18,6 +18,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import uuid4
 
 
+HOSTS = {"hermes", "mcp", "codex", "claude-code"}
 METRICS = {
     "tool_samples", "tool_rewrites", "tool_before_bytes", "tool_after_bytes",
     "tool_processing_us", "tool_fail_open", "request_samples", "request_rewrites",
@@ -57,7 +58,8 @@ def _database():
             db.execute("""
                 CREATE TABLE IF NOT EXISTS batches (
                     id TEXT PRIMARY KEY, hour TEXT NOT NULL, engine_version TEXT NOT NULL,
-                    counters TEXT NOT NULL, recipient TEXT, sent INTEGER NOT NULL DEFAULT 0
+                    counters TEXT NOT NULL, recipient TEXT, sent INTEGER NOT NULL DEFAULT 0,
+                    integration TEXT NOT NULL DEFAULT 'hermes'
                 )
             """)
             db.execute("CREATE INDEX IF NOT EXISTS batches_hour ON batches(hour)")
@@ -67,6 +69,13 @@ def _database():
                     deployment_id TEXT NOT NULL, token TEXT NOT NULL, activated TEXT NOT NULL
                 )
             """)
+            # Older releases recorded only Hermes. Serialize the upgrade
+            # across independently started hooks sharing one local store.
+            if not any(row[1] == "integration" for row in db.execute("PRAGMA table_info(batches)")):
+                db.execute("BEGIN IMMEDIATE")
+                if not any(row[1] == "integration" for row in db.execute("PRAGMA table_info(batches)")):
+                    db.execute("ALTER TABLE batches ADD COLUMN integration TEXT NOT NULL DEFAULT 'hermes'")
+                db.commit()
             yield db
     finally:
         db.close()
@@ -91,7 +100,9 @@ def record(**counters: int) -> None:
         _dropped += 1
 
 
-def _write(samples: list[tuple[datetime, dict[str, int]]]) -> None:
+def _write(samples: list[tuple[datetime, dict[str, int]]], integration: str = "hermes") -> None:
+    if integration not in HOSTS:
+        raise ValueError("Unknown integration")
     from . import __version__
 
     with _database() as db:
@@ -106,8 +117,8 @@ def _write(samples: list[tuple[datetime, dict[str, int]]]) -> None:
             for key, value in values.items():
                 totals[key] = totals.get(key, 0) + value
         db.executemany(
-            "INSERT INTO batches(id,hour,engine_version,counters,recipient) VALUES (?,?,?,?,?)",
-            [(uuid4().hex, hour, __version__, json.dumps(values), recipient)
+            "INSERT INTO batches(id,hour,engine_version,counters,recipient,integration) VALUES (?,?,?,?,?,?)",
+            [(uuid4().hex, hour, __version__, json.dumps(values), recipient, integration)
              for (hour, recipient), values in rows.items()],
         )
         cutoff = (_now() - timedelta(days=30)).isoformat()
@@ -153,7 +164,7 @@ def _forward(check_in: bool) -> bool:
             return False
         origin, deployment, token = entry
         batch = db.execute(
-            """SELECT id,hour,engine_version,counters FROM batches
+            """SELECT id,hour,engine_version,counters,integration FROM batches
                WHERE recipient = ? AND sent = 0 AND hour >= ? ORDER BY hour,rowid LIMIT 1""",
             (deployment, cutoff),
         ).fetchone()
@@ -162,10 +173,12 @@ def _forward(check_in: bool) -> bool:
         _post(origin, "/v1/check-in", {"engine_version": __version__}, token)
     if batch is None:
         return False
-    identifier, hour, version, counts = batch
+    identifier, hour, version, counts, integration = batch
+    if integration not in HOSTS:
+        return False
     result = _post(origin, "/v1/metrics", {
         "schema_version": 1, "batch_id": identifier, "hour": hour,
-        "integration": "hermes", "engine_version": version, "counters": json.loads(counts),
+        "integration": integration, "engine_version": version, "counters": json.loads(counts),
     }, token)
     if result.get("batch_id") == identifier:
         with _database() as db:
@@ -175,7 +188,7 @@ def _forward(check_in: bool) -> bool:
     return False
 
 
-def _run(pending: queue.Queue) -> None:
+def _run(pending: queue.Queue, integration: str) -> None:
     global _dropped
     samples: list[tuple[datetime, dict[str, int]]] = []
     last_heartbeat = time.monotonic() - 60
@@ -192,7 +205,7 @@ def _run(pending: queue.Queue) -> None:
             _dropped -= dropped
         if samples:
             try:
-                _write(samples)
+                _write(samples, integration)
             except (OSError, sqlite3.Error):
                 if len(samples) >= pending.maxsize:
                     _dropped += len(samples)
@@ -223,16 +236,27 @@ def _shutdown() -> None:
         _worker.join(timeout=2)
 
 
-def start() -> None:
-    """Enable only in an explicitly configured Hermes plugin process."""
+def start_adapter(integration: str) -> None:
+    """An existing Hermes opt-in must never activate a second host."""
+    try:
+        start(integration)
+    except Exception:
+        # Reporting is optional even when thread creation fails.
+        return
+
+
+def start(integration: str = "hermes") -> None:
+    """Enable only in an explicitly configured host process."""
     global _pending, _worker
-    if os.environ.get("SUTRA_IMPACT") != "1":
+    if integration not in HOSTS or os.environ.get("SUTRA_IMPACT") != "1":
+        return
+    if integration != "hermes" and integration not in os.environ.get("SUTRA_IMPACT_HOSTS", "").split(","):
         return
     with _start_lock:
         if _worker is not None:
             return
         pending = queue.Queue(maxsize=4096)
-        worker = threading.Thread(target=_run, args=(pending,), daemon=True,
+        worker = threading.Thread(target=_run, args=(pending, integration), daemon=True,
                                   name="sutra-impact")
         worker.start()
         _worker, _pending = worker, pending
@@ -240,19 +264,24 @@ def start() -> None:
 
 
 def report(days: int) -> dict:
-    cutoff = (_now().replace(minute=0, second=0, microsecond=0)
-              - timedelta(days=days)).isoformat()
+    now = _now()
+    cutoff = _hour(now - timedelta(days=days))
     totals: dict[str, int] = {}
+    hosts: dict[str, dict[str, int]] = {}
     hours = set()
     if _path().is_file():
         with _database() as db:
-            for hour, counters in db.execute("SELECT hour,counters FROM batches WHERE hour >= ?",
-                                             (cutoff,)):
+            for hour, host, counters in db.execute(
+                "SELECT hour,integration,counters FROM batches WHERE hour > ? AND hour <= ?",
+                (cutoff, _hour(now)),
+            ):
                 hours.add(hour)
+                by_host = hosts.setdefault(host, {})
                 for key, value in json.loads(counters).items():
                     totals[key] = totals.get(key, 0) + value
-    return {"schema_version": 1, "integration": "hermes", "days": days,
-            "hours_with_data": len(hours), "counters": totals}
+                    by_host[key] = by_host.get(key, 0) + value
+    return {"schema_version": 1, "integration": (next(iter(hosts), "hermes") if len(hosts) <= 1 else "mixed"),
+            "integrations": hosts, "days": days, "hours_with_data": len(hours), "counters": totals}
 
 
 def cli(argv: list[str]) -> int:
@@ -265,6 +294,7 @@ def cli(argv: list[str]) -> int:
     enroll = sub.add_parser("enroll", help="Opt in to upload future aggregates")
     enroll.add_argument("url")
     sub.add_parser("status", help="Show the enrollment and collection status")
+    sub.add_parser("sync", help="Send up to 50 queued batches for the active enrollment")
     sub.add_parser("preview", help="Show a sanitized aggregate payload")
     sub.add_parser("disconnect", help="Stop uploads and locally remove credentials")
     args = parser.parse_args(argv)
@@ -282,7 +312,14 @@ def cli(argv: list[str]) -> int:
                         print(f"{title}: no measured bytes")
                     else:
                         print(f"{title}: {before:,} → {after:,} bytes ({before - after:,} removed)")
+                if summary["integrations"]:
+                    print("Reporting hosts: " + ", ".join(sorted(summary["integrations"])))
                 print("Use --json for coverage and all observed counters.")
+        elif args.action == "sync":
+            count = 0
+            while _path().is_file() and count < 50 and _forward(False):
+                count += 1
+            print(f"Sent {count} batches.")
         elif args.action == "enroll":
             origin = _origin(args.url)
             result = _post(origin, "/v1/enroll", {"code": getpass.getpass("Enrollment code: ")})
@@ -306,19 +343,20 @@ def cli(argv: list[str]) -> int:
             print("Disconnected.")
         else:
             if args.action == "status" and not _path().is_file():
-                print("No enrollment. Start Hermes with SUTRA_IMPACT=1 to collect locally.")
+                print("No enrollment. Set SUTRA_IMPACT=1 to collect locally.")
+                print("For additional hosts set SUTRA_IMPACT_HOSTS to a comma-separated list of codex,claude-code,mcp.")
                 return 0
             with _database() as db:
                 entry = db.execute("SELECT url,deployment_id FROM enrollment").fetchone()
                 batch = db.execute(
-                    "SELECT hour,engine_version,counters FROM batches ORDER BY hour DESC,rowid DESC LIMIT 1"
+                    "SELECT hour,engine_version,counters,integration FROM batches ORDER BY hour DESC,rowid DESC LIMIT 1"
                 ).fetchone() if args.action == "preview" else None
             if args.action == "status":
                 print(f"Enrolled at {entry[0]} ({entry[1]})" if entry else "No enrollment.")
                 print("Collection is enabled in this environment."
                       if os.environ.get("SUTRA_IMPACT") == "1" else "Collection is disabled in this environment.")
             else:
-                print(json.dumps({"schema_version": 1, "integration": "hermes",
+                print(json.dumps({"schema_version": 1, "integration": batch[3],
                                   "hour": batch[0], "engine_version": batch[1],
                                   "counters": json.loads(batch[2])} if batch else
                                  {"schema_version": 1, "counters": {}}, indent=2))

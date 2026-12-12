@@ -119,6 +119,7 @@ def _read_payload() -> object:
 def main() -> int:
     try:
         sutra = load_sutra()
+        sutra.impact.start_adapter("claude-code")
         payload = _read_payload()
         if not isinstance(payload, dict) or "tool_response" not in payload:
             return _noop()

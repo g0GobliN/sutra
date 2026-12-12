@@ -73,6 +73,7 @@ def _read_payload() -> object:
 def main() -> int:
     try:
         sutra = load_sutra()
+        sutra.impact.start_adapter("codex")
         payload = _read_payload()
         if not isinstance(payload, dict):
             return _noop()

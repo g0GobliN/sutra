@@ -76,6 +76,7 @@ usage:
   sutra cache [--json] [--write-cost W --read-cost R --miss-cost M --reuses N]
   sutra stats [--file PATH] [--json]   (aggregate the durable savings log)
   sutra impact report [--days N] [--json]   (show opt-in impact measurements)
+  sutra impact sync                         (send queued aggregates for an active enrollment)
   sutra proxy [--host H] [--port P] [--upstream URL] [--verbose]
              (forward a host's requests through the request stage; point the host's
               base URL at it, e.g. ANTHROPIC_BASE_URL=http://127.0.0.1:8787)
