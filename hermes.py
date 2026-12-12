@@ -27,9 +27,9 @@ from .ui import print_error, print_info, print_success
 PLUGIN_NAME = "sutra"
 MARKER = ".sutra-generated"
 MANIFEST = "plugin.yaml"
-# Hermes prepares its isolated runtime on the first validation and can exceed
-# five minutes on a cold isolated home; allow that preparation to finish.
-VALIDATION_TIMEOUT = 600
+# A cold Hermes home can spend several minutes preparing its isolated runtime
+# during validation or during the dependency admission performed on enable.
+INSTALL_HOST_TIMEOUT = 600
 
 
 def binary() -> str | None:
@@ -318,16 +318,16 @@ def install(*, dry_run: bool = False) -> int:
         _restore(target, backup)
         print_error(f"could not install the Hermes plugin: {exc}")
         return 1
-    validation = _run(["plugins", "validate", str(target)], timeout=VALIDATION_TIMEOUT)
+    validation = _run(["plugins", "validate", str(target)], timeout=INSTALL_HOST_TIMEOUT)
     if validation is None or validation.returncode != 0:
         _restore(target, backup)
         print_error("Hermes rejected the plugin: "
-                    + _why(validation, VALIDATION_TIMEOUT))
+                    + _why(validation, INSTALL_HOST_TIMEOUT))
         return 1
-    enabled = _run(["plugins", "enable", PLUGIN_NAME], timeout=60)
+    enabled = _run(["plugins", "enable", PLUGIN_NAME], timeout=INSTALL_HOST_TIMEOUT)
     if enabled is None or enabled.returncode != 0:
         _restore(target, backup)
-        print_error("could not enable the Hermes plugin: " + _why(enabled, 60))
+        print_error("could not enable the Hermes plugin: " + _why(enabled, INSTALL_HOST_TIMEOUT))
         return 1
     if _enabled() is not True:
         _restore(target, backup)
@@ -384,10 +384,10 @@ def doctor() -> dict:
         report["probe"] = "the SUTRA Hermes plugin is not installed"
         return report
     report["installed"] = True
-    validation = _run(["plugins", "validate", str(target)], timeout=VALIDATION_TIMEOUT)
+    validation = _run(["plugins", "validate", str(target)], timeout=INSTALL_HOST_TIMEOUT)
     if validation is None or validation.returncode != 0:
         report["probe"] = ("Hermes validation failed: "
-                           + _why(validation, VALIDATION_TIMEOUT))
+                           + _why(validation, INSTALL_HOST_TIMEOUT))
         return report
     enabled = _enabled()
     report["enabled"] = enabled
