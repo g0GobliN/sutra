@@ -73,9 +73,9 @@ function loadNativeCore() {
 // that as a literal directory name, so it must be expanded here.
 function expandHome(value) {
   if (typeof value !== "string" || value === "") return ""
-  if (value !== "~" && !value.startsWith("~/")) return value
+  const { join, sep } = requireFromHere("node:path")
+  if (value !== "~" && !value.startsWith("~/") && !value.startsWith(`~${sep}`)) return value
   const { homedir } = requireFromHere("node:os")
-  const { join } = requireFromHere("node:path")
   return value === "~" ? homedir() : join(homedir(), value.slice(2))
 }
 

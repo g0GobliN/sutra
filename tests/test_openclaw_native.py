@@ -45,8 +45,8 @@ if (!expectCore) {
 const long = "The deployment failed because the database was unreachable. ".repeat(600)
 probe.readSeamLimits().then((limits) => {
   assert.ok(limits, "limits must resolve when the core is present")
-  assert.ok(!String(limits.storeDir).startsWith("~"),
-            "the store directory must be expanded, not a literal ~")
+  assert.equal(limits.storeDir, process.env.SUTRA_STORE_DIR,
+               "the native path must use the same absolute store as Python")
   return probe.nativeCompress("bash", "native-probe", long)
 }).then((reply) => {
   assert.ok(reply, "the native path must answer for prose")
@@ -65,10 +65,15 @@ probe.readSeamLimits().then((limits) => {
 
 
 @pytest.fixture
-def plugin_dir(tmp_path):
+def plugin_dir(tmp_path, monkeypatch):
     """A rendered plugin, optionally with the binding beside it."""
     from sutra import openclaw
 
+    home = tmp_path / "user-home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("SUTRA_STORE_DIR", str(home / "store"))
     directory = tmp_path / "plugin"
     directory.mkdir()
     text = openclaw.render(

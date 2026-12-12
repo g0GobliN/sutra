@@ -150,9 +150,9 @@ function readSeamLimits() {
 // checkout when this was first wired. Expand it here.
 function expandHome(value) {
   if (typeof value !== "string" || value === "") return ""
-  if (value !== "~" && !value.startsWith("~/")) return value
+  const { join, sep } = require("node:path")
+  if (value !== "~" && !value.startsWith("~/") && !value.startsWith(`~${sep}`)) return value
   const { homedir } = require("node:os")
-  const { join } = require("node:path")
   return value === "~" ? homedir() : join(homedir(), value.slice(2))
 }
 
