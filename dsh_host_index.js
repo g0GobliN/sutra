@@ -161,6 +161,8 @@ function seam(config, args, stdin) {
         env: {
           ...process.env,
           PYTHONPATH: config.pythonPath || process.env.PYTHONPATH || '',
+          PYTHONIOENCODING: "utf-8",
+          PYTHONUTF8: "1",
           SUTRA_MODE: config.mode,
           SUTRA_STORE_DIR: join(config.home, 'store'),
           SUTRA_STATS_FILE: join(config.home, 'stats.jsonl'),
@@ -302,6 +304,8 @@ export function apply(ctx, rawConfig) {
         args: ['-m', 'sutra.mcp'],
         env: {
           PYTHONPATH: config.pythonPath || '',
+          PYTHONIOENCODING: "utf-8",
+          PYTHONUTF8: "1",
           SUTRA_MODE: config.mode,
           SUTRA_STORE_DIR: join(config.home, 'store'),
           SUTRA_STATS_FILE: join(config.home, 'stats.jsonl'),
@@ -316,7 +320,7 @@ export function apply(ctx, rawConfig) {
 
   // Report the wiring once, so a user can tell "installed" from "loaded".
   const probe = spawnSync(config.python, ['-m', 'sutra', 'doctor'], {
-    env: { ...process.env, PYTHONPATH: config.pythonPath || '' },
+    env: { ...process.env, PYTHONPATH: config.pythonPath || '', PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" },
     encoding: 'utf8',
     timeout: config.timeoutMs,
   })

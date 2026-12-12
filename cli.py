@@ -1447,7 +1447,11 @@ def _process_result(argv: list[str]) -> int:
     out: dict[str, object] = {"texts": rewritten, "changed": changed}
     if args.explain:
         out["decisions"] = decisions
-    print(json.dumps(out))
+    # ensure_ascii=True keeps the reply pure ASCII on the wire: middle dot
+    # becomes \u00b7, CJK becomes escapes, JSON.parse restores them exactly.
+    # Without it, Windows Python (cp1252 console) emits raw non-ASCII bytes
+    # that Node UTF-8 decoding turns into U+FFFD replacement characters.
+    print(json.dumps(out, ensure_ascii=True))
     return 0
 
 
