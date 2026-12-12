@@ -28,7 +28,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 
 /// Mirror of `engine._MARKER_BUDGET`.
-pub(crate) const MARKER_BUDGET: usize = 1_024;
+pub const MARKER_BUDGET: usize = 1_024;
 /// Mirror of `engine._SALIENT_MAX_BYTES` and `_SALIENT_LINE_BYTES`.
 const SALIENT_MAX_BYTES: usize = 1_024;
 const SALIENT_LINE_BYTES: usize = 400;
@@ -140,7 +140,7 @@ fn limits(max_bytes: usize, head_bytes: usize, tail_bytes: usize) -> (usize, usi
 /// marker reserve: one field's share of the document budget minus the room that
 /// field's own marker needs. Mirrors the per-field call in
 /// `engine._compress_json_values`, so the native head/tail window matches Python.
-pub(crate) fn limits_with_reserve(
+pub fn limits_with_reserve(
     max_bytes: usize,
     head_bytes: usize,
     tail_bytes: usize,
@@ -588,12 +588,12 @@ mod tests {
 
     #[test]
     fn a_json_document_is_declined() {
-        assert!(compress_plain(r#"{"a": 1}"#, 10, 6, 3, None, None, 0, false, false).is_none());
+        assert!(compress_plain(r#"{"sample": "structured payload"}"#, 10, 6, 3, None, None, 0, false, false).is_none());
     }
 
     #[test]
     fn a_traceback_is_declined() {
-        let text = format!("Traceback (most recent call last):\n{}", "x\n".repeat(900));
+        let text = format!("Traceback (most recent call last):\n{}", "x\n".repeat(13_000));
         assert!(
             compress_plain(&text, 24_576, 12_288, 6_144, None, None, 0, false, false).is_none()
         );
@@ -605,7 +605,7 @@ mod tests {
         for _ in 0..40 {
             text.push_str("same line\n");
         }
-        for i in 0..800 {
+        for i in 0..3_000 {
             text.push_str(&format!("filler {i}\n"));
         }
         let plan = compress_plain(
