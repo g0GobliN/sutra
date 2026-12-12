@@ -8,8 +8,7 @@ mod chars;
 mod compress;
 mod host;
 mod json_fields;
-#[path = "../../engine-rs/src/patch.rs"]
-mod patch;
+use sutra_core::patch;
 #[allow(dead_code)] // the port keeps helpers Python uses but Node does not expose yet
 #[path = "../../language-rs/src/port.rs"]
 mod port;

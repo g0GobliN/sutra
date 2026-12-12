@@ -1239,7 +1239,7 @@
         },
         "napi": {
           "status": "full",
-          "evidence": "rust/sutra-node/src/lib.rs:53 looks_like_patch napi function wraps engine-rs patch.rs; used by host.rs:281 search_layer",
+          "evidence": "rust/sutra-node/src/lib.rs:53 looks_like_patch napi function wraps sutra-core patch.rs; used by host.rs:281 search_layer",
           "note": "detection function exposed and used"
         }
       }
