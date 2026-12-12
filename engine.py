@@ -1133,7 +1133,30 @@ def _compress_impl(text: str, *, max_bytes: int | None = None, head_bytes: int |
         stats["rule"] = "json-kept"
         return text, stats
 
-    if cls.kind == KIND_TRACEBACK:
+    # Structured parsers keep first refusal for ordinary text. Tracebacks
+    # have their own tail budget and never enter the CLI parser registry.
+    traceback = cls.kind == KIND_TRACEBACK
+    parser = None if traceback else PARSER_REGISTRY.find(text)
+    if parser is None and reserve == _MARKER_BUDGET and _RUST_ELIDE is not None:
+        name = "compress_traceback" if traceback else "compress_plain"
+        planner = getattr(_RUST_ELIDE, name, None)
+        if planner is not None:
+            try:
+                plan = planner(
+                    text, max_bytes, head_bytes, tail_bytes,
+                    ref.id if ref else None, ref.field if ref else None,
+                    ref.ttl_hours if ref else 0,
+                )
+            except Exception:
+                logger.debug("sutra: native %s unavailable", name, exc_info=True)
+                plan = None
+            if plan is not None:
+                out, rule, omitted, deduped = plan
+                stats.update(compressed_bytes=len(out.encode("utf-8")), changed=out != text,
+                             rule=rule, omitted_bytes=omitted, partial=bool(omitted) or deduped)
+                return out, stats
+
+    if traceback:
         tb_head, tb_tail = _traceback_limits(max_bytes, head_bytes, tail_bytes, reserve)
         if tb_head + tb_tail <= 0:
             stats["rule"] = "budget-too-small"
@@ -1153,7 +1176,6 @@ def _compress_impl(text: str, *, max_bytes: int | None = None, head_bytes: int |
     # and traceback payloads have all returned above, so reaching here means
     # cls.kind == KIND_TEXT. Git diffs are already rejected by the KIND_PATCH
     # check above, so they never reach a parser.
-    parser = PARSER_REGISTRY.find(text)
     if parser is not None:
         try:
             result = parser.compress(text, ParserLimits(
@@ -1183,24 +1205,6 @@ def _compress_impl(text: str, *, max_bytes: int | None = None, head_bytes: int |
                              omitted_bytes=max(0, original_bytes - ob),
                              partial=True)
                 return out, stats
-
-    # Only unclaimed text with the standard marker budget is eligible.
-    # Structured parsers and nested JSON fields retain their own limits.
-    if parser is None and reserve == _MARKER_BUDGET and _RUST_ELIDE is not None:
-        try:
-            plan = _RUST_ELIDE.compress_plain(
-                text, max_bytes, head_bytes, tail_bytes,
-                ref.id if ref else None, ref.field if ref else None,
-                ref.ttl_hours if ref else 0,
-            )
-        except Exception:
-            logger.debug("sutra: native plain plan unavailable", exc_info=True)
-            plan = None
-        if plan is not None:
-            out, rule, omitted, deduped = plan
-            stats.update(compressed_bytes=len(out.encode("utf-8")), changed=out != text,
-                         rule=rule, omitted_bytes=omitted, partial=bool(omitted) or deduped)
-            return out, stats
 
     head, tail = _limits(max_bytes, head_bytes, tail_bytes, reserve)
     if head + tail <= 0:

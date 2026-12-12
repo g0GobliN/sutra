@@ -15,7 +15,7 @@
 //!   any payload carrying `\x1f`, which Python's `\s` matches and `regex`'s
 //!   does not;
 //! * JSON-shaped payloads (the document budget and re-encoding are Python's);
-//! * tracebacks (they use `_traceback_limits` and the frame pattern);
+//! * tracebacks (handled separately by compress_traceback);
 //! * payloads a structured parser claims (the 26 `parser.compress`
 //!   implementations are Python);
 //! * patches and whitespace-only payloads.
@@ -287,8 +287,14 @@ fn shape(line: &str) -> String {
     replaced.chars().take(160).collect()
 }
 
-/// `engine._salient_middle` with `pattern=None`.
-fn salient_middle(body: &str, limit: usize, suppressed: bool) -> String {
+fn frame_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r#"File "[^"\n]{1,256}", line \d{1,7}|^\s*at .*\(.*:\d+\)$"#).unwrap()
+    })
+}
+
+fn salient_middle(body: &str, limit: usize, suppressed: bool, traceback: bool) -> String {
     if limit == 0 || body.is_empty() || suppressed {
         return String::new();
     }
@@ -298,14 +304,15 @@ fn salient_middle(body: &str, limit: usize, suppressed: bool) -> String {
     let anchor = ANCHOR.get_or_init(|| {
         Regex::new("FAILED|ERROR|FATAL|CRITICAL|PANIC|AssertionError|Traceback").unwrap()
     });
-    if !anchor.is_match(body) {
+    if !traceback && !anchor.is_match(body) {
         return String::new();
     }
+    let pattern = if traceback { frame_re() } else { failure_re() };
     let mut matched: Vec<String> = Vec::new();
     // Stream the omitted region. A newline-dense input can have millions
     // of lines even when there are no failures to quote.
     for line in body.split_terminator('\n') {
-        if line.trim().is_empty() || !failure_re().is_match(line) {
+        if line.trim().is_empty() || !pattern.is_match(line) {
             continue;
         }
         matched.push(line.chars().take(SALIENT_LINE_BYTES).collect());
@@ -347,6 +354,54 @@ pub fn elide_middle(
     ref_field: Option<&str>,
     ttl_hours: u32,
 ) -> (String, usize, bool) {
+    elide(text, head_bytes, tail_bytes, reason, ref_id, ref_field, ttl_hours, false)
+}
+
+/// A traceback may quote unique frames, never arbitrary error prose from
+/// the middle of a chained exception.
+pub fn compress_traceback(
+    text: &str,
+    max_bytes: usize,
+    head_bytes: usize,
+    tail_bytes: usize,
+    ref_id: Option<&str>,
+    ref_field: Option<&str>,
+    ttl_hours: u32,
+) -> Option<Plan> {
+    let budget = max_bytes.saturating_sub(MARKER_BUDGET);
+    if budget < 64
+        || text.len() <= max_bytes
+        || text.len() > MAX_INPUT_BYTES
+        || !text.contains("Traceback (most recent call last):")
+        || !traceback_re().is_match(text)
+        || text.trim_start().starts_with(['{', '['])
+        || !simple_breaks(text)
+        || text.contains('\u{1f}') || text.contains('\x1b')
+    {
+        return None;
+    }
+    let reserve_head = (budget / 4).min(512);
+    let tail = tail_bytes.max(8192).min(budget - reserve_head);
+    let head = head_bytes.min(2048).min(budget - tail);
+    let (out, omitted, deduped) = elide(
+        text, head, tail, "traceback: error end kept", ref_id, ref_field, ttl_hours, true,
+    );
+    if omitted == 0 || out.len() >= text.len() {
+        return None;
+    }
+    Some(Plan { text: out, rule: "traceback", omitted, deduped })
+}
+
+fn elide(
+    text: &str,
+    head_bytes: usize,
+    tail_bytes: usize,
+    reason: &str,
+    ref_id: Option<&str>,
+    ref_field: Option<&str>,
+    ttl_hours: u32,
+    traceback: bool,
+) -> (String, usize, bool) {
     let raw = text.as_bytes();
     if head_bytes + tail_bytes == 0 || raw.len() <= head_bytes + tail_bytes {
         return (text.to_string(), 0, false);
@@ -377,7 +432,7 @@ pub fn elide_middle(
     let middle_text = std::str::from_utf8(middle).expect("kept slices are UTF-8");
 
     let mut suppressed = false;
-    if !tail_raw.is_empty() {
+    if !traceback && !tail_raw.is_empty() {
         let tail_text = std::str::from_utf8(tail_raw).expect("kept slices are UTF-8");
         let clean = ansi_re().replace_all(tail_text, "");
         let mut tail_lines = clean
@@ -396,6 +451,7 @@ pub fn elide_middle(
         middle_text,
         std::cmp::min(SALIENT_MAX_BYTES, head_owned.len() / 2),
         suppressed,
+        traceback,
     );
     let salient_part = if salient.is_empty() {
         String::new()
@@ -562,8 +618,21 @@ mod tests {
             "Traceback (most recent call last)",
             "module::case FAILED",
         ] {
-            assert_eq!(salient_middle(line, 512, false), line);
+            assert_eq!(salient_middle(line, 512, false, false), line);
         }
+    }
+
+    #[test]
+    fn traceback_only_quotes_frames_and_keeps_terminal_error() {
+        let frames = "  File \"repeated.py\", line 1, in loop\n".repeat(500);
+        let raw = format!(
+            "earlier\nTraceback (most recent call last):\n{frames}ERROR hidden\n  File \"rare.py\", line 42, in entry\n{frames}ValueError: final\n"
+        );
+        let plan = compress_traceback(&raw, 12000, 3000, 2000, None, None, 0).unwrap();
+        assert!(plan.text.contains("rare.py"));
+        assert!(!plan.text.contains("ERROR hidden"));
+        assert!(plan.text.ends_with("ValueError: final\n"));
+        assert!(compress_traceback(&raw.replace('\n', "\r\n"), 12000, 3000, 2000, None, None, 0).is_none());
     }
 
     fn log(lines: usize) -> String {

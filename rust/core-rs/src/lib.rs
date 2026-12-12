@@ -37,6 +37,23 @@ fn compress_plain(
 }
 
 #[pyfunction]
+#[pyo3(signature = (text, max_bytes, head_bytes, tail_bytes, ref_id=None, ref_field=None, ttl_hours=0))]
+fn compress_traceback(
+    text: &str,
+    max_bytes: usize,
+    head_bytes: usize,
+    tail_bytes: usize,
+    ref_id: Option<&str>,
+    ref_field: Option<&str>,
+    ttl_hours: u32,
+) -> Option<(String, String, usize, bool)> {
+    sutra_core::plain::compress_traceback(
+        text, max_bytes, head_bytes, tail_bytes, ref_id, ref_field, ttl_hours,
+    )
+    .map(|plan| (plan.text, plan.rule.to_string(), plan.omitted, plan.deduped))
+}
+
+#[pyfunction]
 fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
@@ -45,6 +62,7 @@ fn version() -> &'static str {
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(compress_plain, m)?)?;
     m.add_function(wrap_pyfunction!(elide_middle, m)?)?;
+    m.add_function(wrap_pyfunction!(compress_traceback, m)?)?;
     m.add_function(wrap_pyfunction!(version, m)?)?;
     Ok(())
 }
