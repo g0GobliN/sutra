@@ -54,10 +54,18 @@ def test_every_buried_clue_is_recovered():
 
 def test_recovery_costs_one_call_and_lands_below_the_original():
     rows = {r["case"]: r for r in bench.measure_recovery()}
-    buried = rows["8,000-line build log"]
+    buried = rows["12,000-line command output"]
     assert buried["recovery_calls"] == 1
     assert buried["clue_visible_in_compressed"] is False
     assert buried["bytes_to_clue"] < buried["original_bytes"]
+
+
+def test_compiler_error_is_visible_without_recovery():
+    rows = {r["case"]: r for r in bench.measure_recovery()}
+    build = rows["8,000-line build log"]
+    assert build["clue_visible_in_compressed"] is True
+    assert build["recovery_calls"] == 0
+    assert build["bytes_to_clue"] < build["original_bytes"]
 
 
 def test_the_patch_clue_is_visible_without_recovery():

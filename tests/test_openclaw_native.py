@@ -10,16 +10,15 @@ these tests pin both directions:
 * a payload a parser recognises still goes to Python, because the per-document
   parser limits are not modelled in Rust.
 
-The third one is the interesting case: `process_text` returns `None` for any
-payload `scan::try_find` matches, so a build log keeps the seam by design. A test
-that only checked "native is faster" would have missed that the binding declines
-half the traffic.
+A numeric build progress prefix does not identify a parser. Verify that the
+scanner actually recognizes the fallback fixture before testing delegation.
 """
 
 import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -52,10 +51,16 @@ probe.readSeamLimits().then((limits) => {
   assert.ok(reply, "the native path must answer for prose")
   assert.equal(reply.changed, true)
   assert.equal(typeof reply.text, "string")
-  // A parser-shaped payload must be declined, so Python keeps its limits.
+  // Numeric progress prefixes are ordinary text, not JSON arrays.
   const build = Array.from({ length: 1200 },
     (_, i) => `[${String(i).padStart(5, "0")}/08000] Compiling src/module_${i}.c`).join("\\n")
   return probe.nativeCompress("bash", "native-probe", build)
+}).then((progress) => {
+  assert.ok(progress?.changed, "progress output should be handled natively")
+  const ansible = Array.from({ length: 1200 },
+    (_, i) => "host-" + i + ' | SUCCESS => {"changed": false}').join("\\n")
+  assert.ok(core.find(ansible).some(([name]) => name === "ansible"))
+  return probe.nativeCompress("bash", "native-probe", ansible)
 }).then((declined) => {
   assert.equal(declined, undefined,
                "a parser-shaped payload must fall back to the subprocess")
@@ -77,9 +82,9 @@ def plugin_dir(tmp_path, monkeypatch):
     directory = tmp_path / "plugin"
     directory.mkdir()
     text = openclaw.render(
-        python=os.environ.get("PYTHON", "python3"),
+        python=os.environ.get("PYTHON", sys.executable),
         home=str(tmp_path / "home"),
-        pythonpath=str(REPO_ROOT),
+        pythonpath=str(REPO_ROOT.parent),
     )
     (directory / "plugin.js").write_text(text, encoding="utf-8")
     return directory
@@ -163,7 +168,7 @@ const prose = "The deployment failed because the database was unreachable. ".rep
 const output = { output: prose, title: "bash", metadata: { exit: 0 } }
 await hooks["tool.execute.after"]({ tool: "bash" }, output)
 assert.notEqual(output.output, prose, "the payload must be rewritten")
-assert.match(output.output, /\[sutra:/)
+assert.match(output.output, /\\[sutra:/)
 assert.equal(output.title, "bash")
 assert.equal(output.metadata.exit, 0)
 process.stdout.write(JSON.stringify({ ok: true }))
@@ -182,7 +187,7 @@ def test_the_opencode_plugin_rewrites_through_the_native_path(tmp_path):
     directory = tmp_path / "oc"
     directory.mkdir()
     (directory / "plugin.mjs").write_text(
-        opencode.render(python=os.environ.get("PYTHON", "python3"),
+        opencode.render(python=os.environ.get("PYTHON", sys.executable),
                         home=str(tmp_path / "home")),
         encoding="utf-8",
     )
