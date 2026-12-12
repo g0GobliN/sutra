@@ -58,7 +58,7 @@ fn failure_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"(?m)^[\s\x{1c}-\x{1f}]*(?:(?:FAILED|ERROR|FATAL|CRITICAL|PANIC)\b|(?:E[\s\x{1c}-\x{1f}]{1,4})?AssertionError\b|Traceback \(most recent call last\)|\S+::\S+[\s\x{1c}-\x{1f}]+FAILED\b)",
+            r"(?m)^[\s\x{1c}-\x{1f}]*(?:(?:FAILED|ERROR|FATAL|CRITICAL|PANIC)\b|(?:E[\s\x{1c}-\x{1f}]{1,4})?AssertionError\b|Traceback \(most recent call last\)|\S+::\S+[\s\x{1c}-\x{1f}]+FAILED\b|(?:[A-Za-z]:)?[^\s:\x{1c}-\x{1f}]{1,256}:[0-9]{1,8}(?::[0-9]{1,6})?: (?:fatal )?error: [^\s\x{1c}-\x{1f}])",
         )
         .unwrap()
     })
@@ -302,7 +302,7 @@ fn salient_middle(body: &str, limit: usize, suppressed: bool, traceback: bool) -
     // before dispatching a regex per line. False positives are harmless.
     static ANCHOR: OnceLock<Regex> = OnceLock::new();
     let anchor = ANCHOR.get_or_init(|| {
-        Regex::new("FAILED|ERROR|FATAL|CRITICAL|PANIC|AssertionError|Traceback").unwrap()
+        Regex::new("FAILED|ERROR|FATAL|CRITICAL|PANIC|AssertionError|Traceback|error: ").unwrap()
     });
     if !traceback && !anchor.is_match(body) {
         return String::new();
@@ -560,8 +560,17 @@ pub fn compress_plain(
         return Some(unchanged("diff-kept"));
     }
     let trimmed = text.trim_start();
-    if trimmed.starts_with('{') || trimmed.starts_with('[') {
+    // A progress prefix such as [003/400] cannot start a JSON array.
+    // Keep every other bracketed input on the document-aware path.
+    if trimmed.starts_with('{') {
         return None;
+    }
+    if trimmed.starts_with('[') {
+        static PROGRESS: OnceLock<Regex> = OnceLock::new();
+        let progress = PROGRESS.get_or_init(|| Regex::new(r"^\[[0-9]{1,12}/[0-9]{1,12}\] ").unwrap());
+        if !progress.is_match(trimmed) {
+            return None;
+        }
     }
     if traceback_re().is_match(text) || parser_claims {
         return None;
@@ -633,6 +642,17 @@ mod tests {
         assert!(!plan.text.contains("ERROR hidden"));
         assert!(plan.text.ends_with("ValueError: final\n"));
         assert!(compress_traceback(&raw.replace('\n', "\r\n"), 12000, 3000, 2000, None, None, 0).is_none());
+    }
+
+    #[test]
+    fn compiler_error_locations_are_required_and_repeated_shapes_are_skipped() {
+        let error = "src/main.c:123:4: error: undeclared";
+        assert_eq!(salient_middle(error, 512, false, false), error);
+        let repeated = format!("{error}\nsrc/main.c:125:6: error: undeclared");
+        assert!(salient_middle(&repeated, 512, false, false).is_empty());
+        for line in ["note: error: sample", "foo.c:3: warning: warning", "http://host:22: error: x"] {
+            assert!(salient_middle(line, 512, false, false).is_empty());
+        }
     }
 
     fn log(lines: usize) -> String {

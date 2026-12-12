@@ -720,3 +720,13 @@ def test_native_traceback_preserves_rare_frame_and_recovers_original(tmp_path, m
     assert native["text"].endswith("ValueError: final\n")
     assert (store / f"{native['id']}.txt").read_bytes() == body.encode()
     assert _node_process(body.replace("\n", "\r\n"), store) is None
+
+
+def test_build_progress_keeps_unique_compiler_error(tmp_path):
+    lines = [f"[{i:05d}/04000] Compiling src/module_{i}.c" for i in range(4000)]
+    lines[2000] = "src/parser.c:412:5: error: 'node' undeclared"
+    body = "\n".join(lines)
+    native = _node_process(body, tmp_path, ttl=168)
+    assert native is not None
+    assert lines[2000] in native["text"]
+    assert (tmp_path / f"{native['id']}.txt").read_bytes() == body.encode()

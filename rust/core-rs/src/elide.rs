@@ -175,7 +175,8 @@ pub fn elide_middle(
     let middle_end = raw.len() - tail_raw.len();
     let middle = std::str::from_utf8(&raw[head_raw.len()..middle_end])
         .map_err(|_| pyo3::exceptions::PyValueError::new_err("elided middle is not UTF-8"))?;
-    if failure_re().is_match(middle) {
+    // The conservative binding cannot quote a diagnostic from the middle.
+    if middle.contains("error: ") || failure_re().is_match(middle) {
         return Ok(None);
     }
     let head = std::str::from_utf8(head_raw)
