@@ -184,6 +184,41 @@ def test_the_host_path_does_not_rewrite_an_entry_that_is_already_there(tmp_path)
     assert data.stat().st_mtime_ns == stamp
 
 
+@pytest.mark.parametrize("damage", [
+    "bytes", "truncated", "metadata", "sha256", "id", "original_bytes", "expired", "bad-orphan",
+])
+def test_damaged_store_never_produces_a_recovery_marker(tmp_path, damage):
+    store = tmp_path / "store"
+    entry = _node_process(LOG, store)["id"]
+    data = store / f"{entry}.txt"
+    meta = store / f"{entry}.json"
+    if damage in ("bytes", "bad-orphan"):
+        data.write_bytes(b"!" + data.read_bytes()[1:])
+        if damage == "bad-orphan":
+            meta.unlink()
+    elif damage == "truncated":
+        data.write_bytes(b"incomplete")
+    elif damage == "metadata":
+        meta.write_text("broken")
+    else:
+        record = json.loads(meta.read_bytes())
+        if damage == "expired":
+            record["created_at"] = 1
+        else:
+            record[damage] = None
+        meta.write_text(json.dumps(record))
+    assert _node_process(LOG, store, ttl=1) is None
+
+
+def test_valid_orphan_gets_missing_metadata(tmp_path):
+    store = tmp_path / "store"
+    entry = _node_process(LOG, store)["id"]
+    meta = store / f"{entry}.json"
+    meta.unlink()
+    assert _node_process(LOG, store)["id"] == entry
+    assert json.loads(meta.read_bytes())["original_bytes"] == len(LOG.encode())
+
+
 def test_the_host_path_leaves_a_payload_it_cannot_store_alone(tmp_path):
     small = "a short payload that fits every budget"
     assert _node_process(small, tmp_path / "store") is None

@@ -1,9 +1,9 @@
 //! Commit a shared engine candidate to the Node adapter's recovery store.
 
-use sutra_core::pipeline::{process_text, Limits};
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use sutra_core::pipeline::{process_text, Limits};
 
 use sha2::{Digest, Sha256};
 
@@ -40,19 +40,48 @@ fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     result
 }
 
-/// Retain `text` under `id` so `sutra restore` can return it.
-///
-/// An entry that is already on disk is left alone: ids are content-addressed,
-/// so equal bytes are the same entry and the file must not be rewritten. A
-/// reader needs both files, so the pair counts as present only when both are
-/// there; a data file whose metadata never landed is completed rather than
-/// treated as an entry.
-fn retain(store: &Path, id: &str, text: &str, tool_name: &str, session_id: &str) -> bool {
+/// Never return a recovery marker for a stale or damaged entry. In
+/// particular, two matching filenames do not prove the original survived.
+fn matches_data(path: &Path, text: &str) -> std::io::Result<bool> {
+    let info = fs::symlink_metadata(path)?;
+    if !info.is_file() || info.len() != text.len() as u64 {
+        return Ok(false);
+    }
+    let mut file = fs::File::open(path)?;
+    let mut buffer = [0; 8192];
+    for chunk in text.as_bytes().chunks(buffer.len()) {
+        file.read_exact(&mut buffer[..chunk.len()])?;
+        if &buffer[..chunk.len()] != chunk {
+            return Ok(false);
+        }
+    }
+    Ok(file.read(&mut buffer)? == 0)
+}
+
+fn read_meta(path: &Path) -> Option<serde_json::Value> {
+    let info = fs::symlink_metadata(path).ok()?;
+    if !info.is_file() || info.len() > 65536 {
+        return None;
+    }
+    let file = fs::File::open(path).ok()?;
+    serde_json::from_reader(file.take(65537)).ok()
+}
+
+fn retain(
+    store: &Path,
+    id: &str,
+    text: &str,
+    tool_name: &str,
+    session_id: &str,
+    ttl_hours: u32,
+) -> bool {
     let data_path = store.join(format!("{}.txt", id));
     let meta_path = store.join(format!("{}.json", id));
-    if data_path.exists() && meta_path.exists() {
-        return true;
-    }
+    let existing = match matches_data(&data_path, text) {
+        Ok(true) => true,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
+        _ => return false,
+    };
     if fs::create_dir_all(store).is_err() {
         return false;
     }
@@ -64,6 +93,18 @@ fn retain(store: &Path, id: &str, text: &str, tool_name: &str, session_id: &str)
     let mut hex = String::with_capacity(64);
     for byte in digest {
         hex.push_str(&format!("{:02x}", byte));
+    }
+    if existing && meta_path.try_exists().unwrap_or(true) {
+        let Some(meta) = read_meta(&meta_path) else {
+            return false;
+        };
+        let Some(timestamp) = meta["created_at"].as_f64() else {
+            return false;
+        };
+        return meta["id"] == id
+            && meta["original_bytes"] == text.len()
+            && meta["sha256"] == hex
+            && (ttl_hours == 0 || created - timestamp <= f64::from(ttl_hours) * 3600.0);
     }
     let meta = serde_json::json!({
         "id": id,
@@ -77,7 +118,7 @@ fn retain(store: &Path, id: &str, text: &str, tool_name: &str, session_id: &str)
     // The data file lands first: a data file without metadata is invisible to
     // readers, while metadata without data would claim an entry that is not
     // there.
-    let created_data = if data_path.exists() {
+    let created_data = if existing {
         false
     } else {
         if write_atomic(&data_path, text.as_bytes()).is_err() {
@@ -107,7 +148,14 @@ pub fn process_and_retain(
 ) -> Option<Processed> {
     let store = store?;
     let candidate = process_text(text, limits)?;
-    if !retain(store, &candidate.id, text, tool_name, session_id) {
+    if !retain(
+        store,
+        &candidate.id,
+        text,
+        tool_name,
+        session_id,
+        limits.ttl_hours,
+    ) {
         return None;
     }
     Some(Processed {
