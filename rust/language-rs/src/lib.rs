@@ -1,4 +1,4 @@
-//! Python bindings for `language.py`: generated from the signatures in `port.rs` by rust-anything.
+//! Python bindings for `language.py`: backed by the shared wording module.
 //! Regenerate with `rust-anything refresh` after changing them.
 
 #![allow(clippy::too_many_arguments)]
@@ -8,7 +8,7 @@
 use pyo3::prelude::*;
 
 pub mod js;
-pub mod port;
+pub use sutra_core::wording as port;
 pub mod pyconv;
 pub mod pynum;
 

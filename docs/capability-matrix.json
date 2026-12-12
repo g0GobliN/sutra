@@ -9,8 +9,8 @@
   "cells": 320,
   "counts": {
     "full": 178,
-    "partial": 110,
-    "missing": 30,
+    "partial": 111,
+    "missing": 29,
     "unverified": 2
   },
   "surfaces": {
@@ -79,7 +79,7 @@
         },
         "napi": {
           "status": "partial",
-          "evidence": "rust/sutra-node/src/lib.rs:70 process_result takes mode, policy_mode, search_mode, search_passes, search_budget_ms, search_overhead, json_items, reuse and max_tokens; host.rs:314 process_text reproduces balanced-mode elision+formatting+wording byte for byte and declines any other mode or a max_tokens budget",
+          "evidence": "rust/sutra-node/src/lib.rs:70 process_result takes mode, policy_mode, search_mode, search_passes, search_budget_ms, search_overhead, json_items, reuse and max_tokens; pipeline.rs process_text reproduces balanced-mode elision+formatting+wording byte for byte and declines any other mode or a max_tokens budget",
           "note": "answers balanced mode exactly; declines off/aggressive/beast so the Python seam answers instead"
         }
       }
@@ -137,7 +137,7 @@
         },
         "napi": {
           "status": "partial",
-          "evidence": "rust/sutra-node/src/host.rs:314 process_text reproduces balanced-mode elision+formatting+wording byte for byte and declines any other mode or a max_tokens budget",
+          "evidence": "rust/sutra-core/src/pipeline.rs process_text reproduces balanced-mode elision+formatting+wording byte for byte and declines any other mode or a max_tokens budget",
           "note": "answers balanced mode exactly; declines off/aggressive/beast so the Python seam answers instead"
         }
       }
@@ -195,7 +195,7 @@
         },
         "napi": {
           "status": "partial",
-          "evidence": "rust/sutra-node/src/host.rs:314 process_text reproduces balanced-mode elision+formatting+wording byte for byte and declines any other mode or a max_tokens budget",
+          "evidence": "rust/sutra-core/src/pipeline.rs process_text reproduces balanced-mode elision+formatting+wording byte for byte and declines any other mode or a max_tokens budget",
           "note": "answers balanced mode exactly; declines off/aggressive/beast so the Python seam answers instead"
         }
       }
@@ -253,7 +253,7 @@
         },
         "napi": {
           "status": "partial",
-          "evidence": "rust/sutra-node/src/host.rs:314 process_text reproduces balanced-mode elision+formatting+wording byte for byte and declines any other mode or a max_tokens budget",
+          "evidence": "rust/sutra-core/src/pipeline.rs process_text reproduces balanced-mode elision+formatting+wording byte for byte and declines any other mode or a max_tokens budget",
           "note": "answers balanced mode exactly; declines off/aggressive/beast so the Python seam answers instead"
         }
       }
@@ -306,7 +306,7 @@
         },
         "dsh": {
           "status": "partial",
-          "evidence": "native path runs port::compress_text (the caveman wording pass) via rust/sutra-node/src/host.rs:297; Python seam runs full search",
+          "evidence": "native path runs port::compress_text (the caveman wording pass) via rust/sutra-core/src/pipeline.rs search_layer; Python seam runs full search",
           "note": "DSH does not gate caveman by mode; post-execute passes configured SUTRA_MODE"
         },
         "napi": {
@@ -427,7 +427,7 @@
         },
         "napi": {
           "status": "missing",
-          "evidence": "rust/sutra-node/src/host.rs:314 process_text / :312 render checks marker id and size only; no preserve.preservation_ok port",
+          "evidence": "rust/sutra-core/src/pipeline.rs process_text / candidate checks marker id and size only; no preserve.preservation_ok port",
           "note": "formatting passes are span-safe by construction but not SPC-checked"
         }
       }
@@ -480,12 +480,12 @@
         },
         "dsh": {
           "status": "partial",
-          "evidence": "Python seam applies SROF; native host.rs:314 process_text has no net-benefit check",
+          "evidence": "Python seam applies SROF; native pipeline.rs process_text has no net-benefit check",
           "note": "native path is size-only"
         },
         "napi": {
           "status": "missing",
-          "evidence": "rust/sutra-node/src/host.rs:314 process_text has no SROF",
+          "evidence": "rust/sutra-core/src/pipeline.rs process_text has no SROF",
           "note": "size-only decision"
         }
       }
@@ -538,12 +538,12 @@
         },
         "dsh": {
           "status": "partial",
-          "evidence": "Python seam applies SEOF; native host.rs:314 process_text has no SEOF",
+          "evidence": "Python seam applies SEOF; native pipeline.rs process_text has no SEOF",
           "note": "native path is size-only"
         },
         "napi": {
           "status": "missing",
-          "evidence": "rust/sutra-node/src/host.rs:314 process_text has no SEOF",
+          "evidence": "rust/sutra-core/src/pipeline.rs process_text has no SEOF",
           "note": "size-only decision"
         }
       }
@@ -596,12 +596,12 @@
         },
         "dsh": {
           "status": "partial",
-          "evidence": "Python seam applies SACE; native host.rs:314 process_text has no SACE",
+          "evidence": "Python seam applies SACE; native pipeline.rs process_text has no SACE",
           "note": "native path is size-only"
         },
         "napi": {
           "status": "missing",
-          "evidence": "rust/sutra-node/src/host.rs:314 process_text has no SACE",
+          "evidence": "rust/sutra-core/src/pipeline.rs process_text has no SACE",
           "note": "size-only decision"
         }
       }
@@ -654,12 +654,12 @@
         },
         "dsh": {
           "status": "partial",
-          "evidence": "Python seam applies SMESP; native host.rs:314 process_text has no SMESP",
+          "evidence": "Python seam applies SMESP; native pipeline.rs process_text has no SMESP",
           "note": "native path is size-only"
         },
         "napi": {
           "status": "missing",
-          "evidence": "rust/sutra-node/src/host.rs:314 process_text has no SMESP",
+          "evidence": "rust/sutra-core/src/pipeline.rs process_text has no SMESP",
           "note": "size-only decision"
         }
       }
@@ -717,7 +717,7 @@
         },
         "napi": {
           "status": "missing",
-          "evidence": "rust/sutra-node/src/host.rs:314 process_text applies one formatting pass and one wording pass; no pairs/triples",
+          "evidence": "rust/sutra-core/src/pipeline.rs process_text applies one formatting pass and one wording pass; no pairs/triples",
           "note": "no combination search in napi"
         }
       }
@@ -891,7 +891,7 @@
         },
         "napi": {
           "status": "unverified",
-          "evidence": "rust/sutra-core/src/plain.rs exists but its ANSI handling was not traced to the napi surface; host.rs:314 process_text does not call strip_ansi directly",
+          "evidence": "rust/sutra-core/src/plain.rs exists but its ANSI handling was not traced to the napi surface; pipeline.rs process_text does not call strip_ansi directly",
           "note": "no direct evidence ANSI is handled identically in the napi path"
         }
       }
@@ -1007,7 +1007,7 @@
         },
         "napi": {
           "status": "partial",
-          "evidence": "rust/sutra-node/src/host.rs:337 process_text runs compress_plain which performs head/tail elision and retains the original under a content-addressed id (host.rs:336 recovery_id, host.rs:190 retain)",
+          "evidence": "rust/sutra-core/src/pipeline.rs process_text runs compress_plain which performs head/tail elision and retains the original under a content-addressed id (pipeline.rs recovery_id, host.rs retain)",
           "note": "JSON/traceback/parser payloads bail to Python (host.rs:334); no traceback-salient or JSON-field elision in napi"
         }
       }
@@ -1060,13 +1060,13 @@
         },
         "dsh": {
           "status": "partial",
-          "evidence": "Python seam handles JSON; native host.rs:314 process_text has no json-fields/json-compact/json-kept",
+          "evidence": "Python seam handles JSON; native pipeline.rs process_text has no json-fields/json-compact/json-kept",
           "note": "native path elides JSON as plain text"
         },
         "napi": {
-          "status": "missing",
-          "evidence": "rust/sutra-node/src/host.rs:314 process_text has no JSON branch; it elides JSON documents as plain text with no field pointer and no json-kept guard",
-          "note": "no JSON handling in napi"
+          "status": "partial",
+          "evidence": "rust/sutra-core/src/json_fields.rs compress_json_document preserves the object and scopes the marker to one field",
+          "note": "other document shapes use the compatibility path"
         }
       }
     },
@@ -1123,7 +1123,7 @@
         },
         "napi": {
           "status": "partial",
-          "evidence": "rust/sutra-node/src/host.rs:314 process_text has no traceback-specific branch; traceback text is elided as plain text if no parser matches",
+          "evidence": "rust/sutra-core/src/pipeline.rs process_text has no traceback-specific branch; traceback text is elided as plain text if no parser matches",
           "note": "no traceback tail-min or salient lines in napi"
         }
       }
@@ -1176,12 +1176,12 @@
         },
         "dsh": {
           "status": "partial",
-          "evidence": "Python seam protects diffs; native host.rs:281 search_layer returns None for patches but compress_plain can still elide a patch's middle pre-search",
+          "evidence": "Python seam protects diffs; native pipeline.rs search_layer returns None for patches but compress_plain can still elide a patch's middle pre-search",
           "note": "native diff protection incomplete"
         },
         "napi": {
           "status": "partial",
-          "evidence": "rust/sutra-node/src/lib.rs:53 looks_like_patch exposed and host.rs:281 search_layer guards patches; compress_plain itself has no diff guard",
+          "evidence": "rust/sutra-node/src/lib.rs:53 looks_like_patch exposed and pipeline.rs search_layer guards patches; compress_plain itself has no diff guard",
           "note": "patch guard applies only in the search layer, not the initial elision"
         }
       }
@@ -1239,7 +1239,7 @@
         },
         "napi": {
           "status": "full",
-          "evidence": "rust/sutra-node/src/lib.rs:53 looks_like_patch napi function wraps sutra-core patch.rs; used by host.rs:281 search_layer",
+          "evidence": "rust/sutra-node/src/lib.rs:53 looks_like_patch napi function wraps sutra-core patch.rs; used by pipeline.rs search_layer",
           "note": "detection function exposed and used"
         }
       }
@@ -1297,7 +1297,7 @@
         },
         "napi": {
           "status": "missing",
-          "evidence": "rust/sutra-node/src/host.rs:314 process_text has no preservation_ok port; only marker/id/size guards",
+          "evidence": "rust/sutra-core/src/pipeline.rs process_text has no preservation_ok port; only marker/id/size guards",
           "note": "no protected-span validation in napi"
         }
       }
@@ -1355,7 +1355,7 @@
         },
         "napi": {
           "status": "partial",
-          "evidence": "rust/sutra-node/src/host.rs:314 process_text returns None (keep original) on any failure; native falls back to Python seam",
+          "evidence": "rust/sutra-core/src/pipeline.rs process_text returns None (keep original) on any failure; native falls back to Python seam",
           "note": "no span validation; size/marker guards only"
         }
       }
@@ -1413,7 +1413,7 @@
         },
         "napi": {
           "status": "partial",
-          "evidence": "rust/sutra-node/src/host.rs:190 retain writes entries to the store (with ttl_hours), but host.rs exposes no sutra_restore entry point; restore is Python CLI/MCP only",
+          "evidence": "rust/sutra-node/src/host.rs retain writes entries to the store (with ttl_hours), but host.rs exposes no sutra_restore entry point; restore is Python CLI/MCP only",
           "note": "napi retains originals but cannot restore them"
         }
       }
@@ -1466,12 +1466,12 @@
         },
         "dsh": {
           "status": "partial",
-          "evidence": "Python seam store; native host.rs:190 retain writes entries to the configured store dir (dsh_host_index.js seam SUTRA_STORE_DIR)",
+          "evidence": "Python seam store; native host.rs retain writes entries to the configured store dir (dsh_host_index.js seam SUTRA_STORE_DIR)",
           "note": "native retain has no TTL/quota/prune enforcement"
         },
         "napi": {
           "status": "partial",
-          "evidence": "rust/sutra-node/src/host.rs:190 retain writes data+meta files atomically and content-addresses by id; no TTL, quota, entry cap, or prune in napi",
+          "evidence": "rust/sutra-node/src/host.rs retain writes data+meta files atomically and content-addresses by id; no TTL, quota, entry cap, or prune in napi",
           "note": "writes entries but enforces no retention policy"
         }
       }
@@ -1529,7 +1529,7 @@
         },
         "napi": {
           "status": "missing",
-          "evidence": "rust/sutra-node/src/host.rs:314 process_text has no reuse cache",
+          "evidence": "rust/sutra-core/src/pipeline.rs process_text has no reuse cache",
           "note": "no reuse cache in napi"
         }
       }
@@ -1645,7 +1645,7 @@
         },
         "napi": {
           "status": "missing",
-          "evidence": "rust/sutra-node/src/host.rs:314 process_text has no telemetry",
+          "evidence": "rust/sutra-core/src/pipeline.rs process_text has no telemetry",
           "note": "no telemetry in napi"
         }
       }
@@ -1819,7 +1819,7 @@
         },
         "napi": {
           "status": "missing",
-          "evidence": "rust/sutra-node/src/host.rs:314 process_text has no ledger",
+          "evidence": "rust/sutra-core/src/pipeline.rs process_text has no ledger",
           "note": "no failure tracking in napi"
         }
       }
@@ -1832,7 +1832,7 @@
       "surfaces": {
         "engine": {
           "status": "full",
-          "evidence": "store.py:129 _write_lock (RLock) and :103 _ACCOUNTING_LOCK; reuse.py:49 _LOCK; optimize.py:97 _FENCE_LOCK; host temp uniqueness rust/sutra-node/src/host.rs:31 TEMP_COUNTER atomic",
+          "evidence": "store.py:129 _write_lock (RLock) and :103 _ACCOUNTING_LOCK; reuse.py:49 _LOCK; optimize.py:97 _FENCE_LOCK; host temp uniqueness rust/sutra-node/src/host.rs TEMP_COUNTER atomic",
           "note": ""
         },
         "cli": {
@@ -1877,7 +1877,7 @@
         },
         "napi": {
           "status": "partial",
-          "evidence": "in-process; TEMP_COUNTER atomic (host.rs:31) but host.rs:190 retain has no cross-call lock on the store",
+          "evidence": "in-process; TEMP_COUNTER atomic (host.rs:31) but host.rs retain has no cross-call lock on the store",
           "note": "store retention not locked in napi"
         }
       }

@@ -12,7 +12,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 pyo3 = { version = "0.30", features = ["extension-module", "abi3-py39"] }
-sutra-core = { path = "../sutra-core" }
+sutra-core = { path = "../sutra-core", features = ["pipeline"] }
 
 [profile.release]
 lto = "thin"

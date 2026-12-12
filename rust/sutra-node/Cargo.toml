@@ -11,10 +11,9 @@ crate-type = ["cdylib"]
 [dependencies]
 napi = { version = "3", default-features = false, features = ["napi8"] }
 napi-derive = "3"
-regex = "1.11"
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
 sha2 = "0.10"
-sutra-core = { path = "../sutra-core" }
+sutra-core = { path = "../sutra-core", features = ["pipeline"] }
 
 [build-dependencies]
 napi-build = "2"

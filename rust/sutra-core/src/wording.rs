@@ -354,8 +354,8 @@ fn dedupe_words(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
     while i < chars.len() {
-        if is_word_start(&chars, i)
-            && let Some((word_end, repeat_end)) = repeated_word(&chars, i)
+        if let Some((word_end, repeat_end)) = is_word_start(&chars, i)
+            .then(|| repeated_word(&chars, i)).flatten()
         {
             out.extend(chars[i..word_end].iter());
             i = repeat_end;
@@ -452,7 +452,7 @@ fn rewrite_line(text: &str) -> Result<String, String> {
     let capitalised_start = text.chars().next().is_some_and(|c| c.is_uppercase());
     let mut out = rewrite(text)?;
     let lowercase_start = out.chars().next().filter(|c| c.is_lowercase());
-    if capitalised_start && let Some(first) = lowercase_start {
+    if let Some(first) = lowercase_start.filter(|_| capitalised_start) {
         let rest = &out[first.len_utf8()..];
         out = format!("{}{rest}", first.to_uppercase());
     }
@@ -494,9 +494,7 @@ pub fn compress_text(text: String) -> Result<String, String> {
     let mut lines: Vec<String> = Vec::new();
     let mut fence: Option<&'static str> = None;
     for line in text.split('\n') {
-        if fence.is_none()
-            && let Some(marker) = is_fence_marker(line)
-        {
+        if let Some(marker) = fence.is_none().then(|| is_fence_marker(line)).flatten() {
             fence = Some(marker);
             lines.push(line.to_string());
             continue;
@@ -523,9 +521,7 @@ pub fn compress_tool_description(text: String) -> Result<String, String> {
     let mut lines: Vec<String> = Vec::new();
     let mut fence: Option<&'static str> = None;
     for line in text.split('\n') {
-        if fence.is_none()
-            && let Some(marker) = is_fence_marker(line)
-        {
+        if let Some(marker) = fence.is_none().then(|| is_fence_marker(line)).flatten() {
             fence = Some(marker);
             lines.push(line.to_string());
             continue;

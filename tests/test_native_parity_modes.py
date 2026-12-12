@@ -91,7 +91,7 @@ def _node_process(text: str, store: Path, *, mode: str, search_mode: str,
     )
     store.mkdir(parents=True, exist_ok=True)
     tf = store / "_input.txt"
-    tf.write_text(text, encoding="utf-8")
+    tf.write_bytes(text.encode("utf-8"))
     args = [
         "node", "-e", script, str(MODULE), str(tf),
         str(max_bytes), str(head), str(tail), str(store), str(ttl),
@@ -105,7 +105,7 @@ def _node_process(text: str, store: Path, *, mode: str, search_mode: str,
         "null" if max_tokens is None else str(max_tokens),
     ]
     out = subprocess.run(
-        args, check=True, capture_output=True, text=True,
+        args, check=True, capture_output=True, encoding="utf-8",
     )
     return json.loads(out.stdout)
 

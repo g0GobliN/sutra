@@ -3,7 +3,7 @@
 //! Mirrors `engine._compress_impl`'s JSON branch and `_compress_json_values`
 //! for the measured case: one JSON object with exactly one large string
 //! field. The field is elided with the same middle-elision plan Python
-//! renders (`compress::elide_middle`), the document is re-serialised with
+//! renders (`plain::elide_middle`), the document is re-serialised with
 //! `json.dumps(new_doc, ensure_ascii=False)` separators (`": "` and `", "`,
 //! key order preserved), and the result is adopted only when it re-parses as
 //! JSON, shrinks the document and fits the budget. Anything else declines:
@@ -15,7 +15,7 @@
 //! exceeds `max_bytes`.
 //!
 //! The JSON object path is tried *before* the parser scan in
-//! `host::process_text`. That is safe because no parser's line-start pattern
+//! `pipeline::process_text`. That is safe because no parser's line-start pattern
 //! matches a leading `{`, so a JSON object is never claimed by a parser, and
 //! the engine would never hand a JSON object to a parser either. A JSON
 //! document whose content contains parser-marker lines (e.g. `npm ERR!`) or
@@ -24,7 +24,7 @@
 //! parser.
 //!
 //! Byte equality with Python depends on the elision plan being byte
-//! identical (`compress::elide_middle` is the port pinned by
+//! identical (`plain::elide_middle` is the port pinned by
 //! `tests/test_engine_elide_rust.py`) and on the formatting/wording search
 //! passes running per-field inside this module (mirroring Python's
 //! `_apply_search` per field), then the document being re-encoded.
@@ -34,7 +34,7 @@
 
 use serde_json::Value;
 
-use crate::compress::{elide_middle, limits_with_reserve, MARKER_BUDGET, Plan};
+use crate::plain::{elide_middle, limits_with_reserve, MARKER_BUDGET, Plan};
 
 /// True when the document contains any floating-point number. Python's
 /// `json.dumps` re-serialises floats with its own rules (exponent
@@ -251,11 +251,11 @@ pub fn compress_json_document(
     // the string field are stripped before re-encoding). Only adopt when
     // strictly smaller; marker lines are never touched by either pass.
     let mut best_field = out.to_string();
-    let formatted = crate::host::format_passes(&out);
+    let formatted = crate::pipeline::format_passes(&out);
     if formatted.len() < best_field.len() {
         best_field = formatted;
     }
-    let spoken = crate::port::compress_text(best_field.clone())
+    let spoken = crate::wording::compress_text(best_field.clone())
         .unwrap_or_else(|_| best_field.clone());
     if spoken.len() < best_field.len() {
         best_field = spoken;
@@ -287,14 +287,14 @@ mod tests {
     use super::*;
 
     fn big_line(n: usize) -> String {
-        (0..n).map(|i| format!("src/tests/test_module_{i:03d}.py::{i} passed\n")).collect()
+        (0..n).map(|i| format!("src/tests/test_module_{i:03}.py::{i} passed\n")).collect()
     }
 
     #[test]
     fn a_single_large_field_is_elided_with_a_field_scoped_marker() {
-        let content = big_line(400);
+        let content = big_line(1200);
         let doc = format!(
-            r#"{"content": {}, "total_lines": 400, "file_size": {}}"#,
+            r#"{{"content": {}, "total_lines": 1200, "file_size": {}}}"#,
             serde_json::to_string(&content).unwrap(),
             content.len()
         );
@@ -302,7 +302,7 @@ mod tests {
         let plan = compress_json_document(&doc, 24_576, id, 168).expect("compressible");
         assert_eq!(plan.rule, "json-fields");
         assert!(plan.omitted > 0);
-        assert!(plan.text.contains(r#"field="/content""#));
+        assert!(serde_json::from_str::<Value>(&plan.text).unwrap()["content"].as_str().unwrap().contains(r#"field="/content""#));
         assert!(plan.text.contains(&format!("id={id}")));
         assert!(plan.text.contains("[sutra: partial ·"));
         assert!(serde_json::from_str::<Value>(&plan.text).is_ok());
@@ -311,7 +311,7 @@ mod tests {
 
     #[test]
     fn a_list_root_is_declined() {
-        let content = big_line(400);
+        let content = big_line(1200);
         let doc = format!(r#"[{{"content": {}}}]"#, serde_json::to_string(&content).unwrap());
         assert!(compress_json_document(&doc, 24_576, "su_x", 0).is_none());
     }
@@ -320,7 +320,7 @@ mod tests {
     fn zero_or_two_qualifying_fields_are_declined() {
         let small = r#"{"content": "small", "total_lines": 3}"#;
         assert!(compress_json_document(small, 24_576, "su_x", 0).is_none());
-        let content = big_line(400);
+        let content = big_line(1200);
         let cs = serde_json::to_string(&content).unwrap();
         let two = format!(r#"{{"content": {cs}, "log": {cs}}}"#);
         assert!(compress_json_document(&two, 24_576, "su_x", 0).is_none());
@@ -342,7 +342,7 @@ mod tests {
 
     #[test]
     fn key_order_and_non_target_fields_survive() {
-        let content = big_line(400);
+        let content = big_line(1200);
         let doc = format!(
             r#"{{"path": "/app/x.py", "content": {}, "total_lines": 400, "hint": "read_file"}}"#,
             serde_json::to_string(&content).unwrap()
@@ -362,7 +362,7 @@ mod tests {
         // Python's json.dumps re-serialises floats with exponent
         // normalisation (1e-5 -> 1e-05) or decimal form that may not match
         // serde_json's to_string. Decline all floats rather than diverge.
-        let content = big_line(400);
+        let content = big_line(1200);
         let cs = serde_json::to_string(&content).unwrap();
         for v in ["1.5e-9", "1e-5", "1e300", "1e16", "1.7976931348623157e308",
                   "1.0", "-0.0"] {
@@ -397,13 +397,11 @@ mod tests {
 
     #[test]
     fn an_over_cap_rewrite_is_declined() {
-        // A tiny budget: skeleton consumes most of it, the elided field
-        // output plus marker cannot fit max_bytes, so both Python and the
-        // native path decline.
-        let content = big_line(400);
-        let cs = serde_json::to_string(&content).unwrap();
-        let doc = format!(r#"{{"content": {cs}}}"#);
-        assert!(compress_json_document(&doc, 500, "su_x", 0).is_none());
+        // The non-target keys alone exceed the budget, even if the large field
+        // could be replaced by an empty string.
+        let mut doc = serde_json::json!({"content": big_line(1200)});
+        doc["x".repeat(500)] = Value::Null;
+        assert!(compress_json_document(&doc.to_string(), 500, "su_x", 0).is_none());
     }
 
     #[test]
