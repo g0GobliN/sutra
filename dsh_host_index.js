@@ -12,7 +12,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const name = 'dsh-sutra-host'
@@ -81,47 +81,20 @@ function loadNativeCore() {
   return nativeCore
 }
 
-/**
- * The limits and retention the seam would use, read once from it.
- *
- * The native path must rewrite a payload the same way the seam would, which
- * means the same budgets and the same retention window. `sutra config` prints
- * exactly the resolved values, so this asks it once per process and refuses to
- * answer natively until it has: an operator who set different limits must not
- * get a different rewrite from the compiled path.
- *
- * `undefined` means "not asked yet", `null` "could not be read".
- */
-let seamConfig
-let seamConfigAttempts = 0
-const SEAM_CONFIG_ATTEMPTS = 3
-
-async function readSeamConfig(config) {
-  if (seamConfig !== undefined) return seamConfig
-  if (seamConfigAttempts >= SEAM_CONFIG_ATTEMPTS) return null
-  seamConfigAttempts += 1
-  const reply = await seam(config, ['-m', 'sutra', 'config'], '')
-  if (!reply) return null
-  let resolved
-  try {
-    resolved = JSON.parse(reply)
-  } catch {
-    return null
+// Keep configuration local to this plugin instance. Concurrent first calls
+// share the lookup, and a transient failure can be retried on the next call.
+function nativeSettings(config) {
+  let pending
+  let attempts = 0
+  return async () => {
+    if (pending) return pending
+    if (attempts >= 3) return null
+    attempts += 1
+    pending = seam(config, ['-m', 'sutra', 'config', '--json'], '')
+    const resolved = await pending
+    if (!resolved) pending = undefined
+    return resolved
   }
-  const numbers = ['max_bytes', 'head_bytes', 'tail_bytes', 'store_ttl_hours']
-  if (!numbers.every((key) => Number.isInteger(resolved?.[key]))) return null
-  // The seam's store is `home/store`; the configured directory is the one
-  // `sutra restore` reads, so an operator who moved it must be honoured. An
-  // empty answer means no entry can be written, which is a decline, not a guess.
-  const storeDir = typeof resolved.store_dir === 'string' && resolved.store_dir ? resolved.store_dir : join(config.home, 'store')
-  seamConfig = {
-    maxBytes: resolved.max_bytes,
-    headBytes: resolved.head_bytes,
-    tailBytes: resolved.tail_bytes,
-    ttlHours: resolved.store_ttl_hours,
-    storeDir,
-  }
-  return seamConfig
 }
 
 /**
@@ -133,20 +106,39 @@ async function readSeamConfig(config) {
  */
 function nativeProcess(config, exec, text, session, limits) {
   const core = config.native ? loadNativeCore() : null
-  if (!core || typeof core.processResult !== 'function') return null
-  if (!limits) return null
+  if (!core || typeof core.processResult !== 'function' || typeof core.processResultArity !== 'function') return null
+  if (!limits || limits.store_enabled !== true || !limits.store_dir) return null
+  const numbers = ['max_bytes', 'head_bytes', 'tail_bytes', 'store_ttl_hours',
+    'store_max_entry_bytes', 'store_max_bytes', 'search_passes', 'search_budget_ms', 'json_items']
+  if (!numbers.every(key => Number.isSafeInteger(limits[key]) && limits[key] >= 0)) return null
+  if (Buffer.byteLength(text) > Math.min(limits.store_max_entry_bytes, limits.store_max_bytes)) return null
+  // Session reads need the call index written by process-result. Commands
+  // cannot be replayed and can use the local native store directly.
+  if (session && exec.arguments !== undefined && !['terminal', 'bash', 'pwsh'].includes(exec.name)) return null
   try {
+    if (core.processResultArity() < 18) return null
     const reply = core.processResult(
       text,
-      limits.maxBytes,
-      limits.headBytes,
-      limits.tailBytes,
-      limits.storeDir,
-      limits.ttlHours,
+      limits.max_bytes,
+      limits.head_bytes,
+      limits.tail_bytes,
+      // The config command abbreviates home paths. Use the same absolute
+      // location this instance passes to Python and the MCP recovery service.
+      join(config.home, 'store'),
+      limits.store_ttl_hours,
       exec.name ?? '',
       session,
+      limits.mode,
+      limits.policy_mode,
+      limits.search_mode,
+      limits.search_passes,
+      limits.search_budget_ms,
+      limits.search_overhead,
+      limits.json_items,
+      limits.reuse,
+      limits.max_tokens,
     )
-    return reply?.changed ? reply : null
+    return reply?.changed && typeof reply.text === 'string' ? reply : null
   } catch {
     return null
   }
@@ -213,9 +205,12 @@ function textBlocks(content) {
 
 export function apply(ctx, rawConfig) {
   const config = { ...DEFAULTS, ...(rawConfig ?? {}) }
+  config.home = resolve(config.home)
   // An operator can turn the compiled core on without editing the config, the
   // same way the Python switches work; an explicit config value still wins.
   if (rawConfig?.native === undefined) config.native = envFlag('SUTRA_NODE_NATIVE', false)
+
+  const readSettings = nativeSettings(config)
 
   ctx.on('tools/pre-execute', async (exec, next) => {
     // Ask the store first: a deny means the downstream chain never runs, so
@@ -245,7 +240,8 @@ export function apply(ctx, rawConfig) {
     const decision = await next()
     try {
       if (decision.kind !== 'accept') return decision
-      // An accepted decision carries no content; the result does.
+      // A structured replacement cannot also carry a content replacement.
+      if (Object.hasOwn(decision, 'value')) return decision
       const source = Array.isArray(result?.content) ? result.content : []
       const blocks = textBlocks(source)
       const big = blocks.filter(({ block }) => block.text.length >= config.minTextBytes)
@@ -256,8 +252,8 @@ export function apply(ctx, rawConfig) {
       // and the Python seam knows which of them may be recorded. The limits
       // come from the seam so both paths rewrite the same payloads the same
       // way; before that answer exists the seam keeps the stage.
-      if (big.length === 1 && config.native) {
-        const limits = await readSeamConfig(config)
+      if (blocks.length === 1 && config.native && loadNativeCore()) {
+        const limits = await readSettings()
         const native = limits ? nativeProcess(config, exec, big[0].block.text, sessionId, limits) : null
         if (native !== null) {
           const content = source.slice()

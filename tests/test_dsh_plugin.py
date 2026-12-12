@@ -12,6 +12,7 @@ import form are the host's, not the repository's.
 
 import json
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -70,10 +71,15 @@ def _bundle(tmp_path):
     return root
 
 
-def _run(tmp_path, home, body, *, python=None):
+def _run(tmp_path, home, body, *, python=None, native=False):
     """Load the bundle under a stub host and run one scenario in it."""
     node = shutil.which("node")
     bundle = _bundle(tmp_path)
+    if native:
+        binding = Path(_source_bundle()).parent / "rust" / "sutra-node" / "sutra_node.node"
+        if not binding.is_file():
+            pytest.skip("requires the compiled Node binding")
+        shutil.copyfile(binding, bundle / binding.name)
     library = _library(tmp_path)
     script = tmp_path / "scenario.mjs"
     script.write_text(
@@ -92,6 +98,7 @@ def _run(tmp_path, home, body, *, python=None):
         f"  pythonPath: {json.dumps(str(library))},\n"
         f"  home: {json.dumps(str(home))},\n"
         '  mode: "balanced",\n'
+        f"  native: {json.dumps(native)},\n"
         "  minTextBytes: 8,\n"
         "})\n"
         "for (const name of ['tools/post-execute', 'tools/pre-execute']) {\n"
@@ -216,3 +223,32 @@ def test_an_interpreter_that_cannot_start_leaves_both_stages_alone(tmp_path):
     report = json.loads(finished.stdout.strip().splitlines()[-1])
     assert report["after"] == "x", "an unreachable seam must not edit the result"
     assert report["before"] == "allow", "an unreachable seam must not block a call"
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_native_dispatch_uses_the_profile_store_and_respects_storage_settings(
+        tmp_path, monkeypatch, enabled):
+    home = tmp_path / "isolated"
+    monkeypatch.setenv("SUTRA_STORE", "1" if enabled else "0")
+    body = """
+import diagnostics from 'node:diagnostics_channel'
+const children = []
+diagnostics.channel('child_process').subscribe(({process}) => children.push(process))
+const text = Array.from({length: 1000}, (_, i) => 'worker ' + i + ' emitted a sample line of output').join('\\n')
+const exec = {name: 'terminal', arguments: {}, agent: {session: {id: 'local'}}}
+const result = {content: [{type:'text', text}]}
+const post = handlers['tools/post-execute']
+const decision = await post(exec, result, async () => ({kind:'accept'}))
+const id = decision.content?.[0]?.text?.match(/id=(su_[0-9a-f]{32})/)?.[1]
+say({id, calls: children.map(child => child.spawnargs[3]), text})
+"""
+    finished = _run(tmp_path, home, body, native=True)
+    assert finished.returncode == 0, finished.stderr
+    report = json.loads(finished.stdout.strip().splitlines()[-1])
+    if enabled:
+        assert report["calls"] == ["config"]
+        data = home / "store" / (report["id"] + ".txt")
+        assert data.read_bytes() == report["text"].encode()
+    else:
+        assert report["calls"] == ["config", "process-result"]
+        assert "id" not in report
+        assert not list((home / "store").glob("su_*.txt"))
