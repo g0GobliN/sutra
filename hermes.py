@@ -61,7 +61,8 @@ def _run(args: list[str], timeout: int = 90):
         return None
     try:
         return subprocess.run(
-            [executable, *args], capture_output=True, text=True,
+            [executable, *args], capture_output=True, encoding="utf-8", errors="replace",
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
             timeout=timeout, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         return None

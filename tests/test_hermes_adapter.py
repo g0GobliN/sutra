@@ -210,6 +210,15 @@ def test_real_hermes_plugin_round_trip_uses_an_isolated_home(tmp_path, monkeypat
     assert "removed" in capsys.readouterr().out
 
 
+def test_runner_decodes_hermes_utf8_on_any_locale(monkeypatch):
+    import sys
+
+    monkeypatch.setattr(hermes, "binary", lambda: sys.executable)
+    result = hermes._run(["-c", "import sys; sys.stdout.buffer.write(bytes.fromhex('e697a5ff'))"])
+    assert result.returncode == 0
+    assert result.stdout == "\u65e5\ufffd"
+
+
 def test_cli_doctor_accepts_hermes(isolated, monkeypatch, capsys):
     _fake_runner(monkeypatch)
     assert cli.main(["doctor", "--client", "hermes", "--json"]) == 1
