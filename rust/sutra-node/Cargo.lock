@@ -434,6 +434,8 @@ name = "sutra-core"
 version = "0.1.0"
 dependencies = [
  "regex",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -443,7 +445,6 @@ dependencies = [
  "napi",
  "napi-build",
  "napi-derive",
- "regex",
  "serde_json",
  "sha2",
  "sutra-core",

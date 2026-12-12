@@ -7,6 +7,7 @@ back to the pure-Python implementation when the compiled module is absent.
 from . import _native
 
 looks_like_patch = _native.looks_like_patch
+plan_balanced = _native.plan_balanced
 version = _native.version
 
-__all__ = ["looks_like_patch", "version"]
+__all__ = ["looks_like_patch", "plan_balanced", "version"]

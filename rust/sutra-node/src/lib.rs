@@ -1,18 +1,7 @@
 //! Node bindings for the parts of the SUTRA core that are pure text.
 
-#[allow(dead_code)] // the scanner compile-time constants are used by scan.rs
-#[path = "../../parsers-rs/src/chars.rs"]
-mod chars;
-use sutra_core::plain as compress;
 mod host;
-mod json_fields;
-use sutra_core::patch;
-#[allow(dead_code)] // the port keeps helpers Python uses but Node does not expose yet
-#[path = "../../language-rs/src/port.rs"]
-mod port;
-#[allow(dead_code)] // ORDER is the parser registry the differential test pins
-#[path = "../../parsers-rs/src/scan.rs"]
-mod scan;
+use sutra_core::{patch, pipeline, scan, wording as port};
 
 use napi_derive::napi;
 
@@ -44,7 +33,7 @@ pub fn word_in(text: String, word: String) -> bool {
 /// pin them against `optimize.default_strategies()`.
 #[napi]
 pub fn format_passes(text: String) -> String {
-    host::format_passes(&text)
+    pipeline::format_passes(&text)
 }
 
 #[napi]
@@ -108,7 +97,7 @@ pub fn process_result(
     // budget that shrinks the byte budget. Decline anything it cannot match
     // exactly; the caller then uses the Python seam and the host still gets the
     // right answer.
-    if !host::configuration_is_reproducible(
+    if !pipeline::configuration_is_reproducible(
         mode.as_deref(),
         policy_mode.as_deref(),
         search_mode.as_deref(),
@@ -126,13 +115,15 @@ pub fn process_result(
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(std::path::PathBuf::from);
-    host::process_text(
+    host::process_and_retain(
         &text,
-        max_bytes as usize,
-        head_bytes as usize,
-        tail_bytes as usize,
+        pipeline::Limits {
+            max_bytes: max_bytes as usize,
+            head_bytes: head_bytes as usize,
+            tail_bytes: tail_bytes as usize,
+            ttl_hours,
+        },
         store_path.as_deref(),
-        ttl_hours,
         tool_name.as_deref().unwrap_or(""),
         session_id.as_deref().unwrap_or(""),
     )
