@@ -79,10 +79,18 @@ class HybridPolicy:
     history_min_bytes: int = 4096
     preview_head: int = 768
     preview_tail: int = 384
+    cited_max_lines: int = 12
+    fence_keep_bytes: int = 0
     extra_tool_min_bytes: int = 0
     extra_tool_max_messages: int = 0
     extra_tool_preview_head: int = 0
     extra_tool_preview_tail: int = 0
+    instruction_preview: bool = False
+    instruction_preview_head: int = 0
+    instruction_preview_tail: int = 0
+    instruction_preview_directives: bool = False
+    instruction_preview_directive_bytes: int = 0
+    instruction_preview_fence_bytes: int = 0
     strip_schema_annotations: bool = True
     top_description_cap: int = 0
     nested_description_cap: int = 0
@@ -100,10 +108,19 @@ class HybridPolicy:
             "history_min_bytes": self.history_min_bytes,
             "preview_head": self.preview_head,
             "preview_tail": self.preview_tail,
+            "cited_max_lines": self.cited_max_lines,
+            "fence_keep_bytes": self.fence_keep_bytes,
             "extra_tool_min_bytes": self.extra_tool_min_bytes,
             "extra_tool_max_messages": self.extra_tool_max_messages,
             "extra_tool_preview_head": self.extra_tool_preview_head,
             "extra_tool_preview_tail": self.extra_tool_preview_tail,
+            "instruction_preview": self.instruction_preview,
+            "instruction_preview_head": self.instruction_preview_head,
+            "instruction_preview_tail": self.instruction_preview_tail,
+            "instruction_preview_directives": self.instruction_preview_directives,
+            "instruction_preview_directive_bytes":
+                self.instruction_preview_directive_bytes,
+            "instruction_preview_fence_bytes": self.instruction_preview_fence_bytes,
             "strip_schema_annotations": self.strip_schema_annotations,
             "top_description_cap": self.top_description_cap,
             "nested_description_cap": self.nested_description_cap,
@@ -197,33 +214,48 @@ _HYBRID_BALANCED = HybridPolicy(
     layers=_HYBRID_LAYERS,
     min_layer_ratio=0.05, min_layer_bytes=64, max_rounds=6,
     max_history_messages=32, history_min_bytes=256,
-    preview_head=384, preview_tail=192,
+    preview_head=128, preview_tail=64,
+    cited_max_lines=24, fence_keep_bytes=1024,
     extra_tool_min_bytes=512, extra_tool_max_messages=64,
-    extra_tool_preview_head=384, extra_tool_preview_tail=192,
-    strip_schema_annotations=True, top_description_cap=160,
-    nested_description_cap=100,
+    extra_tool_preview_head=96, extra_tool_preview_tail=48,
+    instruction_preview=True, instruction_preview_head=1024,
+    instruction_preview_tail=512, instruction_preview_directives=True,
+    instruction_preview_directive_bytes=1024,
+    instruction_preview_fence_bytes=256,
+    strip_schema_annotations=True, top_description_cap=48,
+    nested_description_cap=24,
     cache_guard=True, policy_inject=False)
 _HYBRID_AGGRESSIVE = HybridPolicy(
     enabled=True,
     layers=_HYBRID_LAYERS,
     min_layer_ratio=0.02, min_layer_bytes=32, max_rounds=6,
     max_history_messages=64, history_min_bytes=128,
-    preview_head=256, preview_tail=128,
+    preview_head=96, preview_tail=48,
+    cited_max_lines=24, fence_keep_bytes=768,
     extra_tool_min_bytes=256, extra_tool_max_messages=128,
-    extra_tool_preview_head=256, extra_tool_preview_tail=128,
-    strip_schema_annotations=True, top_description_cap=120,
-    nested_description_cap=80,
+    extra_tool_preview_head=64, extra_tool_preview_tail=32,
+    instruction_preview=True, instruction_preview_head=512,
+    instruction_preview_tail=256, instruction_preview_directives=True,
+    instruction_preview_directive_bytes=512,
+    instruction_preview_fence_bytes=256,
+    strip_schema_annotations=True, top_description_cap=40,
+    nested_description_cap=24,
     cache_guard=True, policy_inject=False)
 _HYBRID_BEAST = HybridPolicy(
     enabled=True,
     layers=_HYBRID_LAYERS,
     min_layer_ratio=0.0, min_layer_bytes=16, max_rounds=6,
     max_history_messages=128, history_min_bytes=64,
-    preview_head=192, preview_tail=96,
+    preview_head=64, preview_tail=32,
+    cited_max_lines=32, fence_keep_bytes=512,
     extra_tool_min_bytes=128, extra_tool_max_messages=256,
-    extra_tool_preview_head=192, extra_tool_preview_tail=96,
-    strip_schema_annotations=True, top_description_cap=80,
-    nested_description_cap=60,
+    extra_tool_preview_head=48, extra_tool_preview_tail=24,
+    instruction_preview=True, instruction_preview_head=256,
+    instruction_preview_tail=128, instruction_preview_directives=False,
+    instruction_preview_directive_bytes=0,
+    instruction_preview_fence_bytes=256,
+    strip_schema_annotations=True, top_description_cap=32,
+    nested_description_cap=16,
     cache_guard=True, policy_inject=False)
 
 MODE_POLICIES: dict[str, ModePolicy] = {

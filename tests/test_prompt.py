@@ -1350,3 +1350,42 @@ def test_a_trim_below_the_savings_floor_is_refused(tmp_path):
     assert accepted.changed is True
     assert accepted.elided == 1
     assert accepted.bytes_after < accepted.bytes_before
+
+
+def test_host_retainer_ids_are_stable_content_addressed_and_reject_mismatch(
+        tmp_path):
+    import hashlib
+    payload = host_body(4_000)
+    expected_id = "su_" + hashlib.sha256(
+        payload.encode("utf-8")).hexdigest()[:32]
+    first_handle = store_at(tmp_path)
+    first_marker = prompt.host_retainer(store=first_handle)(payload)
+    assert first_marker is not None
+    assert entry_ids(first_marker) == [expected_id]
+    assert first_handle.read_bytes(
+        first_handle.get(expected_id).entry).decode() == payload
+
+    # A fresh store handle and retainer in the same directory reuse the id
+    # and the exact bytes without retaining a second copy.
+    second_handle = prompt.host_retainer(store=store_at(tmp_path))(payload)
+    assert second_handle is not None
+    assert entry_ids(second_handle) == [expected_id]
+    assert store_at(tmp_path).usage()[0] == 1
+
+    # Clearing the process memo still yields the same deterministic marker.
+    prompt._RETAINED.clear()
+    reloaded = prompt.host_retainer(store=store_at(tmp_path))(payload)
+    assert reloaded is not None and entry_ids(reloaded) == [expected_id]
+
+    # A readable entry under the content-addressed id holding other bytes is
+    # never overwritten; retention fails closed instead.
+    store_module = plugin_module("store")
+    other_dir = tmp_path / "mismatch"
+    other_handle = store_module.Store(store_module.StoreConfig(
+        directory=str(other_dir)))
+    assert other_handle.put("different bytes", tool_name="request",
+                            entry_id=expected_id) is not None
+    assert prompt.host_retainer(store=other_handle)(payload) is None
+    entry = other_handle.get(expected_id)
+    assert entry.status == "ok"
+    assert other_handle.read_bytes(entry.entry) == b"different bytes"

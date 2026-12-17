@@ -219,6 +219,7 @@ def host_retainer(*, session_id: str | None = None, store: Any = None):
             directory = str(getattr(handle, "dir", ""))
             digest = hashlib.sha256(
                 text.encode("utf-8", "surrogatepass")).hexdigest()
+            entry_id = "su_" + digest[:32]
             key = (directory, digest)
             # Single flight per payload: two sessions retaining the same body
             # at the same moment must agree on one id, or the two conversations
@@ -230,7 +231,8 @@ def host_retainer(*, session_id: str | None = None, store: Any = None):
                     return _host_marker(cached)
                 _RETAINED.pop(key, None)
                 entry = handle.put(
-                    text, tool_name="request", session_id=session_id or "")
+                    text, tool_name="request", session_id=session_id or "",
+                    entry_id=entry_id)
                 if entry is None:
                     return None
                 memo[digest] = entry.id
