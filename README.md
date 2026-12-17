@@ -21,8 +21,8 @@
 
 <table align="center">
 <tr>
-<td width="25%"><h3>90.4–90.9% fewer tokens</h3>request-wide combined fixture<br><sub>30,688 → 2,805–2,955 <code>o200k_base</code> tokens; 24/24 exact restores; deterministic offline</sub></td>
-<td width="25%"><h3>64–71% fewer tokens</h3>full-prompt aggregate over 8 local Hermes sessions<br><sub>rich 64.1–66.3% · content-only 68.2–70.6%; offline <code>o200k_base</code></sub></td>
+<td width="25%"><h3>90.7–91.1% fewer tokens</h3>request-wide combined fixture<br><sub>30,688 → 2,720–2,869 <code>o200k_base</code> tokens; 24/24 exact restores; deterministic offline</sub></td>
+<td width="25%"><h3>64–71% fewer tokens</h3>full-prompt aggregate over 8 local Hermes sessions<br><sub>rich 64.6–66.8% · content-only 68.7–71.1%; offline <code>o200k_base</code></sub></td>
 <td width="25%"><h3>55.2% fewer tokens</h3>across 8 tool-output fixtures<br><sub>54.3% fewer bytes; 8/8 clues recoverable; patches and JSON array protected</sub></td>
 <td width="25%"><h3>61.9–72.9% lower list cost</h3>realistic 4-turn live pipeline A/B<br><sub>4-turn synthetic conversation; 16 calls; list cost, not a billing forecast; one sample per cell</sub></td>
 </tr>
@@ -104,9 +104,9 @@ sutra-tui
 | Mode | Bytes before → after | `o200k_base` tokens before → after | Token cut | Exact recoveries |
 |---|---:|---:|---:|---:|
 | `off` | 143,459 → 143,459 | 30,688 → 30,688 | 0.00% | 0/0 |
-| `balanced` | 143,459 → 9,937 | 30,688 → 2,955 | 90.371% | 24/24 |
-| `aggressive` | 143,459 → 9,881 | 30,688 → 2,955 | 90.371% | 24/24 |
-| `beast` | 143,459 → 9,194 | 30,688 → 2,805 | 90.860% | 24/24 |
+| `balanced` | 143,459 → 9,695 | 30,688 → 2,869 | 90.651% | 24/24 |
+| `aggressive` | 143,459 → 9,639 | 30,688 → 2,869 | 90.651% | 24/24 |
+| `beast` | 143,459 → 8,952 | 30,688 → 2,720 | 91.137% | 24/24 |
 
 <p>Checks pass in every active mode: deterministic output; 24/24 marker restores exact; user task unchanged; tool-schema structure unchanged while <code>$schema</code> annotations are removed and descriptions compacted; fenced code intact; cited lines visible; instruction preview restored exact with its directive line visible; an existing preview re-previewed smaller with its marker preserved; single-line cited output restored exact; oversized cited fence closed, cited and restored exact.</p>
 
@@ -119,13 +119,13 @@ sutra-tui
 | Mode | Content-only saved | Rich saved | System tokens after | Catalog tokens after |
 |---|---:|---:|---:|---:|
 | `off` | 0.00% | 0.00% | 58,499 | 52,786 |
-| `balanced` | 68.24% | 64.13% | 780 | 15,036 |
-| `aggressive` | 69.60% | 65.41% | 772 | 15,036 |
-| `beast` | 70.56% | 66.32% | 440 | 15,036 |
+| `balanced` | 68.74% | 64.61% | 702 | 15,036 |
+| `aggressive` | 70.15% | 65.93% | 690 | 15,036 |
+| `beast` | 71.11% | 66.83% | 363 | 15,036 |
 
 The system and catalog columns are from one measured run; opaque keyed marker ids shift system-prompt tokens between runs, while all active modes land on the same catalog count because they apply the same 16/8-byte description caps.
 
-- **Fresh preview restore bytes verified against the stored original:** 319/319 `balanced`, 325/325 `aggressive`, 330/330 `beast` — 0 mismatches, 0 missing.
+- **Fresh preview restore bytes verified against the stored original:** 325/325 `balanced`, 331/331 `aggressive`, 336/336 `beast` — 0 mismatches, 0 missing.
 - **Instruction preview restore exact:** 8/8 in each active mode; 0 mismatches, 0 missing.
 - **Idempotent:** a second pass changed 0/8 sessions in every active mode, and `off` changed 0/8.
 - **Untouched:** user messages changed 0; protected `keep_last` tail changed 0; protocol metadata changed 0; schema structure and key order unchanged across modes.
@@ -209,7 +209,7 @@ The system and catalog columns are from one measured run; opaque keyed marker id
    - **`memory`:** string memory entries are prose-compacted under the preservation gate, with keys and non-text fields untouched.
    - **`policy`:** optional terse-output/minimal-code guidance is considered only when explicit expected-output benefit beats the added input and cache cost; it is idempotent and never overrides host, repository or user instructions.
 3. **Cost and contract gates decide.** Every non-policy layer must save enough relative weighted tokens and bytes, keep the request smaller and pass preservation; policy guidance is considered only when explicit expected-output benefit clears its added input and cache cost. The controller compares relative weighted token costs — uncached input, cached input, cache writes, output, restores and retries — and charges one cache-invalidation penalty on the final combined candidate (including initial tool-result trimming) when cache state is supplied. With warm session state, the already-sent prefix is replayed byte-for-byte and only appended messages are optimized. The final request must clear the mode's savings floor and beat the baseline objective.
-4. **Store writes happen only after selection.** Preview markers use reserved placeholders during evaluation; originals are retained and markers finalized only after the layer is selected and the final floor passes. Matching host-retainer ids are keyed by a per-store local secret, so they are stable on this installation without exposing a raw content fingerprint; engine recovery ids remain content-addressed truncated SHA-256 hashes. Both are validated as `su_` plus 32 lowercase hex characters. Engine-generated preview notices and host/duplicate markers are compact; the `[sutra: request copy ·` prefix, id grammar and `sutra_restore` pointer stay stable, and older marker and notice forms remain recognised.
+4. **Store writes happen only after selection.** Preview markers use reserved placeholders during evaluation; originals are retained and markers finalized only after the layer is selected and the final floor passes. Matching host-retainer ids are keyed by a per-store local secret, so they are stable on this installation without exposing a raw content fingerprint; engine recovery ids remain content-addressed truncated SHA-256 hashes. Both are validated as `su_` plus 32 lowercase hex characters. Engine-generated preview notices and host/duplicate markers are compact; a fresh host-marker preview folds the notice and marker into one header line (`[sutra: request copy · id="su_…" sutra_restore]`), and the `[sutra: request copy ·` prefix, id grammar and `sutra_restore` pointer stay stable while older separate marker and notice forms remain recognised.
 5. **The model gets signal, with a way back.** The host receives the smaller request. Markers quote the recovery id; `sutra_restore` serves bounded slices, literal search, field scope or verified full content with session ownership checks. Any error returns the original request or result unchanged.
 
 ## Modes

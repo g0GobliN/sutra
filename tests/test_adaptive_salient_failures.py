@@ -196,6 +196,48 @@ def _assert_markers_recoverable(handle, outbound, session_id, tool_ids,
         assert restored["content"] == raw_outputs[tag]
 
 
+def test_pipeline_combined_preview_header_restores_small_result(
+        tmp_path, monkeypatch):
+    monkeypatch.setenv("SUTRA_PROMPT_MIN_REQUEST_BYTES", "0")
+    monkeypatch.setenv("SUTRA_PROMPT_MIN_MESSAGE_BYTES", "64")
+    monkeypatch.setenv("SUTRA_PROMPT_KEEP_LAST", "1")
+    cfg = _configure(monkeypatch, tmp_path, "balanced")
+    session_id = "pipeline-combined"
+    payload = "\n".join(
+        f"build step {index:04d} state=healthy output line" for index in range(300))
+    payload += "\nConfiguration key lives in src/runtime/config.py at max_workers."
+    assert len(payload.encode("utf-8")) < 24_576
+    outcome = core.process_text(
+        payload, cfg=cfg, tool_name="bash", session_id=session_id)
+    assert not outcome.changed, "tool stage leaves a sub-cap result alone"
+    handle = store_module.Store(store_module.StoreConfig.from_config(cfg))
+    retain = prompt.host_retainer(store=handle, session_id=session_id)
+    request = {"model": "m", "system": "Be careful.",
+               "messages": [{
+                   "role": "tool", "tool_call_id": "c1", "content": outcome.output,
+               }, {
+                   "role": "user",
+                   "content": "Inspect src/runtime/config.py at max_workers now.",
+               }]}
+    decision = hybrid.optimize_request(request, cfg=cfg, retain=retain,
+                                       min_saving_percent=0)
+    assert decision.changed and decision.request is not None
+    content = decision.request["messages"][0]["content"]
+    first = content.splitlines()[0]
+    assert first.startswith(prompt.NOTICE_PREFIX)
+    assert 'id="' in first and "sutra_restore" in first
+    assert "src/runtime/config.py" in content, "cited fact stays visible"
+    ids = prompt._recovery_ids(content)
+    assert len(ids) == 1
+    entry_id = sorted(ids)[0]
+    lookup = handle.get(entry_id)
+    assert lookup.status == "ok"
+    assert handle.read_bytes(lookup.entry) == payload.encode("utf-8")
+    again = hybrid.optimize_request(
+        decision.request, cfg=cfg, retain=retain, min_saving_percent=0)
+    assert not again.changed
+
+
 @pytest.mark.parametrize("mode", MODES)
 def test_pipeline_keeps_cited_failure_facts_and_frozen_prefix(
         mode, tmp_path, monkeypatch):
