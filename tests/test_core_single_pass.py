@@ -297,7 +297,8 @@ def test_same_size_corruption_keeps_full_output(tmp_path, monkeypatch):
     data = Path(store.data_path(first["id"]))
     meta = Path(store.meta_path(first["id"]))
     before = meta.read_bytes()
-    damaged = b"!" * len(text.encode())
+    raw = data.read_bytes()
+    damaged = bytes([raw[0] ^ 0xFF]) + raw[1:]
     data.write_bytes(damaged)
 
     out, stats = core._compress_and_store(text, cfg=cfg, tool_name="second")

@@ -122,6 +122,11 @@ not end-to-end request latency, and a log with no recorded durations prints no
 latency line at all.
 
 `--json` prints the same report as an object; `--file` reads a different log.
+The store's own `usage()` (shown in the TUI) counts actual stored bytes,
+including the 48-byte encryption record overhead per entry (`original_bytes +
+48`), while metadata and logs keep `original_bytes` as the plaintext length.
+
+
 The log counts rewrites, not decisions: an unchanged result is counted only in
 the host process, because a savings log that recorded every no-op would stop
 being about savings. A line that does not parse is counted as `unreadable` and

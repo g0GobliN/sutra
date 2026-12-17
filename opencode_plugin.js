@@ -65,9 +65,9 @@ function compatibleNativeCore(core) {
   if (!core || typeof core.processResult !== "function") return false
   if (typeof core.processResultArity !== "function") return false
   try {
-    // An older 8-argument build would silently drop the settings arguments
-    // and run its old non-declining path. Require the full settings signature.
-    return core.processResultArity() >= 18
+    // An older build would silently drop settings or the store key file path
+    // and could write plaintext storage. Require the encrypted-store signature.
+    return core.processResultArity() >= 21
   } catch {
     return false
   }
@@ -263,6 +263,7 @@ function limitsFromConfig(parsed) {
     tailBytes: parsed.tail_bytes,
     ttlHours: parsed.store_ttl_hours,
     storeDir: expandHome(parsed.store_dir),
+    storeKeyFile: expandHome(parsed.store_key_file),
     storeEnabled: parsed.store_enabled === true,
     // Result-affecting settings the native path must match exactly.
     mode: parsed.mode,
@@ -278,12 +279,15 @@ function limitsFromConfig(parsed) {
     totalBytes: parsed.store_max_bytes,
     entries: parsed.store_max_entries,
   }
+  if (!limits.storeKeyFile && limits.storeDir) {
+    limits.storeKeyFile = limits.storeDir.replace(/[\\/]+$/, "") + ".key"
+  }
   const numbers = [
     limits.maxBytes, limits.headBytes, limits.tailBytes, limits.ttlHours,
     limits.entryBytes, limits.totalBytes, limits.entries,
     limits.searchPasses, limits.searchBudgetMs, limits.jsonItems,
   ]
-  if (!limits.storeEnabled || !limits.storeDir
+  if (!limits.storeEnabled || !limits.storeDir || !limits.storeKeyFile
       || !numbers.every(n => Number.isSafeInteger(n) && n >= 0)
       || !(limits.maxTokens === null
            || (Number.isSafeInteger(limits.maxTokens) && limits.maxTokens >= 0))
@@ -365,10 +369,11 @@ async function nativeCompress(toolName, sessionId, text) {
       limits.reuse !== undefined ? limits.reuse : null,
       limits.maxTokens !== undefined ? limits.maxTokens : null,
     ]
-    // Quota-aware bindings take the storage quota as three trailing arguments.
-    if (arity >= 20) {
-      args.push(limits.entryBytes, limits.totalBytes, limits.entries)
-    }
+    // Encrypted-store bindings take the quota and key file path as the four
+    // trailing arguments. Refuse an older binding instead of letting it write
+    // plaintext storage.
+    if (arity < 21) return undefined
+    args.push(limits.entryBytes, limits.totalBytes, limits.entries, limits.storeKeyFile)
     const reply = await callNativeWorker(nativeCorePath, args, NATIVE_TIMEOUT_MS)
     if (!reply || typeof reply !== "object") return undefined
     return reply

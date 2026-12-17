@@ -54,7 +54,7 @@ pub fn compress_text(text: String) -> napi::Result<String> {
 /// the Python seam.
 #[napi]
 pub fn processResultArity() -> u32 {
-    20
+    21
 }
 
 /// Compress one tool result the way `sutra process-result` does, in process.
@@ -95,6 +95,7 @@ pub fn process_result(
     store_max_entry_bytes: Option<f64>,
     store_max_bytes: Option<f64>,
     store_max_entries: Option<f64>,
+    store_key_file: Option<String>,
 ) -> Option<HostResult> {
     fn safe_limit(value: f64) -> Option<u64> {
         (value.fract() == 0.0 && (0.0..=9_007_199_254_740_991.0).contains(&value))
@@ -134,6 +135,11 @@ pub fn process_result(
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(std::path::PathBuf::from);
+    let key_path = store_key_file
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from);
     host::process_and_retain(
         &text,
         pipeline::Limits {
@@ -143,6 +149,7 @@ pub fn process_result(
             ttl_hours,
         },
         store_path.as_deref(),
+        key_path.as_deref(),
         tool_name.as_deref().unwrap_or(""),
         session_id.as_deref().unwrap_or(""),
         quota,

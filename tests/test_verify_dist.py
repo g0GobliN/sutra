@@ -37,6 +37,7 @@ def _metadata(name: str, version: str) -> str:
         "Requires-Python: >=3.11\n"
         "License-Expression: MIT\n"
         "Description-Content-Type: text/markdown\n"
+        "Requires-Dist: cryptography>=46\n"
     )
 
 
@@ -182,3 +183,36 @@ def test_missing_packaged_version_fails(tmp_path: pathlib.Path) -> None:
     assert any(
         "could not read __version__" in problem for problem in problems
     ), problems
+
+
+def test_pure_wheel_requires_the_expected_runtime_dependency(tmp_path: pathlib.Path) -> None:
+    wheel = build_pure_wheel(tmp_path, "0.6.3", "0.6.3")
+    assert not run(wheel)
+
+
+def test_pure_wheel_rejects_unexpected_runtime_dependency(tmp_path: pathlib.Path) -> None:
+    wheel = build_pure_wheel(tmp_path, "0.6.3", "0.6.3")
+    distinfo = "sutra_agent-0.6.3.dist-info"
+    with zipfile.ZipFile(wheel, "r") as archive:
+        entries = {name: archive.read(name) for name in archive.namelist()}
+    entries[f"{distinfo}/METADATA"] = _metadata("sutra-agent", "0.6.3").encode() + \
+        b"Requires-Dist: requests>=2\n"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        for name, content in entries.items():
+            archive.writestr(name, content)
+    problems = run(wheel)
+    assert any("unexpected runtime requirement" in problem for problem in problems), problems
+
+
+def test_pure_wheel_requires_cryptography_requirement(tmp_path: pathlib.Path) -> None:
+    wheel = build_pure_wheel(tmp_path, "0.6.3", "0.6.3")
+    distinfo = "sutra_agent-0.6.3.dist-info"
+    with zipfile.ZipFile(wheel, "r") as archive:
+        entries = {name: archive.read(name) for name in archive.namelist()}
+    entries[f"{distinfo}/METADATA"] = _metadata("sutra-agent", "0.6.3").replace(
+        "Requires-Dist: cryptography>=46\n", "").encode()
+    with zipfile.ZipFile(wheel, "w") as archive:
+        for name, content in entries.items():
+            archive.writestr(name, content)
+    problems = run(wheel)
+    assert any("lacks runtime requirement" in problem for problem in problems), problems

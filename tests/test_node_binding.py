@@ -130,6 +130,14 @@ LOG = "".join(
 )
 
 
+def _read_entry(store_dir: Path, entry_id: str) -> bytes:
+    """Decrypt one retained entry through the Python store."""
+    reader = store_module.Store(store_module.StoreConfig(directory=str(store_dir)))
+    found = reader.get(entry_id)
+    assert found.status == "ok" and found.entry is not None, found.status
+    return reader.read_bytes(found.entry)
+
+
 def _node_process(text: str, store: Path, *, max_bytes: int = 24_576,
                   head: int = 12_288, tail: int = 6_144, ttl: int = 0,
                   tool: str = "bash", session: str = "s1"):
@@ -727,7 +735,7 @@ def test_python_and_node_use_the_same_balanced_candidate(text, tmp_path):
     assert native is not None
     assert candidate[:2] == (native["text"], native["id"])
     assert candidate[1] == core._recovery_id(text)
-    assert (tmp_path / "store" / f"{candidate[1]}.txt").read_bytes() == text.encode()
+    assert _read_entry(tmp_path / "store", candidate[1]) == text.encode()
 
 
 def test_native_traceback_preserves_rare_frame_and_recovers_original(tmp_path, monkeypatch):
@@ -746,7 +754,7 @@ def test_native_traceback_preserves_rare_frame_and_recovers_original(tmp_path, m
     assert native["id"] == expected.id
     assert "unique.py" in native["text"] and "ERROR earlier cause" not in native["text"]
     assert native["text"].endswith("ValueError: final\n")
-    assert (store / f"{native['id']}.txt").read_bytes() == body.encode()
+    assert _read_entry(store, native["id"]) == body.encode()
     assert _node_process(body.replace("\n", "\r\n"), store) is None
 
 
@@ -757,7 +765,7 @@ def test_build_progress_keeps_unique_compiler_error(tmp_path):
     native = _node_process(body, tmp_path, ttl=168)
     assert native is not None
     assert lines[2000] in native["text"]
-    assert (tmp_path / f"{native['id']}.txt").read_bytes() == body.encode()
+    assert _read_entry(tmp_path, native["id"]) == body.encode()
 
 
 @pytest.mark.parametrize("envelope", [False, True])
@@ -770,7 +778,8 @@ def test_native_refinement_preserves_inline_code(tmp_path, envelope):
     visible = json.loads(native["text"])["content"] if envelope else native["text"]
     assert protected in visible
     saved = tmp_path / "store" / (native["id"] + ".txt")
-    assert saved.read_bytes() == text.encode()
+    assert text.encode() not in saved.read_bytes()
+    assert _read_entry(tmp_path / "store", native["id"]) == text.encode()
 
 
 def test_store_quota_arguments_are_complete_and_count_existing_entries(tmp_path):
@@ -779,17 +788,25 @@ const assert = require("node:assert/strict")
 const b = require(process.argv[1])
 const dir = process.argv[2]
 const text = require("node:fs").readFileSync(0, "utf8")
-const call = (input, ...quota) => b.processResult(input, 24576, 12288, 6144, dir, 0,
-  "bash", "s", "balanced", "off", "off", 4, 50, "nominal", 0, true, null, ...quota)
+const keyFile = dir + ".key"
+const call = (input, ...quota) => {
+  const args = [input, 24576, 12288, 6144, dir, 0,
+    "bash", "s", "balanced", "off", "off", 4, 50, "nominal", 0, true, null]
+  if (quota.length >= 1) args.push(quota[0])
+  if (quota.length >= 2) args.push(quota[1])
+  if (quota.length >= 3) args.push(quota[2], keyFile)
+  return b.processResult(...args)
+}
 const size = Buffer.byteLength(text)
-assert.equal(b.processResultArity(), 20)
-for (const quota of [[size], [size, size], [size, size, -1], [size, size, 0],
-                     [size, size, 1.5], [size, size, Infinity], [size - 1, size, 1]]) {
+const stored = size + 48
+assert.equal(b.processResultArity(), 21)
+for (const quota of [[size], [stored, stored], [stored, stored, -1], [stored, stored, 0],
+                     [stored, stored, 1.5], [stored, stored, Infinity], [size - 1, stored, 1]]) {
   assert.ok(call(text, ...quota) == null)
 }
-const first = call(text, size, size, 1)
+const first = call(text, stored, stored, 1)
 assert.ok(first.changed)
-assert.equal(call(text, size, size, 1).id, first.id)
+assert.equal(call(text, stored, stored, 1).id, first.id)
 assert.ok(call(text + "new", size * 2, size * 3, 1) == null)
 assert.ok(call(text + "new", size * 2, size * 2, 2) == null)
 """
@@ -813,9 +830,9 @@ def test_native_and_python_share_admission_and_quota_state(tmp_path):
     assert native is not None
     last = store.put("last")
     assert last is not None
-    assert store.usage() == (2, len(LOG.encode()) + 4)
+    assert store.usage() == (2, len(LOG.encode()) + 48 + 52)
     assert not Path(first.data_path).exists()
-    assert Path(store.data_path(native["id"])).read_bytes() == LOG.encode()
+    assert _read_entry(directory, native["id"]) == LOG.encode()
 
 
 @pytest.mark.parametrize("diagnostic", [
@@ -837,7 +854,7 @@ def test_compiler_summary_matches_python_and_recovers(tmp_path, monkeypatch, dia
     assert native is not None
     assert native["text"] == expected.output
     assert native["text"].count(diagnostic) == 2
-    assert (tmp_path / "native" / (native["id"] + ".txt")).read_bytes() == text.encode()
+    assert _read_entry(tmp_path / "native", native["id"]) == text.encode()
 
 
 def test_compiler_declines_secondary_elision_and_structured_inputs(tmp_path):
@@ -894,7 +911,7 @@ def test_native_answers_ansi_byte_identically(tmp_path):
     assert native["text"] == expected.output, (
         "native ANSI output must be byte-identical to the Python seam")
     assert native["id"] == expected.id
-    assert (store / f"{native['id']}.txt").read_bytes() == text.encode()
+    assert _read_entry(store, native["id"]) == text.encode()
 
 
 def test_native_answers_dedupe_byte_identically(tmp_path):
@@ -921,4 +938,4 @@ def test_native_answers_dedupe_byte_identically(tmp_path):
     assert native["text"] == expected.output, (
         "native dedupe output must be byte-identical to the Python seam")
     assert native["id"] == expected.id
-    assert (store / f"{native['id']}.txt").read_bytes() == text.encode()
+    assert _read_entry(store, native["id"]) == text.encode()

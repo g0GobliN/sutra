@@ -173,8 +173,9 @@ sha256sum -c SHA256SUMS
 every runtime module, bundled adapter script, `plugin.yaml` and
 `opencode_plugin.js` in the wheel; it rejects tests, caches, benchmark and probe
 trees, and absolute local paths; and it checks that metadata
-declares `License-Expression: MIT`, that the distribution stays dependency-free
-and that the four console entry points exist. With `--check-index` it asks PyPI
+declares `License-Expression: MIT`, that the only unconditional runtime
+requirement is `cryptography>=46` (anything else is rejected), and that the four
+console entry points exist. With `--check-index` it asks PyPI
 whether that version already exists and fails the build before an upload could be
 rejected halfway.
 
@@ -201,7 +202,7 @@ In GitHub: **Actions → Release → Run workflow**, with `tag=vX.Y.Z` and
    the archive contents and refuses a version PyPI already serves;
 3. records `SHA256SUMS` over those exact files and uploads `dist/` plus that
    manifest as one immutable workflow artifact;
-4. installs the **sdist** in clean environments on Python 3.11, 3.12 and 3.13,
+4. installs the **sdist** and runtime dependency in clean environments on Python 3.11, 3.12 and 3.13,
    then exercises `sutra --version`, `sutra config`, `sutra compress`,
    `sutra restore`, `sutra-hook` and `sutra status --json`;
 5. re-verifies the checksums and publishes that artifact to TestPyPI through
@@ -217,15 +218,20 @@ Verify the artifact the way a user would, in a fresh environment:
 
 ```bash
 python3 -m venv /tmp/sutra-check
+/tmp/sutra-check/bin/pip install --index-url https://pypi.org/simple/ "cryptography>=46"
 /tmp/sutra-check/bin/pip install --no-deps \
     --index-url https://test.pypi.org/simple/ sutra-agent==X.Y.Z
 /tmp/sutra-check/bin/sutra --version
 ```
 
-The expected output is `sutra X.Y.Z`. `--no-deps` is used because the
-distribution has no runtime dependencies and the rehearsal index is not a
-general-purpose package source; omit it only if you deliberately want pip to
-resolve dependencies from PyPI.
+The expected output is `sutra X.Y.Z`. The runtime dependency (`cryptography>=46`,
+plus its transitive `cffi`) is installed from PyPI first; `--no-deps` then only
+installs the TestPyPI-hosted wheel. Omit the first command only when the
+dependency is already present; never run `--no-deps` without it. The pure wheel remains
+`py3-none-any`; `cryptography` publishes wheels for supported platforms, while
+Intel macOS and 32-bit Windows builds are not covered by current
+`cryptography` wheels and require a source build (Rust/OpenSSL) or leave store
+encryption unavailable.
 
 ## Production publication
 
@@ -339,7 +345,8 @@ silently.
 - [ ] Pull request merged with every CI job green, including `package`.
 - [ ] Tag pushed for the merged commit.
 - [ ] TestPyPI rehearsal passed, including install-back verification.
-- [ ] `pip install --no-deps --index-url https://test.pypi.org/simple/
+- [ ] Installing `cryptography>=46` from PyPI and then
+      `pip install --no-deps --index-url https://test.pypi.org/simple/
       sutra-agent==X.Y.Z` reports the expected version.
 - [ ] Workflow artifact checksums verified before the TestPyPI upload, before
       production and against the hashes PyPI serves afterwards.

@@ -26,10 +26,27 @@ process and [configuration.md](configuration.md) for every setting.
    [host-validation.md](host-validation.md) for the host contract.
 
 Existing store entries stay readable and keep their permissions; a pre-existing
-store directory is tightened to `0700` on use. Retained originals are not
-migrated or rewritten in place. Rollback of an adapter is
-`sutra uninstall --client <client>`; uninstall removes only SUTRA-owned entries
-and leaves the store and savings log untouched.
+store directory is tightened to `0700` on use. Legacy v1 plaintext entries are
+migrated lazily on read/first write or with `Store.migrate_legacy()`: each is
+re-encrypted with a fresh nonce under the local keyring, preserving id,
+created_at, sha256, original_bytes, tool, session_id, callers and ownership.
+Migration runs data first and metadata last; a crash between the two is
+completed on the next access. If the key or crypto support is unavailable,
+legacy plaintext remains readable read-only while migration waits, but no new
+plaintext is written.
+
+The keyring lives at `sutra-store.key` beside the store directory by default
+(or `SUTRA_STORE_KEY_FILE`). Back it up separately if you want to keep old
+entries; a store copy without its key cannot be decrypted. Losing the key makes
+encrypted entries unreadable (delete the store entries and let the cache refill);
+a downgrade to an older SUTRA version loses encrypted v2 cache entries because
+old readers treat the size mismatch as corrupt/missing. Roll back by stopping
+processes and removing `su_*.txt` and `su_*.json` (optionally the key file) if
+you need a clean old-version cache; there is no down-migration to plaintext.
+Old plaintext copies in backups, snapshots or free blocks are not securely
+erased. Rollback of an adapter is `sutra uninstall --client <client>`; uninstall
+removes only SUTRA-owned entries and leaves the store and savings log
+untouched.
 
 ## Mode migration (`SUTRA_SEARCH` → `SUTRA_MODE`)
 

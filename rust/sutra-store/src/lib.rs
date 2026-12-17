@@ -1,7 +1,14 @@
 //! Local recovery persistence for trusted application store directories.
 //! This crate has no host runtime, networking, or optimization dependencies.
 
-use sha2::{Digest, Sha256};
+pub mod crypto;
+
+use crate::crypto::{
+    create_keyring_file, decode_hex, new_keyring, parse_header, read_keyring, replace_keyring_file,
+    resolve_key_path, seal, sha256_hex, open_record, RECORD_ALGORITHM_NAME, RECORD_FORMAT,
+    RECORD_OVERHEAD,
+};
+use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -36,34 +43,170 @@ fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     result
 }
 
-/// Never return a recovery marker for a stale or damaged entry. In
-/// particular, two matching filenames do not prove the original survived.
-fn matches_data(path: &Path, text: &str) -> std::io::Result<bool> {
-    let info = fs::symlink_metadata(path)?;
-    if !info.is_file() || info.len() != text.len() as u64 {
-        return Ok(false);
+fn read_regular(path: &Path, max: usize) -> std::io::Result<Vec<u8>> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
     }
-    let mut file = fs::File::open(path)?;
-    let mut buffer = [0; 8192];
-    for chunk in text.as_bytes().chunks(buffer.len()) {
-        file.read_exact(&mut buffer[..chunk.len()])?;
-        if &buffer[..chunk.len()] != chunk {
-            return Ok(false);
+    #[cfg(not(unix))]
+    {
+        let info = fs::symlink_metadata(path)?;
+        if !info.file_type().is_file() || info.file_type().is_symlink() {
+            return Err(std::io::ErrorKind::InvalidInput.into());
         }
     }
-    Ok(file.read(&mut buffer)? == 0)
+    let file = options.open(path)?;
+    let info = file.metadata()?;
+    if !info.is_file() {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    let mut data = Vec::with_capacity(info.len().min(max as u64) as usize);
+    file.take((max as u64) + 1).read_to_end(&mut data)?;
+    if data.len() > max {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    Ok(data)
 }
 
 fn read_meta(path: &Path) -> Option<serde_json::Value> {
     let info = fs::symlink_metadata(path).ok()?;
-    if !info.is_file() || info.len() > 65536 {
+    if !info.file_type().is_file() || info.file_type().is_symlink() || info.len() > 65536 {
         return None;
     }
     let file = fs::File::open(path).ok()?;
     serde_json::from_reader(file.take(65537)).ok()
 }
 
-/// Limits count original UTF-8 bytes, matching the Python store.
+fn is_su_name(name: &str, suffix: &str) -> Option<String> {
+    let hex = name.strip_prefix("su_")?.strip_suffix(suffix)?;
+    if hex.len() == 32
+        && hex
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    {
+        Some(format!("su_{hex}"))
+    } else {
+        None
+    }
+}
+
+fn has_encrypted_entries(store: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(store) else {
+        return false;
+    };
+    for item in entries.flatten() {
+        let name = item.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let Some(stem) = is_su_name(name, ".json") else { continue };
+        if let Some(meta) = read_meta(&store.join(format!("{stem}.json"))) {
+            if meta["version"] == 2 || meta.get("encryption").is_some() {
+                return true;
+            }
+        }
+    }
+    // A crash between writing encrypted data and its v2 metadata can leave a
+    // v2 record under legacy metadata.
+    let Ok(entries) = fs::read_dir(store) else {
+        return false;
+    };
+    for item in entries.flatten() {
+        let name = item.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let Some(stem) = is_su_name(name, ".txt") else { continue };
+        let Ok(info) = fs::symlink_metadata(store.join(format!("{stem}.txt"))) else {
+            continue;
+        };
+        if !info.is_file() {
+            continue;
+        }
+        if let Some(meta) = read_meta(&store.join(format!("{stem}.json"))) {
+            if let Some(size) = meta["original_bytes"].as_u64() {
+                if meta["version"] != 2 && info.len() != size + RECORD_OVERHEAD as u64 {
+                    continue;
+                }
+            }
+        }
+        if let Ok(bytes) = read_regular(&store.join(format!("{stem}.txt")), 8) {
+            if bytes.starts_with(crypto::RECORD_MAGIC) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn load_existing_keyring(path: &Path) -> Option<crypto::Keyring> {
+    read_keyring(path).ok().flatten()
+}
+
+fn ensure_keyring(path: &Path, store: &Path, create: bool) -> Option<crypto::Keyring> {
+    match read_keyring(path) {
+        Ok(Some(ring)) => return Some(ring),
+        Ok(None) => {
+            if !create || has_encrypted_entries(store) {
+                return None;
+            }
+        }
+        Err(_) => return None,
+    }
+    let fresh = new_keyring()?;
+    match create_keyring_file(path, &fresh) {
+        Ok(()) => Some(fresh),
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+            read_keyring(path).ok().flatten()
+        }
+        Err(_) => None,
+    }
+}
+
+struct V2Meta {
+    created_at: f64,
+    stored_bytes: usize,
+    key_id: String,
+}
+
+fn validate_v2_meta(meta: &Value, id: &str, original_bytes: usize, digest: &str) -> Option<V2Meta> {
+    let object = meta.as_object()?;
+    if object.get("version")?.as_u64()? != 2 {
+        return None;
+    }
+    if object.get("id")?.as_str()? != id {
+        return None;
+    }
+    let created_at = object.get("created_at")?.as_f64()?;
+    if object.get("original_bytes")?.as_u64()? != original_bytes as u64 {
+        return None;
+    }
+    let stored_bytes = object.get("stored_bytes")?.as_u64()? as usize;
+    if stored_bytes != original_bytes + RECORD_OVERHEAD {
+        return None;
+    }
+    if object.get("sha256")?.as_str()? != digest {
+        return None;
+    }
+    let encryption = object.get("encryption")?.as_object()?;
+    if encryption.get("format")?.as_u64()? != RECORD_FORMAT as u64 {
+        return None;
+    }
+    if encryption.get("algorithm")?.as_str()? != RECORD_ALGORITHM_NAME {
+        return None;
+    }
+    let key_id = encryption.get("key_id")?.as_str()?.to_string();
+    if decode_hex(&key_id, 8).is_none() {
+        return None;
+    }
+    Some(V2Meta {
+        created_at,
+        stored_bytes,
+        key_id,
+    })
+}
+
+/// Limits count original UTF-8 bytes for the per-entry cap and actual stored
+/// bytes (including the 48-byte record overhead) for the total cap.
 #[derive(Clone, Copy)]
 pub struct Quota {
     pub entry_bytes: u64,
@@ -73,11 +216,14 @@ pub struct Quota {
 
 impl Quota {
     pub fn allows(&self, bytes: u64) -> bool {
-        self.entries > 0 && bytes <= self.entry_bytes && bytes <= self.total_bytes
+        self.entries > 0
+            && bytes <= self.entry_bytes
+            && bytes.saturating_add(RECORD_OVERHEAD as u64) <= self.total_bytes
     }
 
-    // Count existing originals, including orphans. Defer eviction and repair
-    // to the compatibility store instead of unlinking another session's data.
+    // Count existing originals, including orphans, at their stored size. Defer
+    // eviction and repair to the compatibility store instead of unlinking
+    // another session's data.
     fn fits(&self, store: &Path, additional: u64) -> std::io::Result<bool> {
         let mut bytes = additional;
         let mut count = 1u64;
@@ -85,15 +231,9 @@ impl Quota {
             let entry = item?;
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
-            let Some(hex) = name
-                .strip_prefix("su_")
-                .and_then(|v| v.strip_suffix(".txt"))
-            else {
+            let Some(_) = is_su_name(name, ".txt") else {
                 continue;
             };
-            if hex.len() != 32 || !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
-                continue;
-            }
             let meta = entry.metadata()?;
             if !meta.is_file() {
                 return Ok(false);
@@ -108,7 +248,7 @@ impl Quota {
     }
 }
 
-/// Confirm or create a recoverable version-one entry for the exact payload.
+/// Confirm or create a recoverable encrypted entry for the exact payload.
 /// Refuse mismatched identifiers before accessing any paths derived from them.
 pub fn retain(
     store: &Path,
@@ -118,7 +258,7 @@ pub fn retain(
     session_id: &str,
     ttl_hours: u32,
 ) -> bool {
-    retain_with_quota(store, id, text, tool_name, session_id, ttl_hours, None)
+    retain_with_quota(store, None, id, text, tool_name, session_id, ttl_hours, None)
 }
 
 /// Use the same lock as store.py. The file is persistent, but the OS
@@ -178,9 +318,12 @@ fn invalidate_accounting(mut file: &fs::File) -> std::io::Result<()> {
     file.set_len(0)
 }
 
-/// Check capacity and publish the pair under one cross-process guard.
+/// Check capacity, encrypt and publish the pair under one cross-process guard.
+/// Legacy v1 plaintext entries are left for the Python compatibility store to
+/// migrate; this path never writes plaintext.
 pub fn retain_with_quota(
     store: &Path,
+    key_file: Option<&Path>,
     id: &str,
     text: &str,
     tool_name: &str,
@@ -191,55 +334,145 @@ pub fn retain_with_quota(
     if quota.is_some_and(|q| !q.allows(text.len() as u64)) {
         return false;
     }
-    let hex = format!("{:x}", Sha256::digest(text.as_bytes()));
-    if id != format!("su_{}", &hex[..32]) {
+    let digest = sha256_hex(text.as_bytes());
+    if id != format!("su_{}", &digest[..32]) {
+        return false;
+    }
+    let data_path = store.join(format!("{id}.txt"));
+    let meta_path = store.join(format!("{id}.json"));
+    // Refuse unexpected paths before taking the store lock.
+    if fs::symlink_metadata(&meta_path).is_ok_and(|m| !m.is_file()) {
         return false;
     }
     let Ok(guard) = admission(store) else {
         return false;
     };
-    let data_path = store.join(format!("{}.txt", id));
-    let meta_path = store.join(format!("{}.json", id));
-    let existing = match matches_data(&data_path, text) {
-        Ok(true) => true,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
-        _ => return false,
-    };
-    if !existing && quota.is_some_and(|q| !q.fits(store, text.len() as u64).unwrap_or(false)) {
+    let Ok(key_path) = resolve_key_path(store, key_file) else {
         return false;
-    }
+    };
     let created = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs_f64())
         .unwrap_or(0.0);
-    if existing && meta_path.try_exists().unwrap_or(true) {
+
+    let meta_exists = fs::symlink_metadata(&meta_path).is_ok();
+    let data_exists = fs::symlink_metadata(&data_path).is_ok();
+
+    if meta_exists {
+        // A directory, symlink, broken JSON or unsupported metadata is never
+        // overwritten: the host falls back to the Python seam.
         let Some(meta) = read_meta(&meta_path) else {
             return false;
         };
-        let Some(timestamp) = meta["created_at"].as_f64() else {
+        if meta["version"] == 2 || meta.get("encryption").is_some() {
+            let Some(fields) = validate_v2_meta(&meta, id, text.len(), &digest) else {
+                return false;
+            };
+            if ttl_hours != 0 && created - fields.created_at > f64::from(ttl_hours) * 3600.0 {
+                return false;
+            }
+            let Some(ring) = load_existing_keyring(&key_path) else {
+                return false;
+            };
+            if !ring.keys.contains_key(&fields.key_id) {
+                return false;
+            }
+            let Ok(data) = read_regular(&data_path, fields.stored_bytes) else {
+                return false;
+            };
+            if data.len() != fields.stored_bytes {
+                return false;
+            }
+            match open_record(&data, id, text.len() as u64, &digest, &ring, Some(&fields.key_id)) {
+                Ok(plaintext) => return plaintext == text.as_bytes(),
+                Err(_) => return false,
+            }
+        }
+        // Legacy v1 entry: decline and let Python read/migrate it.
+        return false;
+    }
+
+    if data_exists {
+        // Accept only a fully authenticated encrypted orphan under this id.
+        // Legacy plaintext or corrupt data is declined, never overwritten.
+        let Some(ring) = load_existing_keyring(&key_path) else {
             return false;
         };
-        return meta["id"] == id
-            && meta["original_bytes"] == text.len()
-            && meta["sha256"] == hex
-            && (ttl_hours == 0 || created - timestamp <= f64::from(ttl_hours) * 3600.0);
+        let expected = text.len() + RECORD_OVERHEAD;
+        let Ok(data) = read_regular(&data_path, expected) else {
+            return false;
+        };
+        if data.len() != expected {
+            return false;
+        }
+        let Ok((_, header_key_id, _)) = parse_header(&data) else {
+            return false;
+        };
+        if !ring.keys.contains_key(&header_key_id) {
+            return false;
+        }
+        match open_record(&data, id, text.len() as u64, &digest, &ring, Some(&header_key_id)) {
+            Ok(plaintext) if plaintext == text.as_bytes() => {}
+            _ => return false,
+        }
+        if invalidate_accounting(&guard).is_err() {
+            return false;
+        }
+        let meta = json!({
+            "id": id,
+            "created_at": created,
+            "original_bytes": text.len(),
+            "stored_bytes": expected,
+            "sha256": digest,
+            "tool": tool_name.chars().take(64).collect::<String>(),
+            "session_id": session_id.chars().take(64).collect::<String>(),
+            "version": 2,
+            "encryption": {
+                "format": RECORD_FORMAT,
+                "algorithm": RECORD_ALGORITHM_NAME,
+                "key_id": header_key_id,
+            },
+        });
+        return serde_json::to_vec(&meta)
+            .map(|bytes| write_atomic(&meta_path, &bytes).is_ok())
+            .unwrap_or(false);
+    }
+
+    let stored_len = text.len() + RECORD_OVERHEAD;
+    if quota.is_some_and(|q| !q.fits(store, stored_len as u64).unwrap_or(false)) {
+        return false;
+    }
+    let Some(ring) = ensure_keyring(&key_path, store, true) else {
+        return false;
+    };
+    let Ok(blob) = seal(text.as_bytes(), id, text.len() as u64, &digest, &ring) else {
+        return false;
+    };
+    if blob.len() != stored_len {
+        return false;
     }
     if invalidate_accounting(&guard).is_err() {
         return false;
     }
-    let meta = serde_json::json!({
+    let meta = json!({
         "id": id,
         "created_at": created,
         "original_bytes": text.len(),
-        "sha256": hex,
+        "stored_bytes": stored_len,
+        "sha256": digest,
         "tool": tool_name.chars().take(64).collect::<String>(),
         "session_id": session_id.chars().take(64).collect::<String>(),
-        "version": 1,
+        "version": 2,
+        "encryption": {
+            "format": RECORD_FORMAT,
+            "algorithm": RECORD_ALGORITHM_NAME,
+            "key_id": ring.active_key_id,
+        },
     });
     // The data file lands first: a data file without metadata is invisible to
     // readers, while metadata without data would claim an entry that is not
     // there.
-    if !existing && write_atomic(&data_path, text.as_bytes()).is_err() {
+    if write_atomic(&data_path, &blob).is_err() {
         return false;
     }
     // A failed metadata writer must never unlink a concurrent writer's
@@ -250,11 +483,41 @@ pub fn retain_with_quota(
     }
 }
 
+/// Add a fresh active key while retaining old keys for existing entries.
+pub fn rotate_key(store: &Path, key_file: Option<&Path>) -> Option<String> {
+    let _guard = admission(store).ok()?;
+    let key_path = resolve_key_path(store, key_file).ok()?;
+    match read_keyring(&key_path) {
+        Err(_) => None,
+        Ok(None) => {
+            if has_encrypted_entries(store) {
+                return None;
+            }
+            let fresh = new_keyring()?;
+            match create_keyring_file(&key_path, &fresh) {
+                Ok(()) => Some(fresh.active_key_id),
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                    read_keyring(&key_path).ok().flatten().map(|r| r.active_key_id)
+                }
+                Err(_) => None,
+            }
+        }
+        Ok(Some(ring)) => {
+            let updated = crypto::add_key(&ring)?;
+            replace_keyring_file(&key_path, &updated).ok()?;
+            Some(updated.active_key_id)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crypto::{read_keyring, Keyring};
+    use sha2::{Digest, Sha256};
     use std::thread;
 
+    // SHA-256("abc") prefix as used by the content-addressed id scheme.
     const ID: &str = "su_ba7816bf8f01cfea414140de5dae2223";
 
     struct Directory(PathBuf);
@@ -273,6 +536,10 @@ mod tests {
             fs::create_dir(&path).unwrap();
             Self(path)
         }
+
+        fn store(&self) -> PathBuf {
+            self.0.join("store")
+        }
     }
 
     impl Drop for Directory {
@@ -281,34 +548,70 @@ mod tests {
         }
     }
 
+    fn decrypt(data_path: &Path, key_path: &Path) -> Vec<u8> {
+        let meta = read_meta(&data_path.with_extension("json")).unwrap();
+        let ring = read_keyring(key_path).unwrap().unwrap();
+        let id = meta["id"].as_str().unwrap();
+        let blob = fs::read(data_path).unwrap();
+        open_record(
+            &blob,
+            id,
+            meta["original_bytes"].as_u64().unwrap(),
+            meta["sha256"].as_str().unwrap(),
+            &ring,
+            meta["encryption"]["key_id"].as_str(),
+        )
+        .unwrap()
+    }
+
     #[test]
     fn rejects_unrelated_ids_before_writing() {
         let dir = Directory::new();
-        assert!(!retain(&dir.0, "../other", "abc", "", "", 0));
-        assert!(!retain(&dir.0, ID, "xyz", "", "", 0));
-        assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
+        let store = dir.store();
+        assert!(!retain(&store, "../other", "abc", "", "", 0));
+        assert!(!retain(&store, ID, "xyz", "", "", 0));
+        assert!(!store.exists() || fs::read_dir(&store).unwrap().count() == 0);
+        assert!(!dir.0.join("store.key").exists());
     }
 
     #[test]
     fn completes_verified_orphans_and_refuses_corruption() {
         let dir = Directory::new();
-        let data = dir.0.join(format!("{ID}.txt"));
-        let meta = dir.0.join(format!("{ID}.json"));
+        let store = dir.store();
+        let data = store.join(format!("{ID}.txt"));
+        let meta = store.join(format!("{ID}.json"));
+        fs::create_dir_all(&store).unwrap();
         fs::create_dir(&meta).unwrap();
-        assert!(!retain(&dir.0, ID, "abc", "", "", 0));
+        assert!(!retain(&store, ID, "abc", "", "", 0));
         fs::remove_dir(&meta).unwrap();
-        assert!(retain(&dir.0, ID, "abc", "", "", 0));
-        assert_eq!(read_meta(&meta).unwrap()["original_bytes"], 3);
-        fs::write(data, "xyz").unwrap();
-        assert!(!retain(&dir.0, ID, "abc", "", "", 0));
+        assert!(retain(&store, ID, "abc", "", "", 0));
+        let parsed = read_meta(&meta).unwrap();
+        assert_eq!(parsed["original_bytes"], 3);
+        assert_eq!(parsed["version"], 2);
+        assert_eq!(parsed["stored_bytes"], 3 + RECORD_OVERHEAD as u64);
+        let raw = fs::read(&data).unwrap();
+        assert_eq!(raw.len(), 3 + RECORD_OVERHEAD);
+        assert!(!raw.windows(3).any(|w| w == b"abc"));
+        // Valid encrypted orphan with missing metadata is completed.
+        fs::remove_file(&meta).unwrap();
+        assert!(retain(&store, ID, "abc", "shell", "", 0));
+        assert_eq!(read_meta(&meta).unwrap()["version"], 2);
+        // Flipping a ciphertext byte fails reuse without rewriting.
+        let mut damaged = fs::read(&data).unwrap();
+        let last = damaged.len() - 1;
+        damaged[last] ^= 1;
+        fs::write(&data, &damaged).unwrap();
+        assert!(!retain(&store, ID, "abc", "", "", 0));
+        assert_eq!(fs::read(&data).unwrap(), damaged);
     }
 
     #[test]
     fn simultaneous_writers_leave_a_readable_pair() {
         let dir = Directory::new();
+        let store = dir.store();
         let accepted = thread::scope(|scope| {
             let workers: Vec<_> = (0..8)
-                .map(|_| scope.spawn(|| retain(&dir.0, ID, "abc", "shell", "", 1)))
+                .map(|_| scope.spawn(|| retain(&store, ID, "abc", "shell", "", 1)))
                 .collect();
             workers
                 .into_iter()
@@ -317,50 +620,136 @@ mod tests {
                 .count()
         });
         assert!(accepted > 0);
-        assert!(retain(&dir.0, ID, "abc", "another", "", 1));
-        assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 3);
-        assert_eq!(fs::read(dir.0.join(format!("{ID}.txt"))).unwrap(), b"abc");
+        assert!(retain(&store, ID, "abc", "another", "", 1));
+        assert_eq!(fs::read_dir(&store).unwrap().count(), 3);
+        let data = store.join(format!("{ID}.txt"));
+        assert_eq!(decrypt(&data, &dir.0.join("store.key")), b"abc");
     }
 
     #[test]
-    fn limits_count_bytes_and_allow_identical_reuse() {
+    fn limits_count_stored_bytes_and_allow_identical_reuse() {
         let dir = Directory::new();
+        let store = dir.store();
+        fs::create_dir_all(&store).unwrap();
+        let stored = |len: u64| len + RECORD_OVERHEAD as u64;
         let quota = Quota {
             entries: 2,
-            total_bytes: 5,
+            total_bytes: stored(3) + stored(2),
             entry_bytes: 3,
         };
         let save = |s: &str, q: Quota| {
             let hex = format!("{:x}", Sha256::digest(s.as_bytes()));
-            retain_with_quota(&dir.0, &format!("su_{}", &hex[..32]), s, "", "", 0, Some(q))
+            retain_with_quota(&store, None, &format!("su_{}", &hex[..32]), s, "", "", 0, Some(q))
         };
-        fs::write(dir.0.join("unrelated.txt"), b"unrelated").unwrap();
+        fs::write(store.join("unrelated.txt"), b"unrelated").unwrap();
         assert!(!save("雪a", quota));
         assert!(save("abc", quota));
         assert!(!save("雪", quota));
-        assert!(!save(
-            "x",
-            Quota {
-                entries: 1,
-                ..quota
-            }
-        ));
+        assert!(!save("x", Quota { entries: 1, ..quota }));
         assert!(save("xy", quota));
         assert!(save("abc", quota));
         assert!(!save("z", quota));
-        assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 6);
+        assert_eq!(fs::read_dir(&store).unwrap().count(), 6);
+    }
+
+    #[test]
+    fn legacy_plaintext_entries_are_declined_without_rewriting() {
+        let dir = Directory::new();
+        let store = dir.store();
+        fs::create_dir_all(&store).unwrap();
+        let data = store.join(format!("{ID}.txt"));
+        let meta = store.join(format!("{ID}.json"));
+        fs::write(&data, b"abc").unwrap();
+        fs::write(
+            &meta,
+            br#"{"id":"su_ba7816bf8f01cfea414140de5dae2223","created_at":1.0,"original_bytes":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","version":1}"#,
+        )
+        .unwrap();
+        assert!(!retain(&store, ID, "abc", "", "", 0));
+        assert_eq!(fs::read(&data).unwrap(), b"abc");
+        assert_eq!(read_meta(&meta).unwrap()["version"], 1);
+        assert!(!dir.0.join("store.key").exists());
+        // A plaintext orphan without metadata is also left for Python.
+        fs::remove_file(&meta).unwrap();
+        assert!(!retain(&store, ID, "abc", "", "", 0));
+        assert_eq!(fs::read(&data).unwrap(), b"abc");
+    }
+
+    #[test]
+    fn missing_key_with_encrypted_entries_refuses_new_key_and_writes() {
+        let dir = Directory::new();
+        let store = dir.store();
+        assert!(retain(&store, ID, "abc", "", "", 0));
+        let key_path = dir.0.join("store.key");
+        fs::remove_file(&key_path).unwrap();
+        // Existing entry cannot be verified without its key; no new key is made.
+        assert!(!retain(&store, ID, "abc", "", "", 0));
+        assert!(!key_path.exists());
+        // A new payload also refuses to generate a key over encrypted entries.
+        let other = "xyz";
+        let hex = format!("{:x}", Sha256::digest(other.as_bytes()));
+        assert!(!retain(
+            &store,
+            &format!("su_{}", &hex[..32]),
+            other,
+            "",
+            "",
+            0
+        ));
+        assert!(!key_path.exists());
+    }
+
+    #[test]
+    fn loose_key_file_permissions_fail_closed() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = Directory::new();
+            let store = dir.store();
+            assert!(retain(&store, ID, "abc", "", "", 0));
+            let key_path = dir.0.join("store.key");
+            fs::set_permissions(&key_path, fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(read_keyring(&key_path).is_err());
+            assert!(!retain(&store, ID, "abc", "", "", 0));
+        }
+    }
+
+    #[test]
+    fn rotation_keeps_old_keys_readable_and_new_writes_use_active() {
+        let dir = Directory::new();
+        let store = dir.store();
+        assert!(retain(&store, ID, "abc", "", "", 0));
+        let old_key = dir.0.join("store.key");
+        let old_ring: Keyring = read_keyring(&old_key).unwrap().unwrap();
+        let new_id = rotate_key(&store, None).unwrap();
+        assert_ne!(new_id, old_ring.active_key_id);
+        let new_ring = read_keyring(&old_key).unwrap().unwrap();
+        assert!(new_ring.keys.contains_key(&old_ring.active_key_id));
+        assert_eq!(new_ring.active_key_id, new_id);
+        // Old entry remains readable under its old key id.
+        let data = store.join(format!("{ID}.txt"));
+        assert_eq!(decrypt(&data, &old_key), b"abc");
+        // A new payload seals under the new active key.
+        let other = "xyz";
+        let hex = format!("{:x}", Sha256::digest(other.as_bytes()));
+        let other_id = format!("su_{}", &hex[..32]);
+        assert!(retain(&store, &other_id, other, "", "", 0));
+        let meta = read_meta(&store.join(format!("{other_id}.json"))).unwrap();
+        assert_eq!(meta["encryption"]["key_id"], new_id.as_str());
     }
 
     #[test]
     fn a_busy_store_declines_and_a_released_store_invalidates_accounting() {
         let dir = Directory::new();
-        let lock = dir.0.join(".sutra.lock");
+        let store = dir.store();
+        fs::create_dir_all(&store).unwrap();
+        let lock = store.join(".sutra.lock");
         fs::write(&lock, b"SUTRA01:0123456789abcdef").unwrap();
-        let held = admission(&dir.0).unwrap();
-        assert!(!retain(&dir.0, ID, "abc", "", "", 0));
-        assert!(!dir.0.join(format!("{ID}.txt")).exists());
+        let held = admission(&store).unwrap();
+        assert!(!retain(&store, ID, "abc", "", "", 0));
+        assert!(!store.join(format!("{ID}.txt")).exists());
         drop(held);
-        assert!(retain(&dir.0, ID, "abc", "", "", 0));
+        assert!(retain(&store, ID, "abc", "", "", 0));
         assert_eq!(fs::metadata(lock).unwrap().len(), 0);
     }
 }

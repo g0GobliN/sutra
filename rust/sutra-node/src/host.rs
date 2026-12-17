@@ -16,6 +16,7 @@ pub fn process_and_retain(
     text: &str,
     limits: Limits,
     store: Option<&Path>,
+    store_key_file: Option<&Path>,
     tool_name: &str,
     session_id: &str,
     quota: Option<Quota>,
@@ -27,6 +28,7 @@ pub fn process_and_retain(
     let candidate = process_text(text, limits)?;
     if !retain_with_quota(
         store,
+        store_key_file,
         &candidate.id,
         text,
         tool_name,

@@ -93,7 +93,7 @@ def test_size_quota_prunes_the_oldest_entries(tmp_path):
         entry = store.put("x" * 150 + "\n", now=now)
         ids.append(entry.id)
 
-    assert store.usage() == (2, 302)
+    assert store.usage() == (2, 398)
     assert store.get(ids[0], now=1002.0).status == "missing"
     assert store.get(ids[1], now=1002.0).status == "ok"
     assert store.get(ids[2], now=1002.0).status == "ok"
@@ -160,9 +160,9 @@ def test_new_store_directory_is_mode_0700_and_files_are_0600(tmp_path):
 def test_usage_counts_data_files_only(tmp_path):
     store = Store(_config(tmp_path / "store"))
     entry = store.put("a" * 100)
-    assert store.usage() == (1, 100)
+    assert store.usage() == (1, 148)
     store.put("b" * 200)
-    assert store.usage() == (2, 300)
+    assert store.usage() == (2, 396)
     assert store.get(entry.id).status == "ok"
 
 
@@ -206,7 +206,7 @@ with store._mutation():
     ).strip()
     third = store.put("third", now=3)
     assert third is not None
-    assert store.usage() == (2, 11)
+    assert store.usage() == (2, 107)
     assert not os.path.exists(first.data_path)
     assert os.path.exists(store.data_path(second_id))
 
@@ -231,7 +231,7 @@ def test_reporting_snapshot_cannot_undo_concurrent_write(tmp_path, monkeypatch):
         return names
 
     monkeypatch.setattr(os, "listdir", snapshot)
-    assert store.usage() == (1, 5)
+    assert store.usage() == (1, 53)
     assert store.put("third", now=3) is not None
     assert not os.path.exists(first.data_path)
-    assert store.usage() == (2, 11)
+    assert store.usage() == (2, 107)

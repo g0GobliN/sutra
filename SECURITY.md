@@ -18,8 +18,9 @@ Supported versions: the latest published release. At the time of writing that is
 
 | Artefact | Location | Contents | Lifetime |
 |---|---|---|---|
-| Original tool output | `$HERMES_HOME/cache/sutra-store/su_<32 hex>.txt` | the exact UTF-8 bytes of a rewritten result | `SUTRA_STORE_TTL_HOURS` (default 7 days) or quota eviction |
-| Entry metadata | same directory, `.json` | id, timestamp, size, SHA-256, tool name, session id | with the entry |
+| Original tool output | `$HERMES_HOME/cache/sutra-store/su_<32 hex>.txt` | AES-256-GCM ciphertext of the rewritten result (48-byte header + ciphertext/tag) | `SUTRA_STORE_TTL_HOURS` (default 7 days) or quota eviction |
+| Entry metadata | same directory, `.json` | id, timestamp, original size, stored size, plaintext SHA-256, tool name, session id, encryption key id | with the entry |
+| Encryption keyring | sibling `$HERMES_HOME/cache/sutra-store.key` (override `SUTRA_STORE_KEY_FILE`) | version, active key id, 32-byte keys in hex; never inside the store directory by default | until you remove or rotate it |
 | Savings log | `$HERMES_HOME/cache/sutra-stats.jsonl` | rule, byte counts, duration, id, stored flag; rewritten results only | rotated at 5 MiB, one old file kept |
 
 By default, nothing is sent anywhere: there is no network code in the
@@ -42,10 +43,22 @@ SHA-256 digest, the earlier store id and the earlier visible size, bounded to
 for existence, size, hash and TTL. A failed check falls back to normal
 compression.
 
-**The store can contain secrets**, because tool output does. It is protected by
-filesystem permissions, not encryption. Anyone who can read your user's files
-can read it. Set `SUTRA_STORE=0` to turn retention off completely; markers
-then say the original was not retained and compression still works.
+**The store can contain secrets**, because tool output does. Payloads are
+encrypted at rest with AES-256-GCM under a random 32-byte key in a local
+keyring file (`sutra-store.key` beside the store directory, `0600`, override
+`SUTRA_STORE_KEY_FILE`). A copied store directory or backup without the key
+files cannot be decrypted, and tampering with the ciphertext, header or AAD
+fails authentication. The protection is limited: the key is a local file, so
+any process running as the same OS user can read it, and a full-home or disk
+copy that includes both the store and the key can decrypt everything. The
+metadata stays plaintext and leaks sizes, SHA-256 hashes, tool names, session
+ids and timestamps. Legacy v1 plaintext entries are migrated lazily; old
+backups, filesystem free blocks and snapshots are not securely erased. Losing
+the key makes encrypted entries unrecoverable (the cache; tools can rerun); a
+downgrade to a version without encryption loses those cache entries. There is
+no FIPS 140-3 validation or compliance claim. Set `SUTRA_STORE=0` to turn
+retention off completely; markers then say the original was not retained and
+compression still works.
 
 ## Protections in place
 
@@ -55,6 +68,20 @@ then say the original was not retained and compression still works.
 - **Files** `0600`, created with `O_CREAT|O_EXCL` and opened with `O_NOFOLLOW`
   — data *and* metadata, so a symlink planted at either path is not followed.
   Temp files use `O_EXCL` and a random suffix.
+- **Encryption** AES-256-GCM (PyCA `cryptography` in Python, RustCrypto
+  `aes-gcm` in the native store) with a fresh random 12-byte nonce per write.
+  The 32-byte record header and AAD bind the entry id, plaintext length and
+  plaintext SHA-256; swapping or editing a field fails authentication. New
+  writes never fall back to plaintext: if the keyring or crypto support is
+  missing or broken, retention declines and the original stays in the host
+  result. Keys are generated lazily only when the key file is absent and no
+  encrypted entries exist, so a lost key never orphans old entries under a new
+  key.
+- **Keyring** `0600`, single-link regular file owned by the current user,
+  opened `O_NOFOLLOW`, strict JSON schema (version 1, 16-hex key id, 32-byte
+  keys, at most 16 keys and 64 KiB). It is created atomically without
+  overwriting; an invalid or loose key file is refused and never regenerated.
+  Rotation keeps old keys so existing entries stay readable until `rewrap`.
 - **Stats log** is opened with `O_NOFOLLOW` and only rotated when the path is a
   regular file, so a symlink at `sutra-stats.jsonl` cannot redirect an append
   into another file.
@@ -119,7 +146,11 @@ bytes only, never parses it as instructions, and never runs it.
 
 ## Known limitations
 
-- **No encryption at rest.** The store is protected by permissions only.
+- **Local key custody.** The keyring is a sibling local file; same-user
+  processes can read it and a home-directory backup that includes both files
+  can decrypt the store. Metadata, sizes, hashes, tool/session labels and old
+  plaintext backups or free blocks remain exposed. There is no secure-erase,
+  HSM or compliance claim.
 - **JSON re-encoding normalises formatting** and collapses duplicate keys in a
   re-encoded document. The stored original keeps the exact bytes, so recovery is
   exact; the visible copy is not.

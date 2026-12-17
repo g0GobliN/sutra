@@ -43,7 +43,8 @@ The candidate designs all carry a cost the current architecture does not pay:
 1. **A local embedding index.** Requires model weights or a new runtime
    dependency, an index lifecycle, storage and cleanup, and a pinned model
    version for reproducibility. Tool output can contain secrets; an index would
-   duplicate that exposure unless it is encrypted or held only in memory.
+   duplicate that exposure, even though the retained store is now encrypted
+   with a local key file, unless it is encrypted or held only in memory.
 2. **Query expansion through a model.** Requires a provider call, credentials,
    variable latency and a new prompt-injection surface. The project explicitly
    makes no live-model claim and currently calls no model.
@@ -66,7 +67,8 @@ Semantic retrieval can be reconsidered when all of these are true:
 - an offline, pinned local model exists and the installation remains free of
   network calls;
 - the index has explicit size, retention and cleanup rules, and its contents
-  follow the store's permission model;
+  follow the store's key and permission model (AES-256-GCM at rest with a
+  `0600` local key file, or an equally explicit local-key design);
 - the protocol labels results as approximate and still supplies exact
   byte/line addresses for the returned text;
 - the mode is opt-in, never the default, and cannot displace the exact modes;

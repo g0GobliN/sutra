@@ -49,6 +49,7 @@ from typing import Any
 
 from . import config
 from . import metrics
+from . import store_crypto as _crypto
 from .telemetry import get_telemetry
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,9 @@ logger = logging.getLogger(__name__)
 ID_RE = re.compile(r"^su_[0-9a-f]{32}$")
 _HOST_KEY_FILENAME = ".sutra-host-key"
 _HOST_KEY_BYTES = 32
+_RECORD_MAGIC = _crypto.RECORD_MAGIC
+_RECORD_OVERHEAD = _crypto.RECORD_OVERHEAD
+_MAX_DECRYPT_BYTES = 32 * 1024 * 1024 + _RECORD_OVERHEAD
 
 # Keep the caller trail bounded; the entry is a payload, not an audit log.
 _CALLERS_MAX = 8
@@ -107,6 +111,7 @@ class StoreConfig:
     max_bytes: int = DEFAULT_MAX_BYTES
     max_entry_bytes: int = DEFAULT_MAX_ENTRY_BYTES
     max_entries: int = DEFAULT_MAX_ENTRIES
+    key_file: str | None = None
 
     @classmethod
     def from_config(cls, cfg: config.Config) -> "StoreConfig":
@@ -118,6 +123,7 @@ class StoreConfig:
             max_bytes=cfg.store_max_bytes,
             max_entry_bytes=cfg.store_max_entry_bytes,
             max_entries=cfg.store_max_entries,
+            key_file=cfg.store_key_file or None,
         )
 
     @classmethod
@@ -139,12 +145,16 @@ class Entry:
     # metadata session and each caller a content-addressed reuse appended.
     # Recovery checks this set before serving bytes.
     owners: tuple[str, ...] = ()
+    version: int = 1
+    stored_bytes: int = 0
+    key_id: str = ""
 
 
 @dataclass(frozen=True)
 class Lookup:
     entry: Entry | None
     status: str  # ok | missing | expired | invalid | unavailable
+    reason: str = ""  # key | crypto for an unavailable encrypted entry
 
 
 def store_from_env() -> "Store":
@@ -192,6 +202,177 @@ class Store:
 
     def meta_path(self, entry_id: str) -> str:
         return os.path.join(self.dir, entry_id + META_SUFFIX)
+
+    def key_path(self) -> str:
+        return _crypto.resolve_key_path(self.dir, self.config.key_file)
+
+    def _keyring_status(self) -> tuple[str, _crypto.Keyring | None, str]:
+        return _crypto.read_keyring(self.key_path())
+
+    def _require_keyring(self) -> _crypto.Keyring:
+        """Load an existing keyring for reading or verifying; never creates."""
+        if not _crypto.crypto_available():
+            raise _crypto.CryptoUnavailable("store encryption is unavailable")
+        status, keyring, reason = self._keyring_status()
+        if status == "missing":
+            raise _crypto.KeyUnavailable("store key file is missing")
+        if status == "invalid":
+            raise _crypto.KeyUnavailable(f"store key file is invalid: {reason}")
+        if keyring is None:
+            raise _crypto.KeyUnavailable("store key file is unreadable")
+        return keyring
+
+    def _has_encrypted_entries(self) -> bool:
+        """True when any v2 entry (metadata or encrypted data) exists."""
+        try:
+            names = os.listdir(self.dir)
+        except OSError:
+            return False
+        for name in names:
+            if not name.endswith(META_SUFFIX) or name.startswith(TMP_PREFIX):
+                continue
+            stem = name[:-len(META_SUFFIX)]
+            if not ID_RE.match(stem):
+                continue
+            meta = self._read_meta(stem)
+            if isinstance(meta, dict) and (
+                    meta.get("version") == 2 or "encryption" in meta):
+                return True
+        # A crash between writing encrypted data and its v2 metadata can leave
+        # a v2 record under legacy metadata. Refuse to generate a fresh key
+        # over it too.
+        for name in names:
+            if not name.endswith(DATA_SUFFIX) or name.startswith(TMP_PREFIX):
+                continue
+            stem = name[:-len(DATA_SUFFIX)]
+            if not ID_RE.match(stem):
+                continue
+            path = os.path.join(self.dir, name)
+            try:
+                info = os.lstat(path)
+                if not stat.S_ISREG(info.st_mode):
+                    continue
+                meta = self._read_meta(stem)
+                fields = self._parse_meta_fields(stem, meta) if meta else None
+                if fields is not None and fields["version"] == 1 \
+                        and info.st_size != fields["original_bytes"] + _RECORD_OVERHEAD:
+                    continue
+                fd = os.open(path, os.O_RDONLY | O_NOFOLLOW | getattr(os, "O_BINARY", 0))
+            except OSError as exc:
+                logger.debug("sutra: skipped a data file while checking encrypted state (%s)",
+                             exc.__class__.__name__)
+                continue
+            try:
+                head = os.read(fd, len(_RECORD_MAGIC))
+            except OSError as exc:
+                logger.debug("sutra: could not read a data file header (%s)",
+                             exc.__class__.__name__)
+                head = b""
+            finally:
+                try:
+                    os.close(fd)
+                except OSError as exc:
+                    logger.debug("sutra: data file descriptor close failed (%s)",
+                                 exc.__class__.__name__)
+            if head == _RECORD_MAGIC:
+                return True
+        return False
+
+    def _ensure_keyring(self, create: bool) -> _crypto.Keyring:
+        """Load the keyring, lazily creating one only on a fresh/legacy store."""
+        if not _crypto.crypto_available():
+            raise _crypto.CryptoUnavailable("store encryption is unavailable")
+        status, keyring, reason = self._keyring_status()
+        if status == "ok":
+            if keyring is None:
+                raise _crypto.KeyUnavailable("store key file is unreadable")
+            return keyring
+        if status == "invalid":
+            raise _crypto.KeyUnavailable(f"store key file is invalid: {reason}")
+        if not create:
+            raise _crypto.KeyUnavailable("store key file is missing")
+        if self._has_encrypted_entries():
+            raise _crypto.KeyUnavailable(
+                "store key file is missing for existing encrypted entries")
+        fresh = _crypto.new_keyring()
+        path = self.key_path()
+        try:
+            _crypto.create_keyring_file(path, fresh)
+            return fresh
+        except FileExistsError:
+            # Another process published first; use its keyring if valid.
+            status, keyring, reason = self._keyring_status()
+            if status == "ok" and keyring is not None:
+                return keyring
+            raise _crypto.KeyUnavailable(
+                "store key file appeared with invalid contents") from None
+        except OSError as exc:
+            if isinstance(exc, _crypto.CryptoError):
+                raise
+            raise _crypto.KeyUnavailable(
+                f"store key file could not be created ({exc.__class__.__name__})") from None
+
+    @staticmethod
+    def _parse_meta_fields(entry_id: str,
+                           meta: dict[str, Any]) -> dict[str, Any] | None:
+        """Validate metadata fields; v1 is tolerant, v2 is strict."""
+        if not isinstance(meta, dict):
+            return None
+        encrypted = "encryption" in meta or meta.get("version") == 2
+        if encrypted:
+            if type(meta.get("version")) is not int or meta.get("version") != 2:
+                return None
+            if meta.get("id") != entry_id or not ID_RE.match(entry_id):
+                return None
+            created_raw = meta.get("created_at")
+            if isinstance(created_raw, bool) or not isinstance(created_raw, (int, float)):
+                return None
+            original = meta.get("original_bytes")
+            if isinstance(original, bool) or not isinstance(original, int) or original < 0:
+                return None
+            stored = meta.get("stored_bytes")
+            if isinstance(stored, bool) or not isinstance(stored, int) or stored != original + _RECORD_OVERHEAD:
+                return None
+            sha = meta.get("sha256")
+            if not isinstance(sha, str) or not _crypto.SHA256_HEX_RE.match(sha):
+                return None
+            enc = meta.get("encryption")
+            if not isinstance(enc, dict):
+                return None
+            fmt = enc.get("format")
+            algorithm = enc.get("algorithm")
+            key_id = enc.get("key_id")
+            if (type(fmt) is not int or fmt != _crypto.RECORD_FORMAT
+                    or algorithm != _crypto.RECORD_ALGORITHM_NAME
+                    or not isinstance(key_id, str)
+                    or not _crypto.KEY_ID_RE.match(key_id)):
+                return None
+            return {
+                "version": 2,
+                "created": float(created_raw),
+                "original_bytes": original,
+                "stored_bytes": stored,
+                "sha256": sha,
+                "key_id": key_id,
+            }
+        version_raw = meta.get("version", 1)
+        if version_raw not in (None, 1):
+            return None
+        try:
+            created = float(meta.get("created_at") or 0)
+            original = int(meta.get("original_bytes") or 0)
+        except (TypeError, ValueError):
+            return None
+        if original < 0:
+            return None
+        return {
+            "version": 1,
+            "created": created,
+            "original_bytes": original,
+            "stored_bytes": original,
+            "sha256": str(meta.get("sha256") or ""),
+            "key_id": "",
+        }
 
     def _load_host_key(self) -> bytes | None:
         """Read the local host-retainer key without following symlinks."""
@@ -374,6 +555,13 @@ class Store:
             if key in _ACCOUNTING:
                 return
         self.prune(now=now)
+        # First write in a process also sweeps legacy plaintext entries into
+        # the encrypted format; migration failures leave them readable and are
+        # deferred rather than written as new plaintext.
+        try:
+            self._migrate_legacy_scan(now=now)
+        except (OSError, StoreUnavailable):
+            logger.debug("sutra: deferred legacy store migration")
 
     def _note_write(self, size: int, now: float) -> bool:
         """Count a new entry; True when a full sweep is due."""
@@ -422,6 +610,9 @@ class Store:
         if entry_id is not None and not ID_RE.match(str(entry_id)):
             logger.warning("sutra: refusing an invalid explicit store id")
             return None
+        stored_len = len(data) + _RECORD_OVERHEAD
+        if entry_id is None and stored_len > self.config.max_bytes:
+            return None
         created = time.time() if now is None else now
         digest = hashlib.sha256(data).hexdigest()
         try:
@@ -433,6 +624,7 @@ class Store:
 
     def _put(self, data: bytes, digest: str, created: float, entry_id: str | None,
              tool_name: str, session_id: str) -> Entry | None:
+        stored_len = len(data) + _RECORD_OVERHEAD
         if entry_id is not None:
             existing, readable = self._existing(entry_id, len(data), digest,
                                                 now=created)
@@ -442,6 +634,22 @@ class Store:
                 # stay the writer's provenance; the caller is appended to
                 # ``callers`` instead of replacing it, and the data file is not
                 # rewritten.
+                if existing.version == 1:
+                    current = self._read_meta(entry_id)
+                    if current is not None:
+                        outcome = self._migrate_v1_entry(entry_id, current, now=created)
+                        if outcome in ("migrated", "changed"):
+                            fresh_meta = self._read_meta(entry_id)
+                            fields = (self._parse_meta_fields(entry_id, fresh_meta)
+                                      if fresh_meta is not None else None)
+                            if fields is not None and fields["version"] == 2:
+                                existing = replace(
+                                    existing,
+                                    version=2,
+                                    stored_bytes=fields["stored_bytes"],
+                                    key_id=fields["key_id"],
+                                    owners=_owners(fresh_meta),
+                                )
                 self._record_caller(entry_id, tool_name, session_id)
                 updated = self._read_meta(entry_id)
                 if updated is not None:
@@ -460,19 +668,33 @@ class Store:
             entry_id = "su_" + secrets.token_hex(16)
             data_path = self.data_path(entry_id)
             meta_path = self.meta_path(entry_id)
+        if stored_len > self.config.max_bytes:
+            return None
         try:
+            # No new plaintext is ever written: fail closed if the keyring or
+            # the crypto primitive is unavailable.
+            self._ensure_accounting(created)
+            keyring = self._ensure_keyring(create=True)
+            blob = _crypto.seal(data, entry_id, len(data), digest, keyring)
+            if len(blob) != stored_len:
+                raise _crypto.RecordCorrupt("unexpected encrypted record length")
             meta = {
                 "id": entry_id,
                 "created_at": created,
                 "original_bytes": len(data),
+                "stored_bytes": stored_len,
                 "sha256": digest,
                 "tool": str(tool_name or "")[:64],
                 "session_id": str(session_id or "")[:64],
-                "version": 1,
+                "version": 2,
+                "encryption": {
+                    "format": _crypto.RECORD_FORMAT,
+                    "algorithm": _crypto.RECORD_ALGORITHM_NAME,
+                    "key_id": keyring.active_key_id,
+                },
             }
             # Meta last: a data file without meta is invisible to readers.
-            self._ensure_accounting(created)
-            self._write_atomic(data_path, data)
+            self._write_atomic(data_path, blob)
             self._write_atomic(meta_path,
                                json.dumps(meta, sort_keys=True).encode("utf-8"))
             # Remember what we retained so sweeps can age and size this entry
@@ -484,11 +706,11 @@ class Store:
             key = self._accounting_key()
             with _ACCOUNTING_LOCK:
                 usage = _ACCOUNTING.setdefault(key, _Accounting())
-                usage.index[entry_id] = (created, len(data), meta_mtime)
+                usage.index[entry_id] = (created, stored_len, meta_mtime)
             # Enforce the budget *after* writing, so the store is never over the
             # limit while a marker claims the original is available. Most writes
             # are under budget and skip the sweep entirely.
-            if self._note_write(len(data), created):
+            if self._note_write(stored_len, created):
                 self.prune(now=created)
             if not os.path.exists(data_path):
                 return None
@@ -513,6 +735,9 @@ class Store:
             tool=meta["tool"],
             session_id=meta["session_id"],
             owners=_owners(meta),
+            version=2,
+            stored_bytes=stored_len,
+            key_id=keyring.active_key_id,
         )
 
     def _record_caller(self, entry_id: str, tool_name: str,
@@ -567,12 +792,42 @@ class Store:
         meta = self._read_meta(entry_id)
         if meta is None:
             return None, False
-        try:
-            created = float(meta.get("created_at") or 0)
-            stored = int(meta.get("original_bytes") or 0)
-        except (TypeError, ValueError):
-            self.delete(entry_id)
-            return None, False
+        fields = self._parse_meta_fields(entry_id, meta)
+        if fields is None:
+            if "encryption" in meta or meta.get("version") == 2:
+                self.delete(entry_id)
+                return None, False
+            try:
+                created = float(meta.get("created_at") or 0)
+                stored = int(meta.get("original_bytes") or 0)
+            except (TypeError, ValueError):
+                self.delete(entry_id)
+                return None, False
+            fields = {"version": 1, "created": created, "original_bytes": stored,
+                      "stored_bytes": stored, "sha256": str(meta.get("sha256") or ""),
+                      "key_id": ""}
+        created = fields["created"]
+        stored = fields["original_bytes"]
+        if fields["version"] == 1:
+            try:
+                info = os.lstat(self.data_path(entry_id))
+                if (stat.S_ISREG(info.st_mode)
+                        and info.st_size == stored + _RECORD_OVERHEAD
+                        and os.path.getsize(self.data_path(entry_id)) != stored):
+                    outcome = self._recover_crash_window(entry_id, meta)
+                    if outcome == "ok":
+                        meta = self._read_meta(entry_id)
+                        fields = (self._parse_meta_fields(entry_id, meta)
+                                  if meta is not None else None)
+                        if fields is None:
+                            return None, True
+                    else:
+                        # Never overwrite an entry whose crash window could not
+                        # be resolved here (key unavailable, concurrent change).
+                        return None, True
+            except OSError as exc:
+                logger.debug("sutra: crash-window inspection failed (%s)",
+                             exc.__class__.__name__)
         if stored != size:
             # The id came from the caller, so a live entry under it may
             # already be quoted by a marker; replace it with neither the old
@@ -581,6 +836,44 @@ class Store:
         if self.config.ttl_hours > 0 and now - created > self.config.ttl_hours * 3_600:
             self.delete(entry_id)
             return None, False
+        if fields["version"] == 2:
+            try:
+                keyring = self._require_keyring()
+            except (_crypto.KeyUnavailable, _crypto.CryptoUnavailable) as exc:
+                logger.warning("sutra: encrypted store entry cannot be verified (%s)", exc)
+                return None, True
+            if fields["key_id"] not in keyring.keys:
+                return None, True
+            try:
+                info = os.lstat(self.data_path(entry_id))
+                if not stat.S_ISREG(info.st_mode):
+                    return None, True
+                if info.st_size != fields["stored_bytes"]:
+                    # Interrupted or truncated write: never reuse a partial entry.
+                    self.delete(entry_id)
+                    return None, False
+            except OSError:
+                self.delete(entry_id)  # orphaned meta: no data file behind it
+                return None, False
+            if fields["sha256"] != digest:
+                return None, True
+            entry = Entry(
+                id=entry_id,
+                original_bytes=size,
+                sha256=digest,
+                created_at=created,
+                data_path=self.data_path(entry_id),
+                meta_path=self.meta_path(entry_id),
+                tool=str(meta.get("tool") or ""),
+                session_id=str(meta.get("session_id") or ""),
+                owners=_owners(meta),
+                version=2,
+                stored_bytes=fields["stored_bytes"],
+                key_id=fields["key_id"],
+            )
+            if not self.verify(entry):
+                return None, True
+            return entry, True
         try:
             info = os.lstat(self.data_path(entry_id))
             if not stat.S_ISREG(info.st_mode):
@@ -592,7 +885,7 @@ class Store:
         except OSError:
             self.delete(entry_id)  # orphaned meta: no data file behind it
             return None, False
-        if str(meta.get("sha256") or "") != digest:
+        if fields["sha256"] != digest:
             return None, True
         entry = Entry(
             id=entry_id,
@@ -610,6 +903,318 @@ class Store:
         if not self.verify(entry):
             return None, True
         return entry, True
+
+    @staticmethod
+    def _v2_meta_from(meta: dict[str, Any], entry_id: str, stored_bytes: int,
+                      key_id: str) -> dict[str, Any]:
+        updated = dict(meta)
+        updated["id"] = entry_id
+        updated["version"] = 2
+        updated["stored_bytes"] = stored_bytes
+        updated["encryption"] = {
+            "format": _crypto.RECORD_FORMAT,
+            "algorithm": _crypto.RECORD_ALGORITHM_NAME,
+            "key_id": key_id,
+        }
+        return updated
+
+    def _update_accounting_size(self, entry_id: str, created: float,
+                                size: int) -> None:
+        key = self._accounting_key()
+        try:
+            meta_mtime = os.stat(self.meta_path(entry_id)).st_mtime
+        except OSError:
+            meta_mtime = created
+        with _ACCOUNTING_LOCK:
+            usage = _ACCOUNTING.get(key)
+            if usage is not None:
+                previous = usage.index.get(entry_id)
+                if previous is not None:
+                    usage.bytes = max(0, usage.bytes - previous[1] + size)
+                usage.index[entry_id] = (created, size, meta_mtime)
+
+    def _migrate_v1_entry(self, entry_id: str, meta: dict[str, Any],
+                          now: float | None = None) -> str:
+        """Encrypt one legacy v1 plaintext entry in place.
+
+        Returns ``migrated``, ``deferred`` (key/crypto unavailable, plaintext
+        still readable), ``changed`` (metadata moved; retry), ``corrupt`` or
+        ``missing``.
+        """
+        try:
+            with self._mutation():
+                current = self._read_meta(entry_id)
+                if current is None:
+                    return "missing"
+                if current != meta:
+                    return "changed"
+                fields = self._parse_meta_fields(entry_id, current)
+                if fields is None or fields["version"] != 1:
+                    return "changed" if fields is not None else "corrupt"
+                original = fields["original_bytes"]
+                digest = fields["sha256"]
+                try:
+                    fd = os.open(self.data_path(entry_id),
+                                 os.O_RDONLY | O_NOFOLLOW
+                                 | getattr(os, "O_BINARY", 0))
+                    with os.fdopen(fd, "rb") as fh:
+                        info = os.fstat(fh.fileno())
+                        if not stat.S_ISREG(info.st_mode):
+                            return "corrupt"
+                        plaintext = fh.read(original + 1)
+                except OSError:
+                    return "missing"
+                if len(plaintext) != original:
+                    return "corrupt"
+                if not _crypto.SHA256_HEX_RE.match(digest) \
+                        or hashlib.sha256(plaintext).hexdigest() != digest:
+                    return "corrupt"
+                try:
+                    keyring = self._ensure_keyring(create=True)
+                except (_crypto.CryptoUnavailable, _crypto.KeyUnavailable) as exc:
+                    logger.warning(
+                        "sutra: legacy plaintext entry cannot be encrypted yet (%s)",
+                        exc)
+                    return "deferred"
+                blob = _crypto.seal(plaintext, entry_id, original, digest, keyring)
+                updated = self._v2_meta_from(current, entry_id, len(blob),
+                                             keyring.active_key_id)
+                updated["original_bytes"] = original
+                updated["sha256"] = digest
+                try:
+                    self._write_atomic(self.data_path(entry_id), blob)
+                except OSError:
+                    logger.warning("sutra: legacy store entry encryption failed")
+                    return "deferred"
+                try:
+                    self._write_atomic(
+                        self.meta_path(entry_id),
+                        json.dumps(updated, sort_keys=True).encode("utf-8"))
+                except OSError:
+                    # Data is encrypted but metadata is still v1: the crash
+                    # window recovery completes it on the next access.
+                    logger.warning("sutra: legacy store entry metadata update failed")
+                    return "changed"
+                self._update_accounting_size(entry_id, fields["created"], len(blob))
+                return "migrated"
+        except (OSError, StoreUnavailable):
+            logger.warning("sutra: legacy store entry migration failed")
+            return "deferred"
+
+    def _recover_crash_window(self, entry_id: str, meta: dict[str, Any]) -> str:
+        """Complete v2 metadata when data was encrypted but v1 meta remained."""
+        try:
+            with self._mutation():
+                current = self._read_meta(entry_id)
+                if current is None:
+                    return "missing"
+                if current != meta:
+                    return "changed"
+                fields = self._parse_meta_fields(entry_id, current)
+                if fields is None:
+                    return "corrupt"
+                original = fields["original_bytes"]
+                digest = fields["sha256"]
+                if not ID_RE.match(entry_id) or not _crypto.SHA256_HEX_RE.match(digest):
+                    return "corrupt"
+                try:
+                    keyring = self._require_keyring()
+                except (_crypto.CryptoUnavailable, _crypto.KeyUnavailable) as exc:
+                    logger.warning("sutra: encrypted store entry unavailable (%s)", exc)
+                    return "unavailable"
+                expected = original + _RECORD_OVERHEAD
+                if expected > _MAX_DECRYPT_BYTES:
+                    return "corrupt"
+                try:
+                    fd = os.open(self.data_path(entry_id),
+                                 os.O_RDONLY | O_NOFOLLOW
+                                 | getattr(os, "O_BINARY", 0))
+                    with os.fdopen(fd, "rb") as fh:
+                        info = os.fstat(fh.fileno())
+                        if not stat.S_ISREG(info.st_mode) or info.st_size != expected:
+                            return "corrupt"
+                        blob = fh.read(expected + 1)
+                except OSError:
+                    return "missing"
+                if len(blob) != expected:
+                    return "corrupt"
+                try:
+                    header = _crypto.parse_header(blob)
+                    plaintext = _crypto.open_record(
+                        blob, entry_id, original, digest, keyring,
+                        expected_key_id=header.key_id)
+                except (_crypto.CryptoError, OSError):
+                    return "corrupt"
+                if hashlib.sha256(plaintext).hexdigest() != digest:
+                    return "corrupt"
+                updated = self._v2_meta_from(current, entry_id, len(blob),
+                                             header.key_id)
+                updated["original_bytes"] = original
+                updated["sha256"] = digest
+                try:
+                    self._write_atomic(
+                        self.meta_path(entry_id),
+                        json.dumps(updated, sort_keys=True).encode("utf-8"))
+                except OSError:
+                    return "changed"
+                self._update_accounting_size(entry_id, fields["created"], len(blob))
+                return "ok"
+        except (OSError, StoreUnavailable):
+            logger.warning("sutra: store crash-window recovery failed")
+            return "deferred"
+
+    def _migrate_legacy_scan(self, now: float | None = None) -> dict[str, int]:
+        report = {"migrated": 0, "deferred": 0, "corrupt": 0, "failed": 0}
+        try:
+            names = os.listdir(self.dir)
+        except OSError:
+            return report
+        for name in names:
+            if not name.endswith(META_SUFFIX) or name.startswith(TMP_PREFIX):
+                continue
+            stem = name[:-len(META_SUFFIX)]
+            if not ID_RE.match(stem):
+                continue
+            meta = self._read_meta(stem)
+            if meta is None:
+                continue
+            fields = self._parse_meta_fields(stem, meta)
+            if fields is None:
+                continue
+            if fields["version"] == 2:
+                continue
+            outcome = self._migrate_v1_entry(stem, meta, now=now)
+            if outcome == "migrated":
+                report["migrated"] += 1
+            elif outcome == "deferred":
+                report["deferred"] += 1
+            elif outcome in ("corrupt", "missing"):
+                report["corrupt"] += 1
+        return report
+
+    def migrate_legacy(self, now: float | None = None) -> dict[str, int]:
+        """Encrypt every legacy v1 plaintext entry under the store lock."""
+        if not self.config.enabled:
+            return {"migrated": 0, "deferred": 0, "corrupt": 0, "failed": 0}
+        try:
+            with self._mutation():
+                report = self._migrate_legacy_scan(now=now)
+                if report["migrated"]:
+                    self.prune(now=now)
+                return report
+        except (OSError, StoreUnavailable):
+            logger.warning("sutra: legacy store migration failed (store unavailable)")
+            return {"migrated": 0, "deferred": 0, "corrupt": 0, "failed": 1}
+
+    def rotate_key(self) -> str | None:
+        """Add a new active key while retaining old keys for existing entries."""
+        if not self.config.enabled:
+            return None
+        try:
+            if not _crypto.crypto_available():
+                raise _crypto.CryptoUnavailable("store encryption is unavailable")
+            with self._mutation():
+                status, keyring, reason = self._keyring_status()
+                if status == "invalid":
+                    logger.warning("sutra: store key file is invalid; not rotating")
+                    return None
+                if status == "missing":
+                    if self._has_encrypted_entries():
+                        logger.warning(
+                            "sutra: store key file is missing for encrypted entries; not rotating")
+                        return None
+                    fresh = _crypto.new_keyring()
+                    try:
+                        _crypto.create_keyring_file(self.key_path(), fresh)
+                    except OSError:
+                        logger.warning("sutra: could not create store key file")
+                        return None
+                    return fresh.active_key_id
+                if keyring is None:
+                    logger.warning("sutra: store key file is unreadable; not rotating")
+                    return None
+                if len(keyring.keys) >= _crypto.MAX_KEYRING_KEYS:
+                    logger.warning("sutra: store keyring is full; not rotating")
+                    return None
+                key_id, key = _crypto.new_key()
+                while key_id in keyring.keys:
+                    key_id, key = _crypto.new_key()
+                updated = _crypto.Keyring(
+                    active_key_id=key_id,
+                    keys={**keyring.keys, key_id: key},
+                )
+                _crypto.replace_keyring_file(self.key_path(), updated)
+                return key_id
+        except (OSError, StoreUnavailable) as exc:
+            logger.warning("sutra: could not rotate store key (%s)",
+                           type(exc).__name__)
+            return None
+
+    def rewrap(self) -> int:
+        """Re-encrypt every v2 entry under the active key with fresh nonces."""
+        if not self.config.enabled:
+            return 0
+        count = 0
+        try:
+            if not _crypto.crypto_available():
+                raise _crypto.CryptoUnavailable("store encryption is unavailable")
+            with self._mutation():
+                keyring = self._require_keyring()
+                try:
+                    names = sorted(os.listdir(self.dir))
+                except OSError:
+                    return 0
+                for name in names:
+                    if not name.endswith(META_SUFFIX) or name.startswith(TMP_PREFIX):
+                        continue
+                    entry_id = name[:-len(META_SUFFIX)]
+                    if not ID_RE.match(entry_id):
+                        continue
+                    meta = self._read_meta(entry_id)
+                    if meta is None:
+                        continue
+                    fields = self._parse_meta_fields(entry_id, meta)
+                    if fields is None or fields["version"] != 2:
+                        continue
+                    if fields["key_id"] == keyring.active_key_id:
+                        continue
+                    entry = Entry(
+                        id=entry_id,
+                        original_bytes=fields["original_bytes"],
+                        sha256=fields["sha256"],
+                        created_at=fields["created"],
+                        data_path=self.data_path(entry_id),
+                        meta_path=self.meta_path(entry_id),
+                        version=2,
+                        stored_bytes=fields["stored_bytes"],
+                        key_id=fields["key_id"],
+                    )
+                    try:
+                        plaintext = self._read_plaintext(entry)
+                    except (OSError, StoreUnavailable):
+                        logger.warning("sutra: could not rewrap a store entry; left unchanged")
+                        continue
+                    blob = _crypto.seal(plaintext, entry_id, fields["original_bytes"],
+                                        fields["sha256"], keyring)
+                    updated = self._v2_meta_from(meta, entry_id, len(blob),
+                                                 keyring.active_key_id)
+                    updated["original_bytes"] = fields["original_bytes"]
+                    updated["sha256"] = fields["sha256"]
+                    try:
+                        self._write_atomic(self.data_path(entry_id), blob)
+                        self._write_atomic(
+                            self.meta_path(entry_id),
+                            json.dumps(updated, sort_keys=True).encode("utf-8"))
+                    except OSError:
+                        logger.warning("sutra: could not rewrap a store entry; stopped")
+                        break
+                    self._update_accounting_size(entry_id, fields["created"], len(blob))
+                    count += 1
+            return count
+        except (OSError, StoreUnavailable) as exc:
+            logger.warning("sutra: could not rewrap store entries (%s)",
+                           type(exc).__name__)
+            return count
 
     def _write_atomic(self, path: str, data: bytes) -> None:
         tmp = os.path.join(
@@ -685,50 +1290,179 @@ class Store:
             return Lookup(None, "unavailable")
         now = time.time() if now is None else now
         meta_path = self.meta_path(entry_id)
-        meta = self._read_meta(entry_id)
-        if meta is None:
-            self._telemetry.record_recovery("missing")
-            return Lookup(None, "missing")
-        try:
-            created = float(meta.get("created_at") or 0)
-            size = int(meta.get("original_bytes") or 0)
-        except (TypeError, ValueError):
-            self._telemetry.record_recovery("missing")
-            return Lookup(None, "missing")
-        if self.config.ttl_hours > 0 and now - created > self.config.ttl_hours * 3_600:
-            self._discard_observed(entry_id, meta)
-            _record_cleanup({"expired": 1, "bytes": size})
-            self._telemetry.record_recovery("expired")
-            return Lookup(None, "expired")
-        try:
-            if os.path.getsize(self.data_path(entry_id)) != size:
+        for _attempt in range(3):
+            meta = self._read_meta(entry_id)
+            if meta is None:
+                self._telemetry.record_recovery("missing")
+                return Lookup(None, "missing")
+            fields = self._parse_meta_fields(entry_id, meta)
+            if fields is None:
+                if "encryption" in meta or meta.get("version") == 2:
+                    self._discard_observed(entry_id, meta)
+                self._telemetry.record_recovery("missing")
+                return Lookup(None, "missing")
+            created = fields["created"]
+            size = fields["original_bytes"]
+            if self.config.ttl_hours > 0 and now - created > self.config.ttl_hours * 3_600:
+                self._discard_observed(entry_id, meta)
+                _record_cleanup({"expired": 1, "bytes": fields["stored_bytes"]})
+                self._telemetry.record_recovery("expired")
+                return Lookup(None, "expired")
+            if fields["version"] == 2:
+                try:
+                    keyring = self._require_keyring()
+                except _crypto.CryptoUnavailable as exc:
+                    logger.warning("sutra: encrypted store entry unavailable (%s)", exc)
+                    self._telemetry.record_recovery("unavailable")
+                    return Lookup(None, "unavailable", reason="crypto")
+                except _crypto.KeyUnavailable as exc:
+                    logger.warning("sutra: encrypted store entry unavailable (%s)", exc)
+                    self._telemetry.record_recovery("unavailable")
+                    return Lookup(None, "unavailable", reason="key")
+                if fields["key_id"] not in keyring.keys:
+                    logger.warning(
+                        "sutra: encrypted store entry references a key id not in the keyring")
+                    self._telemetry.record_recovery("unavailable")
+                    return Lookup(None, "unavailable", reason="key")
+                try:
+                    info = os.lstat(self.data_path(entry_id))
+                    if not stat.S_ISREG(info.st_mode):
+                        self._discard_observed(entry_id, meta)
+                        self._telemetry.record_recovery("missing")
+                        return Lookup(None, "missing")
+                    if info.st_size != fields["stored_bytes"]:
+                        # Interrupted or truncated write: never serve a partial original.
+                        self._discard_observed(entry_id, meta)
+                        self._telemetry.record_recovery("missing")
+                        return Lookup(None, "missing")
+                except OSError:
+                    self._discard_observed(entry_id, meta)  # orphaned meta
+                    self._telemetry.record_recovery("missing")
+                    return Lookup(None, "missing")
+                self._telemetry.record_recovery("ok")
+                return Lookup(Entry(
+                    id=entry_id,
+                    original_bytes=size,
+                    sha256=fields["sha256"],
+                    created_at=created,
+                    data_path=self.data_path(entry_id),
+                    meta_path=meta_path,
+                    tool=str(meta.get("tool") or ""),
+                    session_id=str(meta.get("session_id") or ""),
+                    owners=_owners(meta),
+                    version=2,
+                    stored_bytes=fields["stored_bytes"],
+                    key_id=fields["key_id"],
+                ), "ok")
+            # Legacy v1 plaintext entry.
+            try:
+                info = os.lstat(self.data_path(entry_id))
+            except OSError:
+                self._discard_observed(entry_id, meta)  # orphaned meta
+                self._telemetry.record_recovery("missing")
+                return Lookup(None, "missing")
+            if not stat.S_ISREG(info.st_mode):
+                self._discard_observed(entry_id, meta)
+                self._telemetry.record_recovery("missing")
+                return Lookup(None, "missing")
+            if info.st_size == size + _RECORD_OVERHEAD:
+                outcome = self._recover_crash_window(entry_id, meta)
+                if outcome in ("ok", "changed"):
+                    continue
+                if outcome == "unavailable":
+                    self._telemetry.record_recovery("unavailable")
+                    return Lookup(None, "unavailable", reason="key")
+                self._discard_observed(entry_id, meta)
+                self._telemetry.record_recovery("missing")
+                return Lookup(None, "missing")
+            if info.st_size != size:
                 # Interrupted or truncated write: never serve a partial original.
                 self._discard_observed(entry_id, meta)
                 self._telemetry.record_recovery("missing")
                 return Lookup(None, "missing")
-        except OSError:
-            self._discard_observed(entry_id, meta)  # orphaned meta: no data file behind it
-            self._telemetry.record_recovery("missing")
-            return Lookup(None, "missing")
-        self._telemetry.record_recovery("ok")
-        return Lookup(Entry(
-            id=entry_id,
-            original_bytes=size,
-            sha256=str(meta.get("sha256") or ""),
-            created_at=created,
-            data_path=self.data_path(entry_id),
-            meta_path=meta_path,
-            tool=str(meta.get("tool") or ""),
-            session_id=str(meta.get("session_id") or ""),
-            owners=_owners(meta),
-        ), "ok")
+            outcome = self._migrate_v1_entry(entry_id, meta, now=now)
+            if outcome in ("migrated", "changed"):
+                continue
+            if outcome in ("missing", "corrupt"):
+                self._discard_observed(entry_id, meta)
+                self._telemetry.record_recovery("missing")
+                return Lookup(None, "missing")
+            # "deferred": key or crypto unavailable. Legacy plaintext is still
+            # readable; no new plaintext is written and migration waits.
+            self._telemetry.record_recovery("ok")
+            return Lookup(Entry(
+                id=entry_id,
+                original_bytes=size,
+                sha256=fields["sha256"],
+                created_at=created,
+                data_path=self.data_path(entry_id),
+                meta_path=meta_path,
+                tool=str(meta.get("tool") or ""),
+                session_id=str(meta.get("session_id") or ""),
+                owners=_owners(meta),
+            ), "ok")
+        self._telemetry.record_recovery("missing")
+        return Lookup(None, "missing")
+
+    def _read_plaintext(self, entry: Entry) -> bytes:
+        """Read and authenticate the whole entry once, bounded."""
+        encrypted = entry.version >= 2 or bool(entry.key_id)
+        if not encrypted:
+            bound = min(max(entry.original_bytes, 0) + 1,
+                        _MAX_DECRYPT_BYTES + 1)
+            fd = os.open(entry.data_path, os.O_RDONLY | O_NOFOLLOW
+                         | getattr(os, "O_BINARY", 0))
+            with os.fdopen(fd, "rb") as fh:
+                return fh.read(bound)
+        if not ID_RE.match(entry.id or "") or not _crypto.SHA256_HEX_RE.match(entry.sha256):
+            raise _crypto.RecordCorrupt("invalid encrypted entry metadata")
+        expected = entry.original_bytes + _RECORD_OVERHEAD
+        if entry.original_bytes < 0 or expected > _MAX_DECRYPT_BYTES:
+            raise _crypto.RecordCorrupt("encrypted entry exceeds the read bound")
+        fd = os.open(entry.data_path, os.O_RDONLY | O_NOFOLLOW
+                     | getattr(os, "O_BINARY", 0))
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise _crypto.RecordCorrupt("encrypted entry is not a regular file")
+            if info.st_size != expected:
+                raise _crypto.RecordCorrupt("encrypted record length does not match metadata")
+            with os.fdopen(fd, "rb") as fh:
+                fd = -1
+                blob = fh.read(expected + 1)
+        finally:
+            if fd != -1:
+                try:
+                    os.close(fd)
+                except OSError as exc:
+                    logger.debug("sutra: encrypted record descriptor close failed (%s)",
+                                 exc.__class__.__name__)
+        if len(blob) != expected:
+            raise _crypto.RecordCorrupt("encrypted record is truncated")
+        keyring = self._require_keyring()
+        return _crypto.open_record(
+            blob, entry.id, entry.original_bytes, entry.sha256, keyring,
+            expected_key_id=entry.key_id)
 
     def read_bytes(self, entry: Entry, start: int = 0, length: int | None = None) -> bytes:
-        """Read a slice of the stored original; raises OSError if it vanished."""
-        fd = os.open(entry.data_path, os.O_RDONLY | O_NOFOLLOW)
-        with os.fdopen(fd, "rb") as fh:
-            fh.seek(max(0, start))
-            return fh.read() if length is None else fh.read(max(0, length))
+        """Read a slice of the stored original; raises OSError if it vanished.
+
+        An encrypted entry is opened and authenticated once, then sliced in
+        memory. A tampered, truncated or wrong-key record raises without
+        returning any plaintext.
+        """
+        encrypted = entry.version >= 2 or bool(entry.key_id)
+        if not encrypted:
+            fd = os.open(entry.data_path, os.O_RDONLY | O_NOFOLLOW
+                         | getattr(os, "O_BINARY", 0))
+            with os.fdopen(fd, "rb") as fh:
+                fh.seek(max(0, start))
+                return fh.read() if length is None else fh.read(max(0, length))
+        plaintext = self._read_plaintext(entry)
+        start = max(0, start)
+        if length is None:
+            return plaintext[start:]
+        return plaintext[start:start + max(0, length)]
 
     def verify(self, entry: Entry, data: bytes | None = None) -> bool:
         """True when the entry's bytes still hash to the recorded value.
@@ -743,13 +1477,9 @@ class Store:
                 return False
             if data is not None:
                 return hashlib.sha256(data).hexdigest() == entry.sha256
-            digest = hashlib.sha256()
-            fd = os.open(entry.data_path, os.O_RDONLY | O_NOFOLLOW)
-            with os.fdopen(fd, "rb") as fh:
-                for chunk in iter(lambda: fh.read(1 << 20), b""):
-                    digest.update(chunk)
-            return digest.hexdigest() == entry.sha256
-        except OSError:
+            plaintext = self._read_plaintext(entry)
+            return hashlib.sha256(plaintext).hexdigest() == entry.sha256
+        except (OSError, StoreUnavailable, ValueError):
             return False
 
     # -- housekeeping -------------------------------------------------------
@@ -765,11 +1495,15 @@ class Store:
             names = os.listdir(self.dir)
         except OSError:
             names = []
+        key_path = os.path.abspath(self.key_path())
         for name in names:
             if not name.endswith(DATA_SUFFIX) or name.startswith(TMP_PREFIX):
                 continue
+            path = os.path.join(self.dir, name)
+            if os.path.abspath(path) == key_path:
+                continue
             try:
-                total += os.path.getsize(os.path.join(self.dir, name))
+                total += os.path.getsize(path)
                 entries += 1
             except OSError:
                 continue
@@ -812,8 +1546,11 @@ class Store:
             usage = _ACCOUNTING.get(key)
             index = dict(usage.index) if usage else {}
         discards: list[str] = []  # indexed entries removed during this sweep
+        key_path = os.path.abspath(self.key_path())
         for name in names:
             path = os.path.join(self.dir, name)
+            if os.path.abspath(path) == key_path or name.startswith(".tmp-key-"):
+                continue
             if name.startswith(TMP_PREFIX):
                 if self._age(path, now) > TMP_MAX_AGE_SECONDS:
                     report["bytes"] += int(self._age(path, now, size=True))

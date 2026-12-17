@@ -91,14 +91,18 @@ jobs:
           python - <<'PY'
           import pathlib, tomllib
           project = tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf-8"))
-          extras = project["project"].get("optional-dependencies", {})
-          # The sutra-agent-native-* distributions are unpublished until the
-          # native distributions are released. pip_audit --strict treats an
-          # unresolvable requirement as a failure, so exclude the `native`
-          # extra here; remove this exclusion when they are on PyPI.
-          requirements = [item for name, items in extras.items()
-                          if name not in ("dev", "native")
-                          for item in items]
+          project_table = project["project"]
+          extras = project_table.get("optional-dependencies", {})
+          # Include unconditional runtime dependencies as well as optional
+          # extras (except dev tooling). The sutra-agent-native-*
+          # distributions are unpublished until the native distributions are
+          # released. pip_audit --strict treats an unresolvable requirement as
+          # a failure, so exclude the `native` extra here; remove this
+          # exclusion when they are on PyPI.
+          requirements = list(project_table.get("dependencies", []))
+          requirements += [item for name, items in extras.items()
+                           if name not in ("dev", "native")
+                           for item in items]
           pathlib.Path("audit-requirements.txt").write_text(
               "\n".join(requirements) + "\n", encoding="utf-8")
           print(pathlib.Path("audit-requirements.txt").read_text(encoding="utf-8"))

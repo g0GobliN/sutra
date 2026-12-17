@@ -14,6 +14,7 @@ the process. Defaults are a disk and context commitment, not just tuning knobs.
 | `SUTRA_STATS_MAX_BYTES` | `5242880` | rotate the log at this size (one `.1` file is kept) |
 | `SUTRA_STORE` | `1` | `0` stops retaining originals; content-eliding rewrites are then returned unchanged |
 | `SUTRA_STORE_DIR` | `$HERMES_HOME/cache/sutra-store` | where originals are retained |
+| `SUTRA_STORE_KEY_FILE` | `<SUTRA_STORE_DIR>.key` | local keyring file for encryption at rest; expanduser/absolute, `0600`, sibling of the store by default |
 | `SUTRA_STORE_TTL_HOURS` | `168` | age at which a retained original expires (7 days) |
 | `SUTRA_STORE_MAX_BYTES` | `134217728` | total size of the store (128 MiB) |
 | `SUTRA_STORE_MAX_ENTRY_BYTES` | `33554432` | largest single original retained (32 MiB) |
@@ -121,10 +122,16 @@ of these are capability tokens; restore checks recorded session ownership and
 entry integrity. Retention is bounded by the entry, total-size, count and age
 limits above.
 
-The store is **not encrypted**. Tool output can contain secrets, and any process
-running as the same user can read the store. Set `SUTRA_STORE=0` if that is not
-acceptable: compression keeps working, but markers say the original was not
-retained and quote no id.
+Originals are encrypted at rest with AES-256-GCM using a random 32-byte key
+from `sutra-store.key` (`0600`) beside the store directory, or
+`SUTRA_STORE_KEY_FILE` when set. A copied store without its key cannot be read,
+and metadata remains plaintext (sizes, SHA-256, tool and session labels). The
+same user's processes can read the key file, and a copy of the home directory
+that includes both files can decrypt the store. New writes fail closed when the
+key or encryption support is unavailable; legacy v1 plaintext entries are
+readable and migrate lazily. Losing the key loses the cache entries; set
+`SUTRA_STORE=0` to disable retention entirely. Older version downgrade loses
+encrypted cache entries.
 
 ## Recovery bounds
 

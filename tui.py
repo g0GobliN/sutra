@@ -633,6 +633,7 @@ def store_info(config_obj) -> dict:
     info: dict[str, object] = {
         "enabled": bool(config_obj.store_enabled),
         "directory": config_obj.store_dir,
+        "key_file": config_obj.store_key_file,
         "ttl_hours": int(config_obj.store_ttl_hours),
         "max_bytes": int(config_obj.store_max_bytes),
         "max_entry_bytes": int(config_obj.store_max_entry_bytes),
@@ -1046,6 +1047,8 @@ def _settings_path_lines(config_obj, row, mode_file: str) -> list[str]:
             "SUTRA_STATS_MAX_BYTES"),
         row("Store directory", short_path(config_obj.store_dir),
             "SUTRA_STORE_DIR"),
+        row("Store key file", short_path(config_obj.store_key_file),
+            "SUTRA_STORE_KEY_FILE"),
         row("Replay path", short_path(config_obj.replay_path),
             "SUTRA_REPLAY_FILE"),
     ]
@@ -1317,8 +1320,8 @@ def _redact_payload(value, key: str = ""):
         return [_redact_payload(item, key) for item in value]
     if isinstance(value, str):
         if key in ("path", "files", "unreadable_files", "directory", "stats_path",
-                   "store_dir", "mode_file", "replay_path", "ledger_path",
-                   "home"):
+                   "store_dir", "store_key_file", "mode_file", "replay_path",
+                   "ledger_path", "home"):
             return short_path(value)
         return _safe_secret_redaction(redact_text(value))
     return value
@@ -1359,6 +1362,7 @@ def snapshot() -> dict:
     info = store_info(config_obj)
     info_public = dict(info)
     info_public["directory"] = short_path(str(info.get("directory", "")))
+    info_public["key_file"] = short_path(str(info.get("key_file", "")))
     data["store"] = info_public
     try:
         policies = mode_policies()

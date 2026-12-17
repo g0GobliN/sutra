@@ -7,7 +7,7 @@ needs the single build. Production downloads that artifact, re-verifies its
 SHA-256 manifest and contains no checkout or build step of its own.
 
 The file is parsed with a small job-block reader rather than PyYAML: the suite
-runs under pytest alone (the distribution stays dependency-free), so a YAML
+runs under pytest alone, so a YAML
 parser must not become a test dependency. The reader asserts that it found the
 expected jobs, so a reformat that defeats it fails loudly instead of passing.
 """

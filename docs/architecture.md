@@ -65,6 +65,7 @@ if tool_name in ["sutra_restore", "sutra_compress"]:
 
 #### Key Characteristics:
 - **Permission protection**: Directory `0700`, files `0600`
+- **Encryption at rest**: AES-256-GCM with a local sibling keyring (`sutra-store.key`, `0600`, override `SUTRA_STORE_KEY_FILE`); payloads are ciphertext, metadata stays plaintext
 - **Atomic writes**: Write to temp file then rename
 - **Opaque recovery IDs**: `su_[0-9a-f]{32}` format — `su_` plus 32 lowercase hex digits; engine ids are the first 128 bits of the payload SHA-256, while host-retainer ids from `Store.host_entry_id` are keyed with a per-store local secret (truncated HMAC-SHA256) so they are stable on that install without exposing a raw content hash. Neither is a secret or capability token; all ids are validated against `^su_[0-9a-f]{32}$` before filesystem use
 - **Bounded retention**: Configurable entry count, total size, TTL
@@ -210,7 +211,7 @@ one immutable baseline rather than treating each surface independently.
 
 #### Configuration Categories:
 - **Compression settings**: `SUTRA_ENABLED`, `SUTRA_MAX_BYTES`, `SUTRA_HEAD_BYTES`, `SUTRA_TAIL_BYTES`
-- **Storage settings**: `SUTRA_STORE`, `SUTRA_STORE_DIR`, `SUTRA_STORE_TTL_HOURS`, quotas
+- **Storage settings**: `SUTRA_STORE`, `SUTRA_STORE_DIR`, `SUTRA_STORE_KEY_FILE`, `SUTRA_STORE_TTL_HOURS`, quotas
 - **Recovery settings**: `SUTRA_RECOVERY_MAX_BYTES`, `SUTRA_RECOVERY_MAX_MATCHES`
 - **Mode and policy settings**: `SUTRA_MODE`, `SUTRA_MODE_FILE`, `SUTRA_POLICY`, `SUTRA_PROMPT`, `SUTRA_REUSE`, `SUTRA_REUSE_MIN_BYTES`
 
@@ -468,7 +469,7 @@ SUTRA_STORE_DIR/$profile_name/
 ```
 
 ### Security Considerations
-- **Store encryption**: None (tool output can contain secrets)
+- **Store encryption**: AES-256-GCM payloads with a local sibling keyring file (`sutra-store.key`, 0600; Python PyCA `cryptography`, Rust `aes-gcm`). Protects a copied store without its key; same-user processes, metadata and a copy including the key are not protected. Legacy v1 plaintext migrates lazily; no secure-erase or compliance claim.
 - **Permission protection**: Directory `0700`, files `0600`
 - **Filesystem protection**: Symlink attacks prevented
 

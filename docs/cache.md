@@ -10,17 +10,21 @@ saved by the first when the provider reports cached input tokens.
 
 | Layer | Status | Stores | Keyed by | Invalidated by |
 |---|---|---|---|---|
-| Local result | **implemented** (`store.py`, `reuse.py`) | originals keyed by SHA-256 | content hash | TTL, size caps, content mismatch, delete |
+| Local result | **implemented** (`store.py`, `store_crypto.py`, `reuse.py`) | encrypted originals keyed by SHA-256 | content hash | TTL, size caps, content mismatch, delete, key loss |
 | Context | library only (`context.py`) | nothing automatically | item ids and hashes | dependency snapshot |
 | Tool result | **implemented where a pre-dispatch frame exists** (`replay.py`) | read-only tool results, served by the Hermes `tool_execution` middleware | call fingerprint plus a hash/mtime/size stamp of every file named | changed dependency, expiry, session end, size caps |
 | Provider prompt | **observed, not controlled** (`providers.py`) | nothing of SUTRA's — the provider keeps the prefix | provider-specific prefix | provider policy |
 | Semantic | **not implemented** | nothing | would need embeddings | n/a |
 
-Local result cache detail: entries are originals plus a metadata file, capped by
-count, total bytes and per-entry bytes, pruned by TTL, and not encrypted. A
-lookup returns `ok`, `missing`, `expired`, `invalid` or `unavailable`; it never
-returns a partial original. The full work is documented in
-[recovery.md](recovery.md).
+Local result cache detail: entries are AES-256-GCM encrypted payloads plus
+plaintext metadata (v2) and a sibling keyring file (`sutra-store.key`, `0600`,
+override `SUTRA_STORE_KEY_FILE`), capped by count, total stored bytes (including
+48 B/entry) and per-entry plaintext bytes, pruned by TTL. A lookup returns `ok`,
+`missing`, `expired`, `invalid` or `unavailable` (including missing/invalid
+key); it never returns a partial or unauthenticated original. A copied store
+without the key cannot be read, while same-user processes and a home copy that
+includes the key can decrypt. The full work is documented in
+[recovery.md](recovery.md) and [store.md](store.md).
 
 The context layer is available to a host that asks (`sutra context`), but no
 shipped adapter hands SUTRA the conversation before the prompt is assembled, so

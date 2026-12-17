@@ -64,8 +64,10 @@ and host lifecycle adapters.
 - **Ponytail** is primarily a portable prompt/skill package: one short
   canonical `skills/ponytail/SKILL.md`, a smaller `AGENTS.md` copy, thin hooks
   and adapters for 20+ hosts, plus optional review, debt-ledger, scoreboard and
-  task-to-PR skills. It runs no daemon and uses no runtime dependencies
-  (`docs/agent-portability.md`, `package.json`).
+  task-to-PR skills. It runs no daemon and has no runtime dependencies
+  (`docs/agent-portability.md`, `package.json`). SUTRA runs no daemon and has
+  one runtime dependency, PyCA `cryptography`, for AES-256-GCM payload
+  encryption (the Rust native path uses RustCrypto `aes-gcm`).
 
 ### Algorithms
 
@@ -213,7 +215,8 @@ and host lifecycle adapters.
 ### Recovery
 
 - **SUTRA** retains originals in an atomic, permission-protected bounded store
-  with TTL, quotas, SHA-256 verification and session ownership; `sutra_restore`
+  encrypted at rest with AES-256-GCM and a local sibling keyring, with TTL,
+  quotas, SHA-256 verification and session ownership; `sutra_restore`
   returns explicit statuses and supports `bytes`, `lines`, literal `search`,
   `full` and JSON-pointer `field` scopes with response caps. Search is
   deliberately literal; semantic retrieval is deferred with revisit criteria
@@ -235,8 +238,10 @@ and host lifecycle adapters.
   Patches never change; protected spans (code fences, inline code, URLs,
   paths, commands, negations, security/error terms, identifiers; numbers by
   count) must survive every candidate; JSON re-parses; restore is session-bound
-  with an explicit local opt-out; storage is bounded and not encrypted, which
-  is documented (`docs/contract.md`, `SECURITY.md`).
+  with an explicit local opt-out; storage is bounded and encrypted at rest with
+  a local key file whose custody limits (same-user access, full-home copy,
+  plaintext metadata, legacy backups) are documented (`docs/contract.md`,
+  `SECURITY.md`).
 - **Caveman** defines safety classes S0–S4 with unknown classes failing closed;
   lossy S4 output requires a recovery store entry before publication; parse
   failure or larger output falls back to original bytes; code edits require a

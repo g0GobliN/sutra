@@ -513,9 +513,11 @@ def test_full_mode_reports_a_corrupted_entry(sutra, store):
         fh.write(b"X" if first != b"X" else b"Y")
     response = json.loads(sutra.recovery.restore(
         {"id": entry.id, "mode": "full", "max_bytes": 65_536}, store=store))
-    assert response["status"] == "ok"
-    assert response["sha256_verified"] is False
-    assert "hash" in response["note"]
+    # Authenticated encryption rejects the tamper before any plaintext is served.
+    assert response["status"] != "ok"
+    assert response["status"] == "error"
+    assert "content" not in response
+    assert "payload" not in response.get("error", "")
 
 
 def test_lines_mode_is_bounded(sutra):

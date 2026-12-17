@@ -96,7 +96,7 @@ Full model: [SECURITY.md](../SECURITY.md). The guarantees:
 
 | Guarantee | Enforced by |
 |---|---|
-| Originals are written atomically (temp + rename), `0600`, `O_NOFOLLOW` for data *and* metadata, in a `0700` directory that is tightened if it pre-exists; a symlinked store path or entry file is refused; a failed metadata write leaves no data orphan; an interrupted or size-mismatched entry is never served. | `test_store_permissions_are_private`, `test_a_preexisting_loose_store_directory_is_tightened`, `test_symlinked_store_directory_is_refused`, `test_symlinked_metadata_is_not_followed`, `test_failed_metadata_write_leaves_no_orphan`, `test_truncated_write_is_not_served`, `test_data_without_meta_is_not_served`, `test_meta_without_data_is_not_served` |
+| Originals are written atomically (temp + rename), `0600`, `O_NOFOLLOW` for data *and* metadata, in a `0700` directory that is tightened if it pre-exists; a symlinked store path or entry file is refused; a failed metadata write leaves no data orphan; an interrupted, size-mismatched or tampered entry is never served. New payloads are AES-256-GCM encrypted at rest under a local sibling keyring (`0600`, strict permissions/schema); missing key or crypto support fails closed (`put` returns `None`, v2 reads are unavailable); legacy v1 plaintext entries are readable and migrate lazily. | `test_store_permissions_are_private`, `test_a_preexisting_loose_store_directory_is_tightened`, `test_symlinked_store_directory_is_refused`, `test_symlinked_metadata_is_not_followed`, `test_failed_metadata_write_leaves_no_orphan`, `test_truncated_write_is_not_served`, `test_data_without_meta_is_not_served`, `test_meta_without_data_is_not_served`, `test_put_encrypts_at_rest_and_roundtrips_exact_bytes`, `test_tampering_any_record_byte_fails_without_content`, `test_wrong_and_missing_keys_fail_closed` |
 | Bounds are enforced in code, with these defaults (each configurable): 32 MiB per entry, 128 MiB total, 2,000 entries, 168 h TTL; quota and count checked on every write; expired entries refused on read. | `test_entry_size_cap_refuses`, `test_quota_prunes_oldest_first`, `test_entry_count_is_bounded`, `test_ttl_expiry_deletes_and_reports`, `test_store_too_small_for_the_entry_returns_none` |
 | Caller input never builds a filesystem path: ids are validated against `^su_[0-9a-f]{32}$` before any path. Engine recovery ids are deterministic truncated SHA-256 content hashes; host-retainer ids from `Store.host_entry_id` are keyed with a per-store local secret (HMAC-SHA256 truncated to 32 hex characters) so they are stable on this install but not derivable offline from the payload; a direct `Store.put()` without an explicit id uses random `secrets.token_hex(16)`. None are capability tokens. Session ownership is derived from the writer `session_id` and `callers[]` metadata (`Entry.owners`), and the denial status is counted/recorded without leaking content or owner ids. | `test_path_traversal_is_rejected`, `test_missing_and_malformed_ids`, `test_entry_owners_are_backward_compatible_with_writer_only_metadata`, `test_host_retainer_ids_are_keyed_stable_and_reject_mismatch`, `test_denial_is_counted_and_telemetry_is_safe` |
 | Host adapters inject session context rather than reading it from model arguments: Hermes uses its `session_id` handler kwarg, the CLI accepts `--session-id`/`--unscoped`, OpenCode/OpenClaw restore tools pass host tool context, and the MCP server ignores model-supplied session/scoped arguments (its stdio process is opted into unscoped recovery only by explicit operator environment). | `test_hermes_handler_uses_host_session_kwarg_not_args`, `test_cli_restore_session_id_and_unscoped_escape`, `test_mcp_boundary_denies_owned_entry_unless_operator_opted_in`, `test_mcp_schema_exposes_no_session_argument`, `test_plugin_restore_passes_the_host_session_but_not_model_args` |
@@ -105,7 +105,7 @@ Full model: [SECURITY.md](../SECURITY.md). The guarantees:
 | The request-stage retention memo is safe under concurrent sessions: one payload keeps one id under parallel calls, the table stays within `MAX_RETAINED`, and a second identical request is returned unchanged so a provider prefix cache is not invalidated. | `test_concurrent_requests_share_one_bounded_cache`, `test_the_shared_cache_evicts_old_payloads`, `test_a_second_identical_request_is_left_alone` |
 | The stage runs inside a real host, not only in unit tests: Hermes discovers and loads the plugin through its own loader, its middleware dispatch returns the shortened request, the marker's stored copy is byte-identical to the original, and its observation hook receives the usage it is handed. | `test_the_host_dispatch_shortens_a_request_and_fires_the_usage_hook` |
 | Retention keeps the store inside its ceiling when several sessions retain at once: the write and the budget sweep are one critical section, and a refused retention leaves the message byte-identical. | `test_concurrent_retention_stays_within_the_store_budget`, `test_a_refused_retention_leaves_the_message_untouched` |
-| The store is **not encrypted**; any process running as the same OS user can read it. `SUTRA_STORE=0` disables retention entirely. | documented; per-profile isolation tested in `test_profiles_do_not_share_the_store` |
+| Encrypted payloads protect a store copy without its key; metadata stays plaintext (sizes, SHA-256, tool/session labels), same-user processes and a full-home copy including the sibling key can decrypt, legacy plaintext backups are not erased, and losing the key loses the cache entries. `SUTRA_STORE=0` disables retention entirely. | documented; per-profile isolation tested in `test_profiles_do_not_share_the_store` |
 
 ## 8. Failure behavior
 
@@ -166,10 +166,12 @@ prose layers and recoverable history previews; `off` and legacy
   stops being true.
 - **Recoverability has a lifetime.** `expired` and `not_found` are normal,
   expected outcomes; the marker's retention window is the promise's duration.
-- **No encryption, no multi-user ACL.** Filesystem permissions are the whole
-  cross-user boundary (see SECURITY.md); session-bound recovery restricts
-  cross-session reads through the tool/CLI seams but any process running as the
-  same OS user can still read the store files directly. The raw MCP stdio
+- **Local key file, no multi-user ACL.** The store is encrypted with a sibling
+  local key file (`0600`); filesystem permissions are the cross-user boundary
+  and session-bound recovery restricts cross-session reads through the tool/CLI
+  seams, but any process running as the same OS user can read the key and store
+  files or ask the running app to decrypt, and metadata/old plaintext backups
+  remain exposed. The raw MCP stdio
   boundary has no per-call session id, so an operator who opts it into
   `SUTRA_RESTORE_UNSCOPED=1` makes that local channel unscoped by design.
 - **No live-model claims.** Token counts in the README are `tiktoken o200k_base`

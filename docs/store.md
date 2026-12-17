@@ -15,6 +15,7 @@ The SUTRA store is a bounded, permission-restricted storage system designed to r
 - **Atomic Writes**: Writes are atomic: a temp file in the same directory is renamed into place, so an interrupted write can never be read as a complete entry. There is no fsync — this is a cache, and a lost entry is reported missing rather than served wrong. A failed metadata write removes the data file it belongs to.
 - **Bounded Storage**: Storage is bounded by a per-entry cap, a total quota, an entry count and a time-to-live. Writes keep an in-process usage total and sweep oldest-first only when a budget is exceeded or a sweep is due, so a write costs the same whether the store holds ten entries or the full two thousand.
 - **Content Security**: Contents are never logged. Only sizes, hashes, timestamps, tool name and a truncated session id are recorded in metadata.
+- **Encryption at rest**: Payloads are AES-256-GCM ciphertext under a random 32-byte key from a local keyring file, `sutra-store.key` beside the store directory (`0600`, override `SUTRA_STORE_KEY_FILE`). A copied store without the key cannot be read; same-user processes, a copy including the key, and the plaintext metadata (sizes, SHA-256, tool/session labels) remain exposed. New writes never fall back to plaintext; legacy v1 plaintext entries are readable and migrate lazily. No secure-erase, compliance or FIPS claim is made.
 
 ### Bounded Storage Model
 
@@ -36,20 +37,18 @@ The SUTRA store uses a flat directory structure with no indexing files:
 ```
 $HERMES_HOME/cache/sutra-store/
 ├── .sutra-host-key                              # 32-byte local key for host-retainer ids (0600, no-follow)
-├── su_1234567890abcdef1234567890abcdef.txt      # Data file for original content
-├── su_1234567890abcdef1234567890abcdef.json     # Metadata file
-├── su_abcdef1234567890...txt                   # Data file for original content
-└── su_abcdef1234567890...json                  # Metadata file
+├── su_1234567890abcdef1234567890abcdef.txt      # AES-256-GCM record (0600)
+├── su_1234567890abcdef1234567890abcdef.json     # v2 metadata (0600)
+├── su_abcdef1234567890...txt                   # AES-256-GCM record
+└── su_abcdef1234567890...json                  # v2 metadata
+$HERMES_HOME/cache/sutra-store.key               # sibling keyring (0600; never inside the store by default)
 ```
 
-The `.sutra-host-key` file is not an entry: it holds only the local key used to derive keyed opaque host-retainer ids and is created atomically on first use by `Store.host_entry_id`. Each entry consists of exactly two files:
-- **Data file** (`.txt`): UTF-8 encoded binary original content
-- **Metadata file** (`.json`): JSON with entry metadata (id, created_at, original_bytes, sha256, tool, session_id, version, optional callers trail)
+The `.sutra-host-key` file is not an entry: it holds only the local key used to derive keyed opaque host-retainer ids and is created atomically on first use by `Store.host_entry_id`. The encryption keyring is a separate purpose key and never reuses `.sutra-host-key`. Each entry consists of exactly two files:
+- **Data file** (`.txt`): opaque binary record — 32-byte header (`SUTRAENC`, format 1, AES-256-GCM, flags 0, 8-byte key id, 12-byte random nonce), then ciphertext (plaintext length) and 16-byte GCM tag; total stored bytes = plaintext + 48
+- **Metadata file** (`.json`): JSON with entry metadata (id, created_at, original_bytes, stored_bytes, sha256 of plaintext, tool, session_id, version 2, encryption {format, algorithm, key_id}, optional callers trail)
 
-### Storage Components
-
-- **Data file**: UTF-8 encoded binary original content with `.txt` extension
-- **Metadata file**: JSON with entry metadata (id, created_at, original_bytes, sha256, tool, session_id, version, optional callers trail)
+Legacy v1 metadata has no `stored_bytes`/`encryption` and its `.txt` is plaintext; it is migrated lazily to v2.
 - **Storage directory**: Flat structure with individual `.txt` and `.json` files, no subdirectories or index files
 
 ### Per-Profile Isolation
@@ -83,10 +82,13 @@ class StoreConfig:
     directory: str                    # Storage directory path
     enabled: bool = True              # Whether store operations are enabled
     ttl_hours: int = DEFAULT_TTL_HOURS  # Time-to-live in hours (default: 7 days)
-    max_bytes: int = DEFAULT_MAX_BYTES      # Maximum total storage bytes
-    max_entry_bytes: int = DEFAULT_MAX_ENTRY_BYTES  # Maximum per-entry size
+    max_bytes: int = DEFAULT_MAX_BYTES      # Maximum total stored bytes (includes 48 B/entry)
+    max_entry_bytes: int = DEFAULT_MAX_ENTRY_BYTES  # Maximum plaintext entry size
     max_entries: int = DEFAULT_MAX_ENTRIES     # Maximum number of entries
+    key_file: str | None = None       # Keyring path override (default: sibling <directory>.key)
 ```
+
+`Config.store_key_file` resolves `SUTRA_STORE_KEY_FILE` (expanduser/absolute) or the sibling default and is exposed by `sutra config --json` and the TUI paths panel. Key bytes are never exposed.
 
 ### Configuration Resolution
 
@@ -162,10 +164,11 @@ def put(self, text: str, *, tool_name: str = "", session_id: str = "",
 1. **Validation**: Check if store is enabled and text can be encoded as UTF-8
 2. **Size check**: Reject text larger than `max_entry_bytes`
 3. **ID generation**: Use the caller-supplied explicit id (content-addressed `su_` + first 32 hex chars of the payload SHA-256 for engine rewrites, or the keyed `Store.host_entry_id` for host-retainer writes) or generate a random `su_` id when none is supplied
-4. **Metadata creation**: Build metadata dictionary with id, created_at, original_bytes, sha256, tool, session_id, version
-5. **Atomic writes**: Write data file first, then metadata file (meta last: data file without meta is invisible)
-6. **Budget enforcement**: After writing, check if quota exceeded and trigger prune if needed
-7. **Failure cleanup**: If any step fails, remove both data and metadata files to avoid half entries
+4. **Encryption**: Load or lazily create the keyring (only when the key file is absent and no v2 entries exist), generate a fresh 12-byte random nonce, and seal the plaintext with AES-256-GCM using AAD bound to header, entry id, plaintext length and plaintext SHA-256. Reject early if `original_bytes + 48 > max_bytes`. Missing/invalid key or crypto support fails closed (`None`); no new plaintext is ever written.
+5. **Metadata creation**: Build v2 metadata with id, created_at, original_bytes, stored_bytes, sha256, tool, session_id, version 2, encryption {format: 1, algorithm: "aes-256-gcm", key_id}
+6. **Atomic writes**: Write encrypted data file first, then metadata file (meta last: data file without meta is invisible)
+7. **Budget enforcement**: After writing, check if quota exceeded and trigger prune if needed; usage/quota count stored bytes including overhead
+8. **Failure cleanup**: If any step fails, remove both data and metadata files to avoid half entries
 
 #### Key Features:
 
@@ -188,6 +191,16 @@ Host-retainer IDs (used for request-stage previews, including hybrid instruction
 
 None of these ids are capability tokens. All IDs are validated against the regex pattern `^su_[0-9a-f]{32}$` before any filesystem use. Treat ids and markers as untrusted claims; integrity is verified at the store/recovery boundary, and restore checks recorded session ownership before reading bytes.
 
+### Keyring and rotation
+
+The keyring file is strict JSON `{version: 1, active_key_id, keys: {id: 64-hex}}` (16 lowercase hex key ids, 32-byte keys, at most 16 keys and 64 KiB). On POSIX it must be a single-link regular file owned by the current user with mode exactly `0600`; symlinks, hardlinks, loose modes and malformed content are refused and never overwritten. Creation is atomic and never replaces an existing file.
+
+- `Store.rotate_key()` adds a new random active key while retaining old keys.
+- `Store.rewrap()` re-encrypts every v2 entry under the active key with fresh nonces, preserving id, created_at, sha256, original_bytes, tool, session_id, callers and ownership.
+- `Store.migrate_legacy()` encrypts legacy v1 entries and returns counts (`migrated`, `deferred`, `corrupt`, `failed`).
+
+Key loss makes encrypted entries unreadable (the cache is lost; tools can rerun). Recording old keys is required to read old encrypted backups; delete old entries instead if a key is compromised because rewrapping does not protect already-stolen ciphertext and key copies.
+
 ## Read Operations
 
 ### get() Method
@@ -204,8 +217,10 @@ def get(self, entry_id: str, now: float | None = None) -> Lookup:
 2. **Store availability**: Return unavailable if store is disabled
 3. **Metadata reading**: Read metadata file (with O_NOFOLLOW for security)
 4. **TTL enforcement**: Delete expired entries and return expired status
-5. **Integrity verification**: Check data file size matches metadata
-6. **Orphan cleanup**: Delete data if metadata exists without corresponding data file
+5. **Key availability**: For v2 metadata require an existing keyring and key id; missing/invalid key or crypto support returns `unavailable` (reason key/crypto) and no content
+6. **Integrity verification**: Check data file size matches metadata `stored_bytes`; `read_bytes` reads once, decrypts and checks AAD/tag/hash before returning any bytes; tampered/truncated entries return an error or missing/cleanup, never content
+7. **Legacy migration**: v1 plaintext entries are verified and migrated lazily under the store lock (fresh nonce, data then metadata); if the key/crypto is unavailable they remain readable with migration deferred
+8. **Orphan cleanup**: Delete data if metadata exists without corresponding data file
 
 #### Status Values:
 

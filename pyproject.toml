@@ -24,7 +24,9 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
     "Topic :: Software Development :: Libraries",
 ]
-dependencies = []
+dependencies = [
+    "cryptography>=46",
+]
 
 [project.optional-dependencies]
 telemetry = [

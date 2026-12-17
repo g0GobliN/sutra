@@ -307,6 +307,9 @@ jobs:
         run: |
           set -euo pipefail
           python -m venv venv
+          # Runtime encryption dependency comes from PyPI; TestPyPI only hosts
+          # this project's release artifacts.
+          ./venv/bin/pip install --quiet --index-url https://pypi.org/simple/ "cryptography>=46"
           installed=0
           # The JSON API can list a release before the simple index does, so
           # retry the real resolution instead of trusting that signal.
