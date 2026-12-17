@@ -218,7 +218,8 @@ class Store:
             raise _crypto.KeyUnavailable("store key file is missing")
         if status == "invalid":
             raise _crypto.KeyUnavailable(f"store key file is invalid: {reason}")
-        assert keyring is not None
+        if keyring is None:
+            raise _crypto.KeyUnavailable("store key file is unreadable")
         return keyring
 
     def _has_encrypted_entries(self) -> bool:
@@ -283,7 +284,8 @@ class Store:
             raise _crypto.CryptoUnavailable("store encryption is unavailable")
         status, keyring, reason = self._keyring_status()
         if status == "ok":
-            assert keyring is not None
+            if keyring is None:
+                raise _crypto.KeyUnavailable("store key file is unreadable")
             return keyring
         if status == "invalid":
             raise _crypto.KeyUnavailable(f"store key file is invalid: {reason}")
@@ -1128,7 +1130,9 @@ class Store:
                         logger.warning("sutra: could not create store key file")
                         return None
                     return fresh.active_key_id
-                assert keyring is not None
+                if keyring is None:
+                    logger.warning("sutra: store key file is unreadable; not rotating")
+                    return None
                 if len(keyring.keys) >= _crypto.MAX_KEYRING_KEYS:
                     logger.warning("sutra: store keyring is full; not rotating")
                     return None
