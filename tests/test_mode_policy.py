@@ -433,6 +433,9 @@ def test_hybrid_profiles_include_tool_history_and_mode_thresholds():
     assert profiles["off"].enabled is False
     assert profiles["off"].extra_tool_max_messages == 0
     assert profiles["off"].extra_tool_min_bytes == 0
+    assert profiles["off"].strip_schema_annotations is False
+    assert profiles["off"].top_description_cap == 0
+    assert profiles["off"].nested_description_cap == 0
     for mode in MODES:
         profile = profiles[mode]
         assert "tool_history" in profile.layers
@@ -460,3 +463,15 @@ def test_hybrid_profiles_include_tool_history_and_mode_thresholds():
     assert (balanced.extra_tool_preview_tail,
             aggressive.extra_tool_preview_tail,
             beast.extra_tool_preview_tail) == (192, 128, 96)
+    assert (balanced.top_description_cap, aggressive.top_description_cap,
+            beast.top_description_cap) == (160, 120, 80)
+    assert (balanced.nested_description_cap,
+            aggressive.nested_description_cap,
+            beast.nested_description_cap) == (100, 80, 60)
+    for mode in ("balanced", "aggressive", "beast"):
+        assert profiles[mode].strip_schema_annotations is True
+        payload = profiles[mode].as_dict()
+        assert payload["strip_schema_annotations"] is True
+        assert payload["top_description_cap"] == profiles[mode].top_description_cap
+        assert payload["nested_description_cap"] == \
+            profiles[mode].nested_description_cap

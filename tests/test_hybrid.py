@@ -215,10 +215,18 @@ def test_policy_layer_requires_explicit_output_benefit(monkeypatch):
     assert not again.changed
 
 
-def test_cited_assistant_history_is_not_compacted(tmp_path, monkeypatch):
+def test_cited_assistant_history_is_compacted_with_cited_line_visible(
+        tmp_path, monkeypatch):
     cfg = _cfg(monkeypatch, "beast")
     handle, retain = _store(tmp_path)
-    old = "Note that " + "important component path src/core/engine.py " * 200
+    filler_before = "\n".join(
+        f"Note that step {i} of the diagnosis was completed in order to "
+        f"confirm the state of component_{i}." for i in range(80))
+    cited_line = "The decisive failure is in src/core/engine.py at run_pipeline."
+    filler_after = "\n".join(
+        f"Note that step {i} of the diagnosis was completed in order to "
+        f"confirm the state of component_{i}." for i in range(80, 160))
+    old = filler_before + "\n" + cited_line + "\n" + filler_after
     messages = [
         {"role": "assistant", "content": old},
         {"role": "user", "content": "use src/core/engine.py again"},
@@ -226,11 +234,18 @@ def test_cited_assistant_history_is_not_compacted(tmp_path, monkeypatch):
     request = {"model": "m", "messages": messages}
     decision = hybrid.optimize_request(request, cfg=cfg, retain=retain,
                                        min_saving_percent=0)
-    # Cited assistant message stays byte-identical even if another layer could trim.
-    if decision.changed and decision.request is not None:
-        assert decision.request["messages"][0]["content"] == old
-    else:
-        assert not decision.changed
+    assert decision.changed and decision.request is not None
+    content = decision.request["messages"][0]["content"]
+    assert len(content.encode("utf-8")) < len(old.encode("utf-8"))
+    assert cited_line in content, "cited line stays visible"
+    assert prompt.NOTICE_PREFIX in content and 'id="' in content
+    marker_id = content.split('id="', 1)[1].split('"', 1)[0]
+    entry = handle.get(marker_id)
+    assert entry.status == "ok"
+    assert handle.read_bytes(entry.entry).decode("utf-8") == old
+    again = hybrid.optimize_request(decision.request, cfg=cfg, retain=retain,
+                                    min_saving_percent=0)
+    assert not again.changed
 
 
 def test_code_fence_in_old_assistant_message_is_not_split(tmp_path, monkeypatch):
@@ -243,9 +258,41 @@ def test_code_fence_in_old_assistant_message_is_not_split(tmp_path, monkeypatch)
     messages.append({"role": "user", "content": "continue"})
     decision = hybrid.optimize_request({"model": "m", "messages": messages},
                                        cfg=cfg, retain=retain, min_saving_percent=0)
-    if decision.changed and decision.request is not None:
-        content = decision.request["messages"][0]["content"]
-        assert "```" in content and content.count("```") >= 2
+    assert decision.changed and decision.request is not None
+    content = decision.request["messages"][0]["content"]
+    # An oversized fence is omitted whole (prose-only fallback), never sliced.
+    assert content.count("```") == 0
+    marker_id = content.split('id="', 1)[1].split('"', 1)[0]
+    entry = handle.get(marker_id)
+    assert entry.status == "ok"
+    assert handle.read_bytes(entry.entry).decode("utf-8") == old
+
+
+def test_complete_small_fence_fits_preview_intact(tmp_path, monkeypatch):
+    cfg = _cfg(monkeypatch, "balanced", SUTRA_PROMPT_KEEP_LAST=0)
+    handle, retain = _store(tmp_path)
+    before = "\n".join(
+        f"Note that this older assistant analysis reviews step {i} in order "
+        f"to confirm behavior." for i in range(30))
+    fence = "```python\nresult = compute(41)\nprint(result)\n```"
+    after = "\n".join(
+        f"Note that this older assistant analysis reviews step {i} in order "
+        f"to confirm behavior." for i in range(30, 60))
+    old = before + "\n" + fence + "\n" + after
+    request = {"model": "m", "messages": [
+        {"role": "assistant", "content": old},
+        {"role": "user", "content": "continue"},
+    ]}
+    decision = hybrid.optimize_request(request, cfg=cfg, retain=retain,
+                                       min_saving_percent=0)
+    assert decision.changed and decision.request is not None
+    content = decision.request["messages"][0]["content"]
+    assert fence in content
+    assert len(content.encode("utf-8")) < len(old.encode("utf-8"))
+    marker_id = content.split('id="', 1)[1].split('"', 1)[0]
+    entry = handle.get(marker_id)
+    assert entry.status == "ok"
+    assert handle.read_bytes(entry.entry).decode("utf-8") == old
 
 
 def test_fail_open_on_bad_input_and_layer_error(monkeypatch):
@@ -441,12 +488,18 @@ def test_assistant_history_retains_only_after_selection(tmp_path, monkeypatch):
         *[{"role": "assistant", "content": f"ok {i}"} for i in range(6)],
         {"role": "user", "content": "continue"},
     ]}
-    unchanged = hybrid.optimize_request(request, cfg=cfg, retain=retain,
-                                         min_saving_percent=0)
-    assert calls == []
-    if unchanged.changed and unchanged.request is not None:
-        assert '[sutra:' not in unchanged.request["messages"][0]["content"]
+    accepted_fenced = hybrid.optimize_request(request, cfg=cfg, retain=retain,
+                                               min_saving_percent=0)
+    assert accepted_fenced.changed and accepted_fenced.request is not None
+    assert len(calls) == 1
+    content = accepted_fenced.request["messages"][0]["content"]
+    assert content.count("```") == 0, "oversized fence omitted whole"
+    marker_id = content.split('id="', 1)[1].split('"', 1)[0]
+    entry = handle.get(marker_id)
+    assert entry.status == "ok"
+    assert handle.read_bytes(entry.entry).decode("utf-8") == fenced
 
+    calls.clear()
     old = _verbose_block("history", 160)
     request = {"model": "m", "messages": [
         {"role": "assistant", "content": old},
@@ -751,6 +804,340 @@ def test_tool_history_respects_protocol_message_groups(tmp_path, monkeypatch):
     assert out[0]["content"] != messages[0]["content"]
     assert out[1]["content"] == messages[1]["content"]
     assert out[2]["content"] == messages[2]["content"]
+
+
+def test_history_preview_keeps_cited_marker_lines_and_complete_fences():
+    hp = mode_policy.MODE_POLICIES["beast"].hybrid
+    marker = hybrid._reserved_marker(0)
+    before = "\n".join(
+        f"Note that step {i} of the diagnosis was completed in order to "
+        f"confirm the state of component_{i}." for i in range(80))
+    after = "\n".join(
+        f"Note that step {i} of the diagnosis was completed in order to "
+        f"confirm the state of component_{i}." for i in range(80, 160))
+    fence = "```python\nresult = compute(41)\n```"
+    cited_line = "The failure is in src/core/engine.py at run_pipeline."
+    old_marker_line = '[sutra: partial · 10 bytes elided · id="old0001"]'
+    text = "\n".join([before, old_marker_line, cited_line, fence, after])
+    later = "use src/core/engine.py and old0001 again"
+    preview = hybrid._history_preview(text, hp, marker, later=later)
+    assert preview is not None
+    assert len(preview.encode("utf-8")) < len(text.encode("utf-8"))
+    assert prompt.NOTICE_PREFIX in preview
+    assert 'id="' in preview and marker in preview
+    assert cited_line in preview
+    assert old_marker_line in preview
+    assert fence in preview
+    assert hybrid._history_preview(
+        prompt.NOTICE_PREFIX + " already previewed\n" + before, hp, marker,
+        later=later) is None
+    assert hybrid._history_preview(
+        "[sutra: elided for this request · original retained]\n" + before,
+        hp, marker, later=later) is None
+    assert hybrid._history_preview(
+        before, hp, marker.replace('id="', 'id='), later=later) is None
+
+
+def test_tool_history_compacts_cited_old_result_and_restores(
+        tmp_path, monkeypatch):
+    cfg = _cfg(monkeypatch, "beast", SUTRA_PROMPT_KEEP_LAST=1)
+    handle, retain = _store(tmp_path)
+    filler = "\n".join(
+        f"line {i} of output that the model has already read" for i in range(120))
+    cited = "runtime setting lives in src/runtime/config.py at load_config"
+    original = ('[sutra: partial · 120 bytes elided · id="old0001"]\n'
+                + filler + "\n" + cited + "\n" + filler)
+    messages = [
+        {"role": "tool", "tool_call_id": "c1", "content": original},
+        {"role": "user", "content":
+         "Please use old0001 and inspect src/runtime/config.py now."},
+    ]
+    request = {"model": "m", "messages": messages}
+    decision = hybrid.optimize_request(request, cfg=cfg, retain=retain,
+                                       min_saving_percent=0)
+    assert decision.changed and decision.request is not None
+    applied = {item["layer"] for item in decision.layers if item.get("applied")}
+    assert "tool_history" in applied
+    out = decision.request["messages"]
+    content = out[0]["content"]
+    assert len(content.encode("utf-8")) < len(original.encode("utf-8"))
+    assert cited in content, "cited line stays visible"
+    assert 'id="old0001"' in content, "existing marker line stays visible"
+    assert prompt.NOTICE_PREFIX in content
+    assert out[0]["role"] == "tool" and out[0]["tool_call_id"] == "c1"
+    assert out[1] == messages[1], "newest user message untouched"
+    marker_id = content.split('id="su_', 1)[1].split('"', 1)[0]
+    entry = handle.get("su_" + marker_id)
+    assert entry.status == "ok"
+    assert handle.read_bytes(entry.entry).decode("utf-8") == original
+    again = hybrid.optimize_request(decision.request, cfg=cfg, retain=retain,
+                                    min_saving_percent=0)
+    assert not again.changed
+
+
+def test_tool_history_preserves_anthro_and_responses_containers(
+        tmp_path, monkeypatch):
+    cfg = _cfg(monkeypatch, "beast", SUTRA_PROMPT_KEEP_LAST=1)
+    _handle, retain = _store(tmp_path)
+    body = "\n".join(f"output line {i} that was already read" for i in range(120))
+    cited = "Result points at src/adapters/parser.py inside parse_frame"
+    original = body + "\n" + cited + "\n" + body
+    block = {"type": "tool_result", "tool_use_id": "tu1",
+             "cache_control": {"type": "ephemeral"},
+             "content": [{"type": "text", "text": original}]}
+    request = {"model": "m", "messages": [
+        {"role": "user", "content": [block]},
+        {"role": "user", "content":
+         "use src/adapters/parser.py and parse_frame again"},
+    ]}
+    decision = hybrid.optimize_request(request, cfg=cfg, retain=retain,
+                                       min_saving_percent=0)
+    assert decision.changed and decision.request is not None
+    out_block = decision.request["messages"][0]["content"][0]
+    assert out_block["type"] == "tool_result"
+    assert out_block["tool_use_id"] == "tu1"
+    assert out_block["cache_control"] == {"type": "ephemeral"}
+    assert isinstance(out_block["content"], list)
+    text = out_block["content"][0]["text"]
+    assert cited in text and prompt.NOTICE_PREFIX in text
+    assert decision.request["messages"][1] == request["messages"][1]
+
+    input_body = ("response output\n" + body + "\n"
+                  "Use src/adapters/stream.py and open_stream")
+    responses_request = {"model": "m", "input": [
+        {"type": "function_call_output", "call_id": "call_1",
+         "id": "fc_1", "output": input_body},
+        {"type": "message", "role": "user",
+         "content": [{"type": "input_text",
+                      "text": "inspect src/adapters/stream.py open_stream"}]},
+    ]}
+    decision2 = hybrid.optimize_request(
+        responses_request, cfg=cfg, retain=retain, min_saving_percent=0)
+    assert decision2.changed and decision2.request is not None
+    out_item = decision2.request["input"][0]
+    assert out_item["type"] == "function_call_output"
+    assert out_item["call_id"] == "call_1" and out_item["id"] == "fc_1"
+    assert "src/adapters/stream.py" in out_item["output"]
+    assert prompt.NOTICE_PREFIX in out_item["output"]
+
+
+def _catalog_request():
+    long_top = ("This tool reads one file for review. " * 12).strip()
+    long_nested = ("This parameter names the file path to read. " * 6).strip()
+    schema = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "title": "ReadArgs",
+        "properties": {
+            "path": {
+                "$schema": "https://example.invalid/nested",
+                "type": "string",
+                "title": "PathTitle",
+                "enum": ["/etc/hosts"],
+                "description": long_nested,
+            },
+            "limit": {
+                "type": "integer",
+                "default": 200,
+                "description": long_nested,
+            },
+            "options": {
+                "type": "object",
+                "properties": {
+                    "follow": {
+                        "type": "boolean",
+                        "default": False,
+                        "$schema_extra": "kept",
+                        "description": long_nested,
+                    },
+                },
+                "required": ["follow"],
+                "description": long_nested,
+            },
+        },
+        "required": ["path", "limit"],
+        "additionalProperties": False,
+    }
+    flat_schema = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+            "query": {"type": "string", "description": long_nested},
+        },
+        "required": ["query"],
+    }
+    request = {
+        "model": "m",
+        "tools": [
+            {"type": "function", "function": {
+                "name": "read_file",
+                "description": long_top,
+                "parameters": copy.deepcopy(schema),
+            }},
+            {"name": "search", "description": long_top,
+             "input_schema": copy.deepcopy(flat_schema)},
+        ],
+        "messages": [{"role": "user", "content": "task"}],
+    }
+    return request, schema, flat_schema, long_nested
+
+
+def test_tool_catalog_strips_only_schema_annotation_and_caps_descriptions(
+        monkeypatch):
+    cfg = _cfg(monkeypatch, "balanced")
+    request, schema, _flat_schema, long_nested = _catalog_request()
+    decision = hybrid.optimize_request(request, cfg=cfg,
+                                       min_saving_percent=0)
+    assert decision.changed and decision.request is not None
+    out_tools = decision.request["tools"]
+    out_schema = out_tools[0]["function"]["parameters"]
+    out_flat = out_tools[1]["input_schema"]
+    assert "$schema" not in out_schema and "$schema" not in out_flat
+    assert out_schema["properties"]["path"].get("$schema") is None
+    assert out_schema["properties"]["options"]["properties"]["follow"][
+        "$schema_extra"] == "kept"
+    assert "$schema_extra" not in out_schema
+    assert list(out_schema) == [key for key in schema if key != "$schema"]
+    assert out_schema["properties"]["path"]["enum"] == ["/etc/hosts"]
+    assert out_schema["properties"]["limit"]["default"] == 200
+    assert out_schema["required"] == ["path", "limit"]
+    assert out_schema["properties"]["options"]["required"] == ["follow"]
+    assert out_schema["title"] == "ReadArgs"
+    hp = cfg.mode_policy.hybrid
+    assert len(out_tools[0]["function"]["description"].encode("utf-8")) <= \
+        hp.top_description_cap
+    assert len(out_tools[1]["description"].encode("utf-8")) <= \
+        hp.top_description_cap
+    path_desc = out_schema["properties"]["path"]["description"]
+    assert len(path_desc.encode("utf-8")) <= hp.nested_description_cap
+    assert len(out_flat["properties"]["query"]["description"].encode("utf-8")) \
+        <= hp.nested_description_cap
+    assert path_desc != long_nested
+    again = hybrid.optimize_request(decision.request, cfg=cfg,
+                                    min_saving_percent=0)
+    assert not again.changed
+    record = next(item for item in decision.layers
+                  if item.get("layer") == "tool_catalog")
+    assert record["saved_bytes"] > 0
+
+
+def test_schema_annotation_removal_saves_bytes_without_changing_contract(
+        monkeypatch):
+    cfg = _cfg(monkeypatch, "balanced")
+    base = {
+        "model": "m",
+        "tools": [{"type": "function", "function": {
+            "name": "ping",
+            "description": "Check the service.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string", "enum": ["local"]},
+                },
+                "required": ["target"],
+                "additionalProperties": False,
+            },
+        }}],
+        "messages": [{"role": "user", "content": "task"}],
+    }
+    annotated = copy.deepcopy(base)
+    params = annotated["tools"][0]["function"]["parameters"]
+    params["$schema"] = "https://json-schema.org/draft/2020-12/schema"
+    params["$id"] = "https://example.invalid/read-args.schema.json"
+    params["properties"]["target"]["$schema"] = \
+        "https://json-schema.org/draft/2020-12/schema"
+    plain = hybrid.optimize_request(base, cfg=cfg, min_saving_percent=0)
+    changed = hybrid.optimize_request(annotated, cfg=cfg, min_saving_percent=0)
+    assert not plain.changed
+    assert changed.changed and changed.request is not None
+    out_params = changed.request["tools"][0]["function"]["parameters"]
+    assert "$schema" not in out_params
+    assert "$schema" not in out_params["properties"]["target"]
+    assert out_params["$id"] == "https://example.invalid/read-args.schema.json"
+    assert out_params["properties"]["target"] == {"type": "string",
+                                                   "enum": ["local"]}
+    assert out_params["required"] == ["target"]
+    assert out_params["additionalProperties"] is False
+    record = next(item for item in changed.layers
+                  if item.get("layer") == "tool_catalog")
+    assert record["applied"] and record["saved_bytes"] >= 100
+
+
+def test_pending_retains_are_unique_across_both_history_layers(
+        tmp_path, monkeypatch):
+    cfg = _cfg(monkeypatch, "beast", SUTRA_PROMPT_KEEP_LAST=1)
+    handle, retain = _store(tmp_path)
+    assistant_one = (
+        _verbose_block("assistanthistory", 80)
+        + "\nThe key file is src/engine.py.\n"
+        + _verbose_block("assistanttail", 80))
+    assistant_two = _verbose_block("secondassistant", 80)
+    filler = "\n".join(
+        f"line {i} of output that the model has already read" for i in range(100))
+    tool_one = ('[sutra: partial · 10 bytes elided · id="old0001"]\n'
+                + filler + "\nConfig lives in src/runtime/config.py.\n" + filler)
+    tool_two = ('[sutra: partial · 10 bytes elided · id="old0002"]\n'
+                + filler + "\nLimits live in src/runtime/limits.py.\n" + filler)
+    messages = [
+        {"role": "assistant", "content": assistant_one},
+        {"role": "tool", "tool_call_id": "c1", "content": tool_one},
+        {"role": "assistant", "content": assistant_two},
+        {"role": "tool", "tool_call_id": "c2", "content": tool_two},
+        {"role": "user", "content":
+         "Use engine.py, config.py, limits.py, old0001 and old0002 next."},
+    ]
+    originals = {index: item["content"] for index, item in enumerate(messages)}
+    request = {"model": "m", "messages": messages}
+    decision = hybrid.optimize_request(request, cfg=cfg, retain=retain,
+                                       min_saving_percent=0)
+    assert decision.changed and decision.request is not None
+    applied = {item["layer"] for item in decision.layers if item.get("applied")}
+    assert {"assistant_history", "tool_history"} <= applied
+    out = decision.request["messages"]
+    assert out[4] == messages[4]
+    new_ids: list[str] = []
+    for index in (0, 1, 2, 3):
+        content = out[index]["content"]
+        assert content != originals[index]
+        marker_ids = sorted(
+            marker_id
+            for marker in prompt._markers(content)
+            for marker_id in prompt._recovery_ids(marker)
+            if marker_id.startswith("su_"))
+        assert len(marker_ids) == 1, content[:200]
+        marker_id = marker_ids[0]
+        new_ids.append(marker_id)
+        entry = handle.get(marker_id)
+        assert entry.status == "ok"
+        assert handle.read_bytes(entry.entry).decode("utf-8") == originals[index]
+    assert len(set(new_ids)) == len(new_ids)
+
+
+def test_tool_history_protocol_group_boundary_is_a_prefix(tmp_path, monkeypatch):
+    cfg = _cfg(monkeypatch, "beast", SUTRA_PROMPT_KEEP_LAST=1)
+    _handle, retain = _store(tmp_path)
+    filler = "\n".join(f"old line {i} that was already read" for i in range(100))
+    first = ('[sutra: partial · 10 bytes elided · id="old0001"]\n'
+             + filler + "\nkeep src/grouped.py visible")
+    second = "later result\n" + filler
+    third = "newest result\n" + filler
+    messages = [
+        {"role": "tool", "tool_call_id": "c0", "content": first},
+        {"role": "user", "content": "use old0001 and src/grouped.py"},
+        {"role": "tool", "tool_call_id": "c2", "content": second},
+        {"role": "tool", "tool_call_id": "c3", "content": third},
+    ]
+    request = {"model": "m", "messages": messages}
+    decision = hybrid.optimize_request(
+        request, cfg=cfg, retain=retain, min_saving_percent=0,
+        _message_groups=[0, 2, 0, 2], _message_count=3)
+    assert decision.changed and decision.request is not None
+    out = decision.request["messages"]
+    assert out[0]["content"] != first
+    assert "src/grouped.py" in out[0]["content"]
+    assert out[1] == messages[1]
+    assert out[2] == messages[2], "items after the first kept group stay intact"
+    assert out[3] == messages[3]
 
 
 def test_tool_history_respects_cache_guard(tmp_path, monkeypatch):
