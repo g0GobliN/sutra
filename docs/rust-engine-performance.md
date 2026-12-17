@@ -26,8 +26,8 @@ python3 bench/native_latency.py
 ```
 
 No new dependencies (standard library only). The napi binding must already be
-built: `./scripts/build_node_binding.sh`. Raw JSON is committed under
-`proof/T19/native_latency.json`.
+built: `./scripts/build_node_binding.sh`. Raw JSON is written under
+`proof/T19/native_latency.json` when the script runs.
 
 **Headline:** in-process is **3.9×–4.2× faster than the subprocess**
 within one run (3 repetitions); the honest band across separate invocations
@@ -163,7 +163,7 @@ byte-identically. They are kept out of `benchmarks/fixtures/` so the
 | ansi_coloured_output.txt | 102,270 | ANSI-coloured output |
 
 Reproduce with `python3 bench/native_latency.py --corpus large`; raw JSON is
-committed under `proof/T20/native_latency_large.json`.
+written under `proof/T20/native_latency_large.json`.
 
 | shape | native answered | in-process ms | subprocess ms | ratio |
 |---|---:|---:|---:|---:|
@@ -176,8 +176,7 @@ committed under `proof/T20/native_latency_large.json`.
 | single-field JSON | 1/1 | 21.5697 | 204.5879 | 9.5x |
 | source listing | 1/1 | 34.1631 | 213.1656 | 6.2x |
 
-Figures are the committed run (`proof/T20/native_latency_large.json`);
-re-running shifts them by ~10–15%.
+Figures are from the recorded run; re-running shifts them by ~10–15%.
 
 **Native answer rate: 5/8 payloads (62%).** Native answered the single-field
 JSON (the one shape its field-level JSON planner models), the repetition log,
