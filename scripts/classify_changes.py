@@ -33,7 +33,7 @@ DOCUMENTATION_EXACT = frozenset({
 })
 DOCUMENTATION_PREFIXES = (
     "docs/",
-    "public/",
+    "public/",  # README/site images; not packaged in the wheel or sdist
     ".github/ISSUE_TEMPLATE/",
 )
 DEPENDENCY_FILES = frozenset({
@@ -85,10 +85,10 @@ def classify(paths: Iterable[str]) -> dict[str, bool]:
     }
 
 
-def changed_paths(base: str, head: str) -> list[str]:
+def changed_paths(base: str, head: str, root: pathlib.Path = ROOT) -> list[str]:
     completed = subprocess.run(
         ["git", "diff", "--name-only", "--no-renames", f"{base}...{head}"],
-        cwd=ROOT,
+        cwd=root,
         check=True,
         capture_output=True,
         text=True,
@@ -118,6 +118,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--base", default="", help="pull request base commit")
     parser.add_argument("--head", default="", help="pull request head commit")
+    parser.add_argument("--root", type=pathlib.Path, default=ROOT,
+                        help="repository checkout to diff")
     parser.add_argument("--github-output", default="", help="GitHub Actions output file")
     args = parser.parse_args(argv)
 
@@ -132,7 +134,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     try:
-        paths = changed_paths(args.base, args.head)
+        paths = changed_paths(args.base, args.head, args.root)
     except (OSError, subprocess.CalledProcessError) as exc:
         print(f"warning: could not diff {args.base}...{args.head}: {exc}; full run",
               file=sys.stderr)

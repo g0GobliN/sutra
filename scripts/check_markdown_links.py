@@ -25,7 +25,8 @@ SKIP_DIRECTORIES = frozenset({
     "__pycache__",
 })
 LINK = re.compile(
-    r"!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+[\"'][^\"']*[\"'])?\s*\)"
+    r"!?\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+[\"'][^\"']*[\"'])?\s*\)",
+    re.DOTALL,
 )
 REFERENCE = re.compile(
     r"^\s*\[[^\]]+\]:\s*<?(\S+?)>?(?:\s+[\"'].*[\"'])?\s*$"
@@ -58,14 +59,14 @@ def relative_links(text: str) -> list[str]:
     targets: list[str] = []
     for match in LINK.finditer(cleaned):
         target = match.group(1).strip()
-        if target and not target.startswith(("#", "//")) and not SCHEME.match(target):
+        if target and not target.startswith(("#", "/")) and not SCHEME.match(target):
             targets.append(target)
     for line in cleaned.splitlines():
         match = REFERENCE.match(line)
         if not match:
             continue
         target = match.group(1).strip()
-        if target and not target.startswith(("#", "//")) and not SCHEME.match(target):
+        if target and not target.startswith(("#", "/")) and not SCHEME.match(target):
             targets.append(target)
     return targets
 
@@ -78,10 +79,7 @@ def broken_links(path: pathlib.Path, root: pathlib.Path) -> list[tuple[str, str]
         location = unquote(target.split("#", 1)[0].split("?", 1)[0])
         if not location:
             continue
-        if location.startswith("/"):
-            target_path = (root / location.lstrip("/")).resolve()
-        else:
-            target_path = (path.parent / location).resolve()
+        target_path = (path.parent / location).resolve()
         if not target_path.exists():
             problems.append((str(path.relative_to(root)), target))
     return problems

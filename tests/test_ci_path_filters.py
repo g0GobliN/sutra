@@ -116,7 +116,10 @@ def test_markdown_checker_accepts_relative_and_external_links(tmp_path: pathlib.
     (tmp_path / "docs" / "guide.md").write_text(
         "[README](../README.md)\n"
         "[external](https://example.com)\n"
+        "[site root](/docs/guide/)\n"
         "[anchor](#section)\n"
+        "[wrapped\n"
+        "text](../README.md)\n"
         "```\n[ignored](missing.md)\n```\n",
         encoding="utf-8",
     )

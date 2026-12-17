@@ -106,6 +106,8 @@ def test_every_heavy_workflow_classifies_changes_with_full_history():
         changes = _job_blocks(WORKFLOWS / name)["changes"]
         assert "fetch-depth: 0" in changes, name
         assert "scripts/classify_changes.py" in changes, name
+        assert 'git show "$BASE_SHA:scripts/classify_changes.py"' in changes, name
+        assert '--root "$GITHUB_WORKSPACE"' in changes, name
         assert re.search(r"^      code: \$\{\{ steps\.classify\.outputs\.code \}\}$",
                          changes, re.MULTILINE), name
         assert re.search(r"^      deps: \$\{\{ steps\.classify\.outputs\.deps \}\}$",

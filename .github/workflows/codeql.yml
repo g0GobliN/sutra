@@ -38,10 +38,19 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          python3 scripts/classify_changes.py \
+          set -euo pipefail
+          classifier="scripts/classify_changes.py"
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ]; then
+            if git cat-file -e "$BASE_SHA:scripts/classify_changes.py" 2>/dev/null; then
+              classifier="$RUNNER_TEMP/classify_changes.py"
+              git show "$BASE_SHA:scripts/classify_changes.py" > "$classifier"
+            fi
+          fi
+          python3 "$classifier" \
             --event "$EVENT_NAME" \
             --base "$BASE_SHA" \
             --head "$HEAD_SHA" \
+            --root "$GITHUB_WORKSPACE" \
             --github-output "$GITHUB_OUTPUT"
 
   analyze:
