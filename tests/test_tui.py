@@ -467,8 +467,8 @@ def test_modes_table_lists_every_mode_and_monotonic_fields(tmp_path,
     assert "reuse safe" in body and "reuse revalidate" in body
     assert "request off" in body and "request on" in body
     assert "floor 25%" in body and "floor 10%" in body and "floor 0%" in body
-    assert "adaptive cap 2,048 B" in body
-    assert "adaptive cap 1,024 B" in body
+    assert body.count("adaptive cap 2,048 B") == 2
+    assert "adaptive cap none" in body
     assert "policy balanced" in body and "policy aggressive" in body
     assert "enhanced parsers on" in body and "enhanced parsers off" in body
     assert str(tmp_path) not in body
