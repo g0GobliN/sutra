@@ -1,8 +1,10 @@
 name: Dependency review
 
-# Runs on pull requests only. The job summary carries the report, so no
-# pull-request write permission is needed and fork pull requests behave the
-# same as branch pull requests.
+# Runs on pull requests only. The `changes` job classifies the changed paths
+# first, so pull requests that do not touch a dependency manifest or lock file
+# skip the review job instead of calling the dependency-graph API. The job
+# summary carries the report, so no pull-request write permission is needed and
+# fork pull requests behave the same as branch pull requests.
 #
 # Policy: a pull request that introduces a dependency with a high or critical
 # advisory fails. Lower severities and license changes are reported, not
@@ -21,7 +23,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.classify.outputs.code }}
+      deps: ${{ steps.classify.outputs.deps }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - name: Classify changed paths
+        id: classify
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 scripts/classify_changes.py \
+            --event "$EVENT_NAME" \
+            --base "$BASE_SHA" \
+            --head "$HEAD_SHA" \
+            --github-output "$GITHUB_OUTPUT"
+
   review:
+    needs: changes
+    if: needs.changes.outputs.deps == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

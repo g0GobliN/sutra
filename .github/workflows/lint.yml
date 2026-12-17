@@ -38,3 +38,12 @@ jobs:
         run: ruff check .
       - name: Validate the GitHub configuration
         run: python scripts/check_github_config.py --config
+
+  docs:
+    name: docs links
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Check Markdown relative links
+        run: python3 scripts/check_markdown_links.py

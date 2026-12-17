@@ -10,6 +10,27 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 WORKFLOW = WORKFLOWS / "ci.yml"
 
 
+def _job_blocks(path: pathlib.Path) -> dict[str, str]:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    start = next(i for i, line in enumerate(lines) if line.rstrip() == "jobs:")
+    blocks: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in lines[start + 1:]:
+        if not line.strip() or line.lstrip().startswith("#"):
+            if current is not None:
+                blocks[current].append(line)
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if indent == 0:
+            break
+        if indent == 2 and line.rstrip().endswith(":"):
+            current = line.strip()[:-1]
+            blocks[current] = []
+        elif current is not None:
+            blocks[current].append(line)
+    return {name: "\n".join(body) for name, body in blocks.items()}
+
+
 def test_ci_uses_a_read_only_token_by_default():
     text = WORKFLOW.read_text(encoding="utf-8")
     assert re.search(r"(?m)^permissions:\n  contents: read$", text), (
@@ -77,3 +98,43 @@ def test_the_test_jobs_install_the_telemetry_extra():
     assert text.count('pip install -e ".[telemetry]"') >= 4, (
         "every normal product-suite job must install the optional OTel stack "
         "so the telemetry failure tests exercise real exporters")
+
+
+def test_every_heavy_workflow_classifies_changes_with_full_history():
+    for name in ("ci.yml", "benchmark.yml", "security.yml", "codeql.yml",
+                 "dependency-review.yml"):
+        changes = _job_blocks(WORKFLOWS / name)["changes"]
+        assert "fetch-depth: 0" in changes, name
+        assert "scripts/classify_changes.py" in changes, name
+        assert re.search(r"^      code: \$\{\{ steps\.classify\.outputs\.code \}\}$",
+                         changes, re.MULTILINE), name
+        assert re.search(r"^      deps: \$\{\{ steps\.classify\.outputs\.deps \}\}$",
+                         changes, re.MULTILINE), name
+
+
+def test_heavy_jobs_are_gated_on_code_changes():
+    expected = {
+        "ci.yml": ("test", "windows", "macos", "package", "hyphen-checkout",
+                   "validate"),
+        "benchmark.yml": ("benchmark",),
+        "security.yml": ("dependencies", "workflows"),
+        "codeql.yml": ("analyze",),
+    }
+    for name, jobs in expected.items():
+        blocks = _job_blocks(WORKFLOWS / name)
+        for job in jobs:
+            block = blocks[job]
+            assert re.search(r"(?m)^    needs: changes$", block), (name, job)
+            assert "needs.changes.outputs.code == 'true'" in block, (name, job)
+
+
+def test_dependency_review_only_runs_when_dependency_manifests_change():
+    review = _job_blocks(WORKFLOWS / "dependency-review.yml")["review"]
+    assert re.search(r"(?m)^    needs: changes$", review)
+    assert "needs.changes.outputs.deps == 'true'" in review
+    assert "fail-on-severity: high" in review
+
+
+def test_the_lint_workflow_checks_markdown_relative_links():
+    docs = _job_blocks(WORKFLOWS / "lint.yml")["docs"]
+    assert "python3 scripts/check_markdown_links.py" in docs
