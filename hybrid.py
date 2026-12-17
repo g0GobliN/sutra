@@ -1531,10 +1531,10 @@ def _preview_add_markers_salient(selected: set[int], lines: list[str],
             if stripped[:200] == salient or salient in stripped:
                 if line_index in selected:
                     already_selected = True
-                    break
+                    continue
                 if match_index is None:
                     match_index = line_index
-        if already_selected:
+        if match_index is None and already_selected:
             continue
         if match_index is not None:
             line_bytes = len(lines[match_index].encode("utf-8"))
@@ -1806,6 +1806,33 @@ def _history_preview_markers(text: str, hp, markers: list[str], *,
     return min(valid, key=lambda value: (_utf8_size(value), value))
 
 
+def _stabilize_preview(preview: str, hp, *, later: str,
+                       head: int | None, tail: int | None,
+                       max_steps: int = 6) -> str | None:
+    """Re-run body re-preview until no smaller valid preview exists.
+
+    Returns the smallest settled preview, the input unchanged when it is
+    already settled, or ``None`` when it does not settle within the bound.
+    """
+    current = preview
+    for _ in range(max_steps):
+        parts = _extract_preview_parts(current)
+        if parts is None:
+            return current
+        body, marker_lines = parts
+        if not body.strip():
+            return current
+        current_bytes = len(current.encode("utf-8"))
+        smaller = _history_preview_markers(
+            body, hp, marker_lines, later=later, head=head, tail=tail,
+            limit_bytes=current_bytes, scale_fallback=False,
+            allow_forced_excerpts=False)
+        if smaller is None or len(smaller.encode("utf-8")) >= current_bytes:
+            return current
+        current = smaller
+    return None
+
+
 def _history_preview(text: str, hp, marker: str, *, later: str = "",
                      head: int | None = None,
                      tail: int | None = None) -> str | None:
@@ -1818,11 +1845,17 @@ def _history_preview(text: str, hp, marker: str, *, later: str = "",
     fence gets a bounded, closed excerpt, and an oversized cited line gets a
     bounded citation window. The legacy whole-line selection is kept as a
     candidate and the smaller valid preview wins, so previews never regress.
+    The chosen preview is settled against its own body so a later re-preview
+    at the same budgets is a no-op.
     """
     if not isinstance(marker, str) or 'id="' not in marker or "\n" in marker:
         return None
-    return _history_preview_markers(
+    preview = _history_preview_markers(
         text, hp, [marker], later=later, head=head, tail=tail)
+    if preview is None:
+        return None
+    return _stabilize_preview(
+        preview, hp, later=later, head=head, tail=tail)
 
 
 _MARKER_ID = re.compile(r'\bid=["\']?[A-Za-z0-9_-]{4,}')
@@ -1877,32 +1910,12 @@ def _history_repreview(text: str, hp, *, later: str = "",
     """Re-preview an already-previewed message at the current mode budgets."""
     if not _is_preview_text(text):
         return None
-    if _history_notice(hp, 0, 0) in text.splitlines():
+    settled = _stabilize_preview(
+        text, hp, later=later, head=head, tail=tail)
+    if (settled is None or settled == text
+            or len(settled.encode("utf-8")) >= len(text.encode("utf-8"))):
         return None
-    current = text
-    for _ in range(6):
-        parts = _extract_preview_parts(current)
-        if parts is None:
-            return None
-        body, marker_lines = parts
-        if not body.strip():
-            if current == text:
-                return None
-            break
-        current_bytes = len(current.encode("utf-8"))
-        preview = _history_preview_markers(
-            body, hp, marker_lines, later=later, head=head, tail=tail,
-            limit_bytes=current_bytes, scale_fallback=False,
-            allow_forced_excerpts=False)
-        if (preview is None
-                or len(preview.encode("utf-8")) >= current_bytes):
-            break
-        current = preview
-    else:
-        # A preview that has not settled by the bound is left untouched so a
-        # repeated request pass stays idempotent.
-        return None
-    return current if current != text else None
+    return settled
 
 
 def _layer_assistant_history(request: dict, cfg: config.Config, hp,

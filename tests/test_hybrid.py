@@ -1601,6 +1601,60 @@ def test_spoken_assistant_citation_pins_preview_line(tmp_path, monkeypatch):
     assert not again.changed, again.reason
 
 
+def test_repreview_shrinks_when_mode_budgets_tighten():
+    marker = hybrid._reserved_marker(0)
+    text = "\n".join(f"short line {index:02d}" for index in range(80))
+    balanced_hp = mode_policy.MODE_POLICIES["balanced"].hybrid
+    beast_hp = mode_policy.MODE_POLICIES["beast"].hybrid
+    preview = hybrid._history_preview(text, balanced_hp, marker)
+    assert preview is not None
+    assert hybrid._history_repreview(preview, balanced_hp) is None
+    shrunk = hybrid._history_repreview(preview, beast_hp)
+    assert shrunk is not None
+    assert len(shrunk.encode("utf-8")) < len(preview.encode("utf-8"))
+    assert hybrid._history_repreview(shrunk, beast_hp) is None
+    assert marker in shrunk
+
+
+def test_repreview_shrinks_cited_fence_when_mode_budget_tightens():
+    marker = hybrid._reserved_marker(0)
+    token = "src/fence/cited.py"
+    filler = "\n".join(f"ordinary line {index}" for index in range(120))
+    fence = "```python\n" + "\n".join(
+        (f"path = '{token}'" if index == 40 else f"value_{index} = {index}")
+        for index in range(80)) + "\n```"
+    text = filler + "\n" + fence + "\n" + filler
+    balanced_hp = mode_policy.MODE_POLICIES["balanced"].hybrid
+    beast_hp = mode_policy.MODE_POLICIES["beast"].hybrid
+    preview = hybrid._history_preview(
+        text, balanced_hp, marker, later=f"inspect {token}")
+    assert preview is not None
+    assert token in preview and preview.count("```") >= 2
+    shrunk = hybrid._history_repreview(
+        preview, beast_hp, later=f"inspect {token}")
+    assert shrunk is not None
+    assert len(shrunk.encode("utf-8")) < len(preview.encode("utf-8"))
+    assert token in shrunk and shrunk.count("```") % 2 == 0
+    assert marker in shrunk
+
+
+def test_cited_line_that_exceeds_remaining_budget_is_excerpted_not_dropped():
+    token = "src/runtime/config.py"
+    line = ("prefix " + "x" * 40 + " " + token + " " + "y" * 50)
+    lines = [line]
+    fences, fence_of, sizes, closed = hybrid._preview_fence_map(lines)
+    selected: set[int] = set()
+    replacements: dict[int, str] = {}
+    ok = hybrid._preview_add_cited(
+        selected, lines, fences, fence_of, sizes, closed, 512,
+        [0], {}, 12, len(line.encode("utf-8")) - 10, {token},
+        True, False, replacements)
+    assert ok
+    assert 0 in selected
+    assert token in replacements[0]
+    assert replacements[0] != line
+
+
 @pytest.mark.parametrize("mode", ["balanced", "aggressive", "beast"])
 def test_repreview_shrinks_preserves_markers_and_restores_existing_id(
         tmp_path, monkeypatch, mode):
