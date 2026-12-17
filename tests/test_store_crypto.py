@@ -432,20 +432,23 @@ def test_legacy_v1_readable_when_key_or_crypto_unavailable(tmp_path, monkeypatch
     assert store.put("new plaintext must not be written") is None
     monkeypatch.undo()
 
-    # A key file with loose permissions is invalid: migration defers, not rewrites.
+    # An invalid key file defers migration without rewriting plaintext.
     key_path = Path(store.key_path())
-    key_path.write_bytes(crypto.keyring_to_bytes(crypto.new_keyring()))
-    key_path.chmod(0o644)
+    key_path.write_bytes(b"not-json")
+    if os.name == "posix":
+        key_path.chmod(0o600)
     assert store.get(entry_id).status == "ok"
     assert data_path.read_bytes() == before
     report = store.migrate_legacy(now=1000.0)
     assert report["deferred"] == 1
     assert data_path.read_bytes() == before
-    key_path.chmod(0o600)
+    assert key_path.read_bytes() == b"not-json"
+    key_path.write_bytes(crypto.keyring_to_bytes(crypto.new_keyring()))
+    if os.name == "posix":
+        key_path.chmod(0o600)
     migrated = store.migrate_legacy(now=1000.0)
     assert migrated["migrated"] == 1
     assert data_path.read_bytes().startswith(b"SUTRAENC")
-    # The pre-existing valid key file was kept.
     assert json.loads(key_path.read_text())["version"] == 1
 
 

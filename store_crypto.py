@@ -219,8 +219,9 @@ def read_keyring(path: str) -> tuple[str, Keyring | None, str]:
         if fd != -1:
             try:
                 os.close(fd)
-            except OSError:
-                pass
+            except OSError as exc:
+                logger.debug("sutra: key file descriptor close failed (%s)",
+                             exc.__class__.__name__)
     if len(raw) > MAX_KEYRING_BYTES:
         return "invalid", None, "key file is too large"
     keyring = parse_keyring(raw)
@@ -250,8 +251,9 @@ def _temp_mode(fd: int) -> None:
     if os.name == "posix":
         try:
             os.fchmod(fd, 0o600)
-        except OSError:
-            pass
+        except OSError as exc:
+            logger.warning("sutra: could not set the key file mode (%s)",
+                           exc.__class__.__name__)
 
 
 def create_keyring_file(path: str, keyring: Keyring) -> Keyring:
@@ -290,8 +292,9 @@ def create_keyring_file(path: str, keyring: Keyring) -> Keyring:
     finally:
         try:
             os.unlink(tmp)
-        except OSError:
-            pass
+        except OSError as exc:
+            logger.debug("sutra: key temp file cleanup failed (%s)",
+                         exc.__class__.__name__)
     return keyring
 
 
@@ -311,12 +314,14 @@ def replace_keyring_file(path: str, keyring: Keyring) -> None:
     except BaseException:
         try:
             os.close(fd)
-        except OSError:
-            pass
+        except OSError as exc:
+            logger.debug("sutra: key temp descriptor close failed (%s)",
+                         exc.__class__.__name__)
         try:
             os.unlink(tmp)
-        except OSError:
-            pass
+        except OSError as exc:
+            logger.debug("sutra: key temp file cleanup failed (%s)",
+                         exc.__class__.__name__)
         raise
     os.close(fd)
     try:
@@ -324,8 +329,9 @@ def replace_keyring_file(path: str, keyring: Keyring) -> None:
     except BaseException:
         try:
             os.unlink(tmp)
-        except OSError:
-            pass
+        except OSError as exc:
+            logger.debug("sutra: key temp file cleanup failed (%s)",
+                         exc.__class__.__name__)
         raise
 
 

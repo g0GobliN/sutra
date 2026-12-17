@@ -257,17 +257,22 @@ class Store:
                         and info.st_size != fields["original_bytes"] + _RECORD_OVERHEAD:
                     continue
                 fd = os.open(path, os.O_RDONLY | O_NOFOLLOW | getattr(os, "O_BINARY", 0))
-            except OSError:
+            except OSError as exc:
+                logger.debug("sutra: skipped a data file while checking encrypted state (%s)",
+                             exc.__class__.__name__)
                 continue
             try:
                 head = os.read(fd, len(_RECORD_MAGIC))
-            except OSError:
+            except OSError as exc:
+                logger.debug("sutra: could not read a data file header (%s)",
+                             exc.__class__.__name__)
                 head = b""
             finally:
                 try:
                     os.close(fd)
-                except OSError:
-                    pass
+                except OSError as exc:
+                    logger.debug("sutra: data file descriptor close failed (%s)",
+                                 exc.__class__.__name__)
             if head == _RECORD_MAGIC:
                 return True
         return False
@@ -818,8 +823,9 @@ class Store:
                         # Never overwrite an entry whose crash window could not
                         # be resolved here (key unavailable, concurrent change).
                         return None, True
-            except OSError:
-                pass
+            except OSError as exc:
+                logger.debug("sutra: crash-window inspection failed (%s)",
+                             exc.__class__.__name__)
         if stored != size:
             # The id came from the caller, so a live entry under it may
             # already be quoted by a marker; replace it with neither the old
@@ -1424,8 +1430,9 @@ class Store:
             if fd != -1:
                 try:
                     os.close(fd)
-                except OSError:
-                    pass
+                except OSError as exc:
+                    logger.debug("sutra: encrypted record descriptor close failed (%s)",
+                                 exc.__class__.__name__)
         if len(blob) != expected:
             raise _crypto.RecordCorrupt("encrypted record is truncated")
         keyring = self._require_keyring()
