@@ -145,15 +145,15 @@ through `cost.savings_report`.
 | Mode | Min ratio | Min bytes | Max rounds | Max history msgs | History min bytes | History preview head/tail | Cited max lines / fence keep | Extra tool min bytes / max msgs | Extra tool preview head/tail |
 |---|---:|---:|---:|---:|---:|---|---|---|---|
 | `off` | n/a | n/a | 0 | 0 | n/a | n/a | n/a | 0 / 0 | 0 / 0 |
-| `balanced` | 0.05 | 64 | 6 | 32 | 256 | 128 / 64 | 24 / 1024 | 512 / 64 | 96 / 48 |
+| `balanced` | 0.05 | 64 | 6 | 32 | 256 | 128 / 64 | 24 / 1024 | 512 / 64 | 80 / 40 |
 | `aggressive` | 0.02 | 32 | 6 | 64 | 128 | 96 / 48 | 24 / 768 | 256 / 128 | 64 / 32 |
 | `beast` | 0.0 | 16 | 6 | 128 | 64 | 64 / 32 | 32 / 512 | 128 / 256 | 48 / 24 |
 
 | Mode | Instruction preview head/tail | Instructions directives / budget | Instruction fence bytes | Schema strip / top cap / nested cap | Cache guard | Policy injection |
 |---|---|---|---|---:|---|
 | `off` | disabled | disabled | 0 | false / 0 / 0 | n/a | n/a |
-| `balanced` | 1024 / 512 | true / 1024 | 256 | true / 48 / 24 | true | false |
-| `aggressive` | 512 / 256 | true / 512 | 256 | true / 40 / 24 | true | false |
+| `balanced` | 384 / 192 | true / 256 | 256 | true / 48 / 24 | true | false |
+| `aggressive` | 384 / 192 | true / 256 | 256 | true / 40 / 24 | true | false |
 | `beast` | 256 / 128 | false / 0 | 256 | true / 32 / 16 | true | false |
 
 All active modes use the same six hybrid layers: `instructions`, `tool_catalog`,

@@ -304,15 +304,15 @@ Active modes also run the request-wide hybrid controller (`hybrid.py`) on outbou
 | Mode | Min layer ratio | Min layer bytes | Max rounds | History min bytes / max msgs | History preview head/tail | Cited max lines / fence keep | Extra tool min bytes / max msgs | Extra tool preview head/tail |
 |---|---:|---:|---:|---|---|---|---|---|
 | `off` | — | — | — | — | — | — | — | — |
-| `balanced` | 5% | 64 B | 6 | 256 B / 32 | 128 / 64 | 24 / 1024 B | 512 B / 64 | 96 / 48 |
+| `balanced` | 5% | 64 B | 6 | 256 B / 32 | 128 / 64 | 24 / 1024 B | 512 B / 64 | 80 / 40 |
 | `aggressive` | 2% | 32 B | 6 | 128 B / 64 | 96 / 48 | 24 / 768 B | 256 B / 128 | 64 / 32 |
 | `beast` | 0% | 16 B | 6 | 64 B / 128 | 64 / 32 | 32 / 512 B | 128 B / 256 | 48 / 24 |
 
 | Mode | Instruction preview head/tail | Instruction directives / budget | Instruction fence bytes | Schema strip / description caps (top / nested) | Cache guard | Policy injection |
 |---|---|---|---|---|---:|---|
 | `off` | disabled | disabled | — | false / 0 / 0 | — | — |
-| `balanced` | 1024 / 512 | on, 1024 B | 256 B | true / 48 / 24 | yes | explicit benefit only |
-| `aggressive` | 512 / 256 | on, 512 B | 256 B | true / 40 / 24 | yes | explicit benefit only |
+| `balanced` | 384 / 192 | on, 256 B | 256 B | true / 48 / 24 | yes | explicit benefit only |
+| `aggressive` | 384 / 192 | on, 256 B | 256 B | true / 40 / 24 | yes | explicit benefit only |
 | `beast` | 256 / 128 | off, 0 B | 256 B | true / 32 / 16 | yes | explicit benefit only |
 
 Active modes use the same six hybrid layers in fixed order: `instructions`, `tool_catalog`, `assistant_history`, `tool_history`, `memory` and `policy`, with `tool_results` (`prompt.prepare`) always run first. `off` has `enabled=False` and an empty layer tuple; `legacy_policy()` also returns a disabled profile. `max_rounds` is 6 in every active mode so all six configured layers fit within the bound in one call, and each layer applies at most once so a second pass is idempotent.

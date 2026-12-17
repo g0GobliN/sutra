@@ -21,8 +21,8 @@
 
 <table align="center">
 <tr>
-<td width="25%"><h3>86–88% fewer tokens</h3>request-wide combined fixture<br><sub>30,688 → 3,660–4,153 <code>o200k_base</code> tokens; 24/24 exact restores; deterministic offline</sub></td>
-<td width="25%"><h3>61–67% fewer tokens</h3>full-prompt aggregate over 8 local Hermes sessions<br><sub>rich 61.3–62.7% · content-only 65.2–66.8%; offline <code>o200k_base</code></sub></td>
+<td width="25%"><h3>86–88% fewer tokens</h3>request-wide combined fixture<br><sub>30,688 → 3,660–4,013 <code>o200k_base</code> tokens; 24/24 exact restores; deterministic offline</sub></td>
+<td width="25%"><h3>60–66% fewer tokens</h3>full-prompt aggregate over 8 local Hermes sessions<br><sub>rich 60.4–61.8% · content-only 64.3–65.8%; offline <code>o200k_base</code></sub></td>
 <td width="25%"><h3>55.2% fewer tokens</h3>across 8 tool-output fixtures<br><sub>54.3% fewer bytes; 8/8 clues recoverable; patches and JSON array protected</sub></td>
 <td width="25%"><h3>16.6–29.4% fewer prompt tokens</h3>narrow live single-task check<br><sub>one 38 KB log task per host; provider-reported; not a billing forecast</sub></td>
 </tr>
@@ -104,9 +104,9 @@ sutra-tui
 | Mode | Bytes before → after | `o200k_base` tokens before → after | Token cut | Exact recoveries |
 |---|---:|---:|---:|---:|
 | `off` | 143,459 → 143,459 | 30,688 → 30,688 | 0.00% | 0/0 |
-| `balanced` | 143,459 → 14,838 | 30,688 → 4,153 | 86.47% | 24/24 |
-| `aggressive` | 143,459 → 13,699 | 30,688 → 3,892 | 87.32% | 24/24 |
-| `beast` | 143,459 → 12,514 | 30,688 → 3,660 | 88.07% | 24/24 |
+| `balanced` | 143,459 → 14,210 | 30,688 → 4,013 | 86.923% | 24/24 |
+| `aggressive` | 143,459 → 13,245 | 30,688 → 3,804 | 87.604% | 24/24 |
+| `beast` | 143,459 → 12,514 | 30,688 → 3,660 | 88.074% | 24/24 |
 
 <p>Checks pass in every active mode: deterministic output; 24/24 marker restores exact; user task unchanged; tool-schema structure unchanged while <code>$schema</code> annotations are removed and descriptions compacted; fenced code intact; cited lines visible; instruction preview restored exact with its directive line visible; an existing preview re-previewed smaller with its marker preserved; single-line cited output restored exact; oversized cited fence closed, cited and restored exact.</p>
 
@@ -119,11 +119,11 @@ sutra-tui
 | Mode | Content-only saved | Rich saved | System tokens after | Catalog tokens after |
 |---|---:|---:|---:|---:|
 | `off` | 0.00% | 0.00% | 58,499 | 52,786 |
-| `balanced` | 65.18% | 61.26% | 1,823 | 17,354 |
-| `aggressive` | 65.64% | 61.69% | 1,831 | 17,182 |
-| `beast` | 66.75% | 62.73% | 610 | 16,105 |
+| `balanced` | 64.28% | 60.42% | 1,067 | 17,354 |
+| `aggressive` | 64.96% | 61.06% | 1,061 | 17,182 |
+| `beast` | 65.79% | 61.83% | 606 | 16,105 |
 
-- **Fresh preview restore bytes verified against the stored original:** 189/189 `balanced`, 255/255 `aggressive`, 262/262 `beast` — 0 mismatches, 0 missing.
+- **Fresh preview restore bytes verified against the stored original:** 188/188 `balanced`, 254/254 `aggressive`, 260/260 `beast` — 0 mismatches, 0 missing.
 - **Instruction preview restore exact:** 8/8 in each active mode; 0 mismatches, 0 missing.
 - **Idempotent:** a second pass changed 0/8 sessions in every active mode, and `off` changed 0/8.
 - **Untouched:** user messages changed 0; protected `keep_last` tail changed 0; protocol metadata changed 0; schema contract unchanged across modes.
@@ -187,15 +187,15 @@ sutra-tui
 |---|---|---|---|
 | `off` | No plans, no request trimming, no enhanced parsers, no hybrid controller, no agent guidance; base compression and recovery remain active | off | disabled; requests stay byte-identical |
 | `balanced` | Default. Formatting and wording plans, safe exact reuse, enhanced parsers, balanced agent guidance | 25% floor; configured `SUTRA_MAX_BYTES` | full six-layer pressure; balanced previews and caps |
-| `aggressive` | Formatting + wording + pair combinations, reuse requiring revalidation, deeper request trimming, stronger guidance | 10% floor; 2048 B adaptive cap | tighter previews, smaller description caps, more history/tool reach |
+| `aggressive` | Formatting + wording + pair combinations, reuse requiring revalidation, deeper request trimming, stronger guidance | 10% floor; 2048 B adaptive cap | tighter history/tool previews, smaller description caps, more history/tool reach |
 | `beast` | Largest bounded search including triple combinations, deepest request trimming, aggressive guidance | 0% floor; 1024 B adaptive cap | tightest previews/caps, deepest budgets, no directive retention in instruction preview |
 
 <p>Hybrid profile values from <code>mode_policy.py</code> (<code>sutra mode --json</code> and <code>sutra config --json</code> expose them under <code>mode_features</code>):</p>
 
 | Mode | History preview H/T | Cited lines / fence keep | Extra tool min B / max msgs / preview H/T | Instruction preview H/T / directives | Instruction fence B / description caps top/nested |
 |---|---:|---|---|---|---|
-| `balanced` | 128 / 64 | 24 / 1024 B | 512 / 64 / 96 / 48 | 1024 / 512; on, 1024 B budget | 256 B / 48 / 24 |
-| `aggressive` | 96 / 48 | 24 / 768 B | 256 / 128 / 64 / 32 | 512 / 256; on, 512 B budget | 256 B / 40 / 24 |
+| `balanced` | 128 / 64 | 24 / 1024 B | 512 / 64 / 80 / 40 | 384 / 192; on, 256 B budget | 256 B / 48 / 24 |
+| `aggressive` | 96 / 48 | 24 / 768 B | 256 / 128 / 64 / 32 | 384 / 192; on, 256 B budget | 256 B / 40 / 24 |
 | `beast` | 64 / 32 | 32 / 512 B | 128 / 256 / 48 / 24 | 256 / 128; off, 0 B budget | 256 B / 32 / 16 |
 
 <p>Additional active-mode profiles: request-stage <code>keep_last</code> 6/5/4, <code>min_message_bytes</code> 8192/1024/512, <code>min_request_bytes</code> 65536/8192/4096, <code>max_messages</code> 8/32/64, request-stage preview head/tail 1536/768, 512/256, 384/192, and hybrid <code>min_layer_ratio</code>/<code>min_layer_bytes</code> 5%/64 B, 2%/32 B, 0%/16 B for balanced/aggressive/beast. `off` and legacy `SUTRA_SEARCH` installs keep the hybrid controller disabled.</p>
