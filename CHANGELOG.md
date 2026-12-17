@@ -140,6 +140,8 @@
 
 ### Changed
 
+- README opening rebuilt as a skimmable overview: a saving headline, the one-sentence explanation of what SUTRA does, four proof tiles with the measurement basis beside each number, the four-turn before/after line, supported clients and install, and a method qualifier linking to Results. The earlier badges were replaced with plain links, the technical detail stays in `Why SUTRA` and `How it works`, `Install and quick start` is now `Install`, and `What SUTRA protects` is now `Does it break my agent?`. The evidence tables, numbers and contract details are unchanged.
+
 - README, package metadata and mode/hybrid documentation now present the deterministic request-wide optimizer as the primary product surface, with hybrid profiles matching `HybridPolicy` in `mode_policy.py`, qualified offline/aggregate and bounded live claims, and recoverable-preview and cache-guard behaviour.
 
 - An elided middle now quotes the frame lines that occur nowhere else, up to 1,024
