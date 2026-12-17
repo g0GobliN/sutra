@@ -18,6 +18,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import logging
 import threading
 import time
 from collections import OrderedDict
@@ -50,6 +51,8 @@ FROZEN_FIELD_KEYS = (
 )
 
 MAX_SESSION_BYTES = 256
+
+logger = logging.getLogger(__name__)
 
 
 def _int(value: Any) -> int:
@@ -183,7 +186,9 @@ def normalize_usage(raw: Any) -> CacheUsage | None:
             cache_write_tokens=write_count,
             reported_cache=bool(has_cached or has_write),
         )
-    except Exception:
+    except Exception as exc:
+        logger.debug("sutra: cache usage normalization failed open: %s",
+                     type(exc).__name__)
         return None
 
 
@@ -191,7 +196,9 @@ def _canonical(value: Any) -> str | None:
     try:
         return json.dumps(value, ensure_ascii=False, sort_keys=True,
                           separators=(",", ":"))
-    except Exception:
+    except Exception as exc:
+        logger.debug("sutra: cache canonical serialization failed open: %s",
+                     type(exc).__name__)
         return None
 
 
@@ -230,7 +237,9 @@ def raw_prefix_hash(request: Any, shape: str, message_count: int) -> str | None:
         if encoded is None:
             return None
         return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-    except Exception:
+    except Exception as exc:
+        logger.debug("sutra: cache raw prefix hash failed open: %s",
+                     type(exc).__name__)
         return None
 
 
@@ -242,7 +251,9 @@ def frozen_fields(request: Mapping[str, Any]) -> dict[str, Any]:
             for key in FROZEN_FIELD_KEYS
             if key in request
         }
-    except Exception:
+    except Exception as exc:
+        logger.debug("sutra: cache frozen fields copy failed open: %s",
+                     type(exc).__name__)
         return {}
 
 
@@ -349,7 +360,9 @@ def config_signature(cfg: Any) -> str:
         if encoded is None:
             return ""
         return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:32]
-    except Exception:
+    except Exception as exc:
+        logger.debug("sutra: cache config signature failed open: %s",
+                     type(exc).__name__)
         return ""
 
 
@@ -407,7 +420,9 @@ def coerce_request_state(value: Any) -> RequestCacheState | None:
             epoch=_int(value.get("epoch", 0)),
             scope=str(value.get("scope") or ""),
         )
-    except Exception:
+    except Exception as exc:
+        logger.debug("sutra: cache state coercion failed open: %s",
+                     type(exc).__name__)
         return None
 
 
@@ -436,7 +451,9 @@ def frozen_matches_request(request: Any, state: RequestCacheState | None) -> boo
             return False
         digest = raw_prefix_hash(request, frozen.shape, frozen.raw_message_count)
         return bool(digest and digest == frozen.raw_prefix_hash)
-    except Exception:
+    except Exception as exc:
+        logger.debug("sutra: cache frozen prefix match failed open: %s",
+                     type(exc).__name__)
         return False
 
 
@@ -448,7 +465,7 @@ def session_from_headers(headers: Any) -> str:
         for name in SESSION_HEADERS:
             try:
                 value = headers.get(name)
-            except Exception:
+            except (AttributeError, TypeError):
                 continue
             if not isinstance(value, str):
                 continue
@@ -458,8 +475,9 @@ def session_from_headers(headers: Any) -> str:
             if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
                 continue
             return cleaned
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("sutra: cache session header read failed open: %s",
+                     type(exc).__name__)
     return ""
 
 
@@ -495,7 +513,9 @@ class CacheLedger:
     def _now(self) -> float:
         try:
             return float(self._clock())
-        except Exception:
+        except Exception as exc:
+            logger.debug("sutra: cache ledger clock failed open: %s",
+                         type(exc).__name__)
             return time.time()
 
     @staticmethod
@@ -615,7 +635,9 @@ class CacheLedger:
                     frozen_prefix=None,
                     epoch=entry.epoch, scope=scope,
                 )
-        except Exception:
+        except Exception as exc:
+            logger.debug("sutra: cache ledger request lookup failed open: %s",
+                         type(exc).__name__)
             p, m, s = self._key(provider, model, session_id)
             return RequestCacheState(provider=p, model=m, session_id=s,
                                      scope=str(scope or ""))
@@ -695,7 +717,9 @@ class CacheLedger:
                 self._entries.move_to_end((p, m, s))
                 self._trim_locked()
                 return entry
-        except Exception:
+        except Exception as exc:
+            logger.debug("sutra: cache ledger record failed open: %s",
+                         type(exc).__name__)
             return None
 
     def observe_usage(self, provider: Any, model: Any, session_id: Any,
@@ -742,7 +766,9 @@ class CacheLedger:
                 self._entries.move_to_end((p, m, s))
                 self._trim_locked()
                 return normalized
-        except Exception:
+        except Exception as exc:
+            logger.debug("sutra: cache ledger usage observation failed open: %s",
+                         type(exc).__name__)
             return None
 
     def get(self, provider: Any, model: Any, session_id: Any) -> CacheEntry | None:
@@ -756,7 +782,9 @@ class CacheLedger:
                     return None
                 self._expire_locked(entry)
                 return copy.deepcopy(entry)
-        except Exception:
+        except Exception as exc:
+            logger.debug("sutra: cache ledger get failed open: %s",
+                         type(exc).__name__)
             return None
 
     def invalidate(self, provider: Any, model: Any, session_id: Any) -> bool:
@@ -777,7 +805,9 @@ class CacheLedger:
                 entry.last_sent_replayed = False
                 entry.updated_at = self._now()
                 return True
-        except Exception:
+        except Exception as exc:
+            logger.debug("sutra: cache ledger invalidation failed open: %s",
+                         type(exc).__name__)
             return False
 
     def clear(self) -> None:

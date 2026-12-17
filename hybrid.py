@@ -2827,11 +2827,10 @@ def _attribute_cache_penalty(records: list[dict[str, object]],
     for rec in records:
         if rec.get("applied"):
             rec["cache_penalty"] = round(penalty, 6)
-            try:
-                rec["net_weighted_cost"] = round(
-                    float(rec.get("net_weighted_cost") or 0.0) - penalty, 6)
-            except (TypeError, ValueError):
-                pass
+            raw_net = rec.get("net_weighted_cost")
+            if (isinstance(raw_net, (int, float))
+                    and not isinstance(raw_net, bool)):
+                rec["net_weighted_cost"] = round(float(raw_net) - penalty, 6)
             return
 
 
@@ -2872,7 +2871,9 @@ def _optimize_with_frozen(request: dict, *, cfg: config.Config, retain,
                 restores=0, retries=0, min_saving_percent=0,
                 inject_policy=False, _message_groups=None, _message_count=None,
                 _disable_policy=True)
-        except Exception:
+        except Exception as exc:
+            logger.debug("sutra: frozen suffix optimization failed open: %s",
+                         type(exc).__name__)
             suffix_decision = None
         if (suffix_decision is not None and suffix_decision.changed
                 and isinstance(suffix_decision.request, dict)
@@ -2892,6 +2893,9 @@ def _optimize_with_frozen(request: dict, *, cfg: config.Config, retain,
         return prompt.Decision(reason="frozen prefix already matches the request")
     bytes_before = _request_text_bytes(baseline)
     bytes_after = _request_text_bytes(outbound)
+    if bytes_after >= bytes_before:
+        return prompt.Decision(
+            reason="frozen replay does not reduce request bytes")
     tokens_before = request_tokens(baseline, tokenizer=tokenizer_name)
     tokens_after = request_tokens(outbound, tokenizer=tokenizer_name)
     weighted_before = weighted_cost(
@@ -2913,6 +2917,10 @@ def _optimize_with_frozen(request: dict, *, cfg: config.Config, retain,
         "reason": f"replayed frozen prefix of {consumed} raw message(s)",
     }]
     records.extend(suffix_layers)
+    # The frozen prefix already passed the mode's floor when it was accepted;
+    # re-applying a whole-request floor as the conversation grows would refuse
+    # a stable prefix and defeat cache replay. Only a smaller weighted and
+    # byte-sized request beats the baseline here.
     if not weighted_after < weighted_before:
         return prompt.Decision(
             reason=("candidate does not lower weighted cost after output "
@@ -2989,7 +2997,9 @@ def optimize_request(request: dict, *, cfg: config.Config | None = None,
                         request, cfg=cfg, retain=retain, weights=w,
                         state=state, tokenizer_name=tokenizer_name,
                         restores=restores, retries=retries)
-                except Exception:
+                except Exception as exc:
+                    logger.debug("sutra: frozen prefix replay failed open: %s",
+                                 type(exc).__name__)
                     frozen_decision = None
                 if frozen_decision is not None:
                     return frozen_decision

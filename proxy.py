@@ -204,14 +204,11 @@ def _observe(content_type: str, body: bytes, *,
         usage = _usage_from_json(body)
     metrics.record_provider_usage(_normalize_usage(usage) if usage else None)
     if usage and cache_context:
-        try:
-            cache_context["ledger"].observe_usage(
-                cache_context.get("provider", ""),
-                cache_context.get("model", ""),
-                cache_context.get("session_id", ""),
-                usage)
-        except Exception:
-            pass
+        cache_context["ledger"].observe_usage(
+            cache_context.get("provider", ""),
+            cache_context.get("model", ""),
+            cache_context.get("session_id", ""),
+            usage)
 
 
 def rewrite_body(body: bytes, cfg: Any, retain: Callable[[str], str | None],
@@ -284,12 +281,9 @@ def rewrite_body(body: bytes, cfg: Any, retain: Callable[[str], str | None],
             new_body = encoded
             reason = decision.reason
     if ledger is not None and session_id and model:
-        try:
-            ledger.record_sent(
-                provider, model, session_id, request, sent_request,
-                replayed=bool(state and state.matched), scope=scope)
-        except Exception:
-            pass
+        ledger.record_sent(
+            provider, model, session_id, request, sent_request,
+            replayed=bool(state and state.matched), scope=scope)
     return new_body, reason
 
 
@@ -416,7 +410,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     model = (parsed.get("model")
                              if isinstance(parsed, dict)
                              and isinstance(parsed.get("model"), str) else "")
-                except Exception:
+                except (UnicodeDecodeError, json.JSONDecodeError):
                     model = ""
                 if model:
                     self._cache_context = {

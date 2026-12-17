@@ -181,15 +181,9 @@ def isolated_home(tmp_path, monkeypatch):
     monkeypatch.setenv("SUTRA_MODE_FILE", str(tmp_path / "mode"))
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes"))
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
-    try:
-        plugin_module("cache_state").reset_default_ledger()
-    except Exception:
-        pass
+    plugin_module("cache_state").reset_default_ledger()
     yield
-    try:
-        plugin_module("cache_state").reset_default_ledger()
-    except Exception:
-        pass
+    plugin_module("cache_state").reset_default_ledger()
 
 
 @pytest.fixture()
