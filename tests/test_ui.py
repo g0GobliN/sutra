@@ -97,3 +97,10 @@ def test_error_output_degrades_on_a_legacy_code_page(monkeypatch):
     rendered = console.getvalue()
     assert "claude install failed" in rendered
     rendered.encode("cp932")
+
+
+def test_trust_label_allowlists_only_booleans_and_none():
+    assert ui.trust_label(True) == "yes"
+    assert ui.trust_label(False) == "no"
+    assert ui.trust_label(None) == "unknown"
+    assert ui.trust_label("secret-value") == "unknown"

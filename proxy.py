@@ -336,6 +336,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # description of the body the client asked about: keep it.
             if lowered == "content-length" and send_body:
                 continue
+            name = name.replace("\n", "").replace("\r", "")
+            value = value.replace("\n", "").replace("\r", "")
             self.send_header(name, value)
         if rewritten:
             self.send_header("X-Sutra-Rewritten", "1")

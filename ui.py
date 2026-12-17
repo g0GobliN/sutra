@@ -662,6 +662,15 @@ _ERROR_TEMPLATES = {
 }
 
 
+def trust_label(value: object) -> str:
+    """Map a hook-trust state to a fixed yes/no/unknown display literal."""
+    if value is True:
+        return "yes"
+    if value is False:
+        return "no"
+    return "unknown"
+
+
 def format_error(
     category: str,
     /,
