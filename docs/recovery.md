@@ -318,7 +318,7 @@ Without supplied bytes, `verify(entry)` still reads the file once itself.
 | `not_found` | no entry with that id: never retained, pruned, or wrong id | re-run the tool narrower |
 | `expired` | retained once, deleted by the TTL or quota (or vanished mid-read) | re-run the tool narrower |
 | `too_large` | the scope exceeds the returned-content cap | ask for a range or a literal search |
-| `unavailable` | storage is disabled (`SUTRA_STORE=0`) | re-run the tool narrower |
+| `unavailable` | storage is disabled (`SUTRA_STORE=0`), or the store key/encryption support is unavailable for an encrypted entry | re-run the tool narrower, or restore the key file |
 | `denied` | the caller session is missing or does not match an owner, or a caller session cannot claim an unowned entry; no content or size fields are returned | restore from the owning session, or use the explicit local escape (`--unscoped` / `SUTRA_RESTORE_UNSCOPED=1`) when no session context exists |
 | `error` | malformed request (bad id, bad pointer, oversized query) | fix the arguments |
 
@@ -351,17 +351,28 @@ Without supplied bytes, `verify(entry)` still reads the file once itself.
 `$HERMES_HOME/cache/sutra-store/` (or `SUTRA_STORE_DIR`):
 
 ```
-.sutra-host-key   local 32-byte key for keyed host-retainer ids, 0600, no-follow
-su_<32 hex>.txt    the original, UTF-8, byte-exact, 0600
-su_<32 hex>.json   {id, created_at, original_bytes, sha256, tool, session_id, version, callers?}, 0600
+../sutra-store.key local keyring: version 1, active_key_id, 32-byte keys, 0600 (sibling of store)
+.sutra-host-key    local 32-byte key for keyed host-retainer ids, 0600, no-follow
+su_<32 hex>.txt    AES-256-GCM record (32-byte header + ciphertext + 16-byte tag, 0600)
+su_<32 hex>.json   v2 metadata: {id, created_at, original_bytes, stored_bytes, sha256, tool, session_id, version: 2, encryption: {format: 1, algorithm: "aes-256-gcm", key_id}, callers?}, 0600
 ```
 
-The metadata schema is unchanged: an entry written without a session has an
-empty `session_id`; a reuse of an existing id appends `{tool, session_id, at}`
-to the bounded `callers` list without overwriting the writer's provenance.
-`store.get()` derives the `Entry.owners` tuple (writer first, then callers) from
-that metadata, so old metadata with only a writer `session_id` still resolves
-its owner.
+`original_bytes` is the plaintext length; `stored_bytes` is the record length
+(`original_bytes + 48`). The AAD binds the header (including key id and nonce),
+entry id, plaintext length and plaintext SHA-256, so editing metadata, swapping
+files or tampering with ciphertext fails authentication and never returns
+content. The encryption key is separate from `.sutra-host-key` (HMAC keyed
+ids); host keyed ids are unchanged. Legacy v1 metadata (`version: 1`, no
+`encryption`) remains readable and is migrated lazily to v2; a v2 entry whose
+key is missing or invalid answers `unavailable` rather than serving content,
+and a new key is never generated while encrypted entries exist.
+
+The metadata schema keeps the existing fields: an entry written without a
+session has an empty `session_id`; a reuse of an existing id appends
+`{tool, session_id, at}` to the bounded `callers` list without overwriting the
+writer's provenance. `store.get()` derives the `Entry.owners` tuple (writer
+first, then callers) from that metadata, so old metadata with only a writer
+`session_id` still resolves its owner.
 
 The directory is `0700`, and a pre-existing one is tightened to it; a directory
 owned by another user is refused. Both files are opened with `O_NOFOLLOW`, so a
@@ -431,8 +442,9 @@ difference is the contract, stated in the snapshot itself.
    additionally binds a restore to the session owners recorded on the entry:
    ids are handles, not capability tokens, so a caller session that does not
    match an owner is denied before scope bytes are read. This is not an OS-user
-   boundary — any process running as the same user can still read the store
-   files directly (`SUTRA_STORE=0` disables retention).
+   boundary — any process running as the same user can read the key file and
+   store files or ask the running app to decrypt, and a home copy including the
+   key file can decrypt the store (`SUTRA_STORE=0` disables retention).
 5. Errors never include file contents or filesystem paths; storage paths are
    not exposed to the model. A `denied` envelope returns only the status,
    `content_note`, the marker's id and a note naming the refusal, never content,
@@ -444,8 +456,10 @@ difference is the contract, stated in the snapshot itself.
    a host with session-owned entries set that environment on the server entry.
    The trade-off is explicit: MCP stdio recovery is an unscoped local channel
    when opted in, not session-bound.
-7. The store can hold secrets, because tool output does. It is local, expiring
-   and unencrypted; see [../SECURITY.md](../SECURITY.md).
+7. The store can hold secrets, because tool output does. Payloads are encrypted
+   at rest (AES-256-GCM with a local sibling key file, 0600), metadata stays
+   plaintext, and legacy plaintext backups are not erased; losing the key loses
+   the cached entries. See [../SECURITY.md](../SECURITY.md).
 
 ## 9. Compatibility
 
@@ -454,11 +468,10 @@ difference is the contract, stated in the snapshot itself.
 - The tool name, argument names and response keys above are the stable surface.
   New response keys may be added; existing keys keep their meaning.
 - Old ids remain readable across plugin upgrades that keep the store layout: a
-  `su_<32 hex>.txt` data file plus its `.json` metadata with `created_at`,
-  `original_bytes`, and `sha256`. Ownership metadata is backward compatible: an
-  old entry with only `session_id` is owned by that writer; an entry with no
-  recorded session is treated as unowned. The metadata records `version: 1`, but the
-  reader does not branch on that field — today it is informational, not a
-  compatibility gate. An incompatible format change would break old ids; no
-  previous-format reader exists, so the version field alone cannot make such a
-  change safe.
+  legacy v1 `su_<32 hex>.txt` plaintext file plus its `.json` metadata is
+  migrated lazily to encrypted v2 while preserving id, created_at, sha256,
+  original_bytes, tool, session_id, callers and ownership. Ownership metadata
+  is backward compatible: an old entry with only `session_id` is owned by that
+  writer; an entry with no recorded session is treated as unowned. Downgrading
+  to a version without v2 support loses encrypted cache entries; no
+  down-migration to plaintext exists.

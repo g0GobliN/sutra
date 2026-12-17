@@ -133,7 +133,12 @@ show the doctor command to run.
   `--plain` or `--json` output.
 
 Data is cached per refresh; press `r` to read everything again. The dashboard
-has no runtime dependencies beyond the Python standard library.
+uses the core package and its one runtime dependency (PyCA `cryptography` for
+store encryption); it spawns no network client.
+
+The Settings panel shows the store key file path; the Store panel reads the
+sibling `sutra-store.key` presence only through store metadata and never displays
+key bytes or original payloads.
 
 ## Limitations
 

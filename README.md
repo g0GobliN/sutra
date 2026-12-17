@@ -220,7 +220,7 @@ sutra mode off --clear     # clear the saved mode selection
 - **Protected spans:** paths, URLs, commands, identifiers, numbers, negations, error and security terms, code fences, inline code, markers, quotes and templates are validated by the preservation gate before any prose candidate is accepted.
 - **Exact recovery:** tool-result elision, assistant/tool history previews, re-previewed previews and retained instruction previews are byte-recoverable with `sutra_restore` (`bytes`, `lines`, `search`, `full`, `field`). An id is emitted only when the original was actually retained; refusal leaves the message unchanged. Restore enforces recorded session ownership and bounds every response.
 - **Fail-open behaviour:** invalid input, an unexpected payload shape, a layer exception, a refused retention or a candidate that fails the floor/weighted objective returns the original request or tool result unchanged.
-- **Local-first privacy:** compression makes no network calls by default; optional OTLP telemetry is off unless `SUTRA_TELEMETRY=1` and carries no tool output. The local store is `0600` files in a `0700` directory, bounded by size/count/TTL, and **not encrypted** — any process running as the same OS user can read it. Set `SUTRA_STORE=0` if you do not want originals retained.
+- **Local-first privacy:** compression makes no network calls by default; optional OTLP telemetry is off unless `SUTRA_TELEMETRY=1` and carries no tool output. The local store is `0600` files in a `0700` directory, encrypted at rest with AES-256-GCM using a random 32-byte key in a separate `0600` key file beside the store (`sutra-store.key`, override with `SUTRA_STORE_KEY_FILE`), and bounded by size/count/TTL. A copied store without its key cannot be read; any process running as the same OS user, a copy that includes the key, and the plaintext metadata (sizes, SHA-256, tool and session labels) remain exposed. Set `SUTRA_STORE=0` if you do not want originals retained.
 
 <p>See <a href="docs/contract.md">the contract</a>, <a href="docs/recovery.md">recovery protocol</a>, <a href="docs/store.md">store operations</a> and <a href="SECURITY.md">security model</a>.</p>
 
@@ -260,6 +260,7 @@ sutra mode off --clear     # clear the saved mode selection
 | `SUTRA_MAX_BYTES` | `24576` | Results at or below this size are left untouched (active modes may use a lower adaptive cap for test/log-shaped results) |
 | `SUTRA_STORE` | `1` | Set to `0` to stop retaining originals and disable recoverable previews |
 | `SUTRA_STORE_TTL_HOURS` | `168` | Original retention lifetime |
+| `SUTRA_STORE_KEY_FILE` | `<store_dir>.key` | Local keyring file for encryption at rest (0600, sibling of the store directory by default) |
 | `SUTRA_PROMPT` | by mode | `0` disables the request stage in active modes; `off` always disables it |
 | `SUTRA_POLICY` | by mode | Advanced override for Hermes session guidance (`off`, `balanced` or `aggressive`) in active modes |
 | `SUTRA_COST_WEIGHT_*` | see docs | Relative hybrid cost weights: `UNCACHED_INPUT=1.0`, `CACHED_INPUT=0.1`, `CACHE_WRITE=1.25`, `OUTPUT=5.0`, `RESTORE=1.0`, `RETRY=1.0` — policy defaults, not provider prices |

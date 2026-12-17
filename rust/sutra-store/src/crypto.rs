@@ -93,24 +93,22 @@ pub fn resolve_key_path(store: &Path, override_path: Option<&Path>) -> io::Resul
     }
 }
 
-fn new_key() -> ([u8; KEY_BYTES], String) {
+fn new_key() -> Option<([u8; KEY_BYTES], String)> {
     let mut key = [0u8; KEY_BYTES];
     let mut id = [0u8; 8];
-    // The OS CSPRNG is only unavailable on a broken platform; a zero key here
-    // is caught by the caller's keyring validation or fails encryption.
-    let _ = getrandom::fill(&mut key);
-    let _ = getrandom::fill(&mut id);
-    (key, encode_hex(&id))
+    getrandom::fill(&mut key).ok()?;
+    getrandom::fill(&mut id).ok()?;
+    Some((key, encode_hex(&id)))
 }
 
-pub fn new_keyring() -> Keyring {
-    let (key, id) = new_key();
+pub fn new_keyring() -> Option<Keyring> {
+    let (key, id) = new_key()?;
     let mut keys = HashMap::new();
     keys.insert(id.clone(), key);
-    Keyring {
+    Some(Keyring {
         active_key_id: id,
         keys,
-    }
+    })
 }
 
 pub fn keyring_to_bytes(keyring: &Keyring) -> Vec<u8> {
@@ -310,7 +308,7 @@ pub fn add_key(keyring: &Keyring) -> Option<Keyring> {
     }
     let mut keys = keyring.keys.clone();
     loop {
-        let (key, id) = new_key();
+        let (key, id) = new_key()?;
         if !keys.contains_key(&id) {
             keys.insert(id.clone(), key);
             return Some(Keyring {
@@ -521,7 +519,7 @@ mod tests {
         ));
         fs::create_dir(&dir).unwrap();
         let path = dir.join("store.key");
-        let ring = new_keyring();
+        let ring = new_keyring().unwrap();
         create_keyring_file(&path, &ring).unwrap();
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         assert!(read_keyring(&path).unwrap().is_some());
@@ -536,7 +534,7 @@ mod tests {
         std::os::unix::fs::symlink(&path, &link).unwrap();
         assert!(read_keyring(&link).is_err());
         // An existing key is never replaced.
-        let err = create_keyring_file(&path, &new_keyring()).unwrap_err();
+        let err = create_keyring_file(&path, &new_keyring().unwrap()).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
         let _ = fs::remove_dir_all(&dir);
     }

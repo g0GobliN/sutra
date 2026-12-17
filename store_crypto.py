@@ -183,6 +183,15 @@ def read_keyring(path: str) -> tuple[str, Keyring | None, str]:
     Returns ``(status, keyring, reason)`` where status is ``ok``, ``missing``
     or ``invalid``. Reasons never include key material.
     """
+    if os.name != "posix":
+        try:
+            linfo = os.lstat(path)
+        except FileNotFoundError:
+            return "missing", None, "key file does not exist"
+        except OSError:
+            return "invalid", None, "key file could not be inspected"
+        if not stat.S_ISREG(linfo.st_mode) or stat.S_ISLNK(linfo.st_mode):
+            return "invalid", None, "key file is not a regular file"
     flags = os.O_RDONLY | O_NOFOLLOW | O_BINARY
     try:
         fd = os.open(path, flags)

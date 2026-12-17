@@ -165,6 +165,19 @@ def test_every_advertised_submodule_resolves(sutra, name):
     assert module.__name__.endswith(name)
 
 
+def test_importing_the_package_does_not_import_cryptography():
+    """The encryption dependency stays lazy until the store actually needs it."""
+    probe = (
+        "import sys, sutra\n"
+        "print('cryptography' in sys.modules)\n"
+    )
+    result = subprocess.run([sys.executable, "-c", probe],
+                            capture_output=True, text=True, timeout=120, cwd=REPO_ROOT,
+                            env={**os.environ, "PYTHONPATH": str(REPO_ROOT)})
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "False"
+
+
 @pytest.mark.parametrize("name", ["sutra", "sutra.config", "sutra.core", "sutra.engine"])
 def test_each_module_is_importable_on_its_own(name):
     """Importing a submodule must not depend on the package having built it first."""

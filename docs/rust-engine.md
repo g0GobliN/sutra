@@ -23,7 +23,7 @@ what has actually been measured.
 | `rust/language-rs` | `language.compress_text`, `language.compress_tool_description` (the wording pass, not the per-line helper) | `language.py` |
 | `rust/engine-rs` | `engine._looks_like_patch` | `engine.py` |
 
-The crates are small, dependency-free CDYLIBs. They are not a second engine: the
+The crates are small CDYLIBs. They are not a second engine: the
 Python functions they replace stay in place as the fallback and as the reference
 the differential tests compare against.
 

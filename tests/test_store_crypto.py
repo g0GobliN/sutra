@@ -652,6 +652,36 @@ def test_python_and_rust_store_crypto_cross_compat(tmp_path):
     assert not (tmp_path / "legacy-store.key").exists()
 
 
+def test_missing_crypto_support_fails_closed(tmp_path, monkeypatch):
+    store = Store(_config(tmp_path / "store"))
+    entry = store.put("existing encrypted payload")
+    assert entry is not None
+    sc = plugin_module("store_crypto")
+    monkeypatch.setattr(sc, "crypto_available", lambda: False)
+    lookup = store.get(entry.id)
+    assert lookup.status == "unavailable" and lookup.reason == "crypto"
+    with pytest.raises(OSError):
+        store.read_bytes(entry)
+    assert store.verify(entry) is False
+    response = json.loads(plugin_module("recovery").restore(
+        {"id": entry.id, "mode": "full"}, store=store))
+    assert response["status"] == "unavailable"
+    assert "SUTRA_STORE" not in response["note"]
+    assert store.put("no plaintext fallback") is None
+
+    fresh = Store(_config(tmp_path / "fresh"))
+    assert fresh.put("refused before any key is made") is None
+    assert not Path(fresh.key_path()).exists()
+    assert fresh.usage() == (0, 0)
+
+
+def test_security_workflow_audits_runtime_dependencies():
+    text = (ROOT / ".github" / "workflows" / "security.yml").read_text(encoding="utf-8")
+    assert 'project_table.get("dependencies", [])' in text
+    dependabot = (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+    assert "cryptography" in dependabot
+
+
 def test_config_exposes_default_and_override_key_file(tmp_path, monkeypatch):
     config_mod = plugin_module("config")
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))

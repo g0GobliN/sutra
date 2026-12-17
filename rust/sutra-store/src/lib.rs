@@ -152,7 +152,7 @@ fn ensure_keyring(path: &Path, store: &Path, create: bool) -> Option<crypto::Key
         }
         Err(_) => return None,
     }
-    let fresh = new_keyring();
+    let fresh = new_keyring()?;
     match create_keyring_file(path, &fresh) {
         Ok(()) => Some(fresh),
         Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -493,7 +493,7 @@ pub fn rotate_key(store: &Path, key_file: Option<&Path>) -> Option<String> {
             if has_encrypted_entries(store) {
                 return None;
             }
-            let fresh = new_keyring();
+            let fresh = new_keyring()?;
             match create_keyring_file(&key_path, &fresh) {
                 Ok(()) => Some(fresh.active_key_id),
                 Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
