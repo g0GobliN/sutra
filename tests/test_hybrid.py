@@ -17,6 +17,12 @@ prompt = plugin_module("prompt")
 store_module = plugin_module("store")
 
 
+def _combined_marker(marker: str) -> str:
+    combined = prompt._combined_preview_marker(marker)
+    assert combined is not None
+    return combined
+
+
 def _cfg(monkeypatch, mode="balanced", **env):
     monkeypatch.setenv("SUTRA_MODE", mode)
     monkeypatch.setenv("SUTRA_ENABLED", "1")
@@ -120,6 +126,77 @@ def test_request_tokens_is_deterministic_and_falls_as_request_shrinks():
     smaller = {"model": "m", "messages": [{"role": "user", "content": "hi"}]}
     assert before == hybrid.request_tokens(request)
     assert hybrid.request_tokens(smaller) < before
+
+
+def test_combined_preview_header_survives_repreview_and_restores_exact(
+        tmp_path, monkeypatch):
+    cfg = _cfg(monkeypatch, "beast", SUTRA_PROMPT_KEEP_LAST=1)
+    handle, retain = _store(tmp_path)
+    original = "\n".join(
+        f"line {index} of output that the model has already read"
+        for index in range(200))
+    original += "\nThe failure is in src/runtime/config.py at load_config."
+    request = {"model": "m", "messages": [
+        {"role": "tool", "tool_call_id": "c1", "content": original},
+        {"role": "user",
+         "content": "inspect src/runtime/config.py at load_config"},
+    ]}
+    decision = hybrid.optimize_request(request, cfg=cfg, retain=retain,
+                                       min_saving_percent=0)
+    assert decision.changed and decision.request is not None
+    content = decision.request["messages"][0]["content"]
+    lines = content.splitlines()
+    assert lines[0].startswith(prompt.NOTICE_PREFIX)
+    assert 'id="' in lines[0] and "sutra_restore" in lines[0]
+    assert "src/runtime/config.py" in content, "cited fact stays visible"
+    ids = prompt._recovery_ids(content)
+    assert len(ids) == 1
+    entry_id = sorted(ids)[0]
+    lookup = handle.get(entry_id)
+    assert lookup.status == "ok"
+    assert handle.read_bytes(lookup.entry) == original.encode("utf-8")
+    again = hybrid.optimize_request(decision.request, cfg=cfg, retain=retain,
+                                    min_saving_percent=0)
+    assert not again.changed
+    beast_hp = mode_policy.MODE_POLICIES["beast"].hybrid
+    from dataclasses import replace
+    tighter = replace(beast_hp, preview_head=16, preview_tail=8,
+                      extra_tool_preview_head=8, extra_tool_preview_tail=4)
+    repreview = hybrid._history_repreview(
+        content, tighter, later="inspect src/runtime/config.py at load_config")
+    if repreview is not None:
+        assert len(repreview.encode()) < len(content.encode())
+        assert lines[0] in repreview, "combined marker line is preserved"
+        assert prompt._recovery_ids(repreview) == {entry_id}
+
+
+def test_instruction_preview_combined_header_restores_exact(tmp_path, monkeypatch):
+    cfg = _cfg(monkeypatch, "balanced")
+    handle, retain = _store(tmp_path)
+    system = "\n".join(
+        f"Note that you should inspect component_{index} in order to confirm "
+        "behavior." for index in range(120))
+    system += "\nYou must never drop the command."
+    request = {"model": "m", "system": system,
+               "messages": [{"role": "user", "content": "do the thing"}]}
+    decision = hybrid.optimize_request(request, cfg=cfg, retain=retain,
+                                       min_saving_percent=0)
+    assert decision.changed and decision.request is not None
+    preview = decision.request["system"]
+    first = preview.splitlines()[0]
+    assert first.startswith(prompt.NOTICE_PREFIX)
+    assert "instructions;" in first
+    assert 'id="' in first and "sutra_restore" in first
+    assert "You must never drop the command." in preview
+    ids = prompt._recovery_ids(preview)
+    assert len(ids) == 1
+    entry_id = sorted(ids)[0]
+    lookup = handle.get(entry_id)
+    assert lookup.status == "ok"
+    assert handle.read_bytes(lookup.entry) == system.encode("utf-8")
+    again = hybrid.optimize_request(decision.request, cfg=cfg, retain=retain,
+                                    min_saving_percent=0)
+    assert not again.changed
 
 
 def test_combined_request_compresses_layers_and_preserves_contracts(tmp_path, monkeypatch):
@@ -982,7 +1059,7 @@ def test_history_preview_keeps_cited_marker_lines_and_complete_fences():
     assert preview is not None
     assert len(preview.encode("utf-8")) < len(text.encode("utf-8"))
     assert prompt.NOTICE_PREFIX in preview
-    assert 'id="' in preview and marker in preview
+    assert 'id="' in preview and _combined_marker(marker) in preview
     assert cited_line in preview
     assert old_marker_line in preview
     assert fence in preview
@@ -1334,9 +1411,9 @@ def test_history_preview_single_line_cited_uses_bounded_window():
     assert preview is not None
     assert len(preview.encode("utf-8")) < len(line.encode("utf-8"))
     assert token in preview, "the cited token must stay visible"
-    assert prompt.NOTICE_PREFIX in preview and marker in preview
+    assert prompt.NOTICE_PREFIX in preview and _combined_marker(marker) in preview
     assert prompt.CUT_MARK in preview
-    assert len(preview.splitlines()) == 3
+    assert len(preview.splitlines()) == 2
 
 
 def test_history_preview_medium_and_large_cited_fences_are_valid():
@@ -1771,7 +1848,7 @@ def test_repreview_shrinks_when_mode_budgets_tighten():
     assert shrunk is not None
     assert len(shrunk.encode("utf-8")) < len(preview.encode("utf-8"))
     assert hybrid._history_repreview(shrunk, beast_hp) is None
-    assert marker in shrunk
+    assert _combined_marker(marker) in shrunk
 
 
 def test_repreview_shrinks_cited_fence_when_mode_budget_tightens():
@@ -1793,7 +1870,7 @@ def test_repreview_shrinks_cited_fence_when_mode_budget_tightens():
     assert shrunk is not None
     assert len(shrunk.encode("utf-8")) < len(preview.encode("utf-8"))
     assert token in shrunk and shrunk.count("```") % 2 == 0
-    assert marker in shrunk
+    assert _combined_marker(marker) in shrunk
 
 
 def test_cited_line_that_exceeds_remaining_budget_is_excerpted_not_dropped():

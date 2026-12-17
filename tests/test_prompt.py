@@ -720,9 +720,67 @@ def test_short_marker_reaches_legacy_id_grammar_and_is_recognised():
     assert len(marker.encode("utf-8")) <= 80
     assert prompt._recovery_ids(marker) == {entry_id}
     assert prompt._recovery_ids(legacy) == {entry_id}
+    combined = prompt._combined_preview_marker(marker)
+    assert combined.startswith(prompt.NOTICE_PREFIX)
+    assert f'id="{entry_id}"' in combined and "sutra_restore" in combined
+    assert prompt._recovery_ids(combined) == {entry_id}
     duplicate = prompt._duplicate_marker(entry_id, 1234)
     assert prompt._recovery_ids(duplicate) == {entry_id}
     assert "sutra_restore" in duplicate
+
+
+def test_a_fresh_preview_uses_one_combined_header_and_restores_exact(tmp_path):
+    handle = store_at(tmp_path)
+    original = host_body()
+    decision = prepare(conversation(original),
+                       retain=prompt.host_retainer(store=handle))
+    assert decision.changed
+    content = decision.request["messages"][3]["content"]
+    lines = content.splitlines()
+    assert lines[0].startswith(prompt.NOTICE_PREFIX)
+    assert 'id="' in lines[0] and "sutra_restore" in lines[0]
+    assert sum(line.startswith(prompt.NOTICE_PREFIX)
+               for line in lines) == 1
+    assert not any(line == prompt._host_marker(
+        entry_ids(content)[0]) for line in lines)
+    ids = entry_ids(content)
+    assert len(ids) == 1
+    lookup = handle.get(ids[0])
+    assert lookup.status == "ok"
+    assert handle.read_bytes(lookup.entry) == original.encode("utf-8")
+    again = prepare(decision.request["messages"],
+                    retain=prompt.host_retainer(store=handle))
+    assert not again.changed
+
+
+def test_duplicate_pointer_payloads_are_not_recollapsed(tmp_path):
+    handle = store_at(tmp_path)
+    original = host_body()
+    messages = [
+        {"role": "system", "content": "You are a coding agent."},
+        {"role": "user", "content": "Fix the failing test."},
+        {"role": "assistant", "content": None,
+         "tool_calls": [{"id": "c1", "type": "function",
+                         "function": {"name": "read_file", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "c1", "content": original},
+        {"role": "assistant", "content": None,
+         "tool_calls": [{"id": "c2", "type": "function",
+                         "function": {"name": "read_file", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "c2", "content": original},
+        {"role": "assistant", "content": None,
+         "tool_calls": [{"id": "c3", "type": "function",
+                         "function": {"name": "read_file", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "c3", "content": original},
+    ] + [{"role": "assistant", "content": f"step {index}"} for index in range(6)]
+    options = {"min_request_bytes": 1024, "min_message_bytes": 64}
+    first = prepare(messages, retain=prompt.host_retainer(store=handle),
+                    **options)
+    assert first.changed
+    pointers = [first.request["messages"][i]["content"] for i in (5, 7)]
+    assert all("repeated result" in text for text in pointers)
+    again = prepare(first.request["messages"],
+                    retain=prompt.host_retainer(store=handle), **options)
+    assert not again.changed
 
 
 def test_the_collapse_is_idempotent(tmp_path):
@@ -1269,8 +1327,8 @@ def test_a_same_shape_run_does_not_claim_its_numbers_survived(tmp_path):
     assert trimmed is not None
     notice = trimmed.splitlines()[0]
     assert "repeated lines collapsed" in notice
-    assert "restore id below" in notice
-    assert "sutra_restore" in trimmed
+    assert 'id="' in notice
+    assert "sutra_restore" in notice
     assert "every line that differs" not in trimmed
     assert "worker 1: processed batch 1" in trimmed
     assert "shaped the same omitted in place" in trimmed

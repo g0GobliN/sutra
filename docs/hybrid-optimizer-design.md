@@ -200,11 +200,17 @@ id, the host marker is 70 bytes (140 before; 47 → 32 `o200k_base` tokens), the
 duplicate marker drops from 55 to 39 tokens, the preview notice from 17 to 10
 tokens, the history/instruction preview notices from 23/18 to 10/12 tokens, the
 prompt-removal notice from 42 to 17 tokens and the repeat-collapse notice from
-67 to 20 tokens. Legacy host and
-duplicate markers and legacy preview notices remain recognised; a preview
-already carrying the current compact notice is treated as up to date, while
-legacy notices still re-preview at the active mode's budgets. Existing recovery
-marker lines are preserved on re-preview.
+67 to 20 tokens. A fresh preview with one host marker folds the notice and
+marker into one header line, `[sutra: request copy · id="su_…" sutra_restore]`
+(79 bytes / 33 `o200k_base` tokens with the placeholder id, instead of 111
+bytes / 42 tokens as two lines), with the instruction form
+`[sutra: request copy · instructions; id="su_…" sutra_restore]` at 93 bytes / 35
+tokens instead of 125 bytes / 44 tokens. Same-line bodies and existing recovery
+marker lines are unchanged; legacy host and duplicate markers and legacy
+separate preview notices remain recognised; a preview already carrying the
+current compact header is treated as up to date, while legacy notices still
+re-preview at the active mode's budgets. Existing recovery marker lines are
+preserved on re-preview.
 
 ### 5.2 Instructions
 

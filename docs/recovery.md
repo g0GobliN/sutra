@@ -138,17 +138,20 @@ exact byte recovery:
 ```
 [sutra: elided id="su_…" sutra_restore]
 [sutra: repeated result 12,345 bytes · id="su_…" · sutra_restore]
-[sutra: request copy · restore id below]
-[sutra: request copy · instructions; restore id below]
-[sutra: request copy · 20,000 bytes removed; restore id below]
-[sutra: request copy · 20,000 bytes of repeated lines collapsed; restore id below]
+[sutra: request copy · id="su_…" sutra_restore]
+[sutra: request copy · instructions; id="su_…" sutra_restore]
+[sutra: request copy · 20,000 bytes of repeated lines collapsed; id="su_…" sutra_restore]
 ```
 
-The `[sutra: request copy ·` prefix is stable. Older, longer host/duplicate
-marker and preview notice strings remain recognised; a preview already carrying
-the current compact notice is treated as up to date, while legacy preview
-notices still re-preview at the active mode budgets. Existing recovery marker
-lines are preserved unchanged on re-preview.
+Fresh previews fold the notice and host marker into one combined header line.
+Older separate notice forms such as
+`[sutra: request copy · restore id below]` and
+`[sutra: request copy · 20,000 bytes removed; restore id below]` and older
+host/duplicate marker strings remain recognised; a preview already carrying the
+current compact header is treated as up to date, while legacy preview notices
+still re-preview at the active mode budgets. Existing recovery marker lines are
+preserved unchanged on re-preview. The `[sutra: request copy ·` prefix is
+stable.
 
 ![The evidence loop: the tool result enters the middleware, which retains the original bytes under an id and hands the model a smaller result whose marker carries that id; the agent can then call sutra_restore to get an exact slice of the original, bounded to 8 KiB per response](recovery-flow.svg)
 
