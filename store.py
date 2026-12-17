@@ -220,8 +220,10 @@ class Store:
             if fd != -1:
                 try:
                     os.close(fd)
-                except OSError:
-                    pass
+                except OSError as exc:
+                    logger.warning(
+                        "sutra: host retainer key descriptor close failed (%s)",
+                        exc)
         if len(data) != _HOST_KEY_BYTES:
             logger.warning(
                 "sutra: host retainer key has an invalid length (%d)",
@@ -235,7 +237,8 @@ class Store:
             return None
         try:
             payload = text.encode("utf-8", "surrogatepass")
-        except UnicodeEncodeError:
+        except UnicodeEncodeError as exc:
+            logger.warning("sutra: host retainer text could not be encoded (%s)", exc)
             return None
         try:
             with self._mutation():
