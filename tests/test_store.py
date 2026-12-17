@@ -241,8 +241,9 @@ def test_existing_loose_store_directory_is_tightened(tmp_path):
     if os.name != "posix":
         pytest.skip("POSIX mode bits only")
     directory = tmp_path / "store"
-    directory.mkdir(mode=0o755)
-    os.chmod(directory, 0o755)
+    directory.mkdir()
+    if not stat.S_IMODE(directory.stat().st_mode) & 0o077:
+        pytest.skip("default umask did not create a loose directory")
     store = Store(_config(directory))
     entry = store.put("tighten me")
     assert entry is not None
