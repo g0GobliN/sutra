@@ -83,9 +83,9 @@ must be supplied by the host (`--billed-input`, `--cached`, `--output`,
 `--provider-ms`) or read from a saved response body with
 `--usage-file response.json --provider anthropic` (parsing in `providers.py`,
 shapes in [provider-matrix.md](provider-matrix.md)). The project's measured, model-free numbers live in
-[benchmark.md](benchmark.md) and
-[phase2-hermes-cost-report.md](phase2-hermes-cost-report.md); the frozen live
-A/B protocols in [ab-benchmark.md](ab-benchmark.md) have not been run.
+[benchmark.md](benchmark.md) and the repository
+[eval harness](eval-harness.md); the frozen live A/B protocols in
+[ab-benchmark.md](ab-benchmark.md) have not been run.
 
 ## The savings log
 

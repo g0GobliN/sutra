@@ -39,7 +39,9 @@ Add a request-wide hybrid controller as a separate stage after existing
   2. `instructions` (top-level system/instructions and system/developer
      messages, including nested text blocks);
   3. `tool_catalog` (top-level tool descriptions and nested schema
-     `description` strings only; schema structure and other keys unchanged);
+     `description` strings only; `$schema` annotations stripped recursively and
+     descriptions compacted/capped, while names, schema structure, `$id`,
+     `title`, enums, defaults, required fields and key order remain unchanged);
   4. `assistant_history` (older assistant messages outside `keep_last`, without
      tool calls, with dependency/citation protection, fenced-code safety and
      recoverable previews that shrink to fit small/medium replies);
@@ -65,19 +67,21 @@ Add a request-wide hybrid controller as a separate stage after existing
   `cache_write=1.25`, `output=5.0`, `restore=1.0`, `retry=1.0`), configurable by
   env or caller, never currency prices; dollar output still requires
   caller-supplied `cost.Pricing`.
-- **Host integration** is staged: Hermes full request middleware and the proxy
-  `/v1/messages` and `/chat/completions` body can expose all layers; OpenCode's
-  `messages.transform` currently exposes only tool-result strings and needs an
-  additive opt-in spoken-text extension (`SUTRA_OPENCODE_SPOKEN_TEXT=1`, off by default) for older assistant text, while its
-  top-level system prompt and tool catalog remain outside that payload. The CLI
-  gains an explicit `optimize-request` stage. Existing adapter shapes, tests and
+- **Host integration**: Hermes `llm_request` middleware and the proxy
+  `/v1/messages` and `/chat/completions` body expose all layers; the CLI has an
+  explicit `optimize-request` stage; OpenCode's `messages.transform` keeps its
+  tool-result protocol and adds an opt-in spoken-text extension
+  (`SUTRA_OPENCODE_SPOKEN_TEXT=1`, off by default) for older
+  system/developer/assistant text, while its top-level system prompt and tool
+  catalog remain outside that payload. Existing adapter shapes, tests and
   recovery contracts stay intact.
-- **Verification** adds unit tests for cost validation, layer protection,
-  deterministic greedy behavior, idempotence and fail-open refusal, plus a
-  combined benchmark (`bench/hybrid_stack.py`) reporting whole-request bytes,
-  `o200k` tokens, weighted cost, per-layer deltas, recovery verification,
-  overlap and the mode ladder. Live behavioral claims require an
-  evaluator-guarded A/B protocol.
+- **Verification** includes unit and host-seam tests for cost validation,
+  layer protection, tool-schema contract preservation, deterministic greedy
+  behavior, idempotence and fail-open refusal, plus the offline combined
+  benchmark `bench/hybrid_stack.py` reporting whole-request bytes, `o200k`
+  tokens, weighted cost, per-layer deltas, recovery verification and the mode
+  ladder. Live behavioral and billing claims require a guarded A/B protocol and
+  remain unmeasured.
 
 Implementation note: the controller returns the extended `prompt.Decision` contract, applies each layer at most once per call for idempotence, and reports combined savings as the actual baseline-to-final delta. Offline validation is summarized in the [design specification](../hybrid-optimizer-design.md); live provider billing remains unmeasured.
 
@@ -107,9 +111,9 @@ Full design: [hybrid-optimizer-design.md](../hybrid-optimizer-design.md).
 
 - Request-level decisions compare the whole baseline and final request, with
   per-layer diagnostics rather than additive savings claims.
-- Existing `prompt.prepare` callers and tests keep their current behavior until
-  a host explicitly enables the hybrid stage; `off` and legacy installs remain
-  unchanged.
+- Existing `prompt.prepare` callers and tests keep their current defaults;
+  active-mode request seams run the hybrid stage, while `off` and legacy
+  installs remain byte-identical.
 - Policy, assistant-history and memory layers become configurable through one
   `ModePolicy` table and `sutra config --json`, while structural protections
   (patches, JSON validity, tool schemas, roles and markers) remain mandatory.

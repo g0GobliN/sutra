@@ -6,7 +6,7 @@ whether that automation can block a merge, who approves a release, and which
 tokens a workflow receives. A workflow cannot set those, and a merged file does
 not prove they are on.
 
-This page separates the two, records what was inspected on 2026-11-19, and lists
+This page separates the two, records what was inspected on 2026-12-17, and lists
 the changes that need an administrator. Re-check a value before relying on it;
 GitHub state changes outside this repository.
 
@@ -14,52 +14,60 @@ GitHub state changes outside this repository.
 
 | File | Runs on | What it enforces |
 | --- | --- | --- |
-| `.github/workflows/ci.yml` | pull request, push to `main`, `v*` tag | the suite on Python 3.11–3.14 Linux, macOS 3.13, Windows 3.11–3.14; the installed wheel exercised through the CLI; a hyphenated checkout; Hermes plugin validation and the live adapter tests; tag/version agreement |
-| `.github/workflows/lint.yml` | pull request, push to `main`, `v*` tag | `ruff check .` at the pinned version, plus the GitHub configuration validator |
-| `.github/workflows/security.yml` | pull request, push to `main`, weekly | `pip-audit` over every non-dev runtime requirement, plus the workflow trust-boundary checks |
-| `.github/workflows/codeql.yml` | pull request, push to `main`, weekly | CodeQL on the Python sources with the `security-extended` query pack |
-| `.github/workflows/dependency-review.yml` | pull request | fails a pull request that introduces a high or critical advisory |
-| `.github/workflows/release.yml` | manual dispatch only | tests the tagged commit, builds once, publishes checksums, rehearses on TestPyPI, then promotes to PyPI behind the `pypi` environment |
-| `.github/workflows/benchmark.yml` | pull request, push to `main` | measures the fixtures on 3.11–3.14; publishes the page only from `main` |
+| `.github/workflows/ci.yml` | pull request, push to `main`, `v*` tag | path-classified: code PRs run the suite on Python 3.11–3.14 Linux and Windows, `package`, `validate` and `hyphen-checkout`; macOS 3.13 runs on pushes and manual runs, not pull requests; validates the installed wheel and CLI, Hermes plugin validation and live adapter tests, and tag/version agreement |
+| `.github/workflows/lint.yml` | pull request, push to `main`, `v*` tag | `ruff check .` at the pinned version and the GitHub configuration validator; a separate `docs links` job runs `scripts/check_markdown_links.py` for every change |
+| `.github/workflows/security.yml` | pull request, push to `main`, weekly, manual | `pip-audit` over every non-dev runtime requirement and workflow trust-boundary checks; path-classified on pull requests |
+| `.github/workflows/codeql.yml` | pull request, push to `main`, weekly, manual | CodeQL on the Python sources with the `security-extended` query pack; path-classified on pull requests |
+| `.github/workflows/dependency-review.yml` | pull request that changes a dependency manifest or lock file | fails a pull request that introduces a high or critical advisory; requires the repository dependency graph to compare manifests |
+| `.github/workflows/release.yml` | manual dispatch only | tests the tagged commit, builds once, publishes checksums, rehearses on TestPyPI, then promotes the same artifact to PyPI behind the `pypi` environment |
+| `.github/workflows/prebuild.yml` | `v*` tag, manual | builds the five Node binding triples and uploads workflow artifacts; publishes nothing |
+| `.github/workflows/benchmark.yml` | pull request, push to `main`, manual | path-classified: code changes measure the fixtures on 3.11–3.14; the results page publishes only from `main` |
 | `.github/workflows/stale.yml` | weekly | marks inactive issues after 180 days, closes after 45 more, and exempts assigned, milestone, security and pinned items |
 | `.github/dependabot.yml` | weekly | grouped action and telemetry updates |
 | `.github/CODEOWNERS` | every pull request | names the owner of each area |
 | `.github/ISSUE_TEMPLATE/` | new issue | bug, feature and documentation forms; security reports route to the private advisory page |
 | `.github/PULL_REQUEST_TEMPLATE.md` | new pull request | summary, testing, compatibility, security and documentation evidence |
 
+Path-aware gating runs in `scripts/classify_changes.py`: on pull requests a
+documentation-only change skips the heavy test, benchmark, security and CodeQL
+jobs while the lint workflow still runs Ruff, the configuration validator and
+the Markdown link check. A dependency-review job runs only when a dependency
+manifest or lock file changes. Pushes to `main`, tags and manual runs do not use
+the docs-only shortcut.
+
 ## Inspected on github.com
 
-### Branch protection for `main`
+### Ruleset for `main`
 
-The repository also has one active repository ruleset named `main`
-(id 25769461, branch target, updated 2026-11-15). Treat the values below as the
-protection state at inspection time, not as something this repository
+One active repository ruleset named `main` (id 29757607, branch target, updated
+2026-12-17) applies to the default branch with no bypass actors. Treat the values
+below as the state at inspection time, not as something this repository
 guarantees.
 
 | Setting | Current value |
 | --- | --- |
 | Require a pull request before merging | yes |
 | Required approving reviews | 0 |
-| Dismiss stale approvals on new commits | yes |
+| Dismiss stale approvals on new commits | no |
 | Require review from code owners | no |
-| Required status checks | `test (3.11)`, `test (3.12)`, `test (3.13)`; strict (branch must be current) |
-| Require conversation resolution | yes |
-| Require linear history | yes |
+| Required status checks | none (`required_status_checks` is empty); strict current-branch policy is set |
+| Require conversation resolution | no |
+| Require linear history | no |
 | Allow force pushes | no |
 | Allow branch deletion | no |
-| Include administrators | yes |
-| Require signed commits | no |
+| Code scanning rule | CodeQL alerts at errors/warnings, security alerts high or higher |
+| Bypass actors | none |
 
 ### Security features
 
 | Setting | State |
 | --- | --- |
-| Dependabot alerts | enabled |
-| Dependabot security updates | enabled |
+| Dependabot security updates | disabled |
 | Secret scanning | enabled |
 | Secret scanning push protection | enabled |
 | Secret scanning validity checks | disabled |
 | Secret scanning non-provider patterns | disabled |
+| Dependency graph / alerts | dependency-graph manifests were empty and the vulnerability-alerts endpoint returned 404 at inspection; enable the dependency graph before relying on dependency review or Dependabot alerts |
 
 ### Actions
 
@@ -74,55 +82,64 @@ guarantees.
 
 | Environment | Protection |
 | --- | --- |
-| `pypi` | required reviewers: `@g0GobliN`; administrators may bypass |
-| `testpypi` | none |
+| `github-pages` | custom branch policy; administrators may bypass |
+
+At inspection GitHub listed only `github-pages`. The release workflow targets
+`pypi` and `testpypi` environments (and PyPI Trusted Publishing must be
+registered for each); create and protect them before the first release. See
+[release.md](release.md).
 
 ### Merge and repository flags
 
-Squash and rebase merges are allowed, merge commits are not. Branches are
-deleted after merge, automatic merge is available, and the repository has
-issues, projects and a wiki. Discussions are off and commit sign-off is not
-required.
+Merge commits, squash merges and rebase merges are all allowed. Automatic merge
+is off, branch deletion after merge is off, and commit sign-off is not required.
+Issues, projects and a wiki are enabled; discussions are off.
 
 ## Administrator actions
 
 None of these can be done by a workflow, and none of them are claimed below as
 already done.
 
-1. **Require the remaining CI checks.** Only three of the four Python legs are
-   required, so a change that breaks 3.14 still merges. Add `test (3.14)`; add
-   `test (windows-latest) (3.11)`–`(3.14)` if you want the Windows legs to
-   block; add `package`, `validate` and `hyphen-checkout` once you accept their
-   runtime, and `lint` from `lint.yml`.
-2. **Do not require `dependency-review` or `analyze` yet.** CodeQL analysis is
-   not produced for every pull request (forks and Dependabot branches differ),
-   and a required check that never reports blocks the merge permanently.
-3. **Enable "Require actions pinned to a full-length commit SHA".** Every
+1. **Choose required status checks.** The ruleset currently requires no named
+   status checks. Add the CI jobs you want to block merges (for example the
+   Python `test` legs, `lint`, and `docs links`) after confirming their exact
+   check names. `dependency-review` and CodeQL analysis are path-gated or can be
+   absent for some pull-request shapes, so do not require a check that will not
+   report on every pull request.
+2. **Enable the dependency graph.** Dependency review is path-gated to manifest
+   and lock-file changes, but it needs GitHub's dependency graph to compare a
+   change; Dependabot alerts and security updates use the same data. Enable the
+   graph and Dependabot alerts/security updates if those checks and updates are
+   wanted.
+3. **Create and protect release environments.** Create `pypi` and `testpypi` and
+   configure `pypi` with required reviewers (and any branch/tag restriction you
+   want) to match the release workflow and Trusted Publishing setup. Do not
+   dispatch a production release until both environments and their publisher
+   registrations exist.
+4. **Enable "Require actions pinned to a full-length commit SHA".** Every
    action in this repository is pinned to a SHA, and the lint workflow enforces
    that in the file it validates. The repository setting closes the gap for any
    workflow added later.
-4. **Enable secret scanning validity checks** and consider non-provider
+5. **Enable secret scanning validity checks** and consider non-provider
    patterns once you accept the extra alert volume.
-5. **Keep review requirements at 0 while there is a single maintainer.** GitHub
+6. **Keep review requirements at 0 while there is a single maintainer.** GitHub
    does not count an author's own review, and it does not accept a code owner's
    review of their own change. Requiring one approval or code-owner review
    would make every pull request unmergeable until a second maintainer with
    write access exists; `CODEOWNERS` already routes the review request.
-6. **Decide about the wiki.** `has_wiki` is on while the documentation lives in
-   `docs/`. A wiki is a second, unversioned documentation surface; disabling it
-   keeps a single source.
-7. **Release approval.** The `pypi` environment already requires a reviewer and
-   allows an administrator bypass. The bypass is the recovery path for a stuck
-   run; keep it only if you can be the reviewer of your own dispatch, which
-   single-maintainer operation needs.
+7. **Review merge and cleanup flags.** Decide whether to disable any of merge
+   commit, squash or rebase merging, enable automatic merge, or delete branches
+   after merge; the current repository flags are recorded above. Consider
+   whether the wiki and projects should stay enabled alongside `docs/`.
 
 ## Re-checking
 
 ```bash
 gh api repos/g0GobliN/sutra --jq '{default_branch, allow_merge_commit, allow_squash_merge,
-  allow_rebase_merge, delete_branch_on_merge, has_wiki, has_discussions, security_and_analysis}'
-gh api repos/g0GobliN/sutra/branches/main/protection
+  allow_rebase_merge, allow_auto_merge, delete_branch_on_merge, has_wiki, has_discussions, security_and_analysis}'
 gh api repos/g0GobliN/sutra/rulesets
+gh api repos/g0GobliN/sutra/rulesets/29757607
+gh api repos/g0GobliN/sutra/actions/permissions
 gh api repos/g0GobliN/sutra/actions/permissions/workflow
 gh api repos/g0GobliN/sutra/environments
 ```
