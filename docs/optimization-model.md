@@ -5,10 +5,16 @@ representation is still correct. This document states the decision model that
 enforces that rule, maps every formula to the code that implements it, and
 separates what is measured from what is estimated.
 
-The model has five parts: SPC, SROF, SEOF, SACE and SMESP. `preserve.py` implements the constraint, `scoring.py` implements the
-four functions, and `optimize.py` calls them in the search loop. Nothing here
-invents a price, a token count or a probability: callers supply those, or the
-answer is reported as unavailable.
+The decision model has two layers. For each tool-result candidate, the
+tool-result planner combines five parts — SPC, SROF, SEOF, SACE and SMESP.
+`preserve.py` implements the constraint, `scoring.py` implements the four
+functions, and `optimize.py` calls them in the result search loop. The
+request-wide hybrid controller (`hybrid.py`) then applies the same preservation
+constraint to a whole outbound request and selects layers with a weighted
+greedy objective; that second layer is described under
+[Request-wide weighted greedy selection](#request-wide-weighted-greedy-selection).
+Nothing here invents a price, a token count or a probability: callers supply
+those, or the answer is reported as unavailable.
 
 ## SPC — the preservation constraint
 
@@ -166,7 +172,9 @@ modes can be non-dominated because each additional token saved costs time.
 
 ## The optimization loop, step by step
 
-The loop below is what the code runs, in the order it runs it:
+The result-stage loop below is what the code runs for tool-result optimization,
+in the order it runs it. Request-wide decisions run after the tool-result stage
+on seams that expose the outbound request and are covered in the next section.
 
 | Step | Where it happens |
 |---|---|
@@ -280,6 +288,9 @@ never the caller's text.
 | SACE | `scoring.sace_select` | `orchestrator` final plan selection across admissible plans |
 | SMESP | `scoring.priority` | `orchestrator` orders plans before evaluation; budget, not probability, stops the loop |
 | Pareto | `scoring.pareto_front` | `orchestrator` reports the plan front; `bench/maximum.py` trade-off summary |
+| Hybrid weighted cost | `hybrid.weighted_cost`, `hybrid.CostWeights` | layer acceptance and policy benefit in active request-stage seams |
+| Hybrid preservation | `prose.compact_text` / `compact_tool_description` require `preserve.preservation_ok`; `hybrid.optimize_request` gates every layer | every instruction, tool-description, history and memory candidate |
+| Hybrid greedy control | `hybrid.optimize_request` | Hermes `llm_request`, proxy rewrite, `sutra optimize-request`, OpenCode opt-in spoken text |
 
 ## Assumptions and limits
 
@@ -289,8 +300,10 @@ never the caller's text.
 - Units are not converted. A byte saving is not a token saving and a token
   saving is not a bill; `bench/tokens.py` counts tokens and `cost.py` needs an
   explicit price.
-- The model ranks candidates; it does not prove semantic equivalence. Proof is
-  the exact protected-span check plus keeping the original recoverable.
+- The model ranks candidates; it does not prove semantic equivalence. The
+  guarantees are the exact protected-span check, schema/role invariants and
+  recoverable originals wherever content is elided; request prose compaction is
+  preserve-gated wording reduction.
 - Deterministic adaptation exists: the scoped failure ledger and the mode
   switch. Learned adaptation (bandits, estimated probabilities) is still
   deferred until enough reliable data exists to justify them, and that data
@@ -299,13 +312,23 @@ never the caller's text.
 
 ## Request-wide weighted greedy selection
 
-The tool-result planner above ranks candidates by byte-fraction with SROF/SEOF/SACE/SMESP and SPC. The request-wide hybrid controller (`hybrid.py`; design in [hybrid-optimizer-design.md](hybrid-optimizer-design.md)) adds a second, whole-request decision layer that compares the complete baseline request with each candidate and keeps only net-positive, preserve-gated changes.
+The tool-result planner above ranks candidates by byte-fraction with SROF/SEOF/SACE/SMESP and SPC. The request-wide hybrid controller (`hybrid.py`; design in [hybrid-optimizer-design.md](hybrid-optimizer-design.md)) is the whole-request decision layer for active modes wherever the host exposes the request: Hermes `llm_request`, the proxy rewrite boundary, `sutra optimize-request`, and OpenCode's opt-in `spoken_texts` extension. It first runs the existing recoverable `tool_results` stage (`prompt.prepare`), then evaluates `instructions`, `tool_catalog`, `assistant_history`, `tool_history`, `memory` and `policy` layers in fixed order against one immutable baseline.
 
 Its objective is a relative weighted token cost (not currency):
 
 ```
-W = uncached_input + cached_input * w_c + cache_write * w_w
-    + output * w_o + restores * w_r + retries * w_t
+uncached = input_tokens - cached_input_tokens - cache_write_tokens
+W = uncached * w.uncached_input + cached_input * w.cached_input
+    + cache_write * w.cache_write + output * w.output
+    + restores * w.restore + retries * w.retry
 ```
 
-Default weights are `uncached_input=1.0`, `cached_input=0.1`, `cache_write=1.25`, `output=5.0`, `restore=1.0`, `retry=1.0`; they are configurable through `SUTRA_COST_WEIGHT_*` and are policy defaults inspired by published cache multipliers, not universal prices. Rewriting a cached prefix adds `cached_prefix_tokens * max(0, w_w - w_c)` to the candidate cost; policy guidance can claim only an explicitly supplied expected-output benefit. A candidate is accepted only when its net weighted saving is positive, mode thresholds pass, structural/preservation gates hold, and the combined baseline-to-final request clears the mode's `min_saving_percent` floor. Combined savings are always the measured baseline-to-final delta; per-layer deltas are diagnostic and are not summed. Dollar output still requires caller-supplied `cost.Pricing`.
+Default weights are `uncached_input=1.0`, `cached_input=0.1`, `cache_write=1.25`, `output=5.0`, `restore=1.0`, `retry=1.0`; they are configurable through `SUTRA_COST_WEIGHT_*` and are policy defaults inspired by published cache multipliers, not universal prices. Rewriting a cached prefix adds `cached_prefix_tokens * max(0, w.cache_write - w.cached_input)` to the candidate cost when the caller supplies cached-prefix state; policy guidance can claim only an explicitly supplied expected-output benefit:
+
+```
+expected_output_benefit = expected_output_tokens * output_saving_fraction
+                          * expected_output_confidence * w.output
+net_saving = W(current) - (W(candidate) + cache_penalty - output_benefit)
+```
+
+The greedy loop is bounded by `HybridPolicy.max_rounds` (6 in every active mode) and applies each layer at most once, so a second pass is idempotent. Each layer is evaluated on the current request: instructions, tool descriptions and memory use preserve-gated prose compaction; tool-catalog `$schema` annotations are stripped and descriptions are compacted/capped while schema structure and other keys stay unchanged; assistant and tool history may use recoverable previews with a retained marker, and `tool_history` is a no-op without a retainer. A layer is accepted only when its net weighted saving is positive, its byte/token thresholds hold and the candidate is strictly smaller; the final request must clear the mode's `min_saving_percent` floor and have a lower weighted objective than the baseline (policy-only injection may skip the byte floor only when explicit output benefit clears the objective). Combined savings are always the measured baseline-to-final delta; per-layer deltas are diagnostic and are not summed. Any error fails open to the original request. Dollar output still requires caller-supplied `cost.Pricing`; live behavioural and billing effects are unmeasured.

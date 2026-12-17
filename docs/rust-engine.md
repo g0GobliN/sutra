@@ -129,6 +129,46 @@ workflow artifacts. `index.js` resolves the binary in order: a root
 `npm publish` or `napi publish` and needs no registry token; publishing is a
 later, credentialed step.
 
+### Process-result latency: in-process vs subprocess
+
+`bench/native_latency.py` compares the three ways a host can process one tool
+result over the eligibility line (`SUTRA_MAX_BYTES` = 24,576 B): Python
+in-process (`sutra.core.process_text`), the napi binding via a persistent Node
+worker (`sutra_node.processResult`), and the CLI subprocess
+(`python -m sutra process-result`), which is what OpenCode, OpenClaw and DSH
+pay without the native path. Each path writes the retained original to the
+store; the first call is warmup and excluded. Run it after building the binding:
+
+```bash
+python3 bench/native_latency.py
+python3 bench/native_latency.py --corpus large
+```
+
+Recorded measurements on one Linux x86-64 host (re-measure rather than treating
+them as constants):
+
+- **Fixtures corpus**: only one committed fixture is over the line (a 480 KB
+  JSON API response), and the native path declines it by design because its
+  field-level JSON planner does not cover that shape. Its decline check took a
+  median 14.8 ms; Python in-process took 61.1 ms and the subprocess 240.0 ms
+  median. Within one invocation the in-process path was 3.9×–4.2× faster than
+  the subprocess; across invocations the band was roughly 2–4×, because
+  interpreter startup and machine load dominate the subprocess side.
+- **Synthetic large corpus** (`benchmarks/large/`, 8 payloads, 61–399 KB):
+  native answered 5/8 payloads (single-field JSON, repetition log, source
+  listing, pytest failure and ANSI output) and declined the compiler build log,
+  the git diff (patch guard) and multi-field JSON. In-process took 0.9–68.9 ms
+  against 181–247 ms for the subprocess; per-shape ratios ranged 3.6×–209×
+  (the 209× case was a git diff Python leaves unchanged, so its in-process
+  work is tiny), with the corpus aggregate around 16–19× across runs.
+
+The honest reading is that the measured hot-path win is **in-process vs
+subprocess** — avoiding interpreter startup — while the native path's
+compression throughput only applies where it answers. The fixtures run has
+n=1 over-line payload and the large corpus is synthetic, so both are
+host-specific measurements of the acceptance and decline behavior as well as
+speed. Declined payloads are reported as declines, never as zero milliseconds.
+
 ### Native-path compatibility rule
 
 The binding answers only for the configuration it can reproduce exactly: `balanced`

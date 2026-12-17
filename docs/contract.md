@@ -44,13 +44,14 @@ Related: [recovery.md](recovery.md) (the retrieval protocol in full),
 
 ## 4. Markers — the machine-readable surface
 
-Every content-eliding rewrite carries one single-line marker stating:
-completeness (`partial`), the omitted byte count and reason, the JSON pointer
-when the elision is inside a field, the retention id, the retention window, and
-an exact `sutra_restore` call for the omitted range (byte offsets) or the
-omitted lines (repeat collapse). A lossless rewrite — formatting or wording
+For tool-result rewrites, every content-eliding rewrite carries one single-line
+marker stating: completeness (`partial`), the omitted byte count and reason, the
+JSON pointer when the elision is inside a field, the retention id, the retention
+window, and an exact `sutra_restore` call for the omitted range (byte offsets) or
+the omitted lines (repeat collapse). A lossless rewrite — formatting or wording
 with `omitted_bytes == 0` — changes the text without a marker because there is
-no omitted content to recover.
+no omitted content to recover. The request-wide hybrid prose layers are
+governed separately in §10.
 
 | Guarantee | Enforced by |
 |---|---|
@@ -126,7 +127,27 @@ Full model: [SECURITY.md](../SECURITY.md). The guarantees:
 | Provider usage is observed, never controlled: reported buckets are summed, a summary that did not arrive counts as unreported rather than zero, and the handler returns `None` without raising. | `test_reported_buckets_are_summed`, `test_a_missing_usage_block_counts_as_unreported`, `test_the_hook_never_raises_and_returns_none` |
 | Metric failures never change a tool result or a restore. | `test_compression_metric_failure_never_breaks_the_result`, `test_metric_failures_never_break_the_tool` |
 
-## 10. Explicitly not guaranteed
+## 10. Request-wide hybrid optimizer
+
+Active modes run the request-wide controller in `hybrid.py` wherever the host
+seam exposes the full request (Hermes `llm_request`, proxy rewrite,
+`sutra optimize-request`, and OpenCode's opt-in spoken-text extension). It
+composes the existing `prompt.prepare` tool-result stage with preserve-gated
+prose layers and recoverable history previews; `off` and legacy
+`SUTRA_SEARCH` profiles keep it disabled. Design:
+[hybrid-optimizer-design.md](hybrid-optimizer-design.md).
+
+| Guarantee | Enforced by |
+|---|---|
+| The caller's request is never mutated. Each layer evaluates a copy against one immutable baseline; the decision returns a new request only when it changes. Invalid input, a layer exception, a retention refusal, a floor refusal or a candidate whose weighted objective does not beat the baseline returns the original request unchanged. | `test_combined_request_compresses_layers_and_preserves_contracts`, `test_fail_open_on_bad_input_and_layer_error`, `test_combined_floor_refuses_small_change` |
+| User task text, roles, non-text blocks and the tool schema contract stay intact. The `tool_catalog` layer compacts and caps top-level and nested `description` strings and removes only `$schema` keys recursively; tool names, `title`, types, `required`, `enum`, `default`, property order, `$id` and any other keys are unchanged. Prose and description caps/annotation removal carry no recovery marker or id. | `test_combined_request_compresses_layers_and_preserves_contracts`, `test_tool_catalog_compacts_nested_descriptions_and_preserves_structure`, `test_tool_catalog_strips_only_schema_annotation_and_caps_descriptions`, `test_schema_annotation_removal_saves_bytes_without_changing_contract` |
+| Instructions, tool descriptions and memory entries are compacted only by deterministic, preserve-gated prose (`prose.py`): protected spans survive, code fences/inline code/markers/quotes/templates stay byte-identical, and the candidate must be strictly smaller. No model is called. Because this is wording compaction rather than elision, no recovery id is emitted and the omitted wording is not retained. | `test_compact_text_preserves_negations_numbers_paths_and_urls`, `test_code_fences_inline_code_and_markers_are_untouched`, `test_template_and_code_like_lines_are_untouched`, `test_fenced_code_indentation_and_content_stay_byte_identical`, `test_inline_code_multiple_spaces_stay_unchanged`, `test_marker_line_double_space_stays_unchanged`, `test_preserve_rejection_returns_original`, `test_hybrid_instructions_layer_preserves_fenced_system_whitespace`, `test_hybrid_instructions_layer_compacts_nested_text_blocks`, `test_prose_saving_is_kept_when_preview_would_not_be_smaller` |
+| Assistant-history and tool-history previews that elide content are recoverable and a marker id appears only when the original was retained. Retention is deferred until the layer is selected and the final floor accepts the request; a refused retention or absent retainer leaves the message unchanged, and `tool_history` is a no-op without a retainer. A code fence is kept whole or omitted whole, never split; cited lines and existing marker lines stay visible. | `test_cited_assistant_history_is_compacted_with_cited_line_visible`, `test_code_fence_in_old_assistant_message_is_not_split`, `test_complete_small_fence_fits_preview_intact`, `test_assistant_history_retains_only_after_selection`, `test_pending_retains_are_unique_across_both_history_layers`, `test_tool_history_trims_results_beyond_request_cap_and_restores`, `test_tool_history_is_disabled_without_a_retainer`, `test_tool_history_compacts_cited_old_result_and_restores`, `test_tool_history_preserves_anthro_and_responses_containers`, `test_history_preview_keeps_cited_marker_lines_and_complete_fences` |
+| Keep-last and protocol message groups hold for both history layers: the newest messages, every user message and items after the first kept protocol group stay byte-identical. | `test_assistant_history_respects_protocol_message_groups`, `test_tool_history_respects_protocol_message_groups`, `test_tool_history_protocol_group_boundary_is_a_prefix`, `test_the_recent_messages_are_never_touched`, `test_keep_last_never_rewrites_recent_messages` |
+| Weighted cost validation and selection are deterministic: all six weights are finite non-negative numbers, token counts are non-negative integers, and cache buckets cannot exceed input. A cached-prefix rewrite pays `cached_prefix_tokens * max(0, cache_write - cached_input)` when cached-prefix state is supplied; greedy rounds are bounded, each layer applies at most once, and a second pass is idempotent in every active mode. Prose and tool-history changes must beat the combined floor and weighted objective; a policy-only change may skip the byte floor only when explicit output benefit beats the objective; `--inject-policy` or `policy_inject` only permits evaluation, and without expected-output benefit the added input cost makes the layer net-negative and it is refused. | `test_weighted_cost_formula_includes_every_bucket`, `test_request_tokens_is_deterministic_and_falls_as_request_shrinks`, `test_restores_and_retries_are_reported`, `test_max_rounds_bounds_greedy_applications`, `test_hybrid_is_idempotent_in_every_active_mode`, `test_cache_guard_rejects_small_rewrite_on_cached_prefix`, `test_tool_history_respects_cache_guard`, `test_memory_only_compaction_uses_consistent_request_bytes`, `test_policy_layer_requires_explicit_output_benefit`, `test_policy_inject_without_output_inputs_does_not_apply`, `test_policy_with_insufficient_output_benefit_refuses`, `test_policy_with_sufficient_output_benefit_records_it`, `test_policy_only_skips_default_balanced_floor_with_net_benefit`, `test_policy_never_replaces_unmodeled_system_content` |
+| `off` and legacy profiles disable the hybrid controller and leave requests byte-identical; active host seams run the same controller and fail open. Hermes middleware and `sutra optimize-request` return a changed request plus report only when accepted; parsing failures in the CLI return an error or the original object; the OpenCode `spoken_texts` extension is opt-in and preserves the legacy result-only payload shape. | `test_off_and_legacy_disable_hybrid`, `test_hermes_middleware_runs_the_hybrid_layer_on_a_full_request`, `test_hermes_middleware_tool_history_trims_beyond_request_cap`, `test_cli_optimize_request_round_trip`, `test_shorten_results_spoken_texts_extension_compacts_old_assistant_text`, `test_a_messages_request_is_shortened_and_the_key_survives_the_hop`, `test_off_mode_forwards_every_messages_body_untouched`, `test_unparsable_json_is_forwarded_untouched` |
+
+## 11. Explicitly not guaranteed
 
 - **The visible copy is not the original.** Elision, repeat collapse, ANSI
   stripping and JSON re-encoding all change it; only the retained original is
@@ -153,7 +174,16 @@ Full model: [SECURITY.md](../SECURITY.md). The guarantees:
   `SUTRA_RESTORE_UNSCOPED=1` makes that local channel unscoped by design.
 - **No live-model claims.** Token counts in the README are `tiktoken o200k_base`
   measurements of payload text, not bills; task success has not been measured
-  against a live model (see benchmark.md, "Not measured").
+  against a live model (see benchmark.md, "Not measured"). The hybrid
+  optimizer's weighted cost is a relative token objective, not provider
+  currency; live behavioural and billing effects of prose compaction and
+  policy guidance are unmeasured.
+- **Hybrid prose compaction is not byte-recoverable.** Instructions, tool
+  descriptions and memory entries may lose filler, duplicate sentences or
+  excess prose, and non-preview assistant-history rewrites may do the same.
+  The preserve gate protects spans and schema contracts, not original wording;
+  a recovery marker and id appear only when a history preview retained the
+  original.
 - **Host-dependent visibility.** Whether the model sees `sutra_restore` depends
   on Hermes' toolset and Tool Search configuration (§6); SUTRA cannot force the
   host to surface it.
@@ -205,8 +235,13 @@ The SUTRA core is compatible with OpenClaw's generated plugin contract. OpenClaw
 users can install the OpenClaw plugin via `sutra install --client openclaw`. Adapter
 support is verified with scripted providers; live host testing is pending (see
 integrations.md for per-environment status).
-| The installed copy is compared with the package | `sutra doctor` reports `copy=stale` and the missing stages when the installed plugin predates this package, instead of passing it | `test_a_copy_without_the_request_stage_is_stale`, `test_changed_files_make_a_copy_stale`, `test_a_missing_manifest_is_unknown_not_current`, `test_the_formatter_names_the_missing_stage` |
-| The proxy counts the usage the provider reported without changing the answer | A `/v1/messages` answer's `usage` is read (JSON, or the first event of a stream), its cache buckets are mapped onto the counters' names, and an answer without usage counts as not reported, not as zero; the client receives the provider's bytes unchanged | `test_a_json_answer_reports_its_usage_and_arrives_unchanged`, `test_a_streamed_answer_reports_the_usage_of_its_first_event`, `test_an_answer_without_usage_is_counted_as_unreported`, `test_the_counters_never_change_what_the_client_receives` |
-| The proxy is a request boundary for a host without a hook | `sutra proxy` shortens a `POST` whose path ends in `/v1/messages` or `/chat/completions` — a host's base URL may add a prefix — and forwards everything else untouched, preserving credentials, paths and the response body, and falling back to the original bytes on any failure | `test_a_messages_request_is_shortened_and_the_key_survives_the_hop`, `test_an_openai_chat_body_is_shortened_on_the_plain_path`, `test_a_prefixed_chat_path_is_shortened_too`, `test_a_host_produced_result_is_retained_and_its_id_restores_the_bytes`, `test_a_non_messages_path_is_forwarded_untouched`, `test_unparsable_json_is_forwarded_untouched`, `test_a_streamed_response_arrives_unchanged`, `test_a_head_request_gets_headers_and_no_body`, `test_the_cli_serves_a_request_in_its_own_process`, `test_a_dead_upstream_reports_a_proxy_error_without_the_url` | `test_a_messages_request_is_shortened_and_the_key_survives_the_hop`, `test_a_host_produced_result_is_retained_and_its_id_restores_the_bytes`, `test_a_non_messages_path_is_forwarded_untouched`, `test_unparsable_json_is_forwarded_untouched`, `test_a_streamed_response_arrives_unchanged`, `test_a_head_request_gets_headers_and_no_body`, `test_the_cli_serves_a_request_in_its_own_process`, `test_a_dead_upstream_reports_a_proxy_error_without_the_url` |
-| An Anthropic `tool_result` inside a user message is a result | the block's content is shortened and a marker quoted, `tool_use_id`/`is_error`/`cache_control` unchanged, only a single-result message may become a pointer | `test_a_tool_result_block_is_shortened_and_restorable`, `test_a_tool_result_block_of_parts_keeps_its_other_keys`, `test_a_repeated_tool_result_collapses_onto_the_first_copy`, `test_two_results_in_one_message_are_never_collapsed`, `test_an_anthropic_tool_result_body_is_shortened` |
-| The OpenCode request hook shortens a result only when it can restore it | `sutra shorten-results` applies the same policy as `prompt.prepare` to bodies handed over with message context; a batch maps by position, keep-last and floors hold, citations and duplicates are protected, and a refused retention leaves the text unchanged | `test_a_large_result_is_shortened_and_restorable`, `test_a_refused_retention_leaves_the_text_alone`, `test_the_batch_is_mapped_by_position`, `test_keep_last_never_rewrites_recent_messages`, `test_min_saving_percent_refuses_a_small_win`, `test_a_result_a_later_message_cites_is_protected`, `test_duplicate_results_collapse_onto_the_first_copy`, `test_helper_matches_prompt_prepare_on_an_equivalent_conversation` |
+
+## Adapter deployment and proxy guarantees
+
+| Guarantee | Enforced by |
+|---|---|
+| The installed copy is compared with the package; missing stages are reported rather than passed. | `test_a_copy_without_the_request_stage_is_stale`, `test_changed_files_make_a_copy_stale`, `test_a_missing_manifest_is_unknown_not_current`, `test_the_formatter_names_the_missing_stage` |
+| The proxy counts the usage the provider reported without changing the answer: a `/v1/messages` answer's `usage` is read (JSON, or the first event of a stream), its cache buckets map onto the counters' names, and an answer without usage counts as not reported, not as zero; the client receives the provider's bytes unchanged. | `test_a_json_answer_reports_its_usage_and_arrives_unchanged`, `test_a_streamed_answer_reports_the_usage_of_its_first_event`, `test_an_answer_without_usage_is_counted_as_unreported`, `test_the_counters_never_change_what_the_client_receives` |
+| The proxy is a request boundary for a host without a hook: `sutra proxy` shortens a `POST` whose path ends in `/v1/messages` or `/chat/completions` — a host's base URL may add a prefix — and forwards everything else untouched, preserving credentials, paths and the response body, falling back to the original bytes on any failure. | `test_a_messages_request_is_shortened_and_the_key_survives_the_hop`, `test_an_openai_chat_body_is_shortened_on_the_plain_path`, `test_a_prefixed_chat_path_is_shortened_too`, `test_a_host_produced_result_is_retained_and_its_id_restores_the_bytes`, `test_a_non_messages_path_is_forwarded_untouched`, `test_unparsable_json_is_forwarded_untouched`, `test_a_streamed_response_arrives_unchanged`, `test_a_head_request_gets_headers_and_no_body`, `test_the_cli_serves_a_request_in_its_own_process`, `test_a_dead_upstream_reports_a_proxy_error_without_the_url` |
+| An Anthropic `tool_result` inside a user message is a result: the block's content is shortened and a marker quoted, `tool_use_id`/`is_error`/`cache_control` unchanged, and only a single-result message may become a pointer. | `test_a_tool_result_block_is_shortened_and_restorable`, `test_a_tool_result_block_of_parts_keeps_its_other_keys`, `test_a_repeated_tool_result_collapses_onto_the_first_copy`, `test_two_results_in_one_message_are_never_collapsed`, `test_an_anthropic_tool_result_body_is_shortened` |
+| The OpenCode request hook shortens a result only when it can restore it: `sutra shorten-results` applies the same policy as `prompt.prepare` to bodies handed over with message context; a batch maps by position, keep-last and floors hold, citations and duplicates are protected, and a refused retention leaves the text unchanged. | `test_a_large_result_is_shortened_and_restorable`, `test_a_refused_retention_leaves_the_text_alone`, `test_the_batch_is_mapped_by_position`, `test_keep_last_never_rewrites_recent_messages`, `test_min_saving_percent_refuses_a_small_win`, `test_a_result_a_later_message_cites_is_protected`, `test_duplicate_results_collapse_onto_the_first_copy`, `test_helper_matches_prompt_prepare_on_an_equivalent_conversation` |

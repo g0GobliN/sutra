@@ -131,8 +131,9 @@ the user's task and repository rules win.
 ## Cost of the policy
 
 The policy is not free: the section is part of the system prompt and is charged
-on every turn of the session. `eval/replay.py` measures those tokens exactly
-from the section text. The model-free replay cannot measure whether the
+on every turn of the session. The development replay harness
+`eval/replay.py` (see [eval-harness.md](eval-harness.md)) measures those tokens
+exactly from the section text. The model-free replay cannot measure whether the
 guidance changes behaviour, so it reports the policy's prompt cost separately
 and does not claim a net saving from it.
 

@@ -62,16 +62,23 @@ def regenerated_matrix():
 
 def test_matrix_counts_and_shape(regenerated_matrix):
     data = regenerated_matrix
-    assert data["capability_count"] == 32
+    assert data["capability_count"] == 37
     assert data["surface_count"] == 10
-    assert data["cells"] == 32 * 10
+    assert data["cells"] == 37 * 10
     assert set(data["counts"]) <= VALID_STATUSES
 
 
 def test_every_cell_has_valid_status_and_evidence(regenerated_matrix):
     data = regenerated_matrix
     capabilities = data["capabilities"]
-    assert len(capabilities) == 32
+    assert len(capabilities) == 37
+    assert {
+        "hybrid-controller",
+        "hybrid-prose",
+        "hybrid-tool-catalog",
+        "hybrid-history",
+        "policy-guidance",
+    } <= {cap["id"] for cap in capabilities}
 
     bad_status = []
     bare_cell = []

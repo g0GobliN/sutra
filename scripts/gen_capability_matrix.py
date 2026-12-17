@@ -823,6 +823,132 @@ CAPABILITIES = [
             "napi": ("partial", "sutra_store::retain creates unique temp files and keeps concurrent writes recoverable", "store retention not locked in napi"),
         },
     },
+    {
+        "id": "hybrid-controller",
+        "name": "request-wide hybrid optimizer (weighted greedy controller)",
+        "group": "Request side",
+        "what_full": "Active modes optimize the whole outbound provider request via hybrid.optimize_request: one immutable baseline, prompt.prepare tool_results then greedy preserve-gated layers (instructions, tool_catalog, assistant_history, tool_history, memory, policy), relative weighted token cost with cache-penalty guard, combined savings floor, idempotence and fail-open; off and legacy profiles disable it.",
+        "surfaces": {
+            "engine": ("partial",
+                       "hybrid.py:1375 optimize_request; hybrid.py:98 weighted_cost; hybrid.py:30 CostWeights; mode_policy.py:70 HybridPolicy; core.process_result runs only the tool-result path and does not receive an outbound request",
+                       "request-wide decision lives in hybrid.py and prompt.py, not engine.compress"),
+            "cli": ("full",
+                    "cli.py:1386 _optimize_request calls hybrid.py:1375 optimize_request and prints the JSON report (cli.py:1345); cli.py:1466 _shorten_spoken_results also calls optimize_request; cli.py:2557 dispatch",
+                    "runs in the CLI process; invalid stdin exits 1 and a controller failure returns the original object with changed=false"),
+            "mcp": ("missing", "scripts/sutra-mcp-server.py exposes only sutra_compress/sutra_restore; no request-stage tool", "not applicable: MCP has no outbound request seam"),
+            "hermes": ("full",
+                       "__init__.py:235 request_middleware calls hybrid.optimize_request (__init__.py:263-268) with cfg and store retainer; returns None when unchanged",
+                       "full request (messages/system/tools/memory); tests/test_hybrid_hosts.py::test_hermes_middleware_runs_the_hybrid_layer_on_a_full_request"),
+            "claude_code": ("missing", "scripts/sutra-claude-code-hook.py is a PostToolUse result hook; no outbound request boundary", "host exposes no request hook; route through sutra proxy for request-wide layers"),
+            "openclaw": ("missing", "openclaw_plugin.js has before_tool_call/after_tool_call/message_sending only; no assembled-provider-request hook", "post-call and message-sending only; no request-wide claim"),
+            "opencode": ("partial",
+                         "opencode_plugin.js:637 and :718 gate writable spoken text behind SUTRA_OPENCODE_SPOKEN_TEXT; cli.py:1466 _shorten_spoken_results calls hybrid.optimize_request; default path cli.py:1641 prompt.prepare_structured",
+                         "opt-in spoken_texts path runs hybrid on writable system/developer/assistant spoken text plus tool results; top-level system prompt and tool catalog are absent from messages.transform"),
+            "codex": ("missing", "scripts/sutra-codex-hook.py is a PostToolUse hook; no outbound request boundary", "host exposes no request hook; route through sutra proxy for request-wide layers"),
+            "dsh": ("missing", "dsh_host_index.js wires tools/pre-execute and tools/post-execute; no outbound request array seam", "harness exposes no request array; route through sutra proxy if needed"),
+            "napi": ("missing", "rust/sutra-node exposes processResult and pass functions only; no hybrid request API", "request-wide controller is Python-only"),
+        },
+    },
+    {
+        "id": "hybrid-prose",
+        "name": "request-wide prose compaction (instructions / memory)",
+        "group": "Request side",
+        "what_full": "Deterministic preserve-gated prose compaction (prose.py) of system/developer instructions (including nested text blocks) and memory entries in active modes; keeps code fences, inline code, markers, quotes, templates and protected spans; accepts only a strictly smaller candidate; no model call and no recovery marker/id; off and legacy profiles disable it.",
+        "surfaces": {
+            "engine": ("partial",
+                       "prose.py:120 compact_text and :165 compact_tool_description require preserve.preservation_ok (prose.py:153/205); hybrid.py:383 _layer_instructions and :1226 _layer_memory invoke them; core.process_result does not call prose.py",
+                       "request prose layers run in hybrid.py, not engine.compress"),
+            "cli": ("full",
+                    "cli.py:1386 _optimize_request calls hybrid.optimize_request over the full request, including system/instructions and memory; controller failure returns original unchanged",
+                    "tests/test_prose.py covers prose preservation; tests/test_hybrid.py covers instruction and memory layers"),
+            "mcp": ("missing", "scripts/sutra-mcp-server.py exposes only sutra_compress/sutra_restore", "not applicable: no outbound request seam"),
+            "hermes": ("full",
+                       "__init__.py:235 request_middleware calls hybrid.optimize_request, which runs _layer_instructions and _layer_memory",
+                       "tests/test_prose.py::test_hybrid_instructions_layer_preserves_fenced_system_whitespace and ::test_hybrid_instructions_layer_compacts_nested_text_blocks"),
+            "claude_code": ("missing", "PostToolUse hook only; system/instructions and memory are not part of a tool result", "host exposes no request hook"),
+            "openclaw": ("missing", "no assembled-request hook; message_sending only", "no request-wide seam"),
+            "opencode": ("partial",
+                         "opencode_plugin.js:637 and :718 send writable system/developer/assistant spoken text when SUTRA_OPENCODE_SPOKEN_TEXT=1; cli.py:1466 _shorten_spoken_results builds synthetic messages and calls hybrid.optimize_request; memory is absent",
+                         "only opt-in writable spoken text; top-level system prompt and memory fields are absent"),
+            "codex": ("missing", "PostToolUse hook only; no request-wide seam", "host exposes no request hook"),
+            "dsh": ("missing", "dsh_host_index.js exposes pre/post tool stages, not the outbound request array", "no request-wide seam"),
+            "napi": ("missing", "rust/sutra-node has no hybrid request or prose layer API", "request-wide controller is Python-only"),
+        },
+    },
+    {
+        "id": "hybrid-tool-catalog",
+        "name": "tool catalog schema annotation stripping and description caps",
+        "group": "Request side",
+        "what_full": "Active modes strip `$schema` keys recursively from tool parameters/input_schema and compact/cap top-level and nested description strings (balanced 160/100, aggressive 120/80, beast 80/60 bytes); names, title, $id, $schema_extra, schema structure, required, enum, default, types and key order stay unchanged; no recovery marker or id.",
+        "surfaces": {
+            "engine": ("partial",
+                       "hybrid.py:423 _layer_tool_catalog; hybrid.py:300 _strip_schema_annotations; hybrid.py:332 _compact_descriptions; mode_policy.py:86-88 schema fields and :203-226 mode caps; not in core.process_result",
+                       "tool-catalog layer runs in hybrid.py, not engine.compress"),
+            "cli": ("full",
+                    "cli.py:1386 _optimize_request runs hybrid.optimize_request over a full request including tools",
+                    "tests/test_hybrid.py::test_tool_catalog_strips_only_schema_annotation_and_caps_descriptions and ::test_schema_annotation_removal_saves_bytes_without_changing_contract"),
+            "mcp": ("missing", "scripts/sutra-mcp-server.py has no request-stage tool", "not applicable"),
+            "hermes": ("full",
+                       "__init__.py:235 request_middleware passes the full request, including tools, to hybrid.optimize_request",
+                       "tests/test_hybrid.py::test_tool_catalog_compacts_nested_descriptions_and_preserves_structure"),
+            "claude_code": ("missing", "PostToolUse hook only; tool catalog is not part of a tool result", "host exposes no request hook"),
+            "openclaw": ("missing", "openclaw_plugin.js has no assembled-request hook", "tool catalog absent from its seams"),
+            "opencode": ("missing", "experimental.chat.messages.transform payload has no top-level tools list", "top-level tool catalog is outside that payload; use Hermes or the proxy"),
+            "codex": ("missing", "PostToolUse hook only; no request-wide seam", "host exposes no request hook"),
+            "dsh": ("missing", "dsh_host_index.js exposes tool stages, not the outbound request array", "no request-wide seam"),
+            "napi": ("missing", "rust/sutra-node has no tool-catalog rewrite API", "request-wide controller is Python-only"),
+        },
+    },
+    {
+        "id": "hybrid-history",
+        "name": "recoverable request history compaction (assistant / tool history)",
+        "group": "Request side",
+        "what_full": "Older assistant messages outside keep-last (prose or recoverable preview with retained marker, dependency/citation protection, fence-safe) and extra older tool results beyond the request-stage cap via tool_history (no-op without a retainer; container/metadata preserving); marker ids only after selection and final floor; user task and protocol groups protected; off and legacy profiles disable it.",
+        "surfaces": {
+            "engine": ("partial",
+                       "hybrid.py:873 _layer_assistant_history; hybrid.py:1067 _layer_tool_history; hybrid.py:1375 optimize_request; placeholder replacement hybrid.py:1590-1613; core.process_result does not run request history layers",
+                       "request history layers run in hybrid.py, not engine.compress"),
+            "cli": ("full",
+                    "cli.py:1386 _optimize_request and cli.py:1466 _shorten_spoken_results call hybrid.optimize_request with the store retainer",
+                    "tests/test_hybrid_hosts.py::test_shorten_results_spoken_texts_extension_compacts_old_assistant_text; tests/test_hybrid.py covers history recovery"),
+            "mcp": ("missing", "scripts/sutra-mcp-server.py exposes only sutra_compress/sutra_restore", "not applicable"),
+            "hermes": ("full",
+                       "__init__.py:235 request_middleware calls hybrid.optimize_request over the full message list",
+                       "tests/test_hybrid_hosts.py::test_hermes_middleware_tool_history_trims_beyond_request_cap"),
+            "claude_code": ("missing", "PostToolUse hook sees one result, not the request history", "host exposes no request hook"),
+            "openclaw": ("missing", "no assembled-request hook; message_sending only", "no request-wide seam"),
+            "opencode": ("partial",
+                         "opencode_plugin.js:637 and :718 opt-in spoken assistant/system/developer text; cli.py:1466 _shorten_spoken_results calls hybrid.optimize_request; default path cli.py:1641 prompt.prepare_structured",
+                         "opt-in spoken_texts path covers assistant text and tool results; other history shapes depend on the host payload"),
+            "codex": ("missing", "PostToolUse hook only; no request history seam", "host exposes no request hook"),
+            "dsh": ("missing", "dsh_host_index.js exposes tool stages, not the outbound request array", "no request-wide seam"),
+            "napi": ("missing", "rust/sutra-node has no request-history API", "request-wide controller is Python-only"),
+        },
+    },
+    {
+        "id": "policy-guidance",
+        "name": "policy guidance (mode-derived host section / conditional request layer)",
+        "group": "Request side",
+        "what_full": "Mode-derived bounded cost policy is registered as a Hermes per-session system section (balanced default; aggressive stronger; off empty) and can be appended by the hybrid request policy layer only when explicit expected-output benefit makes it net-positive after added input/cache cost; idempotent `SUTRA cost policy` marker; never overwrites unmodeled system content or host/task/repo precedence.",
+        "surfaces": {
+            "engine": ("partial",
+                       "hybrid.py:1298 _layer_policy and optimize_request gating (hybrid.py:1375); policy.section (policy.py:141); core.process_result does not add policy",
+                       "host session section is registered by Hermes adapter; request policy layer lives in hybrid.py"),
+            "cli": ("full",
+                    "cli.py:1386 _optimize_request exposes --inject-policy, --expected-output-tokens and --output-saving-fraction; hybrid.optimize_request gates insertion on net benefit",
+                    "tests/test_hybrid.py::test_policy_layer_requires_explicit_output_benefit and ::test_policy_inject_without_output_inputs_does_not_apply"),
+            "mcp": ("missing", "scripts/sutra-mcp-server.py exposes compression/recovery only", "not applicable: no request seam"),
+            "hermes": ("full",
+                       "__init__.py:335 policy.register(ctx) registers the bounded session section through register_system_prompt_section; __init__.py:235 request_middleware runs hybrid.optimize_request",
+                       "tests/test_policy.py covers the host section; tests/test_hybrid.py::test_policy_layer_requires_explicit_output_benefit covers the request layer"),
+            "claude_code": ("missing", "PostToolUse hook only; no system-prompt section API or request hook", "host exposes no request hook"),
+            "openclaw": ("missing", "openclaw_plugin.js has no policy-session or request-policy seam", "no request-wide seam"),
+            "opencode": ("missing", "opencode_plugin.js request hook runs without expected-output benefit inputs; no host prompt-section API", "no policy insertion at that seam"),
+            "codex": ("missing", "PostToolUse hook only; no system-prompt section API or request hook", "host exposes no request hook"),
+            "dsh": ("missing", "dsh_host_index.js exposes tool stages, not the outbound request array", "no request-wide seam"),
+            "napi": ("missing", "rust/sutra-node has no policy or prompt-section API", "policy is Python/host-adapter only"),
+        },
+    },
 ]
 
 TOTAL = len(CAPABILITIES)
@@ -907,13 +1033,13 @@ for k, label in SURFACES:
 lines.append("")
 lines.append("## Capability groups")
 lines.append("")
-lines.append("Modes: mode off, mode balanced, mode aggressive, mode beast.  ")
-lines.append("Strategies / formulas: wording, ponytail, SPC, SROF, SEOF, SACE, SMESP, combined strategy search.  ")
-lines.append("Detection / classification: payload classification, parser detection (30 parsers), ANSI cleanup, repetition collapse, head/tail elision, JSON, traceback handling, diff protection, patch detection.  ")
-lines.append("Safety / recovery: protected-content preservation, validation, recovery (sutra_restore; TTL/size limits), retention / store, reuse cache, redundancy checks.  ")
-lines.append("Telemetry / config: telemetry / stats, config resolution & precedence.  ")
-lines.append("Request side: request-side optimisation.  ")
-lines.append("Adaptive / concurrency: adaptive / ledger failure path, concurrency behaviour.  ")
+lines.append("- Modes: mode off, mode balanced, mode aggressive, mode beast.")
+lines.append("- Strategies / formulas: wording, ponytail, SPC, SROF, SEOF, SACE, SMESP, combined strategy search.")
+lines.append("- Detection / classification: payload classification, parser detection (30 parsers), ANSI cleanup, repetition collapse, head/tail elision, JSON, traceback handling, diff protection, patch detection.")
+lines.append("- Safety / recovery: protected-content preservation, validation, recovery (sutra_restore; TTL/size limits), retention / store, reuse cache, redundancy checks.")
+lines.append("- Telemetry / config: telemetry / stats, config resolution & precedence.")
+lines.append("- Request side: request-side optimisation, request-wide hybrid optimizer, request-wide prose compaction, tool catalog schema/description caps, recoverable request history, policy guidance.")
+lines.append("- Adaptive / concurrency: adaptive / ledger failure path, concurrency behaviour.")
 lines.append("")
 lines.append("## Matrix")
 lines.append("")
@@ -968,18 +1094,22 @@ gap_rows = [
     ("Cursor x any automatic integration", "—",
      "No SUTRA adapter; Cursor's postToolUse only replaces MCP tool output, not built-in tool output.",
      "Host limit / no adapter. Smallest change: write a Cursor adapter (out of scope for this matrix)."),
+    ("Post-call hosts x request-wide hybrid layers", "claude_code/codex/dsh/openclaw/mcp",
+     "No boundary receives the assembled outbound request, so hybrid layers (instructions, tool catalog, history, memory, policy) do not run there; tool results still compress and recover.",
+     "Host limit: these adapters expose result or pre-execute hooks only. Smallest change: route the host's provider base URL through `sutra proxy` or add a verified request hook if the host exposes one."),
 ]
 lines.append("| Gap | Surface | What is lost | Why | Smallest change |")
 lines.append("|---|---|---|---|---|")
 for g in gap_rows:
     lines.append("| " + " | ".join(g) + " |")
 lines.append("")
-lines.append("Top five remaining gaps (one line each):")
+lines.append("Selected remaining gaps (one line each):")
 lines.append("1. napi answers only the balanced default and declines off/aggressive/beast or a `max_tokens` budget to the Python seam; the host gets the same answer, but the native accelerator is not used for those settings.")
 lines.append("2. napi JSON handles one qualifying field in an object and declines list/multi-field/float/compaction shapes to Python; no payload loses safety, but native speedup does not cover those shapes.")
 lines.append("3. napi SPC validates native candidate edits with preserve::preserved and declines ambiguous Unicode to Python; residual gap is accelerator coverage, not a missing safety check.")
 lines.append("4. Hermes request-stage is implemented but not deployed on gateways whose plugin copy predates it (copy=stale).")
 lines.append("5. OpenClaw 2026.11.6 end-to-end trim and the OpenCode request-stage hook remain unverified live; OpenClaw 0.1.0 and OpenCode tool-stage evidence are recorded separately.")
+lines.append("6. Post-call-only hosts (Claude Code, Codex, DeepSeek Harness, OpenClaw, MCP) have no assembled-request seam, so request-wide hybrid layers require routing through `sutra proxy`.")
 lines.append("")
 lines.append("## Evidence samples")
 lines.append("")
