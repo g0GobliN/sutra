@@ -425,3 +425,38 @@ def test_config_show_json_exposes_mode_features(monkeypatch, capsys):
     assert features["adaptive_result_cap"] == 2_048
     assert features["policy_level"] == "aggressive"
     assert features["enhanced_parsers"] is True
+
+
+def test_hybrid_profiles_include_tool_history_and_mode_thresholds():
+    profiles = {mode: mode_policy.MODE_POLICIES[mode].hybrid
+                for mode in ("off", "balanced", "aggressive", "beast")}
+    assert profiles["off"].enabled is False
+    assert profiles["off"].extra_tool_max_messages == 0
+    assert profiles["off"].extra_tool_min_bytes == 0
+    for mode in MODES:
+        profile = profiles[mode]
+        assert "tool_history" in profile.layers
+        assert len(profile.layers) == len(set(profile.layers))
+        assert profile.max_rounds >= len(profile.layers)
+        assert profile.as_dict()["extra_tool_max_messages"] == \
+            profile.extra_tool_max_messages
+    balanced, aggressive, beast = (profiles[m] for m in MODES)
+    assert (balanced.history_min_bytes, aggressive.history_min_bytes,
+            beast.history_min_bytes) == (256, 128, 64)
+    assert (balanced.preview_head, aggressive.preview_head,
+            beast.preview_head) == (384, 256, 192)
+    assert (balanced.preview_tail, aggressive.preview_tail,
+            beast.preview_tail) == (192, 128, 96)
+    assert (balanced.max_history_messages, aggressive.max_history_messages,
+            beast.max_history_messages) == (32, 64, 128)
+    assert (balanced.extra_tool_min_bytes, aggressive.extra_tool_min_bytes,
+            beast.extra_tool_min_bytes) == (512, 256, 128)
+    assert (balanced.extra_tool_max_messages,
+            aggressive.extra_tool_max_messages,
+            beast.extra_tool_max_messages) == (64, 128, 256)
+    assert (balanced.extra_tool_preview_head,
+            aggressive.extra_tool_preview_head,
+            beast.extra_tool_preview_head) == (384, 256, 192)
+    assert (balanced.extra_tool_preview_tail,
+            aggressive.extra_tool_preview_tail,
+            beast.extra_tool_preview_tail) == (192, 128, 96)

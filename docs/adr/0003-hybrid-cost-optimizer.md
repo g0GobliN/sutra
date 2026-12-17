@@ -37,12 +37,16 @@ Add a request-wide hybrid controller as a separate stage after existing
 - **`hybrid.py`** evaluates allowed layers against one immutable baseline:
   1. `tool_results` through existing `prompt.prepare`;
   2. `instructions` (top-level system/instructions and system/developer
-     messages);
-  3. `tool_catalog` (tool description strings only);
+     messages, including nested text blocks);
+  3. `tool_catalog` (top-level tool descriptions and nested schema
+     `description` strings only; schema structure and other keys unchanged);
   4. `assistant_history` (older assistant messages outside `keep_last`, without
-     tool calls, with dependency/citation protection and fenced-code safety);
-  5. `memory` (bounded memory entries);
-  6. `policy` (conditional, idempotent `"SUTRA cost policy"` guidance).
+     tool calls, with dependency/citation protection, fenced-code safety and
+     recoverable previews that shrink to fit small/medium replies);
+  5. `tool_history` (older tool results beyond the request-stage cap through
+     `prompt.prepare` with profile thresholds, no-op without a retainer);
+  6. `memory` (bounded memory entries);
+  7. `policy` (conditional, idempotent `"SUTRA cost policy"` guidance).
   A bounded greedy loop evaluates all allowed layers on the current request,
   accepts the highest positive net weighted saving that meets layer thresholds,
   records every layer result, and applies the existing combined
@@ -53,8 +57,10 @@ Add a request-wide hybrid controller as a separate stage after existing
   templates, and requiring `preserve.preservation_ok`. It never calls a model.
 - **`HybridPolicy`** is a frozen dataclass nested in `ModePolicy` and reported
   by `as_dict()`. It is disabled in `off` and in `legacy_policy()`, and defines
-  balanced/aggressive/beast layer thresholds, round limits (5 in every active mode so all five layers fit within the configured bound), history bounds,
-  preview sizes, cache guard and conditional policy injection. Cost weights
+  balanced/aggressive/beast layer thresholds, round limits (6 in every active
+  mode so all six layers fit within the configured bound), history bounds,
+  preview sizes, extra-tool thresholds, cache guard and conditional policy
+  injection. Cost weights
   are relative policy defaults (`uncached_input=1.0`, `cached_input=0.1`,
   `cache_write=1.25`, `output=5.0`, `restore=1.0`, `retry=1.0`), configurable by
   env or caller, never currency prices; dollar output still requires
@@ -73,7 +79,7 @@ Add a request-wide hybrid controller as a separate stage after existing
   overlap and the mode ladder. Live behavioral claims require an
   evaluator-guarded A/B protocol.
 
-Implementation note: the controller returns the extended `prompt.Decision` contract, applies each layer at most once per call for idempotence, and reports combined savings as the actual baseline-to-final delta. Offline validation is recorded in the research paper §7.1.
+Implementation note: the controller returns the extended `prompt.Decision` contract, applies each layer at most once per call for idempotence, and reports combined savings as the actual baseline-to-final delta. Offline validation, including an 8-session aggregate tokenizer replay without stored session content, is recorded in the research paper §7.1; live provider billing remains unmeasured.
 
 Full design: [hybrid-optimizer-design.md](../hybrid-optimizer-design.md).
 Research and evidence: [research/hybrid-cost-optimizer.md](../research/hybrid-cost-optimizer.md).

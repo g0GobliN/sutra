@@ -58,7 +58,7 @@ Only 348 of 5,698 results exceed 8 KB; the median is 464 bytes, below where most
 2. **Fail-open.** A parser, store, marker, or timeout failure leaves the request unchanged and logs the reason. Optimization never blocks a request or raises into the host.
 3. **Preserve-or-recover exactness.** No silent loss. Every lossy replacement either passes an exact preservation check or carries a marker and identifier that restores original bytes from the local store. When restoration cannot be guaranteed, the original is kept.
 4. **Protected-span validation.** Before accepting prose rewrites, `preserve.preservation_ok(original, candidate)` checks that code fences, inline code, URLs, paths, commands, negations, numbers, identifiers, error and security terms, and other mandatory spans survive with at least their original counts ([optimization-model.md](../optimization-model.md), `preserve.py`). Unclear cases answer "not preserved".
-5. **Format contracts.** Unified patches remain byte-identical. JSON remains valid with the same top-level shape; schemas, names, parameters, enums, required fields, and defaults are never altered. Tool-call structure and message roles are preserved.
+5. **Format contracts.** Unified patches remain byte-identical. JSON remains valid with the same top-level shape; schema structure, names, parameters, enums, required fields, and defaults are never altered (description prose strings may be compacted under the preserve gate). Tool-call structure and message roles are preserved.
 6. **Bounded work and storage.** Per-request search cost, rounds, payload size, preview size, marker size, and store footprint are capped. A layer that spends the budget for a negligible saving is rejected.
 7. **One controller, one policy table.** A single controller owns selection. Host adapters translate events only. Mode thresholds live in one table in `mode_policy.py`, extended with a `HybridPolicy` per mode.
 8. **Modes control pressure only.** `off`, `balanced`, `aggressive`, and `beast` change thresholds, rounds, and policy intensity — never preservation, format contracts, or immutable fields. `off` leaves the request byte-identical to a session without SUTRA. There is deliberately no fifth "greedy" mode: greedy is the objective, and adding a mode would fragment invariants across another profile.
@@ -190,10 +190,10 @@ The normalized request exposes mutable *targets* with kind and identity: tool re
 | # | Layer | Target | Mechanism | Gate / invariant | Recovery |
 |---|---|---|---|---|---|
 | a | Tool-result compression | Tool results | Existing engine: parsers, JSON, patch, traceback, head-tail, dedupe, ANSI, wording plans | Existing SPC/format contracts; patches untouched | Store + marker |
-| b | Tool-history trimming | Older tool results | Existing `prompt.prepare`: keep-last, citation/dependency protection, duplicate collapse, preview, savings floor | Newest `keep_last` untouched; cited results skipped | Preview marker + store |
-| c | System/developer prose compaction | System/developer blocks | Deterministic terse prose via existing phrasing rules | `preserve.preservation_ok`; instructions/constraints/format contracts kept | Store + marker if lossy |
-| d | Tool-catalog description compaction | Tool descriptions only | `language.compress_tool_description` + preserve | Names, params, types, enums, required, defaults, JSON schema byte-identical | Original stored or skipped |
-| e | Older assistant-message compaction | Older assistant prose | Wording compaction; optional recoverable head/tail/salient preview | Never user messages; skip cited messages or distinctive-token dependencies | Store + marker/id |
+| b | Tool-history trimming | Older tool results | Existing `prompt.prepare`: keep-last, citation/dependency protection, duplicate collapse, preview, savings floor; plus a `tool_history` hybrid pass with mode thresholds when a retainer is available | Newest `keep_last` untouched; cited results skipped; no-op without a retainer | Preview marker + store |
+| c | System/developer prose compaction | System/developer blocks | Deterministic terse prose via existing phrasing rules, including nested text blocks | `preserve.preservation_ok`; instructions/constraints/format contracts kept | Store + marker if lossy |
+| d | Tool-catalog description compaction | Top-level and nested schema description strings only | `language.compress_tool_description` + preserve | Names, params, types, enums, required, defaults and schema structure byte-identical except description strings | Original stored or skipped |
+| e | Older assistant-message compaction | Older assistant prose | Wording compaction; optional recoverable head/tail/salient preview whose sizes shrink to a marker-only copy when smaller | Never user messages; skip cited messages or distinctive-token dependencies; fenced blocks never previewed | Store + marker/id |
 | f | Memory/context entry compaction | `memory`/`memories` lists or context items | Prose compaction + preserve; `context.select` for budgeted context | Preserve spans; stable item identity; security/error terms kept | Marker if previewed; original stored |
 | g | Behavioral policy | Session section or explicit request block | Terse output prose + minimal-code/YAGNI guidance; mode-scoped, frozen per session | Only if expected output benefit > prompt cost, or host section free/amortized; `off` injects nothing | Not lossy; removable by mode |
 | h | Reuse/replay | Pre-dispatch tool calls | Existing `replay.py`/`reuse.py` | Hermes only today; verified read-only files and stamps | Served bytes are originals |
@@ -207,11 +207,11 @@ Modes change pressure in `HybridPolicy`, never hard gates. This table governs th
 | Mode | Hybrid stage | Min history unit (B) | Keep-last | Min expected net saving | Cache guard | Max rounds | Policy level |
 |---|---|---:|---:|---:|---|---:|---|
 | `off` | Disabled; byte-identical request | — | — | — | — | 0 | off |
-| `balanced` | Layers a, b, e, f, g; c/d only if guard passes | 4,096 | 6 | 5% | Strict: reject cached-prefix rewrite without payback | 5 | balanced |
-| `aggressive` | All layers under gates | 1,024 | 5 | 2% | Explicit penalty; positive net only | 5 | aggressive |
-| `beast` | All layers; lowest thresholds | 512 | 4 | 0% | Penalty applied; positive net only | 5 | aggressive |
+| `balanced` | Layers a, b, e, f, g; c/d only if guard passes | 256 | 6 | 5% | Strict: reject cached-prefix rewrite without payback | 6 | balanced |
+| `aggressive` | All layers under gates | 128 | 5 | 2% | Explicit penalty; positive net only | 6 | aggressive |
+| `beast` | All layers; lowest thresholds | 64 | 4 | 0% | Penalty applied; positive net only | 6 | aggressive |
 
-Current request caps are 8,192/1,024/512, keep-last 6/5/4, floors 25/10/0% (`mode_policy.py`). Each active mode sets `max_rounds` to 5 so all five configured layers can fit within the configured bound in one call; lowering `max_rounds` strictly bounds greedy applications, while the controller applies each layer at most once for idempotence. The balanced hybrid row acts more readily on history because the explicit cache penalty replaces part of the blunt floor; safety is an evaluation question, not an assumption. No "greedy" mode exists.
+Current request caps are 8,192/1,024/512, keep-last 6/5/4, floors 25/10/0% (`mode_policy.py`). Each active mode sets `max_rounds` to 6 so all six configured layers can fit within the configured bound in one call; lowering `max_rounds` strictly bounds greedy applications, while the controller applies each layer at most once for idempotence. The extra `tool_history` pass uses mode thresholds of 512 B / 64 messages with 384/192 previews in balanced, 256 B / 128 with 256/128 in aggressive, and 128 B / 256 with 192/96 in beast, and is a no-op without a retainer. The balanced hybrid row acts more readily on history because the explicit cache penalty replaces part of the blunt floor; safety is an evaluation question, not an assumption. No "greedy" mode exists.
 
 ### 5.4 Weighted cost model and greedy selection
 
@@ -275,7 +275,7 @@ Policy injection requires a frozen session section (Hermes) or an explicit cost-
 
 ### 6.1 Offline deterministic combined-stack benchmark
 
-We propose a harness building synthetic and realistic requests with a verbose system prompt, tool catalog with long descriptions and unchanged schemas, older assistant messages (cited and uncited), older tool results of varied sizes, memory entries, and a recent task with protected spans (paths, URLs, commands, negations, numbers, identifiers, error terms, code fences, patch, JSON). Per request and mode it records:
+We propose a harness building synthetic and realistic requests with a verbose system prompt, tool catalog with long top-level and nested schema descriptions and unchanged non-description schema fields, older assistant messages including short and medium replies (cited and uncited), older tool results of varied sizes including more than the request-stage message cap, memory entries, and a recent task with protected spans (paths, URLs, commands, negations, numbers, identifiers, error terms, code fences, patch, JSON). Per request and mode it records:
 
 1. bytes and token counts (`o200k_base` when installed, otherwise labelled estimate);
 2. weighted cost under stated default and override weights;
@@ -295,7 +295,7 @@ The report compares the combined stack with the tool-only baseline and shows why
 |---|---|---|
 | Prose compaction | Verbose instructions, fences, negations, numbers, URLs | Deterministic; protected spans intact; shorter |
 | Hybrid controller | Selection, rounds, mode thresholds, cache penalty, overlap | Reproducible trace; combined delta = before−after; positive net only |
-| Format contracts | JSON envelope/array, diff, tool schema | Valid JSON same top-level shape; array untouched; patch byte-identical; schema immutable |
+| Format contracts | JSON envelope/array, diff, tool schema | Valid JSON same top-level shape; array untouched; patch byte-identical; schema structure, enums, required, defaults immutable; description strings shrink only under preserve gate |
 | Recovery | Tool/assistant/memory previews, store failure | Exact restore; original kept on store failure; markers bounded and secret-free |
 | Compatibility | `tests/test_prompt.py`, mode/policy/adapter tests | Old contracts pass; new stage opt-in; `off` byte-identical |
 | Host seams | Hermes, proxy, OpenCode extension, post-call hosts | Old shapes preserved; OpenCode limit documented; no layer logic in adapters |
@@ -311,6 +311,7 @@ Paired runs on the same task, model, provider settings, and seed where applicabl
 - Instruction compaction is not claimed to preserve model behavior; protected spans guard facts, not semantic sufficiency.
 - The existing Hermes policy's 406/498 tokens are not claimed to produce behavioral benefit; that is unmeasured.
 - The 4.1% / 6.8% / 13.3% replay figures are byte shares on replayed histories, not live savings forecasts.
+- The 8-session aggregate (281,687 `o200k_base` tokens; 67.7% tool results) is an offline tokenizer measurement without stored session content or provider billing.
 
 ---
 
@@ -336,16 +337,18 @@ Paired runs on the same task, model, provider settings, and seed where applicabl
 
 The hybrid controller is implemented in `hybrid.py` with `prose.py`, a frozen `HybridPolicy` in `mode_policy.py`, extended `prompt.Decision` report fields, and host integration in Hermes `llm_request`, the HTTP proxy, the explicit `sutra optimize-request` CLI command, and an additive OpenCode `spoken_texts` protocol extension that is opt-in via `SUTRA_OPENCODE_SPOKEN_TEXT=1`. `prompt.prepare` defaults are unchanged. The policy text was compacted and extended with terse-output and minimal-code guidance; its measured prompt cost is 406 tokens (balanced) and 498 tokens (aggressive) per turn, and live behavioural effect remains unmeasured.
 
-`bench/hybrid_stack.py` runs one deterministic synthetic provider request (verbose unique instructions, a tool catalog with an unchanged JSON schema, older assistant messages including a fenced code block, a marked old tool result, memory entries, and a protected user task) through every mode with a fresh local store. Token counts use `o200k_base`; these are offline measurements, not provider bills or live task results.
+`bench/hybrid_stack.py` runs one deterministic synthetic provider request (verbose unique instructions, a tool catalog with nested verbose JSON-schema descriptions and unchanged non-description schema fields, older assistant messages including short, medium and fenced replies, multiple older tool results beyond the request-stage cap, memory entries, and a protected user task) through every mode with a fresh local store. Token counts use `o200k_base`; these are offline measurements, not provider bills or live task results.
 
 | Mode | Bytes before -> after | Byte cut | `o200k_base` tokens before -> after | Token cut | Applied layers | Marker recovery | Contracts |
 |---|---:|---:|---:|---:|---|---|---|
-| off | 73,653 -> 73,653 | 0.0% | 15,625 -> 15,625 | 0.0% | none | 0/0 | all unchanged |
-| balanced | 73,653 -> 21,717 | 70.5% | 15,625 -> 4,959 | 68.3% | assistant_history, instructions, memory | 1/1 exact | user task, schema and fence intact |
-| aggressive | 73,653 -> 20,970 | 71.5% | 15,625 -> 4,806 | 69.2% | assistant_history, instructions, memory, tool_catalog | 1/1 exact | user task, schema and fence intact |
-| beast | 73,653 -> 20,678 | 71.9% | 15,625 -> 4,750 | 69.6% | assistant_history, instructions, memory, tool_catalog | 1/1 exact | user task, schema and fence intact |
+| off | 102,541 -> 102,541 | 0.0% | 21,798 -> 21,798 | 0.0% | none | 0/0 | all unchanged |
+| balanced | 102,541 -> 39,695 | 61.3% | 21,798 -> 9,422 | 56.8% | assistant_history, instructions, memory, tool_catalog, tool_history | 17/17 exact | user task, schema structure and fence intact |
+| aggressive | 102,541 -> 36,717 | 64.2% | 21,798 -> 8,768 | 59.8% | assistant_history, instructions, memory, tool_catalog, tool_history | 17/17 exact | user task, schema structure and fence intact |
+| beast | 102,541 -> 35,155 | 65.7% | 21,798 -> 8,447 | 61.2% | assistant_history, instructions, memory, tool_catalog, tool_history | 17/17 exact | user task, schema structure and fence intact |
 
-The combined saving is measured as the actual baseline-to-final delta, not the sum of isolated layer percentages; per-layer deltas are reported separately by the benchmark. These numbers are synthetic and offline: they show that implementing the request-wide layers can move total-prompt token savings well beyond the tool-result-only share on a prompt dominated by fixed instructions and history. They do not prove live task correctness, provider cache behaviour, or billing savings; those require the paired live protocol in Section 6.3. Implementation limits: memory entries are prose-compacted without recoverable elision, assistant-history recoverable elision is skipped when a code fence is present, and only hosts that expose a full request or the opt-in spoken-text extension (`SUTRA_OPENCODE_SPOKEN_TEXT=1`) can reach the relevant layers.
+The combined saving is measured as the actual baseline-to-final delta, not the sum of isolated layer percentages; per-layer deltas are reported separately by the benchmark. These numbers are synthetic and offline: they show that implementing the request-wide layers can move total-prompt token savings well beyond the tool-result-only share on a prompt dominated by fixed instructions and history. They do not prove live task correctness, provider cache behaviour, or billing savings; those require the paired live protocol in Section 6.3. Implementation limits: memory entries are prose-compacted without recoverable elision, assistant-history recoverable preview is skipped when a code fence is present, `tool_history` only runs when a retainer is callable, and only hosts that expose a full request or the opt-in spoken-text extension (`SUTRA_OPENCODE_SPOKEN_TEXT=1`) can reach the relevant layers.
+
+An offline aggregate replay over 8 local Hermes sessions measured 281,687 `o200k_base` tokens, of which tool results were 67.7%. The session bodies, system prompts and tool catalogs were not stored, and this is a tokenizer measurement rather than provider billing or a live behavioural result.
 
 ---
 

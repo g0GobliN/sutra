@@ -92,16 +92,16 @@ sutra setup
 
 ### Offline combined-stack benchmark
 
-<p>Request-wide hybrid optimizer on one synthetic provider request (73,653 B; verbose instructions, tool catalog, older assistant history, marked old tool result, memory, protected task), deterministic offline, <code>o200k_base</code> tokens — not a live billing claim:</p>
+<p>Request-wide hybrid optimizer on one synthetic provider request (102,541 B; verbose instructions, nested tool schema descriptions, older assistant history including short and medium replies, multiple older tool results, memory, protected task), deterministic offline, <code>o200k_base</code> tokens — not a live billing claim:</p>
 
 | Mode | Bytes before -> after | `o200k_base` tokens before -> after | Token cut | Applied layers |
 |---|---:|---:|---:|---|
-| off | 73,653 -> 73,653 | 15,625 -> 15,625 | 0.0% | none |
-| balanced | 73,653 -> 21,717 | 15,625 -> 4,959 | 68.3% | assistant_history, instructions, memory |
-| aggressive | 73,653 -> 20,970 | 15,625 -> 4,806 | 69.2% | + tool_catalog |
-| beast | 73,653 -> 20,678 | 15,625 -> 4,750 | 69.6% | + tool_catalog |
+| off | 102,541 -> 102,541 | 21,798 -> 21,798 | 0.0% | none |
+| balanced | 102,541 -> 39,695 | 21,798 -> 9,422 | 56.8% | assistant_history, instructions, memory, tool_catalog, tool_history |
+| aggressive | 102,541 -> 36,717 | 21,798 -> 8,768 | 59.8% | + smaller previews |
+| beast | 102,541 -> 35,155 | 21,798 -> 8,447 | 61.2% | + smaller previews |
 
-<p><sub>Reproduce with <code>python bench/hybrid_stack.py --json</code>. User task, tool schema and fenced code stayed intact; marker recovery verified. Live task correctness and billing remain unmeasured; see <a href="docs/research/hybrid-cost-optimizer.md">research paper</a> and <a href="docs/hybrid-optimizer-design.md">design</a>.</sub></p>
+<p><sub>Reproduce with <code>python bench/hybrid_stack.py --json</code>. User task, tool schema structure and fenced code stayed intact; all 17 marker recoveries were exact. An offline aggregate replay over 8 local Hermes sessions (281,687 <code>o200k_base</code> tokens) recorded tool results as 67.7% of tokens; session bodies, system prompts and tool catalogs were not stored, and this is a tokenizer measurement, not provider billing or live task evidence. Live task correctness and billing remain unmeasured; see <a href="docs/research/hybrid-cost-optimizer.md">research paper</a> and <a href="docs/hybrid-optimizer-design.md">design</a>.</sub></p>
 
 ### Offline deterministic benchmark
 

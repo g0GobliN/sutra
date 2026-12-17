@@ -79,6 +79,10 @@ class HybridPolicy:
     history_min_bytes: int = 4096
     preview_head: int = 768
     preview_tail: int = 384
+    extra_tool_min_bytes: int = 0
+    extra_tool_max_messages: int = 0
+    extra_tool_preview_head: int = 0
+    extra_tool_preview_tail: int = 0
     cache_guard: bool = True
     policy_inject: bool = False
 
@@ -93,6 +97,10 @@ class HybridPolicy:
             "history_min_bytes": self.history_min_bytes,
             "preview_head": self.preview_head,
             "preview_tail": self.preview_tail,
+            "extra_tool_min_bytes": self.extra_tool_min_bytes,
+            "extra_tool_max_messages": self.extra_tool_max_messages,
+            "extra_tool_preview_head": self.extra_tool_preview_head,
+            "extra_tool_preview_tail": self.extra_tool_preview_tail,
             "cache_guard": self.cache_guard,
             "policy_inject": self.policy_inject,
         }
@@ -174,24 +182,37 @@ _OFF_REQUEST = RequestStagePolicy(
     min_request_bytes=65_536, max_messages=8, preview=True,
     preview_head=1_536, preview_tail=768, min_saving_percent=0)
 
+_HYBRID_LAYERS = (
+    "instructions", "tool_catalog", "assistant_history", "tool_history",
+    "memory", "policy",
+)
 _HYBRID_BALANCED = HybridPolicy(
     enabled=True,
-    layers=("instructions", "tool_catalog", "assistant_history", "memory", "policy"),
-    min_layer_ratio=0.05, min_layer_bytes=64, max_rounds=5,
-    max_history_messages=8, history_min_bytes=4096,
-    preview_head=768, preview_tail=384, cache_guard=True, policy_inject=False)
+    layers=_HYBRID_LAYERS,
+    min_layer_ratio=0.05, min_layer_bytes=64, max_rounds=6,
+    max_history_messages=32, history_min_bytes=256,
+    preview_head=384, preview_tail=192,
+    extra_tool_min_bytes=512, extra_tool_max_messages=64,
+    extra_tool_preview_head=384, extra_tool_preview_tail=192,
+    cache_guard=True, policy_inject=False)
 _HYBRID_AGGRESSIVE = HybridPolicy(
     enabled=True,
-    layers=("instructions", "tool_catalog", "assistant_history", "memory", "policy"),
-    min_layer_ratio=0.02, min_layer_bytes=32, max_rounds=5,
-    max_history_messages=24, history_min_bytes=1024,
-    preview_head=512, preview_tail=256, cache_guard=True, policy_inject=False)
+    layers=_HYBRID_LAYERS,
+    min_layer_ratio=0.02, min_layer_bytes=32, max_rounds=6,
+    max_history_messages=64, history_min_bytes=128,
+    preview_head=256, preview_tail=128,
+    extra_tool_min_bytes=256, extra_tool_max_messages=128,
+    extra_tool_preview_head=256, extra_tool_preview_tail=128,
+    cache_guard=True, policy_inject=False)
 _HYBRID_BEAST = HybridPolicy(
     enabled=True,
-    layers=("instructions", "tool_catalog", "assistant_history", "memory", "policy"),
-    min_layer_ratio=0.0, min_layer_bytes=16, max_rounds=5,
-    max_history_messages=64, history_min_bytes=512,
-    preview_head=320, preview_tail=160, cache_guard=True, policy_inject=False)
+    layers=_HYBRID_LAYERS,
+    min_layer_ratio=0.0, min_layer_bytes=16, max_rounds=6,
+    max_history_messages=128, history_min_bytes=64,
+    preview_head=192, preview_tail=96,
+    extra_tool_min_bytes=128, extra_tool_max_messages=256,
+    extra_tool_preview_head=192, extra_tool_preview_tail=96,
+    cache_guard=True, policy_inject=False)
 
 MODE_POLICIES: dict[str, ModePolicy] = {
     "off": ModePolicy(

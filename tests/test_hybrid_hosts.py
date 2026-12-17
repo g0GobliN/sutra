@@ -130,3 +130,32 @@ def test_shorten_results_spoken_texts_extension_compacts_old_assistant_text(
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"texts": ["short"]})))
     assert cli.main(["shorten-results"]) == 0
     assert json.loads(capsys.readouterr().out) == {"texts": ["short"], "changed": 0}
+
+
+def test_hermes_middleware_tool_history_trims_beyond_request_cap(
+        tmp_path, monkeypatch):
+    _env(monkeypatch, tmp_path, mode="aggressive")
+    import sutra_plugin
+
+    messages = []
+    for index in range(40):
+        messages.append({"role": "user", "content": f"asked {index}"})
+        messages.append({
+            "role": "tool", "tool_call_id": f"c{index}",
+            "content": (f"result {index}\n"
+                        + "output line that the model has already read\n" * 60),
+        })
+    messages.append({"role": "user", "content": "keep this task verbatim"})
+    request = {"model": "m", "messages": messages}
+    result = sutra_plugin.request_middleware(request=request, session_id="s1")
+    assert isinstance(result, dict)
+    sent = result["request"]["messages"]
+    touched = [item for item in sent
+               if item.get("role") == "tool"
+               and "[sutra:" in item.get("content", "")]
+    assert len(touched) == 40, "32 mode cap results plus 8 from tool_history"
+    assert sent[-1]["content"] == "keep this task verbatim"
+    assert request["messages"][1]["content"].startswith("result 0\n")
+    assert all(item.get("tool_call_id") == f"c{index}"
+               for index, item in enumerate(
+                   [m for m in sent if m.get("role") == "tool"]))

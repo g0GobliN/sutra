@@ -480,3 +480,297 @@ def test_restores_and_retries_are_reported(monkeypatch):
     assert decision.tokenizer == cfg.tokenizer
     assert decision.weights == hybrid.CostWeights.from_env().as_dict()
     assert len(decision.baseline_sha256) == 64
+
+
+def _strip_descriptions(value):
+    if isinstance(value, dict):
+        return {key: ("<description>" if key == "description" and isinstance(item, str)
+                      else _strip_descriptions(item))
+                for key, item in value.items()}
+    if isinstance(value, list):
+        return [_strip_descriptions(item) for item in value]
+    return value
+
+
+def test_history_preview_is_skipped_when_marker_or_preview_cannot_shrink():
+    marker = hybrid._reserved_marker(0)
+    tiny = "short"
+    assert hybrid._history_preview(tiny, mode_policy.MODE_POLICIES["beast"].hybrid,
+                                   marker) is None
+    exactly_marker = "x" * (len(marker) - 1)
+    assert hybrid._history_preview(
+        exactly_marker, mode_policy.MODE_POLICIES["beast"].hybrid, marker) is None
+    bigger = ("Note that this older assistant reply carries enough unique prose "
+              "in order to confirm behavior at this point in time.\n") * 4
+    bigger = bigger.strip()
+    assert len(bigger.encode()) > len(marker.encode())
+    preview = hybrid._history_preview(
+        bigger, mode_policy.MODE_POLICIES["beast"].hybrid, marker)
+    assert preview is not None
+    assert len(preview.encode()) < len(bigger.encode())
+    assert 'id="' in preview
+    assert "[sutra:" in preview
+
+
+def test_short_older_assistant_message_is_previewed_and_exact(tmp_path, monkeypatch):
+    cfg = _cfg(monkeypatch, "beast", SUTRA_PROMPT_KEEP_LAST=0)
+    handle, retain = _store(tmp_path)
+    short = ("Note that the earlier assistant summary explains the current state "
+             "in order to keep the reader oriented at this point in time. " * 3).strip()
+    assert len(short.encode()) > len(hybrid._reserved_marker(0).encode())
+    request = {"model": "m", "messages": [
+        {"role": "assistant", "content": short},
+        {"role": "user", "content": "continue from here"},
+    ]}
+    decision = hybrid.optimize_request(request, cfg=cfg, retain=retain,
+                                       min_saving_percent=0)
+    assert decision.changed and decision.request is not None
+    content = decision.request["messages"][0]["content"]
+    assert 'id="' in content and len(content.encode()) < len(short.encode())
+    marker_id = content.split('id="', 1)[1].split('"', 1)[0]
+    entry = handle.get(marker_id)
+    assert entry.status == "ok"
+    assert handle.read_bytes(entry.entry).decode("utf-8") == short
+
+
+def test_history_preview_keeps_salient_failure_line(tmp_path, monkeypatch):
+    cfg = _cfg(monkeypatch, "aggressive", SUTRA_PROMPT_KEEP_LAST=0)
+    handle, retain = _store(tmp_path)
+    before = "\n".join(
+        f"Note that this older assistant analysis reviews step {i} in order "
+        f"to confirm behavior." for i in range(20))
+    after = "\n".join(
+        f"Note that this older assistant analysis reviews step {i} in order "
+        f"to confirm behavior." for i in range(20, 40))
+    old = (before
+           + "\nERROR: unique_failure_detail shows the failing check\n"
+           + after)
+    request = {"model": "m", "messages": [
+        {"role": "assistant", "content": old},
+        {"role": "user", "content": "continue from here"},
+    ]}
+    decision = hybrid.optimize_request(request, cfg=cfg, retain=retain,
+                                       min_saving_percent=0)
+    assert decision.changed and decision.request is not None
+    content = decision.request["messages"][0]["content"]
+    assert "ERROR: unique_failure_detail shows the failing check" in content
+    assert 'id="' in content
+    marker_id = content.split('id="', 1)[1].split('"', 1)[0]
+    entry = handle.get(marker_id)
+    assert entry.status == "ok"
+    assert handle.read_bytes(entry.entry).decode("utf-8") == old
+
+
+def test_prose_saving_is_kept_when_preview_would_not_be_smaller(
+        tmp_path, monkeypatch):
+    cfg = _cfg(monkeypatch, "beast", SUTRA_PROMPT_KEEP_LAST=0)
+    _handle, retain = _store(tmp_path)
+    line = ("Note that in order to confirm behavior at this point in time, "
+            "simply put we verify the result.")
+    prose_only = (line + "\n" + line).strip()
+    request = {"model": "m", "messages": [
+        {"role": "assistant", "content": prose_only},
+        {"role": "user", "content": "continue"},
+    ]}
+    decision = hybrid.optimize_request(request, cfg=cfg, retain=retain,
+                                       min_saving_percent=0)
+    assert decision.changed and decision.request is not None
+    content = decision.request["messages"][0]["content"]
+    assert len(content.encode()) < len(prose_only.encode())
+    assert "[sutra:" not in content, "a larger preview must not replace prose saving"
+
+
+def test_tool_catalog_compacts_nested_descriptions_and_preserves_structure(
+        monkeypatch):
+    cfg = _cfg(monkeypatch, "aggressive")
+    verbose = ("Note that this %s description explains the field in order to "
+               "confirm behavior at this point in time without guessing.")
+    schema = {
+        "type": "object",
+        "title": verbose % "schema",
+        "properties": {
+            "path": {
+                "type": "string",
+                "title": "PathTitle",
+                "description": verbose % "path",
+                "enum": ["/etc/hosts"],
+            },
+            "limit": {
+                "type": "integer",
+                "default": 200,
+                "description": verbose % "limit",
+            },
+            "options": {
+                "type": "object",
+                "properties": {
+                    "follow": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": verbose % "follow",
+                    },
+                },
+                "required": ["follow"],
+                "description": verbose % "options",
+            },
+            "filters": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "pattern": {
+                            "type": "string",
+                            "description": verbose % "pattern",
+                        },
+                    },
+                },
+            },
+        },
+        "required": ["path", "limit"],
+        "additionalProperties": False,
+    }
+    flat_schema = {
+        "type": "object",
+        "properties": {
+            "query": {
+                "type": "string",
+                "description": verbose % "query",
+            },
+        },
+        "required": ["query"],
+    }
+    request = {
+        "model": "m",
+        "tools": [
+            {"type": "function", "function": {
+                "name": "read_file",
+                "description": verbose % "tool",
+                "parameters": copy.deepcopy(schema),
+            }},
+            {"name": "search", "description": verbose % "search",
+             "input_schema": copy.deepcopy(flat_schema)},
+        ],
+        "messages": [{"role": "user", "content": "task"}],
+    }
+    decision = hybrid.optimize_request(request, cfg=cfg,
+                                       min_saving_percent=0)
+    assert decision.changed and decision.request is not None
+    applied = {item["layer"] for item in decision.layers if item.get("applied")}
+    assert "tool_catalog" in applied
+    out = decision.request
+    assert _strip_descriptions(out["tools"][0]["function"]["parameters"]) == \
+        _strip_descriptions(schema)
+    assert _strip_descriptions(out["tools"][1]["input_schema"]) == \
+        _strip_descriptions(flat_schema)
+    assert out["tools"][0]["function"]["parameters"]["title"] == \
+        schema["title"], "title is not compacted"
+    assert out["tools"][0]["function"]["parameters"]["properties"]["path"]["enum"] == \
+        ["/etc/hosts"]
+    assert out["tools"][0]["function"]["parameters"]["properties"]["limit"]["default"] == 200
+    assert out["tools"][0]["function"]["parameters"]["required"] == ["path", "limit"]
+    assert out["tools"][1]["input_schema"]["properties"]["query"]["description"] != \
+        flat_schema["properties"]["query"]["description"]
+    assert list(out["tools"][0]["function"]["parameters"]["properties"]) == \
+        list(schema["properties"])
+    again = hybrid.optimize_request(out, cfg=cfg, min_saving_percent=0)
+    assert not again.changed
+
+
+def test_tool_history_trims_results_beyond_request_cap_and_restores(
+        tmp_path, monkeypatch):
+    cfg = _cfg(monkeypatch, "balanced", SUTRA_PROMPT_KEEP_LAST=2)
+    handle, retain = _store(tmp_path)
+    messages = []
+    originals = {}
+    for index in range(12):
+        body = (f"tool result {index}\n"
+                + "line of output that the model has already read\n" * 80)
+        originals[index] = body
+        messages.append({"role": "user", "content": f"asked {index}"})
+        messages.append({"role": "tool", "tool_call_id": f"c{index}",
+                         "content": body})
+    messages.append({"role": "user", "content": "current task"})
+    messages.append({"role": "assistant", "content": "working on it"})
+    request = {"model": "m", "messages": messages}
+    decision = hybrid.optimize_request(request, cfg=cfg, retain=retain,
+                                       min_saving_percent=0)
+    assert decision.changed and decision.request is not None
+    applied = {item["layer"] for item in decision.layers if item.get("applied")}
+    assert "tool_history" in applied
+    out = decision.request["messages"]
+    assert out[-2]["content"] == "current task"
+    assert out[-1]["content"] == "working on it"
+    for index in range(12):
+        item = out[1 + index * 2]
+        assert item["role"] == "tool"
+        assert item["tool_call_id"] == f"c{index}"
+        assert prompt.NOTICE_PREFIX in item["content"]
+        marker_ids = prompt._recovery_ids(item["content"])
+        assert marker_ids, item["content"][:200]
+        marker_id = next(iter(marker_ids))
+        entry = handle.get(marker_id)
+        assert entry.status == "ok"
+        assert handle.read_bytes(entry.entry).decode("utf-8") == originals[index]
+        assert out[index * 2]["content"] == f"asked {index}"
+    again = hybrid.optimize_request(decision.request, cfg=cfg, retain=retain,
+                                    min_saving_percent=0)
+    assert not again.changed
+
+
+def test_tool_history_is_disabled_without_a_retainer(monkeypatch):
+    cfg = _cfg(monkeypatch, "balanced", SUTRA_PROMPT_KEEP_LAST=2)
+    messages = []
+    for index in range(12):
+        body = (f"tool result {index}\n"
+                + "line of output that the model has already read\n" * 80)
+        messages.append({"role": "user", "content": f"asked {index}"})
+        messages.append({"role": "tool", "tool_call_id": f"c{index}",
+                         "content": body})
+    messages.append({"role": "user", "content": "current task"})
+    messages.append({"role": "assistant", "content": "working on it"})
+    request = {"model": "m", "messages": messages}
+    decision = hybrid.optimize_request(request, cfg=cfg, retain=None,
+                                       min_saving_percent=0)
+    assert not decision.changed
+
+
+def test_tool_history_respects_protocol_message_groups(tmp_path, monkeypatch):
+    cfg = _cfg(monkeypatch, "beast", SUTRA_PROMPT_KEEP_LAST=1)
+    _handle, retain = _store(tmp_path)
+    body = "line of output that the model has already read\n" * 80
+    messages = [
+        {"role": "tool", "tool_call_id": "c0", "content": "old " + body},
+        {"role": "tool", "tool_call_id": "c1", "content": "recent " + body},
+        {"role": "tool", "tool_call_id": "c2", "content": "newest " + body},
+    ]
+    request = {"model": "m", "messages": messages}
+    decision = hybrid.optimize_request(
+        request, cfg=cfg, retain=retain, min_saving_percent=0,
+        _message_groups=[0, 2, 2], _message_count=3)
+    assert decision.changed and decision.request is not None
+    out = decision.request["messages"]
+    assert out[0]["content"] != messages[0]["content"]
+    assert out[1]["content"] == messages[1]["content"]
+    assert out[2]["content"] == messages[2]["content"]
+
+
+def test_tool_history_respects_cache_guard(tmp_path, monkeypatch):
+    cfg = _cfg(monkeypatch, "balanced", SUTRA_PROMPT_KEEP_LAST=2,
+               SUTRA_PROMPT_MIN_MESSAGE_BYTES=8192)
+    _handle, retain = _store(tmp_path)
+    messages = []
+    for index in range(12):
+        body = (f"tool result {index}\n"
+                + "line of output that the model has already read\n" * 80)
+        messages.append({"role": "user", "content": f"asked {index}"})
+        messages.append({"role": "tool", "tool_call_id": f"c{index}",
+                         "content": body})
+    messages.append({"role": "user", "content": "current task"})
+    messages.append({"role": "assistant", "content": "working on it"})
+    request = {"model": "m", "messages": messages}
+    cold = hybrid.optimize_request(request, cfg=cfg, retain=retain,
+                                   min_saving_percent=0)
+    warm = hybrid.optimize_request(request, cfg=cfg, retain=retain,
+                                   min_saving_percent=0,
+                                   cached_prefix_tokens=10_000_000)
+    assert cold.changed
+    assert not warm.changed

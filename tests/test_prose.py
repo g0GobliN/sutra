@@ -166,3 +166,35 @@ def test_hybrid_instructions_layer_preserves_fenced_system_whitespace(monkeypatc
     assert decision.changed
     assert fenced in decision.request["system"]
     assert decision.request["system"].split(fenced, 1)[0] != prose_lines
+
+
+def test_hybrid_instructions_layer_compacts_nested_text_blocks(monkeypatch):
+    hybrid = plugin_module("hybrid")
+    config = plugin_module("config")
+    monkeypatch.setenv("SUTRA_MODE", "beast")
+    monkeypatch.setenv("SUTRA_ENABLED", "1")
+    monkeypatch.setenv("SUTRA_PROMPT", "1")
+    monkeypatch.setenv("SUTRA_PROMPT_MIN_REQUEST_BYTES", "0")
+    monkeypatch.setenv("SUTRA_PROMPT_MIN_MESSAGE_BYTES", "64")
+    monkeypatch.setenv("SUTRA_PROMPT_MIN_SAVING_PERCENT", "0")
+    verbose = _verbose_lines(20)
+    image = {"type": "image", "source": {"type": "base64", "data": "AAAA"}}
+    system = [
+        {"type": "text", "text": verbose},
+        image,
+        {"type": "container", "content": [
+            {"type": "text", "text": verbose},
+            {"type": "text", "text": "```\nkeep   this  spacing\n```"},
+        ]},
+    ]
+    decision = hybrid.optimize_request(
+        {"model": "m", "system": system,
+         "messages": [{"role": "user", "content": "task"}]},
+        cfg=config.resolve(), min_saving_percent=0)
+    assert decision.changed and decision.request is not None
+    out = decision.request["system"]
+    assert out[0]["text"] != verbose and len(out[0]["text"]) < len(verbose)
+    assert out[1] == image
+    assert out[2]["type"] == "container"
+    assert out[2]["content"][0]["text"] != verbose
+    assert out[2]["content"][1]["text"] == "```\nkeep   this  spacing\n```"

@@ -112,28 +112,32 @@ unless the caller supplies `Pricing` and requests currency accounting through
 - `enabled: bool = False`
 - `layers: tuple[str, ...]` (ordered allowed layers; the canonical order is
   `tool_results`, `instructions`, `tool_catalog`, `assistant_history`,
-  `memory`, `policy`)
+  `tool_history`, `memory`, `policy`)
 - `min_layer_ratio: float = 0.05` — a layer candidate must save at least this
   share of the layer's evaluated bytes/tokens (0.0 accepts any positive saving)
 - `min_layer_bytes: int = 64` — minimum absolute saving before a layer is worth
   a rewrite
-- `max_rounds: int = 5` — maximum greedy iterations per request; each active mode sets 5 so all five layers fit within the bound and each layer still applies at most once for idempotence
+- `max_rounds: int = 5` — maximum greedy iterations per request; active modes set 6 so all six hybrid layers fit within the bound and each layer still applies at most once for idempotence
 - `max_history_messages: int = 8` — maximum older assistant messages evaluated
   (also the item bound for memory entries)
 - `history_min_bytes: int = 4096` — assistant message size floor
 - `preview_head: int = 768`, `preview_tail: int = 384` — preview sizes for
-  recoverable history/memory elision
+  recoverable history elision
+- `extra_tool_min_bytes: int = 0`, `extra_tool_max_messages: int = 0`,
+  `extra_tool_preview_head: int = 0`, `extra_tool_preview_tail: int = 0` —
+  thresholds for the additional recoverable `tool_history` layer; zero
+  disables it in `off`
 - `cache_guard: bool = True` — charge the cached-prefix invalidation penalty
   when cache state is supplied
 - `policy_inject: bool = False` — whether the controller may insert cost-policy
   guidance when no frozen host section exists
 
-| Mode | Layers | Min ratio | Min bytes | Max rounds | Max history msgs | History min bytes | Preview head/tail | Cache guard | Policy inject |
-|---|---|---:|---:|---:|---:|---:|---|---|---|
-| `off` | disabled | n/a | n/a | 0 | 0 | n/a | n/a | n/a | n/a |
-| `balanced` | instructions, tool_catalog, assistant_history, memory, policy (plus tool_results through `prompt.prepare`) | 0.05 | 64 | 5 | 8 | 4096 | 768 / 384 | true | false |
-| `aggressive` | same | 0.02 | 32 | 5 | 24 | 1024 | 512 / 256 | true | false |
-| `beast` | same | 0.0 | 16 | 5 | 64 | 512 | 320 / 160 | true | false |
+| Mode | Layers | Min ratio | Min bytes | Max rounds | Max history msgs | History min bytes | History preview head/tail | Extra tool min bytes / max msgs | Extra tool preview head/tail | Cache guard | Policy inject |
+|---|---|---:|---:|---:|---:|---:|---|---|---|---|---|
+| `off` | disabled | n/a | n/a | 0 | 0 | n/a | n/a | 0 / 0 | 0 / 0 | n/a | n/a |
+| `balanced` | instructions, tool_catalog, assistant_history, tool_history, memory, policy (plus tool_results through `prompt.prepare`) | 0.05 | 64 | 6 | 32 | 256 | 384 / 192 | 512 / 64 | 384 / 192 | true | false |
+| `aggressive` | same | 0.02 | 32 | 6 | 64 | 128 | 256 / 128 | 256 / 128 | 256 / 128 | true | false |
+| `beast` | same | 0.0 | 16 | 6 | 128 | 64 | 192 / 96 | 128 / 256 | 192 / 96 | true | false |
 
 `off` has `enabled=False` and an empty layer tuple. `legacy_policy()` also
 returns `HybridPolicy(enabled=False)` so existing `SUTRA_SEARCH` installations
@@ -155,11 +159,12 @@ mutation surface; anything not listed is preserved byte-identically.
 | # | Layer | Scope | Allowed mutation | Protection and recovery |
 |---|---|---|---|---|
 | 1 | `tool_results` | Older recoverable tool results in `messages`/`input` shapes, outside `keep_last` | Existing `prompt.prepare` trimming, duplicate collapse and marker retention | Existing `RequestStagePolicy` caps, citation/dependency protection, `preserve.preservation_ok`, store `retain`; newest messages, system/user/assistant text untouched; JSON valid and type-preserving; patches untouched |
-| 2 | `instructions` | Top-level `system` / `instructions` and `role` system/developer messages in `messages`/`input` shapes | Deterministic terse-prose compaction of text blocks only; no head/tail elision in v1 | Role distinctions preserved; non-text blocks preserved in place; `preserve.preservation_ok`; code fences, inline code, URLs, paths, numbers and identifiers survive; wording-only rewrite omits nothing and carries no marker |
-| 3 | `tool_catalog` | `tools[]` descriptions: OpenAI nested `function.description`, Anthropic flat `description` | `language.compress_tool_description` / `prose.py` wording compaction on the description string only | Tool names, parameters, JSON schemas, `required`, `enum`, `default` and all other keys untouched; `preserve.preservation_ok`; candidate must be smaller and idempotent |
-| 4 | `assistant_history` | Older assistant messages outside `keep_last`, above `history_min_bytes`, up to `max_history_messages` | Prose wording compaction, then recoverable head/tail/salient preview with marker for long messages | Never user or system messages; skip messages containing `tool_calls` / `function_call`; protect recovery ids and distinctive tokens referenced by later messages; fenced blocks stay intact and cuts never cross a fence; metadata/keys/container shape preserved; `retain` refusal leaves message byte-identical |
-| 5 | `memory` | `memory`, `memories`, `memory_entries` string entries or dict `content`/`text` entries; `role: memory` messages if present | Prose compaction; recoverable preview with marker for oversized string entries when a retainer is supplied | Bounded to `max_history_messages` entries; dict keys, types and non-text fields untouched; `preserve.preservation_ok`; `retain` refusal leaves entry unchanged |
-| 6 | `policy` | Cost-policy guidance section | Insert terse-output and YAGNI/minimal-code guidance when the conditional benefit gate passes, or report an existing host-frozen section | Idempotent via the literal `"SUTRA cost policy"` marker; mode-scoped; never in `off`; retains existing safety floor and host/user/repository precedence; added tokens and cache cost counted; no insertion when net benefit is not positive |
+| 2 | `instructions` | Top-level `system` / `instructions` and `role` system/developer messages in `messages`/`input` shapes, including nested text blocks | Deterministic terse-prose compaction of string text and `text` fields only; no head/tail elision in v1 | Role distinctions preserved; non-text blocks preserved in place; `preserve.preservation_ok`; code fences, inline code, URLs, paths, numbers and identifiers survive; wording-only rewrite omits nothing and carries no marker |
+| 3 | `tool_catalog` | Top-level tool descriptions (OpenAI nested `function.description`, Anthropic flat `description`) and string `description` fields nested in `parameters` / `input_schema` dicts and lists | `language.compress_tool_description` / `prose.py` wording compaction on description strings only | Tool names, schema structure, `title`, `parameters`, `required`, `enum`, `default`, types, order and all other keys untouched; `preserve.preservation_ok`; candidate must be smaller and idempotent |
+| 4 | `assistant_history` | Older assistant messages outside `keep_last`, at least `history_min_bytes` (256/128/64), up to `max_history_messages` (32/64/128) | Prose wording compaction, then recoverable head/tail/salient preview with marker when strictly smaller; preview sizes shrink toward a marker-only copy for short/medium messages | Never user or system messages; skip messages containing `tool_calls` / `function_call`; protect recovery ids and distinctive tokens referenced by later messages (trailing sentence punctuation is ignored for ordinary words while dotted names remain protected); fenced blocks are never previewed; metadata/keys/container shape preserved; `retain` refusal leaves message byte-identical |
+| 5 | `tool_history` | Older tool results in `messages`/`input` shapes that the mode's `RequestStagePolicy` cap left untouched, outside `keep_last`, using `prompt.prepare` with extra-tool thresholds (512/64, 256/128, 128/256) and smaller previews | Additional recoverable `prompt.prepare` pass when a retainer is callable; no-op without a retainer | Reuses `prompt.prepare` citation/dependency protection, duplicate collapse, value ordering, `NOTICE_PREFIX` idempotence and retention; newest `keep_last` messages and non-tool fields unchanged; candidate must be strictly smaller |
+| 6 | `memory` | `memory`, `memories`, `memory_entries` string entries or dict `content`/`text` entries; `role: memory` messages if present | Prose compaction; recoverable preview with marker for oversized string entries when a retainer is supplied | Bounded to `max_history_messages` entries; dict keys, types and non-text fields untouched; `preserve.preservation_ok`; `retain` refusal leaves entry unchanged |
+| 7 | `policy` | Cost-policy guidance section | Insert terse-output and YAGNI/minimal-code guidance when the conditional benefit gate passes, or report an existing host-frozen section | Idempotent via the literal `"SUTRA cost policy"` marker; mode-scoped; never in `off`; retains existing safety floor and host/user/repository precedence; added tokens and cache cost counted; no insertion when net benefit is not positive |
 
 ### 5.1 Tool results
 
@@ -171,22 +176,24 @@ savings floor is enforced on the final request, not once per layer.
 ### 5.2 Instructions
 
 The controller locates top-level `system`/`instructions` and `role` system or
-developer messages in `messages`/`input`, including content-block lists. Only
-string text or `text` fields in text blocks are candidates; all other blocks
-(images, tool definitions, signatures, cache control) keep position and
-metadata. The layer applies `prose.py`, re-validates with
+developer messages in `messages`/`input`, including content-block lists and
+nested lists/dicts. Only top-level strings and string `text` fields in text
+blocks are candidates; all other blocks (images, tool definitions, signatures,
+cache control) keep position and metadata. The layer applies `prose.py`, re-validates with
 `preserve.preservation_ok`, and accepts only a strictly smaller idempotent
 candidate. Instructions get no head/tail elision or marker in v1; any future
 lossy form would require `retain` and a marker.
 
 ### 5.3 Tool catalog
 
-Each string tool description runs deterministic prose compaction and the
-preservation gate. Names, parameter objects, JSON schema keys (`required`,
-`enum`, `default`, `type`, nesting, ordering) and unknown keys are never
-rewritten; tools without a string description are skipped. The candidate must
-reduce bytes and tokens and survive a second pass unchanged. This is the first
-caller of `language.compress_tool_description` and adds no tool semantics.
+Each top-level tool description and every string value under a `description`
+key nested inside `parameters` or `input_schema` (dicts and lists traversed
+recursively) runs deterministic prose compaction and the preservation gate.
+Names, schema structure, title fields, JSON schema keys (`required`, `enum`,
+`default`, `type`, nesting, ordering) and unknown keys are never rewritten;
+tools without a string description are skipped. The candidate must reduce
+bytes and tokens and survive a second pass unchanged. This is the first caller
+of `language.compress_tool_description` and adds no tool semantics.
 
 ### 5.4 Assistant history
 
@@ -197,14 +204,34 @@ message is mandatory if a later assistant or user message cites its recovery id
 or quotes a distinctive token (path, symbol, dotted name, identifier-like
 token) it contains, using the same dependency logic as `prompt.py`.
 
-Wording compaction comes first. A still-large message may become a recoverable
-preview (profile head/tail plus salient lines where applicable) only when
-`retain` succeeds and the marker is smaller than what it replaces. Fenced blocks
-stay verbatim; a cut inside a fence moves to a boundary outside it, and if none
-exists the message is skipped. Non-text blocks and metadata stay put; count and
-roles never change.
+Wording compaction comes first. A message may become a recoverable preview
+(profile head/tail plus salient lines where applicable) when `retain` is
+callable and the preview, marker included, is strictly smaller than the
+wording-compacted candidate; preview head/tail sizes shrink through halves to a
+marker-only copy for short/medium messages, and a larger preview never replaces
+a prose-only saving. A fence present in the original or candidate disables
+previewing so a cut cannot split a code block. Non-text blocks and metadata
+stay put; count and roles never change. Pending markers are unique per message
+and written to the store only after the controller selects the layer and the
+final floor accepts the request.
 
-### 5.5 Memory
+### 5.5 Tool history
+
+`tool_history` is an additional bounded pass over older tool results the mode's
+`RequestStagePolicy` cap left untouched. It is a no-op unless `retain` is
+callable; without a retainer the layer changes nothing, preserving historical
+caps-only behavior. The layer calls `prompt.prepare` on a copy with
+`keep_last=cfg.prompt_keep_last`, `min_request_bytes=0`,
+`min_saving_percent=0`, the profile's `extra_tool_min_bytes`,
+`extra_tool_max_messages`, `extra_tool_preview_head` and
+`extra_tool_preview_tail`, plus adapter `_message_groups`/`_message_count`.
+Already trimmed `NOTICE_PREFIX` copies are skipped, citation/dependency
+protection and duplicate collapse are unchanged, and every changed message
+retains its `tool_call_id` and container shape. The candidate must be strictly
+smaller before the controller evaluates its layer ratio, byte floor, net
+weighted cost and cache guard.
+
+### 5.6 Memory
 
 Memory entries are scanned only in the named request fields and `role: memory`
 messages, at most `max_history_messages` per request. String entries and string
@@ -213,7 +240,7 @@ Oversized standalone strings may use a recoverable preview and marker with
 `retain`; dict keys, key set, types and non-text values never change. A refused
 retention leaves the entry byte-identical.
 
-### 5.6 Policy guidance
+### 5.7 Policy guidance
 
 The existing `policy.py` section is Hermes-only, bounded to 4,000 characters,
 and measures 406 tokens in balanced and 498 in aggressive per turn; its live
@@ -449,7 +476,7 @@ adapter paths.
 
 ### Implementation notes (2026-12-17)
 
-The shipped controller returns the extended `prompt.Decision` contract, applies each allowed layer at most once per call (so a second pass is a no-op while still clearing every positive layer the mode permits), skips recoverable assistant-history elision when a code fence is present, performs prose-only compaction for memory entries, and gates policy insertion on `inject_policy` or explicit expected-output benefit inputs. Assistant-history retention is two-phase: evaluation uses a marker placeholder of the final marker length and the store write happens only after the candidate passes layer gates and the final savings floor, so unselected or floor-refused candidates create no store entries; a partial multi-message retention failure can leave only a bounded orphan entry in the store. Measured offline benchmark details are in the companion research paper §7.1 and `bench/hybrid_stack.py`. Live behavioural and billing effects remain unmeasured.
+The shipped controller returns the extended `prompt.Decision` contract, applies each allowed layer at most once per call (so a second pass is a no-op while still clearing every positive layer the mode permits), previews short/medium assistant history when smaller and skips recoverable assistant-history preview when a code fence is present, compacts nested tool-schema descriptions without changing schema structure, trims older tool results beyond the request-stage cap through `tool_history` only when a retainer is callable, performs prose-only compaction for memory entries, and gates policy insertion on `inject_policy` or explicit expected-output benefit inputs. Assistant-history retention is two-phase: evaluation uses a unique marker placeholder of the final marker length and the store write happens only after the candidate passes layer gates and the final savings floor, so unselected or floor-refused candidates create no store entries; a partial multi-message retention failure can leave only a bounded orphan entry in the store. Measured offline benchmark details are in the companion research paper §7.1 and `bench/hybrid_stack.py`; an offline aggregate replay over 8 local Hermes sessions (281,687 `o200k_base` tokens, tool results 67.7% of tokens) is reported there without stored session content or provider billing. Live behavioural and billing effects remain unmeasured.
 
 ## 11. Risks, trade-offs and non-goals
 
