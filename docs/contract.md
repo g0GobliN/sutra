@@ -184,13 +184,13 @@ prose layers and recoverable history previews; `off` and legacy
   are `tiktoken o200k_base` measurements of payload text, not bills; the
   eight-session full-prompt aggregate is an offline measurement over local
   Hermes sessions, not provider billing or live task-quality evidence. The
-  bounded live checks cover one large-result task per host and three small
-  synthetic tasks per mode on one model, with list cost rather than subscription
-  billing and no multi-turn warm-cache measurement; broad coding-workload task
-  success has not been measured (see benchmark.md, "Not measured"). The hybrid
-  optimizer's weighted cost is a relative token objective, not provider
-  currency; broad live behavioural and billing effects of prose compaction and
-  policy guidance are unmeasured.
+  bounded live checks cover one large-result task per host, three small
+  synthetic tasks per mode for a single-turn request-wide A/B and one synthetic
+  four-turn pipeline A/B on one model, with list cost rather than subscription
+  billing; broad coding-workload task success has not been measured (see
+  benchmark.md, "Not measured"). The hybrid optimizer's weighted cost is a
+  relative token objective, not provider currency; broad live behavioural and
+  billing effects of prose compaction and policy guidance are unmeasured.
 - **Hybrid prose compaction is not byte-recoverable.** Prose fallback for
   instructions, tool descriptions, memory entries and non-preview
   assistant-history rewrites may lose filler, duplicate sentences or excess

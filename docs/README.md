@@ -57,7 +57,7 @@ need the detail behind a claim.
 | [context-intelligence.md](context-intelligence.md) | Budgeted context selection: relevance formula, exact and greedy algorithms, measured near-duplicate accuracy |
 | [accounting.md](accounting.md) | The full token and cost accounting set — formulas, fields, a worked example, enforced rules — plus the durable savings log and the `sutra stats` report over it |
 | [eval-harness.md](eval-harness.md) | Development-only eval harness: three-condition A/B/C task runner and model-free replay; not shipped in the installed wheel |
-| [ab-benchmark.md](ab-benchmark.md) | The frozen live-model A/B protocols: v1 (8 tasks, default), v2 (30 tasks) and v3 (6 large-result tasks), with measured pairs, provider-token checks and a bounded live request-wide A/B check |
+| [ab-benchmark.md](ab-benchmark.md) | The frozen live-model A/B protocols: v1 (8 tasks, default), v2 (30 tasks) and v3 (6 large-result tasks), with measured pairs, provider-token checks, a bounded single-turn request-wide A/B and a realistic four-turn pipeline A/B |
 
 ## Operations and contribution
 
