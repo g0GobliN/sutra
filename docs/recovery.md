@@ -13,20 +13,25 @@ Every retained original gets an id:
 su_0123456789abcdef0123456789abcdef
 ```
 
-`su_` plus 32 lowercase hex characters: the first 128 bits of the SHA-256 of
-the payload's UTF-8 bytes. The id is deterministic and content-addressed — the
-same payload maps to the same id — and it is not a secret or a capability
-token. The id is the only handle the model ever sees; it contains no path, no
-session and no timestamp. Requests are validated against `^su_[0-9a-f]{32}$`
-before any filesystem path is constructed, so an id cannot name a file outside
-the store. Treat ids and markers as untrusted claims; integrity is verified at
-the store/recovery boundary.
+`su_` plus 32 lowercase hex characters. Engine recovery ids are the first 128
+bits of the SHA-256 of the payload's UTF-8 bytes: deterministic and
+content-addressed, so the same payload maps to the same id. Host-retainer ids
+used by request-stage previews are keyed with a per-store local secret
+(`.sutra-host-key`) and derived as a truncated HMAC-SHA256, so the same payload
+maps to a stable opaque id on this install without exposing a raw content
+fingerprint or being derivable offline from the payload. Neither kind is a
+secret or a capability token. The id is the only handle the model ever sees; it
+contains no path, no session and no timestamp. Requests are validated against
+`^su_[0-9a-f]{32}$` before any filesystem path is constructed, so an id cannot
+name a file outside the store. Treat ids and markers as untrusted claims;
+integrity is verified at the store/recovery boundary.
 
 Ids are scoped to one Hermes profile: the store lives under
 `$HERMES_HOME/cache/sutra-store/`, and two profiles do not share it. An id
 from another profile is reported as `not_found`.
 
-Because ids are content-addressed, an id alone is not proof that the caller may
+Because an id is a deterministic handle rather than an authorization token, an id
+alone is not proof that the caller may
 read the entry. Each entry's **owners** are the non-empty session ids recorded
 on it: the writer's `session_id` in metadata plus every `session_id` in the
 `callers` trail appended when a payload is reused from another session. A
@@ -346,12 +351,13 @@ Without supplied bytes, `verify(entry)` still reads the file once itself.
 `$HERMES_HOME/cache/sutra-store/` (or `SUTRA_STORE_DIR`):
 
 ```
+.sutra-host-key   local 32-byte key for keyed host-retainer ids, 0600, no-follow
 su_<32 hex>.txt    the original, UTF-8, byte-exact, 0600
 su_<32 hex>.json   {id, created_at, original_bytes, sha256, tool, session_id, version, callers?}, 0600
 ```
 
 The metadata schema is unchanged: an entry written without a session has an
-empty `session_id`; a content-addressed reuse appends `{tool, session_id, at}`
+empty `session_id`; a reuse of an existing id appends `{tool, session_id, at}`
 to the bounded `callers` list without overwriting the writer's provenance.
 `store.get()` derives the `Entry.owners` tuple (writer first, then callers) from
 that metadata, so old metadata with only a writer `session_id` still resolves
@@ -418,15 +424,15 @@ difference is the contract, stated in the snapshot itself.
 2. Retrieval is literal and bounded: no user-supplied regex, no unbounded
    work, no execution. Case-insensitive search escapes the literal query
    before matching it.
-3. Ids are validated against the fixed format; they are content-derived, not
-   secrets or capability tokens, and no caller-supplied path reaches the
-   filesystem.
+3. Ids are validated against the fixed format; they are deterministic or
+   locally keyed handles, not secrets or capability tokens, and no
+   caller-supplied path reaches the filesystem.
 4. Entries are per-profile and readable only by the profile's user. Recovery
    additionally binds a restore to the session owners recorded on the entry:
-   ids are content-addressed, not capability tokens, so a caller session that
-   does not match an owner is denied before scope bytes are read. This is not
-   an OS-user boundary — any process running as the same user can still read
-   the store files directly (`SUTRA_STORE=0` disables retention).
+   ids are handles, not capability tokens, so a caller session that does not
+   match an owner is denied before scope bytes are read. This is not an OS-user
+   boundary — any process running as the same user can still read the store
+   files directly (`SUTRA_STORE=0` disables retention).
 5. Errors never include file contents or filesystem paths; storage paths are
    not exposed to the model. A `denied` envelope returns only the status,
    `content_note`, the marker's id and a note naming the refusal, never content,
