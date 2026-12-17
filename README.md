@@ -101,7 +101,7 @@ sutra setup
 | aggressive | 102,541 -> 36,717 | 21,798 -> 8,768 | 59.8% | + smaller previews |
 | beast | 102,541 -> 35,155 | 21,798 -> 8,447 | 61.2% | + smaller previews |
 
-<p><sub>Reproduce with <code>python bench/hybrid_stack.py --json</code>. User task, tool schema structure and fenced code stayed intact; all 17 marker recoveries were exact. An offline aggregate replay over 8 local Hermes sessions (281,687 <code>o200k_base</code> tokens) recorded tool results as 67.7% of tokens; session bodies, system prompts and tool catalogs were not stored, and this is a tokenizer measurement, not provider billing or live task evidence. Live task correctness and billing remain unmeasured; see <a href="docs/hybrid-optimizer-design.md">design</a>.</sub></p>
+<p><sub>Reproduce with <code>python bench/hybrid_stack.py --json</code>. User task, tool schema structure and fenced code stayed intact; all 17 marker recoveries were exact. Live task correctness and billing remain unmeasured; see <a href="docs/hybrid-optimizer-design.md">design</a>.</sub></p>
 
 ### Offline deterministic benchmark
 
