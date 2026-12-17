@@ -29,7 +29,6 @@ DOCS_ONLY_PATHS = [
     "SECURITY.md",
     "GLOSSARY.md",
     "LICENSE",
-    "public/logo.svg",
     ".github/ISSUE_TEMPLATE/bug_report.yml",
     ".github/PULL_REQUEST_TEMPLATE.md",
     ".github/CODEOWNERS",
@@ -45,6 +44,7 @@ CODE_PATHS = [
     "opencode_plugin.js",
     ".github/workflows/ci.yml",
     ".github/dependabot.yml",
+    "public/logo/sutra-logo.png",
     "unknown/file.bin",
 ]
 

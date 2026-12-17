@@ -33,7 +33,6 @@ DOCUMENTATION_EXACT = frozenset({
 })
 DOCUMENTATION_PREFIXES = (
     "docs/",
-    "public/",  # README/site images; not packaged in the wheel or sdist
     ".github/ISSUE_TEMPLATE/",
 )
 DEPENDENCY_FILES = frozenset({
