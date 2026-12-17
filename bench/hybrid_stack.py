@@ -65,6 +65,24 @@ def build_request() -> dict:
         + filler
         + "\nConfiguration key lives in config/runtime.yaml at max_workers.\n"
         + filler)
+    previewed_old = (
+        "[sutra: request copy · 9,000 bytes were removed from the middle of "
+        "this older tool result; call sutra_restore with the id below]\n"
+        + _verbose("previewedbody", 80)
+        + '\n[sutra: partial · 10 bytes elided · id="prev0001"]')
+    single_line_cited = (
+        "single-line tool output " + ("x" * 240)
+        + " points at src/single/line/module.py inside run_single "
+        + ("y" * 240))
+    oversized_fence = (
+        _verbose("fencehead", 4)
+        + "\n```python\n"
+        + "\n".join(
+            f"value_{i} = compute({i})" + (
+                "  # src/oversized/fence.py" if i == 60 else "")
+            for i in range(120))
+        + "\n```\n"
+        + _verbose("fencetail", 4))
     messages = [
         {"role": "assistant", "content": assistant_old},
         {"role": "assistant", "content": assistant_fenced},
@@ -74,9 +92,14 @@ def build_request() -> dict:
         {"role": "assistant", "content": assistant_medium},
         {"role": "assistant", "content": assistant_cited},
         {"role": "tool", "tool_call_id": "cited1", "content": tool_cited},
+        {"role": "tool", "tool_call_id": "previewed1", "content": previewed_old},
+        {"role": "tool", "tool_call_id": "single1",
+         "content": single_line_cited},
+        {"role": "assistant", "content": oversized_fence},
         {"role": "user", "content":
          "Check config/runtime.yaml and old0001, inspect src/engine/core.py "
-         "and compute_cached and resolve_cache."},
+         "and compute_cached and resolve_cache; also check "
+         "src/single/line/module.py, run_single and src/oversized/fence.py."},
     ]
     for i in range(10):
         messages.append({
@@ -107,7 +130,8 @@ def build_request() -> dict:
         "callers and avoid reformatting values at this point in time.")
     return {
         "model": "benchmark",
-        "system": _verbose("instruction", 120),
+        "system": ("# Operating rules\nAlways preserve exact bytes; never "
+                   "guess.\n## Details\n" + _verbose("instruction", 120)),
         "tools": [{"type": "function", "function": {
             "name": "read_file",
             "description": top_description,
@@ -203,6 +227,21 @@ def _changed_descriptions(before, after, prefix=""):
     return changed
 
 
+def _restores_exact(handle, prompt_module, text, original):
+    if not isinstance(text, str) or not isinstance(original, str):
+        return False
+    for entry_id in prompt_module._recovery_ids(text):
+        lookup = handle.get(entry_id)
+        if lookup.status != "ok":
+            continue
+        try:
+            if handle.read_bytes(lookup.entry) == original.encode("utf-8"):
+                return True
+        except Exception:
+            continue
+    return False
+
+
 def _tokens(text: str):
     try:
         import tiktoken
@@ -236,6 +275,12 @@ def main(argv=None) -> int:
     baseline_bytes = len(before_text.encode("utf-8"))
     rows = []
     estimator = "unavailable"
+    repreview_index = _message_index(
+        request["messages"], "tool", 'id="prev0001"')
+    single_line_index = _message_index(
+        request["messages"], "tool", "src/single/line/module.py")
+    oversized_fence_index = _message_index(
+        request["messages"], "assistant", "src/oversized/fence.py")
     for mode in MODES:
         with tempfile.TemporaryDirectory(prefix="sutra-hybrid-bench-") as tmp:
             handle = store_mod.Store(store_mod.StoreConfig(directory=tmp))
@@ -246,9 +291,14 @@ def main(argv=None) -> int:
             output = decision.request if decision.changed else request
             out_text = json.dumps(output, ensure_ascii=False, sort_keys=True)
             after_bytes = len(out_text.encode("utf-8"))
-            before_tokens, estimator = _tokens(before_text)
-            after_tokens, _ = _tokens(out_text)
             import re
+            # Marker ids are keyed per local store; normalize them to one
+            # fixed same-length placeholder so token counts stay reproducible.
+            fixed_id = "su_1b32c28cb38c05480eccc1bd60ff9702"
+            stable_before = re.sub(r"su_[0-9a-f]{32}", fixed_id, before_text)
+            stable_after = re.sub(r"su_[0-9a-f]{32}", fixed_id, out_text)
+            before_tokens, estimator = _tokens(stable_before)
+            after_tokens, _ = _tokens(stable_after)
             ids = sorted(set(re.findall(r'id=\\"?(su_[0-9a-f]{32})\\"?', out_text)))
             recovered = 0
             for rid in ids:
@@ -304,6 +354,53 @@ def main(argv=None) -> int:
                 "cited_tool_line_visible": (
                     not decision.changed or cited_tool is None
                     or "config/runtime.yaml" in output["messages"][cited_tool]["content"]),
+                "instructions_previewed": (
+                    not decision.changed
+                    or (prompt.NOTICE_PREFIX in output.get("system", "")
+                        and len(output["system"].encode("utf-8"))
+                        < len(request["system"].encode("utf-8")))),
+                "instructions_restored_exact": (
+                    not decision.changed
+                    or _restores_exact(handle, prompt, output.get("system", ""),
+                                       request["system"])),
+                "instructions_directive_visible": (
+                    not decision.changed
+                    or ("# Operating rules" in output.get("system", "")
+                        and "Always preserve exact bytes" in output.get("system", ""))),
+                "repreview_shrunk": (
+                    not decision.changed or repreview_index is None
+                    or (prompt.NOTICE_PREFIX
+                        in output["messages"][repreview_index]["content"]
+                        and len(output["messages"][repreview_index]["content"].encode())
+                        < len(request["messages"][repreview_index]["content"].encode()))),
+                "repreview_marker_preserved": (
+                    not decision.changed or repreview_index is None
+                    or '[sutra: partial · 10 bytes elided · id="prev0001"]'
+                    in output["messages"][repreview_index]["content"]),
+                "single_line_cited_visible": (
+                    not decision.changed or single_line_index is None
+                    or ("src/single/line/module.py"
+                        in output["messages"][single_line_index]["content"]
+                        and len(output["messages"][single_line_index]["content"].encode())
+                        < len(request["messages"][single_line_index]["content"].encode()))),
+                "single_line_cited_restored_exact": (
+                    not decision.changed or single_line_index is None
+                    or _restores_exact(
+                        handle, prompt,
+                        output["messages"][single_line_index]["content"],
+                        request["messages"][single_line_index]["content"])),
+                "oversized_fence_closed_and_cited": (
+                    not decision.changed or oversized_fence_index is None
+                    or (output["messages"][oversized_fence_index]["content"].count("```") >= 2
+                        and output["messages"][oversized_fence_index]["content"].count("```") % 2 == 0
+                        and "src/oversized/fence.py"
+                        in output["messages"][oversized_fence_index]["content"])),
+                "oversized_fence_restored_exact": (
+                    not decision.changed or oversized_fence_index is None
+                    or _restores_exact(
+                        handle, prompt,
+                        output["messages"][oversized_fence_index]["content"],
+                        request["messages"][oversized_fence_index]["content"])),
             })
     report = {
         "method": "deterministic offline request-level measurement; no provider call or billing claim",
