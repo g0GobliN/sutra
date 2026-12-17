@@ -116,14 +116,14 @@ sutra-tui
 
 <p>Aggregate measurement over eight local Hermes sessions with host system prompts and tool catalogs, deterministic offline <code>o200k_base</code> token count; not provider billing or live task-quality evidence. Baseline: content 393,028 tokens, rich 418,184 tokens. Content-only excludes protocol metadata; rich includes <code>tool_calls</code> metadata. Opaque keyed marker ids can shift token counts by a few tokens between local stores.</p>
 
-| Mode | Content-only saved | Rich saved |
-|---|---:|---:|
-| `off` | 0.00% | 0.00% |
-| `balanced` | 68.24% | 64.13% |
-| `aggressive` | 69.60% | 65.41% |
-| `beast` | 70.56% | 66.32% |
+| Mode | Content-only saved | Rich saved | System tokens after | Catalog tokens after |
+|---|---:|---:|---:|---:|
+| `off` | 0.00% | 0.00% | 58,499 | 52,786 |
+| `balanced` | 68.24% | 64.13% | 780 | 15,036 |
+| `aggressive` | 69.60% | 65.41% | 772 | 15,036 |
+| `beast` | 70.56% | 66.32% | 440 | 15,036 |
 
-The same pass compacts system prompts from 58,499 tokens to roughly 0.4–0.8k and tool catalogs from 52,786 to 15,036 tokens; opaque keyed marker ids shift token counts slightly between runs.
+The system and catalog columns are from one measured run; opaque keyed marker ids shift system-prompt tokens between runs, while all active modes land on the same catalog count because they apply the same 16/8-byte description caps.
 
 - **Fresh preview restore bytes verified against the stored original:** 319/319 `balanced`, 325/325 `aggressive`, 330/330 `beast` — 0 mismatches, 0 missing.
 - **Instruction preview restore exact:** 8/8 in each active mode; 0 mismatches, 0 missing.

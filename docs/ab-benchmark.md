@@ -636,7 +636,9 @@ reasoning and returned no final answer; a retry at `max_tokens=400` answered
 correctly. All 12 task-mode cells were therefore correct after the retry.
 
 - Paid calls: 12 primary calls plus 1 retry = 13; total provider list cost
-  $0.00623677 ($0.00601920 for the 12 primary calls).
+  $0.00623677 ($0.00601920 for the 12 primary calls). The retry spent 1,146
+  prompt tokens (1,024 cached, 122 billed) and 327 output tokens, adding
+  $0.00021757 list cost.
 - Recovery: each active-mode task/mode cell restored 7/7 markers exactly; `off`
   writes none. First calls reported 0 cached tokens; the retry reported 1,024
   cached tokens.

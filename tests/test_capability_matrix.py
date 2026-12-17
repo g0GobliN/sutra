@@ -68,6 +68,17 @@ def test_matrix_counts_and_shape(regenerated_matrix):
     assert set(data["counts"]) <= VALID_STATUSES
 
 
+def test_tool_catalog_description_caps_match_mode_policy():
+    import mode_policy
+
+    data = json.loads(MATRIX_JSON.read_text(encoding="utf-8"))
+    cap = next(c for c in data["capabilities"] if c["id"] == "hybrid-tool-catalog")
+    for mode in ("balanced", "aggressive", "beast"):
+        hybrid = mode_policy.MODE_POLICIES[mode].hybrid
+        pair = f"{hybrid.top_description_cap}/{hybrid.nested_description_cap}"
+        assert pair in cap["what_full"], (mode, pair, cap["what_full"])
+
+
 def test_every_cell_has_valid_status_and_evidence(regenerated_matrix):
     data = regenerated_matrix
     capabilities = data["capabilities"]
