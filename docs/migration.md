@@ -59,12 +59,13 @@ exposes the full outbound request: Hermes `llm_request`, the HTTP proxy,
 (`SUTRA_OPENCODE_SPOKEN_TEXT=1`). No separate switch is required; `off` and
 legacy `SUTRA_SEARCH` installations keep it disabled.
 
-The controller composes recoverable tool-result trimming with preserve-gated
-prose compaction of instructions, tool-schema descriptions and memory,
-recoverable assistant/tool history previews and conditional policy guidance. It
-uses relative weighted token costs, not provider prices, and cache-guards
-prefix-changing rewrites. Tune it through the mode profiles and the advanced
-`SUTRA_COST_WEIGHT_*` / `SUTRA_PROMPT_*` overrides described in
+The controller composes recoverable tool-result trimming with recoverable
+instruction previews or preserve-gated instruction/tool-description/memory
+prose compaction, recoverable assistant/tool history previews (including
+re-preview, citation-window excerpts and closed-fence excerpts) and conditional
+policy guidance. It uses relative weighted token costs, not provider prices, and
+cache-guards prefix-changing rewrites. Tune it through the mode profiles and the
+advanced `SUTRA_COST_WEIGHT_*` / `SUTRA_PROMPT_*` overrides described in
 [configuration.md](configuration.md); see
 [hybrid-optimizer-design.md](hybrid-optimizer-design.md) for the layers and
 guarantees and [contract.md](contract.md) for what is recoverable.

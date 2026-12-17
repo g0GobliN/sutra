@@ -31,7 +31,7 @@ The three projects intervene at different layers:
 | Layer | SUTRA | Caveman | Ponytail |
 |---|---|---|---|
 | Tool results sent back to the model | Deterministic compression with recoverable originals and protected-span validation | Format-specific compressors with exact recovery store (CCR), plus an optional query-aware line selector | None; no tool-result interception, request rewrite or runtime call skip |
-| Outbound request and prompt | Request-wide hybrid optimizer in active modes: recoverable tool-result trimming, preserve-gated prose compaction of instructions and memory, tool-catalog `$schema` stripping and description caps, recoverable history previews, cache-penalty guard, combined savings floor and conditional policy guidance (Hermes, proxy, CLI, OpenCode opt-in spoken text); bounded mode policy guidance (balanced by default) | Proxy zones, prefix-cache awareness, tool-catalog shrinking, provider levers | Prompt/skill injected into the model's instructions; levels and host-native hooks |
+| Outbound request and prompt | Request-wide hybrid optimizer in active modes: recoverable tool-result trimming, recoverable instruction previews or preserve-gated prose fallback, tool-catalog `$schema` stripping and description caps, recoverable history previews (including re-preview and bounded citation/fence excerpts), cache-penalty guard, combined savings floor and conditional policy guidance (Hermes, proxy, CLI, OpenCode opt-in spoken text); bounded mode policy guidance (balanced by default) | Proxy zones, prefix-cache awareness, tool-catalog shrinking, provider levers | Prompt/skill injected into the model's instructions; levels and host-native hooks |
 | What the model chooses to write | Not its primary control; bounded guidance only | Response-style skill and agent instructions | Core focus: "lazy senior developer" minimal-change rules |
 | Repeated work | Pre-dispatch read-only reuse with file-freshness stamps; exact-duplicate markers | Cross-turn deltas, gateway deduplication, canonical tool order, tool deferral | Prompt guidance and repository map; no runtime skip |
 | Safety mechanism | Deterministic span validation, format invariants, fail-open, bounded store, session ownership | Safety classes S0–S4, fail-closed recovery requirement, classifier rails, fail-open | Explicit never-cut prompt floor, validated by benchmark controls |
@@ -120,12 +120,13 @@ and host lifecycle adapters.
 - **SUTRA** keeps tool-result request-stage changes recoverable and extends
   active modes with a request-wide hybrid controller where the host exposes the
   request (Hermes `llm_request`, proxy rewrite, `sutra optimize-request`, and
-  OpenCode's opt-in spoken-text extension). Tool-result trimming and history
-  previews require a restorable id; prose compaction of instructions, memory
-  and tool descriptions is preserve-gated and deterministic; tool-catalog
-  `$schema` annotations are stripped and descriptions capped while schema
-  structure and other keys stay unchanged. The newest messages, user task,
-  cited results and results referred to by distinctive tokens are protected,
+  OpenCode's opt-in spoken-text extension). Tool-result trimming, history
+  previews and retained instruction previews require a restorable id; prose
+  fallback of instructions, memory and tool descriptions is preserve-gated and
+  deterministic; tool-catalog `$schema` annotations are stripped and
+  descriptions capped while schema structure and other keys stay unchanged.
+  The newest messages, user task, cited results and results referred to by
+  distinctive tokens are protected,
   `off` stays byte-identical, and the combined request must clear the mode
   savings floor and weighted-cost objective (`prompt.py`, `hybrid.py`,
   `prose.py`, `docs/contract.md`). The mode policy also provides one bounded
@@ -444,12 +445,13 @@ and stay model-free and deterministic.
   model loops.
 - **Request-wide hybrid optimizer** is implemented in active modes (`hybrid.py`,
   `prose.py`, `mode_policy.py`, `docs/hybrid-optimizer-design.md`): recoverable
-  tool-result trimming, preserve-gated instruction/memory prose compaction,
-  tool-catalog `$schema` annotation stripping and description caps, recoverable
-  older-history previews, weighted cost with cache guard, combined savings
-  floor, conditional policy guidance and host seams at Hermes, proxy, CLI and
-  OpenCode's opt-in spoken-text extension. See `docs/contract.md` and
-  `docs/optimization-model.md` for the guarantees and decision model.
+  tool-result trimming, recoverable instruction previews or preserve-gated
+  instruction/memory prose fallback, tool-catalog `$schema` annotation stripping
+  and description caps, recoverable older-history previews (with re-preview,
+  citation-window and closed-fence excerpts), weighted cost with cache guard,
+  combined savings floor, conditional policy guidance and host seams at Hermes,
+  proxy, CLI and OpenCode's opt-in spoken-text extension. See `docs/contract.md`
+  and `docs/optimization-model.md` for the guarantees and decision model.
 - **Hardened repository map** is implemented on `main`
   (`repomap.py`, `tests/test_repomap.py`): hostile path/identifier handling,
   symlink refusal, bounded output and deterministic results; the map remains

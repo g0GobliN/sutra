@@ -11,7 +11,7 @@ The SUTRA store is a bounded, permission-restricted storage system designed to r
 #### Threat Model and Limits:
 
 - **Directory Security**: The directory is ``0700``: created that way, and an existing directory is tightened to it. A directory owned by another user, a symlink, or a mode that cannot be restricted makes the store refuse to operate. Every file is ``0600`` and opened ``O_NOFOLLOW`` (data and metadata alike).
-- **Identifier Validation**: Recovery ids are content-addressed — ``su_`` plus the first 128 bits of the payload SHA-256 (32 lowercase hex digits). They are deterministic, not random, and not a secret or capability token. Every id is validated against ``^su_[0-9a-f]{32}$`` before it touches the filesystem, so a request cannot name a path. Treat ids and markers as untrusted claims; integrity is verified at the store/recovery boundary, and recovery authorizes the caller against the entry's recorded session owners before reading bytes.
+- **Identifier Validation**: Recovery ids use ``su_`` plus 32 lowercase hex digits. Engine ids are content-addressed from the payload SHA-256; host-retainer ids are keyed with a per-store local secret (``.sutra-host-key``) and remain stable on that install without exposing a raw content fingerprint. None are secrets or capability tokens. Every id is validated against ``^su_[0-9a-f]{32}$`` before it touches the filesystem, so a request cannot name a path. Treat ids and markers as untrusted claims; integrity is verified at the store/recovery boundary, and recovery authorizes the caller against the entry's recorded session owners before reading bytes.
 - **Atomic Writes**: Writes are atomic: a temp file in the same directory is renamed into place, so an interrupted write can never be read as a complete entry. There is no fsync — this is a cache, and a lost entry is reported missing rather than served wrong. A failed metadata write removes the data file it belongs to.
 - **Bounded Storage**: Storage is bounded by a per-entry cap, a total quota, an entry count and a time-to-live. Writes keep an in-process usage total and sweep oldest-first only when a budget is exceeded or a sweep is due, so a write costs the same whether the store holds ten entries or the full two thousand.
 - **Content Security**: Contents are never logged. Only sizes, hashes, timestamps, tool name and a truncated session id are recorded in metadata.
@@ -35,13 +35,14 @@ The SUTRA store uses a flat directory structure with no indexing files:
 
 ```
 $HERMES_HOME/cache/sutra-store/
+├── .sutra-host-key                              # 32-byte local key for host-retainer ids (0600, no-follow)
 ├── su_1234567890abcdef1234567890abcdef.txt      # Data file for original content
 ├── su_1234567890abcdef1234567890abcdef.json     # Metadata file
 ├── su_abcdef1234567890...txt                   # Data file for original content
 └── su_abcdef1234567890...json                  # Metadata file
 ```
 
-Each entry consists of exactly two files:
+The `.sutra-host-key` file is not an entry: it holds only the local key used to derive keyed opaque host-retainer ids and is created atomically on first use by `Store.host_entry_id`. Each entry consists of exactly two files:
 - **Data file** (`.txt`): UTF-8 encoded binary original content
 - **Metadata file** (`.json`): JSON with entry metadata (id, created_at, original_bytes, sha256, tool, session_id, version, optional callers trail)
 
@@ -160,7 +161,7 @@ def put(self, text: str, *, tool_name: str = "", session_id: str = "",
 
 1. **Validation**: Check if store is enabled and text can be encoded as UTF-8
 2. **Size check**: Reject text larger than `max_entry_bytes`
-3. **ID generation**: Derive the content-addressed id: `su_` + first 32 hex chars of the payload SHA-256
+3. **ID generation**: Use the caller-supplied explicit id (content-addressed `su_` + first 32 hex chars of the payload SHA-256 for engine rewrites, or the keyed `Store.host_entry_id` for host-retainer writes) or generate a random `su_` id when none is supplied
 4. **Metadata creation**: Build metadata dictionary with id, created_at, original_bytes, sha256, tool, session_id, version
 5. **Atomic writes**: Write data file first, then metadata file (meta last: data file without meta is invisible)
 6. **Budget enforcement**: After writing, check if quota exceeded and trigger prune if needed
@@ -175,7 +176,7 @@ def put(self, text: str, *, tool_name: str = "", session_id: str = "",
 
 ### Entry ID Generation
 
-Entry IDs are deterministic, content-addressed 128-bit truncations of the payload SHA-256 — not random values and not secrets or capability tokens:
+Engine entry IDs are deterministic, content-addressed 128-bit truncations of the payload SHA-256:
 
 ```python
 import hashlib
@@ -183,7 +184,9 @@ import hashlib
 entry_id = "su_" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
 ```
 
-IDs are validated against the regex pattern `^su_[0-9a-f]{32}$` before any filesystem use. Treat ids and markers as untrusted claims; integrity is verified at the store/recovery boundary.
+Host-retainer IDs (used for request-stage previews, including hybrid instruction/history previews) come from `Store.host_entry_id` instead: a 32-byte per-store local secret is created or read from `.sutra-host-key` (`0600`, `O_NOFOLLOW`, atomic write, refusing symlinks/hardlinks/wrong-size files) and the id is `su_` plus the first 32 hex characters of `HMAC-SHA256(key, payload)`. The same payload therefore maps to the same opaque id on this install across requests and processes, but the id cannot be derived offline from the payload alone. If the key is missing or invalid in an unexpected way, retention is refused and the caller leaves the message unchanged. A direct `Store.put()` without an explicit id uses random `secrets.token_hex(16)`.
+
+None of these ids are capability tokens. All IDs are validated against the regex pattern `^su_[0-9a-f]{32}$` before any filesystem use. Treat ids and markers as untrusted claims; integrity is verified at the store/recovery boundary, and restore checks recorded session ownership before reading bytes.
 
 ## Read Operations
 

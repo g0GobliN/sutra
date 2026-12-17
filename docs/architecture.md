@@ -66,7 +66,7 @@ if tool_name in ["sutra_restore", "sutra_compress"]:
 #### Key Characteristics:
 - **Permission protection**: Directory `0700`, files `0600`
 - **Atomic writes**: Write to temp file then rename
-- **Content-addressed IDs**: `su_[0-9a-f]{32}` format — `su_` plus the first 128 bits of the payload SHA-256; not a secret or capability token, validated against `^su_[0-9a-f]{32}$` before filesystem use
+- **Opaque recovery IDs**: `su_[0-9a-f]{32}` format — `su_` plus 32 lowercase hex digits; engine ids are the first 128 bits of the payload SHA-256, while host-retainer ids from `Store.host_entry_id` are keyed with a per-store local secret (truncated HMAC-SHA256) so they are stable on that install without exposing a raw content hash. Neither is a secret or capability token; all ids are validated against `^su_[0-9a-f]{32}$` before filesystem use
 - **Bounded retention**: Configurable entry count, total size, TTL
 - **O_NOFOLLOW safety**: Symlink attacks prevented at read time
 
@@ -155,18 +155,25 @@ one immutable baseline rather than treating each surface independently.
 - **Preserve-gated prose (`prose.py`)**: deterministic terse-prose compaction
   reuses the wording table, protects code fences, inline code, markers, quotes
   and templates, and requires `preserve.preservation_ok`; it never calls a
-  model. Instructions and memory entries use prose compaction only.
+  model. Memory entries use prose compaction only; instructions use a
+  recoverable line-based preview when enabled and retained, otherwise prose
+  compaction.
 - **Tool catalog**: top-level and nested schema `description` strings are
   compacted and capped; `$schema` annotations are stripped recursively. Tool
   names, schema structure, `required`, `enum`, `default`, types, ordering and
   other keys stay unchanged, and these prose/annotation changes carry no
   recovery marker.
-- **Recoverable history**: older assistant messages outside `keep_last` may
-  become recoverable previews with a marker and retained id; older tool results
-  beyond the request-stage cap are handled by `tool_history` only when a
-  retainer is callable. Cited or dependency-referenced messages keep cited
-  lines visible, and code fences are never split. Marker ids are written only
-  after the layer is selected and the final floor accepts the request.
+- **Recoverable history and instruction previews**: older assistant messages
+  outside `keep_last` and retained instruction text may become recoverable
+  previews with a marker and retained id; older tool results beyond the
+  request-stage cap are handled by `tool_history` only when a retainer is
+  callable. Cited long lines use bounded citation-window excerpts, cited lines
+  are capped per mode, closed cited fences are kept whole up to the mode cap or
+  excerpted with a valid close, unclosed cited fences refuse, and already
+  previewed messages are re-previewed at current budgets preserving existing
+  markers. Code fences are never split. Marker ids are written only after the
+  layer is selected and the final floor accepts the request. Host-retainer ids
+  are keyed per store; engine ids stay content-addressed.
 - **Weighted cost and cache guard**: candidates are compared on relative token
   weights (`uncached_input`, `cached_input`, `cache_write`, `output`, `restore`,
   `retry`, configurable through `SUTRA_COST_WEIGHT_*`). A prefix-changing
