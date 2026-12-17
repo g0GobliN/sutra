@@ -564,6 +564,20 @@ def _rewrite_instruction_value(
                 pending_retains.append((marker, value))
                 return (preview, 1, old_bytes - len(preview.encode("utf-8")),
                         old_bytes)
+            if (isinstance(prose_new, str) and prose_new != value
+                    and len(prose_new.encode("utf-8")) < old_bytes):
+                # Preview the compacted prose too, so a segment that first
+                # compacts and only then fits a preview settles in one pass.
+                compacted_preview = _instruction_preview(
+                    prose_new, hp, marker)
+                if (compacted_preview is not None
+                        and len(compacted_preview.encode("utf-8"))
+                        < old_bytes):
+                    pending_retains.append((marker, value))
+                    return (compacted_preview, 1,
+                            old_bytes
+                            - len(compacted_preview.encode("utf-8")),
+                            old_bytes)
         if (isinstance(prose_new, str) and prose_new != value
                 and len(prose_new.encode("utf-8")) < old_bytes):
             new_bytes = len(prose_new.encode("utf-8"))
@@ -783,12 +797,55 @@ def _history_cutoff(item_count: int, cfg: config.Config,
     return item_count
 
 
-def _later_text(items: list, index: int) -> str:
+def _spoken_content(shape: str, item: object) -> list[str]:
+    """Text a later user or assistant message actually says.
+
+    Tool results and assistant tool-call arguments are excluded: a result that
+    prints a path or id mentions it without depending on the payload that
+    produced it, and a tool call's arguments are not conversational citation.
+    """
+    if not isinstance(item, dict):
+        return []
+    if shape == prompt.MESSAGES_KEY:
+        if item.get("role") not in ("user", "assistant"):
+            return []
+        content = item.get("content")
+    elif shape == prompt.INPUT_KEY:
+        if item.get("type", "message") != "message":
+            return []
+        if item.get("role") not in ("user", "assistant"):
+            return []
+        content = item.get("content")
+    else:
+        return []
+    if isinstance(content, str):
+        return [content] if content else []
+    if not isinstance(content, list):
+        return []
+    parts: list[str] = []
+    for block in content:
+        if isinstance(block, str):
+            if block:
+                parts.append(block)
+        elif isinstance(block, dict):
+            if block.get("type") == "tool_result":
+                continue
+            text = block.get("text")
+            if isinstance(text, str) and text:
+                parts.append(text)
+    return parts
+
+
+def _later_text(items: list, index: int, shape: str | None = None) -> str:
+    if shape is None:
+        shape = (
+            prompt.INPUT_KEY
+            if any(isinstance(item, dict) and item.get("type") for item in items)
+            else prompt.MESSAGES_KEY
+        )
     parts: list[str] = []
     for item in items[index + 1:]:
-        if isinstance(item, dict):
-            for text in _strings_in(item):
-                parts.append(text)
+        parts.extend(_spoken_content(shape, item))
     return "\n".join(parts)
 
 
@@ -828,12 +885,9 @@ def _salient_middle(text: str, limit: int = 10) -> list[str]:
 
 _FENCE_OPEN = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 _FENCE_CLOSE = re.compile(r"^\s*(`{3,}|~{3,})\s*$")
-_PREVIEW_NOTICE = (
-    f"{prompt.NOTICE_PREFIX} preview; call sutra_restore with the id below]"
-)
+_PREVIEW_NOTICE = f"{prompt.NOTICE_PREFIX} restore id below]"
 _INSTRUCTION_PREVIEW_NOTICE = (
-    f"{prompt.NOTICE_PREFIX} instructions preview; call sutra_restore with "
-    "the id below]"
+    f"{prompt.NOTICE_PREFIX} instructions; restore id below]"
 )
 _CITED_MAX_LINES = 12
 _CITED_MAX_BYTES = 4_096
@@ -872,13 +926,8 @@ _HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s")
 
 
 def _history_notice(hp, head: int, tail: int) -> str:
-    cited = max(1, int(getattr(hp, "cited_max_lines", _CITED_MAX_LINES)
-                       or _CITED_MAX_LINES))
-    fence = int(getattr(hp, "fence_keep_bytes", 0) or 0)
-    return (
-        f"{prompt.NOTICE_PREFIX} preview {head}/{tail}/{cited}/{fence}; "
-        "sutra_restore(id below)]"
-    )
+    """The short preview notice; budgets are not repeated per message."""
+    return _PREVIEW_NOTICE
 
 
 def _preview_fences(lines: list[str]) -> list[tuple[int, int, bool]]:
@@ -1391,11 +1440,13 @@ def _preview_add_cited(selected: set[int], lines: list[str],
         line_bytes = _utf8_size(line)
         available = max(0, max_body - used)
         if allow_excerpts:
-            avail_limit = available - cut_reserve
-            if avail_limit <= 0:
-                return False
-            limit = _cited_excerpt_budget(line, cited_tokens, avail_limit)
-            if force_excerpts or line_bytes > limit:
+            if (force_excerpts or line_bytes > _CITED_WINDOW_BYTES
+                    or line_bytes + 1 > available):
+                avail_limit = available - cut_reserve
+                if avail_limit <= 0:
+                    return False
+                limit = _cited_excerpt_budget(
+                    line, cited_tokens, avail_limit)
                 representation = _cited_line_excerpt(
                     line, cited_tokens, limit=limit)
                 if representation is None:
@@ -1472,13 +1523,19 @@ def _preview_add_markers_salient(selected: set[int], lines: list[str],
         if salient in fence_salients:
             continue
         match_index = None
+        already_selected = False
         for line_index, line in enumerate(lines):
-            if line_index in selected or fence_of[line_index] >= 0:
+            if fence_of[line_index] >= 0:
                 continue
             stripped = line.strip()
             if stripped[:200] == salient or salient in stripped:
-                match_index = line_index
-                break
+                if line_index in selected:
+                    already_selected = True
+                    continue
+                if match_index is None:
+                    match_index = line_index
+        if match_index is None and already_selected:
+            continue
         if match_index is not None:
             line_bytes = len(lines[match_index].encode("utf-8"))
             if salient_used + line_bytes > _SALIENT_MAX_BYTES:
@@ -1674,7 +1731,8 @@ def _history_preview_markers(text: str, hp, markers: list[str], *,
                              later: str = "", head: int | None = None,
                              tail: int | None = None,
                              limit_bytes: int | None = None,
-                             scale_fallback: bool = True) -> str | None:
+                             scale_fallback: bool = True,
+                             allow_forced_excerpts: bool = True) -> str | None:
     """Compare every applicable preview strategy and return the smallest.
 
     Legacy whole-line selection, modern excerpt selection and legacy-excerpt
@@ -1684,7 +1742,7 @@ def _history_preview_markers(text: str, hp, markers: list[str], *,
     """
     if not isinstance(text, str) or not text:
         return None
-    if prompt.NOTICE_PREFIX in text or "[sutra: elided for this request" in text:
+    if _is_preview_text(text):
         return None
     if not markers or any(not isinstance(marker, str) or 'id="' not in marker
                           or "\n" in marker for marker in markers):
@@ -1719,7 +1777,8 @@ def _history_preview_markers(text: str, hp, markers: list[str], *,
         scale_fallback=scale_fallback, notice=notice)
     if modern is not None:
         candidates.append(modern)
-    elif any(fence_of[index] < 0 for index in cited_indices):
+    elif (allow_forced_excerpts
+          and any(fence_of[index] < 0 for index in cited_indices)):
         forced = _preview_candidate(
             text, hp, markers, lines, fences, fence_of, sizes, closed,
             cited_indices, marker_indices, cited_tokens,
@@ -1747,6 +1806,33 @@ def _history_preview_markers(text: str, hp, markers: list[str], *,
     return min(valid, key=lambda value: (_utf8_size(value), value))
 
 
+def _stabilize_preview(preview: str, hp, *, later: str,
+                       head: int | None, tail: int | None,
+                       max_steps: int = 6) -> str | None:
+    """Re-run body re-preview until no smaller valid preview exists.
+
+    Returns the smallest settled preview, the input unchanged when it is
+    already settled, or ``None`` when it does not settle within the bound.
+    """
+    current = preview
+    for _ in range(max_steps):
+        parts = _extract_preview_parts(current)
+        if parts is None:
+            return current
+        body, marker_lines = parts
+        if not body.strip():
+            return current
+        current_bytes = len(current.encode("utf-8"))
+        smaller = _history_preview_markers(
+            body, hp, marker_lines, later=later, head=head, tail=tail,
+            limit_bytes=current_bytes, scale_fallback=False,
+            allow_forced_excerpts=False)
+        if smaller is None or len(smaller.encode("utf-8")) >= current_bytes:
+            return current
+        current = smaller
+    return None
+
+
 def _history_preview(text: str, hp, marker: str, *, later: str = "",
                      head: int | None = None,
                      tail: int | None = None) -> str | None:
@@ -1759,11 +1845,17 @@ def _history_preview(text: str, hp, marker: str, *, later: str = "",
     fence gets a bounded, closed excerpt, and an oversized cited line gets a
     bounded citation window. The legacy whole-line selection is kept as a
     candidate and the smaller valid preview wins, so previews never regress.
+    The chosen preview is settled against its own body so a later re-preview
+    at the same budgets is a no-op.
     """
     if not isinstance(marker, str) or 'id="' not in marker or "\n" in marker:
         return None
-    return _history_preview_markers(
+    preview = _history_preview_markers(
         text, hp, [marker], later=later, head=head, tail=tail)
+    if preview is None:
+        return None
+    return _stabilize_preview(
+        preview, hp, later=later, head=head, tail=tail)
 
 
 _MARKER_ID = re.compile(r'\bid=["\']?[A-Za-z0-9_-]{4,}')
@@ -1789,7 +1881,8 @@ def _marker_lines_preserved(original: str, preview: str) -> bool:
 def _is_preview_text(text: str) -> bool:
     return (isinstance(text, str)
             and (prompt.NOTICE_PREFIX in text
-                 or "[sutra: elided for this request" in text))
+                 or "[sutra: elided for this request" in text
+                 or "[sutra: elided id=" in text))
 
 
 def _extract_preview_parts(text: str) -> tuple[str, list[str]] | None:
@@ -1817,25 +1910,12 @@ def _history_repreview(text: str, hp, *, later: str = "",
     """Re-preview an already-previewed message at the current mode budgets."""
     if not _is_preview_text(text):
         return None
-    parts = _extract_preview_parts(text)
-    if parts is None:
+    settled = _stabilize_preview(
+        text, hp, later=later, head=head, tail=tail)
+    if (settled is None or settled == text
+            or len(settled.encode("utf-8")) >= len(text.encode("utf-8"))):
         return None
-    body, marker_lines = parts
-    if not body.strip():
-        return None
-    effective_head = max(0, int(head if head is not None else hp.preview_head))
-    effective_tail = max(0, int(tail if tail is not None else hp.preview_tail))
-    expected_notice = _history_notice(hp, effective_head, effective_tail)
-    if expected_notice in text.splitlines():
-        return None
-    text_bytes = len(text.encode("utf-8"))
-    preview = _history_preview_markers(
-        body, hp, marker_lines, later=later, head=head, tail=tail,
-        limit_bytes=text_bytes, scale_fallback=False)
-    if (preview is None
-            or len(preview.encode("utf-8")) >= text_bytes):
-        return None
-    return preview
+    return settled
 
 
 def _layer_assistant_history(request: dict, cfg: config.Config, hp,
@@ -1881,7 +1961,7 @@ def _layer_assistant_history(request: dict, cfg: config.Config, hp,
             if (not is_preview
                     and len(original.encode("utf-8")) < hp.history_min_bytes):
                 continue
-            later = _later_text(items, index)
+            later = _later_text(items, index, key)
             if is_preview:
                 slot_count += 1
                 if len(original.encode("utf-8")) < hp.history_min_bytes:
@@ -1932,8 +2012,7 @@ def _layer_assistant_history(request: dict, cfg: config.Config, hp,
                     fallback = _history_preview(
                         original, hp, marker, later=later)
                     if (fallback is not None
-                            and len(fallback.encode("utf-8"))
-                            < len(original.encode("utf-8"))):
+                            and len(fallback.encode("utf-8")) < len(new.encode("utf-8"))):
                         new = fallback
                         preview_marker = marker
             if not isinstance(new, str) or new == original:
@@ -2138,7 +2217,7 @@ def _layer_tool_history(request: dict, cfg: config.Config, hp, retain, *,
                     continue
                 if not is_first_pass:
                     slot_count += 1
-                later = _later_text(items, index)
+                later = _later_text(items, index, shape)
                 if previewed_any:
                     # Re-preview at the mode budgets using the existing marker;
                     # no new store write is needed or allowed here.

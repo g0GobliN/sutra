@@ -507,7 +507,7 @@ def test_assistant_history_retains_only_after_selection(tmp_path, monkeypatch):
         {"role": "user", "content": "continue"},
     ]}
     refused = hybrid.optimize_request(request, cfg=cfg, retain=retain,
-                                       min_saving_percent=99)
+                                       min_saving_percent=100)
     assert not refused.changed
     assert calls == [], "a floor refusal must not create a retain entry"
     accepted = hybrid.optimize_request(request, cfg=cfg, retain=retain,
@@ -1451,6 +1451,208 @@ def _old_preview_content(existing_id: str, body_lines: int = 80) -> str:
         prompt._host_marker(existing_id),
         '[sutra: partial · 10 bytes elided · id="old0001"]',
     ])
+
+
+def test_legacy_host_marker_is_recognised_and_preserved_on_repreview():
+    hp = mode_policy.MODE_POLICIES["balanced"].hybrid
+    old_id = "su_" + "b" * 32
+    legacy_marker = (
+        f'[sutra: elided for this request · original retained · id="{old_id}" · '
+        "call sutra_restore with this id to read it]"
+    )
+    short_marker = prompt._host_marker(old_id)
+    for marker in (legacy_marker, short_marker):
+        assert hybrid._is_preview_text(marker)
+        assert hybrid._is_marker_line(marker)
+        assert prompt._recovery_ids(marker) == {old_id}
+    filler = "\n".join(
+        f"older output line {index} that was already read" for index in range(60))
+    legacy_preview = "\n".join([
+        "[sutra: request copy · 20,000 bytes removed; restore id below]",
+        filler, legacy_marker,
+    ])
+    repreviewed = hybrid._history_repreview(legacy_preview, hp)
+    assert repreviewed is not None
+    assert len(repreviewed.encode("utf-8")) < len(legacy_preview.encode("utf-8"))
+    assert legacy_marker in repreviewed
+    assert prompt._recovery_ids(repreviewed) >= {old_id}
+    assert prompt.NOTICE_PREFIX in repreviewed
+
+
+def test_later_text_uses_only_spoken_user_and_assistant_text():
+    messages = [
+        {"role": "assistant", "content": "old analysis mentions src/old.py"},
+        {"role": "tool", "tool_call_id": "c1",
+         "content": "tool output cites src/tool.py and old0001"},
+        {"role": "user", "content": [
+            {"type": "text", "text": "check src/user.py"},
+            {"type": "tool_result", "tool_use_id": "c1",
+             "content": "hidden src/hidden.py old0001"},
+        ]},
+        {"role": "assistant", "content": None,
+         "tool_calls": [{"id": "c2", "type": "function",
+                         "function": {"name": "read",
+                                      "arguments": "src/args.py old0001"}}]},
+        {"role": "assistant", "content": [
+            {"type": "text", "text": "see src/assistant.py"},
+            {"type": "tool_use", "id": "tu", "name": "read",
+             "input": {"path": "src/input.py", "id": "old0001"}},
+        ]},
+    ]
+    later = hybrid._later_text(messages, 0, "messages")
+    assert "src/user.py" in later and "src/assistant.py" in later
+    for hidden in ("src/tool.py", "old0001", "src/hidden.py",
+                   "src/args.py", "src/input.py"):
+        assert hidden not in later
+
+    input_items = [
+        {"type": "function_call_output", "call_id": "c1",
+         "output": "tool output cites src/tool.py old0001"},
+        {"type": "function_call", "call_id": "c2", "name": "read",
+         "arguments": "src/args.py old0001"},
+        {"type": "message", "role": "user",
+         "content": [{"type": "input_text", "text": "check src/user.py"}]},
+        {"type": "message", "role": "assistant",
+         "content": [{"type": "output_text", "text": "see src/assistant.py"}]},
+    ]
+    later_input = hybrid._later_text(input_items, 0, "input")
+    assert "src/user.py" in later_input and "src/assistant.py" in later_input
+    for hidden in ("src/tool.py", "old0001", "src/args.py"):
+        assert hidden not in later_input
+
+
+def test_tool_result_echo_does_not_pin_earlier_preview(tmp_path, monkeypatch):
+    cfg = _cfg(monkeypatch, "balanced", SUTRA_PROMPT_KEEP_LAST=1)
+    handle, retain = _store(tmp_path)
+    import hashlib
+    existing_id = "su_" + hashlib.sha256(b"original backing").hexdigest()[:32]
+    backing = "original backing"
+    assert handle.put(backing, tool_name="request", entry_id=existing_id)
+    filler = "\n".join(
+        f"older output line {index} that was already read" for index in range(80))
+    cited = "runtime setting lives in src/tool/echo.py at load_config"
+    legacy_notice = "[sutra: request copy · 20,000 bytes removed; restore id below]"
+    old_preview = "\n".join([
+        legacy_notice, filler, cited, filler, prompt._host_marker(existing_id),
+    ])
+    request = {"model": "m", "messages": [
+        {"role": "tool", "tool_call_id": "c1", "content": old_preview},
+        {"role": "tool", "tool_call_id": "c2",
+         "content": "echoed result mentions src/tool/echo.py again"},
+        {"role": "user", "content": "summarize what we found"},
+    ]}
+    decision = hybrid.optimize_request(request, cfg=cfg, retain=retain,
+                                       min_saving_percent=0)
+    assert decision.changed and decision.request is not None
+    applied = {item["layer"] for item in decision.layers if item.get("applied")}
+    assert "tool_history" in applied
+    out = decision.request["messages"]
+    content = out[0]["content"]
+    assert len(content.encode("utf-8")) < len(old_preview.encode("utf-8"))
+    assert "src/tool/echo.py" not in content, (
+        "a later tool result's path is not a spoken citation")
+    assert prompt._host_marker(existing_id) in content
+    assert out[1] == request["messages"][1]
+    assert out[2] == request["messages"][2]
+    assert handle.usage()[0] == 1, "re-preview must not write a new store entry"
+    entry = handle.get(existing_id)
+    assert entry.status == "ok"
+    assert handle.read_bytes(entry.entry).decode("utf-8") == backing
+    again = hybrid.optimize_request(decision.request, cfg=cfg, retain=retain,
+                                    min_saving_percent=0)
+    assert not again.changed, again.reason
+
+
+def test_spoken_assistant_citation_pins_preview_line(tmp_path, monkeypatch):
+    cfg = _cfg(monkeypatch, "balanced", SUTRA_PROMPT_KEEP_LAST=1)
+    handle, retain = _store(tmp_path)
+    import hashlib
+    existing_id = "su_" + hashlib.sha256(b"cited backing").hexdigest()[:32]
+    backing = "cited backing"
+    assert handle.put(backing, tool_name="request", entry_id=existing_id)
+    filler = "\n".join(
+        f"older output line {index} that was already read" for index in range(80))
+    cited = "runtime setting lives in src/tool/cited.py at load_config"
+    legacy_notice = "[sutra: request copy · 20,000 bytes removed; restore id below]"
+    old_preview = "\n".join([
+        legacy_notice, filler, cited, filler, prompt._host_marker(existing_id),
+    ])
+    request = {"model": "m", "messages": [
+        {"role": "tool", "tool_call_id": "c1", "content": old_preview},
+        {"role": "assistant",
+         "content": "the answer is in src/tool/cited.py"},
+        {"role": "user", "content": "summarize what we found"},
+    ]}
+    decision = hybrid.optimize_request(request, cfg=cfg, retain=retain,
+                                       min_saving_percent=0)
+    assert decision.changed and decision.request is not None
+    applied = {item["layer"] for item in decision.layers if item.get("applied")}
+    assert "tool_history" in applied
+    out = decision.request["messages"]
+    content = out[0]["content"]
+    assert "src/tool/cited.py" in content, "spoken assistant citation stays visible"
+    assert prompt._host_marker(existing_id) in content
+    assert out[1] == request["messages"][1]
+    assert out[2] == request["messages"][2]
+    assert handle.usage()[0] == 1
+    assert handle.read_bytes(handle.get(existing_id).entry).decode("utf-8") == backing
+    again = hybrid.optimize_request(decision.request, cfg=cfg, retain=retain,
+                                    min_saving_percent=0)
+    assert not again.changed, again.reason
+
+
+def test_repreview_shrinks_when_mode_budgets_tighten():
+    marker = hybrid._reserved_marker(0)
+    text = "\n".join(f"short line {index:02d}" for index in range(80))
+    balanced_hp = mode_policy.MODE_POLICIES["balanced"].hybrid
+    beast_hp = mode_policy.MODE_POLICIES["beast"].hybrid
+    preview = hybrid._history_preview(text, balanced_hp, marker)
+    assert preview is not None
+    assert hybrid._history_repreview(preview, balanced_hp) is None
+    shrunk = hybrid._history_repreview(preview, beast_hp)
+    assert shrunk is not None
+    assert len(shrunk.encode("utf-8")) < len(preview.encode("utf-8"))
+    assert hybrid._history_repreview(shrunk, beast_hp) is None
+    assert marker in shrunk
+
+
+def test_repreview_shrinks_cited_fence_when_mode_budget_tightens():
+    marker = hybrid._reserved_marker(0)
+    token = "src/fence/cited.py"
+    filler = "\n".join(f"ordinary line {index}" for index in range(120))
+    fence = "```python\n" + "\n".join(
+        (f"path = '{token}'" if index == 40 else f"value_{index} = {index}")
+        for index in range(80)) + "\n```"
+    text = filler + "\n" + fence + "\n" + filler
+    balanced_hp = mode_policy.MODE_POLICIES["balanced"].hybrid
+    beast_hp = mode_policy.MODE_POLICIES["beast"].hybrid
+    preview = hybrid._history_preview(
+        text, balanced_hp, marker, later=f"inspect {token}")
+    assert preview is not None
+    assert token in preview and preview.count("```") >= 2
+    shrunk = hybrid._history_repreview(
+        preview, beast_hp, later=f"inspect {token}")
+    assert shrunk is not None
+    assert len(shrunk.encode("utf-8")) < len(preview.encode("utf-8"))
+    assert token in shrunk and shrunk.count("```") % 2 == 0
+    assert marker in shrunk
+
+
+def test_cited_line_that_exceeds_remaining_budget_is_excerpted_not_dropped():
+    token = "src/runtime/config.py"
+    line = ("prefix " + "x" * 40 + " " + token + " " + "y" * 50)
+    lines = [line]
+    fences, fence_of, sizes, closed = hybrid._preview_fence_map(lines)
+    selected: set[int] = set()
+    replacements: dict[int, str] = {}
+    ok = hybrid._preview_add_cited(
+        selected, lines, fences, fence_of, sizes, closed, 512,
+        [0], {}, 12, len(line.encode("utf-8")) - 10, {token},
+        True, False, replacements)
+    assert ok
+    assert 0 in selected
+    assert token in replacements[0]
+    assert replacements[0] != line
 
 
 @pytest.mark.parametrize("mode", ["balanced", "aggressive", "beast"])
