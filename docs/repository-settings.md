@@ -96,13 +96,13 @@ registered for each); create and protect them before the first release. See
 Updated and verified on 2026-12-17, the repository description reads
 "Deterministic request-wide cost optimizer for coding agents: shrink tool
 results, history, instructions and tool catalogs with exact recovery. Up to 90%
-fewer tokens offline; 64–71% full-prompt; 76–85% fewer live prompt tokens on 3
-synthetic tasks (list cost, not billing). Hermes, OpenCode, Claude Code, Codex
-CLI, DeepSeek Harness, MCP." Six topics are set: `agent-tools`, `ai-agents`,
+fewer tokens offline; 64–71% full-prompt; 62–73% lower live multi-turn list
+cost, not billing. Hermes, OpenCode, Claude Code, Codex CLI, DeepSeek Harness,
+MCP." Six topics are set: `agent-tools`, `ai-agents`,
 `context-compression`, `cost-optimization`, `llm` and `python`. The description
 states deterministic offline fixture and full-prompt results plus the bounded
-live synthetic-task check; it is not a statistical billing forecast or a
-claim about broad live task quality.
+live multi-turn synthetic pipeline check; it is not a statistical billing
+forecast or a claim about broad live task quality.
 
 ### Merge and repository flags
 

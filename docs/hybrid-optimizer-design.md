@@ -1,10 +1,10 @@
 # Hybrid request-wide cost optimizer
 
-**Status:** implemented and validated offline plus in a bounded live provider
-check (three synthetic tasks on one model); broad live behavioural and billing
-effects remain unmeasured. This document describes the current controller,
-preservation and recovery boundaries, mode profiles, weighted cost model, host
-seams and verification.
+**Status:** implemented and validated offline plus bounded live provider checks
+(a single-turn request-wide A/B and a realistic four-turn pipeline A/B, one
+model); broad live behavioural and billing effects remain unmeasured. This
+document describes the current controller, preservation and recovery boundaries,
+mode profiles, weighted cost model, host seams and verification.
 
 Related documents: [modes.md](modes.md), [optimization-model.md](optimization-model.md),
 [agent-policy.md](agent-policy.md), [contract.md](contract.md),
@@ -595,10 +595,11 @@ and CHANGELOG rather than duplicated here.
 - **Tighter preview budgets reduce visible context.** Smaller head/tail budgets,
   cited-line caps, closed-fence caps and description caps trade visible context
   for token savings; cited tokens and existing marker lines remain visible, and
-  `beast` keeps no directive lines in its instruction preview. A bounded live
-  check on three small synthetic tasks found all task/mode cells correct after
-  one retry and lower provider prompt tokens and list cost; broad coding-workload
-  task quality under these budgets remains unmeasured.
+  `beast` keeps no directive lines in its instruction preview. Bounded live
+  checks on one model — a single-turn A/B on three small synthetic tasks and a
+  realistic four-turn pipeline A/B — found lower provider prompt tokens and list
+  cost, though one `aggressive` turn returned empty content and broad
+  coding-workload task quality under these budgets remains unmeasured.
 - **Policy guidance can be net-negative.** The measured 406/498-token per-turn
   policy cost is charged against expected output benefit; injection remains
   opt-in/benefit-gated.

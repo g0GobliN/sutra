@@ -11,8 +11,8 @@ The benchmark answers three questions that are easy to confuse:
 It does not answer "how much money does this save" or "does the agent finish the
 task". Those need a live model and a task harness; see *Not measured* below.
 Separate bounded live checks are recorded in [README Results](../README.md#results)
-and [ab-benchmark.md](ab-benchmark.md); this page's fixture measurement makes no
-provider call.
+and [ab-benchmark.md](ab-benchmark.md), including single-turn and four-turn
+request-wide checks; this page's fixture measurement makes no provider call.
 
 ## Fixtures
 
@@ -336,9 +336,10 @@ threshold and is returned unchanged, which is why it has no rewrite.
 | End-to-end latency | only the plugin's own work is timed | full turn timing from the host |
 
 The bounded live checks in README Results and ab-benchmark.md are separate from
-this fixture benchmark: three synthetic tasks per mode for the request-wide A/B
-and one large-result task per host. They are narrow samples, not a distribution
-or a billing forecast.
+this fixture benchmark: three synthetic tasks per mode for the single-turn
+request-wide A/B, one synthetic four-turn pipeline A/B, and one large-result
+task per host. They are narrow samples, not a distribution or a billing
+forecast.
 
 **No live-model token number in this repository is derived from a byte count.**
 A byte removed from a tool result is *usually* a token not re-sent on the next

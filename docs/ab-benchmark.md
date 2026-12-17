@@ -616,7 +616,7 @@ Three things this establishes, and two it does not:
   come from, not a distribution. Whole-session task success still requires the
   protocol above.
 
-## Bounded live request-wide A/B check (2026-12-17)
+## Bounded live single-turn request-wide A/B check (2026-12-17)
 
 This narrow check measures the whole request-wide optimizer, not just the tool
 result: three small synthetic coding/context tasks (about 26 kB each; 7,093–
@@ -647,9 +647,62 @@ correctly. All 12 task-mode cells were therefore correct after the retry.
   provider's 2x weekday peak multiplier was not applied). It is not the
   subscription's actual charge; the provider's own `cost` field was 0.
 - Caveats: three synthetic tasks, one sample per cell, one model; this is not a
-  statistical billing forecast, multi-turn warm-cache behaviour was not
-  measured, and broad coding-workload task quality is still covered only by the
-  whole-session protocols above.
+  statistical billing forecast, and broad coding-workload task quality is still
+  covered only by the whole-session protocols above. A separate four-turn
+  pipeline check below measures warm-cache prefix replay.
+
+## Realistic multi-turn pipeline live A/B check (2026-12-17)
+
+A separate bounded check exercises the current tool-stage + request-stage
+pipeline over one deterministic four-turn coding conversation with large tool
+outputs (pytest failure log, source file, test-collection output, deployment log
+and cache policy file). Active arms ran tool-stage compression
+(`core.process_text` with the encrypted v2 store) when each tool result entered
+history, then request-stage hybrid optimization with the cache ledger and
+frozen-prefix replay on later turns; the `off` arm sent raw tool results and
+uncompressed requests. All calls used
+`opencode-go/deepseek-v4.1-flash` on 2026-12-17 between 13:08 and 13:10 UTC
+(off-peak), with `max_tokens=900` and `reasoning_effort=low`: 4 turns × 4 modes
+= 16 calls. Provider-reported usage:
+
+| Mode | Correct | Provider prompt tokens | Cached tokens (share) | Prompt change vs off | Provider list cost | List cost change vs off |
+|---|---:|---:|---:|---:|---:|---:|
+| `off` | 4/4 | 184,952 | 117,248 (63.4%) | — | $0.01061235 | — |
+| `balanced` | 4/4 | 61,139 | 36,224 (59.2%) | −66.9% | $0.00404572 | −61.9% |
+| `aggressive` | 3/4* | 50,955 | 31,872 (62.5%) | −72.5% | $0.00332347 | −68.7% |
+| `beast` | 4/4 | 46,901 | 28,928 (61.7%) | −74.6% | $0.00287754 | −72.9% |
+
+`*` The `aggressive` turn-1 call returned HTTP 200 with `finish_reason=stop`,
+null content and 389 completion tokens (278 reasoning tokens); no retry was made
+to stay inside the 16-call budget. Its outbound turn-1 request had the required
+facts and needles visible, so this was an empty model response rather than a
+compression failure. The `off` turn-1 answer wrapped the requested for-loop
+header in backticks; the correctness regex accepted it, but it was not the
+exact requested format.
+
+- **Delivery and recovery:** a local pre-send guard confirmed every outbound
+  request in every arm had its expected facts, needles and recovery markers
+  visible before send. Each active arm restored 22/22 markers exactly from its
+  encrypted v2 store (66/66 across the three active arms) and wrote 7 v2 entries
+  with 0 plaintext needle hits. Tool-stage compression reduced 5 large tool
+  results from 208,061 bytes to 75,334 (`balanced`) and 57,972 (`aggressive` and
+  `beast`).
+- **Prefix and cache:** the previous outbound request was an exact prefix of the
+  next on every T1→T2, T2→T3 and T3→T4 transition in every arm (100%
+  preserved), and T2–T4 replayed the frozen prefix in the active arms. Provider
+  cache hits on T2→T3 were 95.3% (`aggressive`) and 95.0% (`beast`).
+- **`beast` failure-line fix:** `beast` kept both failure lines (`orion-7` and
+  `port 907`) in its turn-3 preview and answered `TOKEN=orion-7 PORT=907`, with
+  the 2,048-byte adaptive cap in place.
+- **Pricing and caveats:** list cost uses DeepSeek V4.1 Flash off-peak rates
+  retrieved 2026-12-17 from `api-docs.deepseek.com` and the OpenCode Go
+  docs/console: cached hit $0.003/M, cache miss $0.15/M and output $0.60/M.
+  Peak is 2× on weekdays 01:00–04:00 and 06:00–10:00 UTC; this run stayed in
+  off-peak. Provider-reported `list_cost` matched the computed rates on every
+  call; it is not the subscription's actual charge or a billing forecast. One
+  synthetic four-turn conversation, one sample per turn, one model: correctness
+  differences are model stochasticity; warm-cache/provider semantics can vary
+  and peak rates were not exercised.
 
 ## Amendment record
 

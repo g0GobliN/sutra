@@ -24,11 +24,11 @@
 <td width="25%"><h3>90.4–90.9% fewer tokens</h3>request-wide combined fixture<br><sub>30,688 → 2,805–2,955 <code>o200k_base</code> tokens; 24/24 exact restores; deterministic offline</sub></td>
 <td width="25%"><h3>64–71% fewer tokens</h3>full-prompt aggregate over 8 local Hermes sessions<br><sub>rich 64.1–66.3% · content-only 68.2–70.6%; offline <code>o200k_base</code></sub></td>
 <td width="25%"><h3>55.2% fewer tokens</h3>across 8 tool-output fixtures<br><sub>54.3% fewer bytes; 8/8 clues recoverable; patches and JSON array protected</sub></td>
-<td width="25%"><h3>75.6–84.5% fewer prompt tokens</h3>bounded live request-wide A/B<br><sub>3 synthetic tasks; list cost, not a billing forecast; one sample per cell</sub></td>
+<td width="25%"><h3>61.9–72.9% lower list cost</h3>realistic 4-turn live pipeline A/B<br><sub>4-turn synthetic conversation; 16 calls; list cost, not a billing forecast; one sample per cell</sub></td>
 </tr>
 </table>
 
-<p><sub>Offline fixture and aggregate token counts are deterministic <code>o200k_base</code> measurements over serialized payloads, not provider bills or live task-quality evidence. Live figures are bounded provider-reported checks on one model: three synthetic tasks per mode and one large-result task per host, not statistical billing forecasts. Method and qualifications: <a href="#results">Results</a>.</sub></p>
+<p><sub>Offline fixture and aggregate token counts are deterministic <code>o200k_base</code> measurements over serialized payloads, not provider bills or live task-quality evidence. Live figures are bounded provider-reported checks on one model: a single-turn request-wide check on three synthetic tasks, a separate four-turn pipeline check, and one large-result task per host, not statistical billing forecasts. Method and qualifications: <a href="#results">Results</a>.</sub></p>
 
 ## Install and quick start
 
@@ -164,7 +164,7 @@ The system and catalog columns are from one measured run; opaque keyed marker id
 
 <p><sub>Single large-result task per host, provider-reported prompt tokens, not a billing forecast. Small outputs and structured JSON with many small fields may see 0%; overhead can cost a little on small results.</sub></p>
 
-### Bounded live request-wide A/B check
+### Bounded live single-turn request-wide A/B check
 
 <p>Live on <code>opencode-go/deepseek-v4.1-flash</code>: three small synthetic coding/context tasks (about 26 kB each; 7,093–7,548 provider-reported prompt tokens with <code>off</code>) sent once per mode through the request-wide optimizer with a fresh local store.</p>
 
@@ -175,7 +175,25 @@ The system and catalog columns are from one measured run; opaque keyed marker id
 | `aggressive` | 3,422 | 84.5% | $0.00077130 | 77.7% | 2/3 |
 | `beast` | 4,131 | 81.3% | $0.00083385 | 75.9% | 3/3 |
 
-<p><sub>12 primary calls plus one retry (13 paid calls, $0.00623677 total list cost including the retry). The initial <code>aggressive</code> <code>parse_ports</code> call spent all 300 output tokens on reasoning and returned no final answer; the retry at 400 tokens answered correctly, so 12/12 task-mode cells were correct after the retry. Every active-mode cell restored 7/7 recovery markers exactly; first calls reported 0 cached tokens and the retry reported 1,024 cached tokens. List cost uses the models.dev/OpenCode Go published prices retrieved 2026-12-17 (input $0.15/M, output $0.60/M, cache read $0.003/M), not the subscription's actual charge. Three synthetic tasks, one sample per cell, one model: not a statistical billing forecast, and multi-turn warm-cache behaviour and broad coding-workload task quality were not measured.</sub></p>
+<p><sub>12 primary calls plus one retry (13 paid calls, $0.00623677 total list cost including the retry). The initial <code>aggressive</code> <code>parse_ports</code> call spent all 300 output tokens on reasoning and returned no final answer; the retry at 400 tokens answered correctly, so 12/12 task-mode cells were correct after the retry. Every active-mode cell restored 7/7 recovery markers exactly; first calls reported 0 cached tokens and the retry reported 1,024 cached tokens. List cost uses the models.dev/OpenCode Go published prices retrieved 2026-12-17 (input $0.15/M, output $0.60/M, cache read $0.003/M), not the subscription's actual charge. Three synthetic tasks, one sample per cell, one model: not a statistical billing forecast. A separate four-turn pipeline check below measures warm-cache prefix replay; broad coding-workload task quality was not measured.</sub></p>
+
+### Realistic multi-turn pipeline live A/B
+
+<p>Live on <code>opencode-go/deepseek-v4.1-flash</code> on 2026-12-17, 13:08–13:09 UTC (off-peak): one deterministic four-turn coding conversation with large tool outputs (pytest failure log, source file, test-collection output, deployment log and cache policy file), sent once per mode with <code>max_tokens=900</code> and <code>reasoning_effort=low</code> — 16 calls = 4 turns × 4 modes. Active arms compressed each tool result at the tool stage (<code>core.process_text</code> with the encrypted v2 store), then ran request-stage hybrid optimization with the cache ledger and frozen-prefix replay on later turns; the <code>off</code> arm sent raw tool results and uncompressed requests.</p>
+
+| Mode | Correct | Provider prompt tokens | Cached tokens (share) | Prompt change vs off | Provider list cost | List cost change vs off |
+|---|---:|---:|---:|---:|---:|---:|
+| `off` | 4/4 | 184,952 | 117,248 (63.4%) | — | $0.01061235 | — |
+| `balanced` | 4/4 | 61,139 | 36,224 (59.2%) | −66.9% | $0.00404572 | −61.9% |
+| `aggressive` | 3/4* | 50,955 | 31,872 (62.5%) | −72.5% | $0.00332347 | −68.7% |
+| `beast` | 4/4 | 46,901 | 28,928 (61.7%) | −74.6% | $0.00287754 | −72.9% |
+
+<p><sub>* The <code>aggressive</code> turn-1 call returned HTTP 200 with <code>finish_reason=stop</code>, null content and 389 completion tokens (278 reasoning tokens); no retry was made to stay inside the 16-call budget. Its outbound turn-1 request had the required facts and needles visible, so this was an empty model response rather than a compression failure. The <code>off</code> turn-1 answer wrapped the requested for-loop header in backticks; the correctness regex accepted it, but it was not the exact requested format.</sub></p>
+
+- **Delivery and recovery:** a local pre-send guard confirmed every outbound request in every arm had its expected facts, needles and recovery markers visible before send. Each active arm restored 22/22 markers exactly from its encrypted v2 store (66/66 across the three active arms) and wrote 7 v2 entries with 0 plaintext needle hits. Tool-stage compression reduced 5 large tool results from 208,061 bytes to 75,334 (<code>balanced</code>) and 57,972 (<code>aggressive</code> and <code>beast</code>).
+- **Prefix and cache:** the previous outbound request was an exact prefix of the next on every T1→T2, T2→T3 and T3→T4 transition in every arm (100% preserved), and T2–T4 replayed the frozen prefix in the active arms. Provider cache hits on T2→T3 were 95.3% (<code>aggressive</code>) and 95.0% (<code>beast</code>).
+- **`beast` failure-line fix:** <code>beast</code> kept both failure lines (<code>orion-7</code> and <code>port 907</code>) in its turn-3 preview and answered <code>TOKEN=orion-7 PORT=907</code>, with the 2,048-byte adaptive cap in place.
+- **Pricing and caveats:** list cost uses DeepSeek V4.1 Flash off-peak rates retrieved 2026-12-17 from <code>api-docs.deepseek.com</code> and the OpenCode Go docs/console: cached hit $0.003/M, cache miss $0.15/M, output $0.60/M; peak is 2× on weekdays 01:00–04:00 and 06:00–10:00 UTC, and this run stayed off-peak. Provider-reported <code>list_cost</code> matched the computed rates on every call; it is not the subscription's actual charge or a billing forecast. One synthetic four-turn conversation, one sample per turn, one model: correctness differences are model stochasticity; warm-cache/provider semantics can vary and peak rates were not exercised.
 
 ## How it works
 
