@@ -203,9 +203,12 @@ def host_retainer(*, session_id: str | None = None, store: Any = None):
     """Return ``retain(text) -> marker | None`` backed by the local store.
 
     The store is resolved on first use, so a request with nothing to shorten
-    pays nothing. Every failure — store disabled, quota exceeded, entry too
-    large, I/O error — returns ``None``, and the caller then leaves that message
-    byte-identical. Retention is never allowed to cost the request.
+    pays nothing. Entry ids are keyed with a per-store local secret so they stay
+    stable across requests and processes on this install while not exposing a
+    raw content fingerprint. Every failure — store disabled, missing or corrupt
+    key, quota exceeded, entry too large, I/O error — returns ``None``, and the
+    caller then leaves that message byte-identical. Retention is never allowed
+    to cost the request.
     """
     memo: dict[str, str] = {}
 
@@ -229,8 +232,13 @@ def host_retainer(*, session_id: str | None = None, store: Any = None):
                     memo[digest] = cached
                     return _host_marker(cached)
                 _RETAINED.pop(key, None)
+                derive = getattr(handle, "host_entry_id", None)
+                entry_id = derive(text) if callable(derive) else None
+                if not entry_id:
+                    return None
                 entry = handle.put(
-                    text, tool_name="request", session_id=session_id or "")
+                    text, tool_name="request", session_id=session_id or "",
+                    entry_id=entry_id)
                 if entry is None:
                     return None
                 memo[digest] = entry.id

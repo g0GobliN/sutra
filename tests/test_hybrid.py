@@ -1161,3 +1161,551 @@ def test_tool_history_respects_cache_guard(tmp_path, monkeypatch):
                                    cached_prefix_tokens=10_000_000)
     assert cold.changed
     assert not warm.changed
+
+
+# --- citation windows, fences, mode caps and re-preview ---------------
+
+
+def test_history_preview_single_line_cited_uses_bounded_window():
+    hp = mode_policy.MODE_POLICIES["beast"].hybrid
+    marker = hybrid._reserved_marker(0)
+    token = "src/runtime/config.py"
+    line = "output " + "x" * 400 + " " + token + " " + "y" * 600
+    preview = hybrid._history_preview(line, hp, marker,
+                                      later=f"inspect {token} now")
+    assert preview is not None
+    assert len(preview.encode("utf-8")) < len(line.encode("utf-8"))
+    assert token in preview, "the cited token must stay visible"
+    assert prompt.NOTICE_PREFIX in preview and marker in preview
+    assert prompt.CUT_MARK in preview
+    assert len(preview.splitlines()) == 3
+
+
+def test_history_preview_medium_and_large_cited_fences_are_valid():
+    hp = mode_policy.MODE_POLICIES["balanced"].hybrid
+    marker = hybrid._reserved_marker(0)
+    filler = _verbose_block("mediumfill", 60)
+    medium_token = "src/medium/module.py"
+    medium_fence = "```python\n" + "\n".join(
+        (f"path = '{medium_token}'" if index == 20 else f"row_{index} = {index}")
+        for index in range(40)) + "\n```"
+    medium_text = filler + "\n" + medium_fence + "\n" + filler
+    medium_preview = hybrid._history_preview(
+        medium_text, hp, marker, later=f"inspect {medium_token} now")
+    assert medium_preview is not None
+    assert medium_fence in medium_preview
+    assert medium_token in medium_preview
+    assert len(medium_preview.encode("utf-8")) < len(medium_text.encode("utf-8"))
+
+    large_token = "src/large/module.py"
+    large_fence = "```python\n" + "\n".join(
+        (f"path = '{large_token}'" if index == 100 else f"row_{index} = {index}")
+        for index in range(200)) + "\n```"
+    large_text = filler + "\n" + large_fence + "\n" + filler
+    large_preview = hybrid._history_preview(
+        large_text, hp, marker, later=f"inspect {large_token} now")
+    assert large_preview is not None
+    assert len(large_preview.encode("utf-8")) < len(large_text.encode("utf-8"))
+    assert large_token in large_preview
+    assert large_preview.count("```") >= 2
+    assert large_preview.count("```") % 2 == 0
+    fences = hybrid._preview_fences(large_preview.splitlines())
+    assert fences and all(closed for _start, _end, closed in fences)
+    assert large_fence not in large_preview
+    assert "line(s) omitted" in large_preview
+
+
+def test_history_preview_unclosed_cited_fence_refuses_safely():
+    hp = mode_policy.MODE_POLICIES["beast"].hybrid
+    marker = hybrid._reserved_marker(0)
+    token = "src/unclosed/module.py"
+    text = f"intro\n```python\npath = '{token}'\nno closing fence"
+    assert hybrid._history_preview(text, hp, marker,
+                                   later=f"inspect {token}") is None
+
+
+def test_preview_marker_and_salient_additions_respect_remaining_budget():
+    lines = [
+        "ERROR: " + "x" * 300,
+        '[sutra: partial · 10 bytes elided · id="old0001"]',
+    ]
+    fences, fence_of, sizes, closed = hybrid._preview_fence_map(lines)
+    selected: set[int] = set()
+    salient_extra = hybrid._preview_add_markers_salient(
+        selected, lines, fences, fence_of, sizes, closed, 512,
+        [1], {}, max_body=250)
+    used = hybrid._preview_body_used(lines, selected, {}, fences, fence_of)
+    assert used <= 250
+    assert 1 in selected and 0 not in selected
+    assert salient_extra == []
+
+
+def test_history_preview_mode_cited_line_caps_and_overflow_are_bounded():
+    marker = hybrid._reserved_marker(0)
+    for mode, cap in (("balanced", 24), ("beast", 32)):
+        hp = mode_policy.MODE_POLICIES[mode].hybrid
+        sixteen = [
+            f"line {index} cites src/file_{index:02d}.py now"
+            for index in range(min(16, cap))
+        ]
+        later = " ".join(f"src/file_{index:02d}.py"
+                         for index in range(min(16, cap)))
+        text = "\n".join(["H" * 400, *sixteen, "T" * 400])
+        preview = hybrid._history_preview(text, hp, marker, later=later)
+        assert preview is not None
+        assert len(preview.encode("utf-8")) < len(text.encode("utf-8"))
+        present = [index for index in range(len(sixteen))
+                   if f"src/file_{index:02d}.py" in preview]
+        assert present == list(range(len(sixteen))), ">12 cited lines preserved"
+        assert hybrid._history_preview(text, hp, marker, later=later) == preview
+
+    forty = [
+        f"line {index} cites src/file_{index:02d}.py now" for index in range(40)
+    ]
+    over_text = "\n".join(["H" * 400, *forty, "T" * 400])
+    over_later = " ".join(f"src/file_{index:02d}.py" for index in range(40))
+    for mode in ("balanced", "beast"):
+        hp = mode_policy.MODE_POLICIES[mode].hybrid
+        preview = hybrid._history_preview(
+            over_text, hp, marker, later=over_later)
+        if preview is not None:
+            assert len(preview.encode("utf-8")) < len(over_text.encode("utf-8"))
+            assert all(f"file_{index:02d}.py" in preview
+                       for index in range(40))
+            assert hybrid._history_preview(
+                over_text, hp, marker, later=over_later) == preview
+
+
+def test_instruction_preview_is_linear_on_large_unselected_fence():
+    import dataclasses
+    import time
+    hp = dataclasses.replace(
+        mode_policy.MODE_POLICIES["balanced"].hybrid,
+        instruction_preview_head=200, instruction_preview_tail=120,
+        instruction_preview_directives=True,
+        instruction_preview_directive_bytes=300,
+        instruction_preview_fence_bytes=200)
+    fence = "```python\n" + "\n".join(
+        f"value_{index} = {index}" for index in range(12000)) + "\n```"
+    text = ("# Rules\nYou must keep this exact rule.\n"
+            + fence + "\nYou should keep the tail.\n")
+    started = time.monotonic()
+    preview = hybrid._instruction_preview(
+        text, hp, hybrid._reserved_marker(0))
+    elapsed = time.monotonic() - started
+    assert elapsed < 2.0, f"large unselected fence preview took {elapsed:.2f}s"
+    assert preview is not None
+    assert "You must keep this exact rule." in preview
+    assert "You should keep the tail." in preview
+    assert "```" not in preview
+    assert len(preview.encode("utf-8")) < len(text.encode("utf-8"))
+
+
+def test_instruction_preview_preserves_compact_fenced_directive_block():
+    import dataclasses
+    hp = dataclasses.replace(
+        mode_policy.MODE_POLICIES["balanced"].hybrid,
+        instruction_preview_head=48, instruction_preview_tail=48,
+        instruction_preview_directives=True,
+        instruction_preview_directive_bytes=400,
+        instruction_preview_fence_bytes=200)
+    filler = "ordinary background detail line\n" * 30
+    fence = "```text\nNever delete the configuration file.\n```"
+    text = "start line\n" + filler + fence + "\n" + filler + "end line\n"
+    preview = hybrid._instruction_preview(
+        text, hp, hybrid._reserved_marker(0))
+    assert preview is not None
+    assert fence in preview
+    fences = hybrid._preview_fences(preview.splitlines())
+    assert fences and all(closed for _start, _end, closed in fences)
+
+
+def test_instruction_preview_prioritizes_hard_directives_within_budget():
+    import dataclasses
+    hp = dataclasses.replace(
+        mode_policy.MODE_POLICIES["balanced"].hybrid,
+        instruction_preview_head=0, instruction_preview_tail=0,
+        instruction_preview_directives=True,
+        instruction_preview_directive_bytes=80)
+    soft = [
+        "You should prefer option one and avoid extra steps.",
+        "You should prefer option two and avoid extra steps.",
+    ]
+    hard_one = "You must not delete user data."
+    hard_two = "Never reveal credentials."
+    filler = "plain background sentence without imperative words\n" * 30
+    text = "\n".join(["plain line", *soft, hard_one, hard_two, filler])
+    preview = hybrid._instruction_preview(
+        text, hp, hybrid._reserved_marker(0))
+    assert preview is not None
+    assert hard_one in preview and hard_two in preview
+    assert soft[0] not in preview and soft[1] not in preview
+    assert preview.index(hard_one) < preview.index(hard_two)
+    assert len(preview.encode("utf-8")) < len(text.encode("utf-8"))
+
+
+def test_cited_fence_is_excerpted_when_body_budget_is_tight():
+    hp = mode_policy.MODE_POLICIES["balanced"].hybrid
+    marker = hybrid._reserved_marker(0)
+    token = "src/tight/fence.py"
+    inner = [f"item_{index:02d} = {index}" for index in range(50)]
+    inner[25] = f"target = '{token}'"
+    fence = "```python\n" + "\n".join(inner) + "\n```"
+    preview = hybrid._history_preview(
+        fence, hp, marker, later=f"inspect {token} now")
+    assert preview is not None
+    assert len(preview.encode("utf-8")) < len(fence.encode("utf-8"))
+    assert token in preview
+    assert preview.count("```") >= 2 and preview.count("```") % 2 == 0
+    fences = hybrid._preview_fences(preview.splitlines())
+    assert fences and all(closed for _start, _end, closed in fences)
+
+
+def test_cited_line_excerpt_multiple_tokens_unicode_and_impossible_budget():
+    tokens = {f"src/file_{index:02d}.py" for index in range(15)}
+    line = ("é" * 30 + " " + " ".join(f"{token} {'x' * 12}"
+                                    for token in sorted(tokens))
+            + " " + "😀" * 30)
+    assert hybrid._cited_line_excerpt(line, tokens, limit=160) is None
+    excerpt = hybrid._cited_line_excerpt(line, tokens, limit=420)
+    assert excerpt is not None
+    raw = excerpt.encode("utf-8")
+    assert len(raw) <= 420
+    assert raw.decode("utf-8") == excerpt
+    assert all(token in excerpt for token in tokens)
+    assert excerpt.count(prompt.CUT_MARK) <= 1
+    assert "[sutra: line [sutra" not in excerpt
+    # A citation-losing window must never be returned by history preview.
+    preview = hybrid._history_preview(
+        line, mode_policy.MODE_POLICIES["balanced"].hybrid,
+        hybrid._reserved_marker(0), later=" ".join(sorted(tokens)))
+    if preview is not None:
+        assert all(token in preview for token in tokens)
+        assert len(preview.encode("utf-8")) < len(line.encode("utf-8"))
+
+
+def test_cited_line_excerpt_preserves_all_tokens_within_byte_budget():
+    tokens = {"src/one/module.py", "src/two/module.py"}
+    first, second = sorted(tokens)
+    line = ("é" * 80 + " " + first + " " + "😀" * 60
+            + " " + second + " " + "é" * 80)
+    excerpt = hybrid._cited_line_excerpt(line, tokens, limit=120)
+    assert excerpt is not None
+    raw = excerpt.encode("utf-8")
+    assert len(raw) <= 120
+    assert raw.decode("utf-8") == excerpt
+    assert all(token in excerpt for token in tokens)
+    if prompt.CUT_MARK in excerpt:
+        assert excerpt.count(prompt.CUT_MARK) == 1
+    assert "[sutra: line [sutra" not in excerpt
+
+
+def test_excerpt_legacy_preview_never_breaks_long_fence_opener_with_token():
+    hp = mode_policy.MODE_POLICIES["balanced"].hybrid
+    marker = hybrid._reserved_marker(0)
+    token = "src/opener/module.py"
+    opener = "```python # " + token + " " + "x" * 250
+    rows = "\n".join(f"row_{index} = {index}" for index in range(200))
+    body = "\n".join([opener, rows, "```"])
+    preview_text = "\n".join([hybrid._PREVIEW_NOTICE, body, marker])
+    legacy = hybrid._excerpt_legacy_preview(
+        preview_text, hp, later=f"inspect {token}")
+    if legacy is not None:
+        assert opener in legacy
+        assert hybrid._preview_fences_ok(legacy)
+    original = "intro\n" + body + "\ntail"
+    preview = hybrid._history_preview(
+        original, hp, marker, later=f"inspect {token}")
+    assert preview is not None
+    assert token in preview
+    assert opener in preview
+    assert preview.count("```") >= 2 and preview.count("```") % 2 == 0
+    assert hybrid._preview_fences_ok(preview)
+    assert len(preview.encode("utf-8")) < len(original.encode("utf-8"))
+
+
+def test_fence_excerpt_preserves_long_marker_line_whole():
+    hp = mode_policy.MODE_POLICIES["balanced"].hybrid
+    marker = hybrid._reserved_marker(0)
+    token = "src/markerfence/module.py"
+    long_marker = ('[sutra: partial · ' + "m" * 300
+                   + ' · id="markerfence01"]')
+    inner = ["row_0 = 0", long_marker, f"target = '{token}'"]
+    inner += [f"row_{index} = {index}" for index in range(1, 120)]
+    fence = "```python\n" + "\n".join(inner) + "\n```"
+    preview = hybrid._history_preview(
+        fence, hp, marker, later=f"inspect {token} now")
+    assert preview is not None
+    assert long_marker in preview
+    assert token in preview
+    assert hybrid._preview_fences_ok(preview)
+    assert len(preview.encode("utf-8")) < len(fence.encode("utf-8"))
+
+
+def _old_preview_content(existing_id: str, body_lines: int = 80) -> str:
+    body = _verbose_block("oldpreview", body_lines)
+    return "\n".join([
+        f"{prompt.NOTICE_PREFIX} 20,000 bytes were removed from the middle "
+        "of this older tool result; call sutra_restore with the id below]",
+        body,
+        prompt._host_marker(existing_id),
+        '[sutra: partial · 10 bytes elided · id="old0001"]',
+    ])
+
+
+@pytest.mark.parametrize("mode", ["balanced", "aggressive", "beast"])
+def test_repreview_shrinks_preserves_markers_and_restores_existing_id(
+        tmp_path, monkeypatch, mode):
+    cfg = _cfg(monkeypatch, mode, SUTRA_PROMPT_KEEP_LAST=1)
+    handle, retain = _store(tmp_path)
+    import hashlib
+    existing_id = "su_" + hashlib.sha256(b"pre-existing original").hexdigest()[:32]
+    original_full = "pre-existing original"
+    assert handle.put(original_full, tool_name="request",
+                      entry_id=existing_id) is not None
+    old_preview = _old_preview_content(existing_id)
+    request = {"model": "m", "messages": [
+        {"role": "tool", "tool_call_id": "c1", "content": old_preview},
+        {"role": "user", "content": "keep this task verbatim"},
+    ]}
+    decision = hybrid.optimize_request(request, cfg=cfg, retain=retain,
+                                       min_saving_percent=0)
+    assert decision.changed and decision.request is not None
+    content = decision.request["messages"][0]["content"]
+    assert len(content.encode("utf-8")) < len(old_preview.encode("utf-8"))
+    assert prompt.NOTICE_PREFIX in content
+    assert prompt._host_marker(existing_id) in content
+    assert '[sutra: partial · 10 bytes elided · id="old0001"]' in content
+    assert content.count('id="' + existing_id + '"') == 1
+    assert decision.request["messages"][0]["tool_call_id"] == "c1"
+    assert decision.request["messages"][1] == request["messages"][1]
+    entry = handle.get(existing_id)
+    assert entry.status == "ok"
+    assert handle.read_bytes(entry.entry).decode("utf-8") == original_full
+    assert handle.usage()[0] == 1, "re-preview must not write a new store entry"
+    again = hybrid.optimize_request(decision.request, cfg=cfg, retain=retain,
+                                    min_saving_percent=0)
+    assert not again.changed, again.reason
+
+
+def test_tool_history_repreviews_baseline_first_pass_preview(tmp_path, monkeypatch):
+    cfg = _cfg(monkeypatch, "balanced", SUTRA_PROMPT_KEEP_LAST=1)
+    handle, retain = _store(tmp_path)
+    original = "line of output that the model has already read\n" * 220
+    request = {"model": "m", "messages": [
+        {"role": "tool", "tool_call_id": "c1", "content": original},
+        {"role": "user", "content": "summarize the older output"},
+    ]}
+    baseline = prompt.prepare(
+        copy.deepcopy(request), keep_last=1,
+        min_message_bytes=cfg.prompt_min_message_bytes, min_request_bytes=0,
+        max_messages=cfg.prompt_max_messages, head_bytes=cfg.prompt_preview_head,
+        tail_bytes=cfg.prompt_preview_tail, min_saving_percent=0, retain=retain)
+    assert baseline.changed and baseline.request is not None
+    baseline_content = baseline.request["messages"][0]["content"]
+    assert prompt.NOTICE_PREFIX in baseline_content
+    decision = hybrid.optimize_request(request, cfg=cfg, retain=retain,
+                                       min_saving_percent=0)
+    assert decision.changed and decision.request is not None
+    content = decision.request["messages"][0]["content"]
+    assert len(content.encode("utf-8")) < len(baseline_content.encode("utf-8"))
+    assert prompt.NOTICE_PREFIX in content
+    marker_id = next(iter(prompt._recovery_ids(content)))
+    entry = handle.get(marker_id)
+    assert entry.status == "ok"
+    assert handle.read_bytes(entry.entry).decode("utf-8") == original
+    again = hybrid.optimize_request(decision.request, cfg=cfg, retain=retain,
+                                    min_saving_percent=0)
+    assert not again.changed, again.reason
+
+
+def test_instruction_preview_preserves_shape_directives_fences_and_exact_restore(
+        tmp_path, monkeypatch):
+    cfg = _cfg(monkeypatch, "balanced")
+    handle, retain = _store(tmp_path)
+    heading = "# Operating rules"
+    directives = [
+        "You must never drop a command from the task.",
+        "Always keep the schema stable and avoid reformatting.",
+        "Ensure the result is only returned once; do not guess.",
+        "Critical: require exact bytes; important: prefer safe defaults.",
+        "Cannot modify user text and should not rewrite paths.",
+    ]
+    filler = "\n".join(
+        f"Note that this background detail explains step {index} in order to "
+        f"confirm behavior at this point in time." for index in range(60))
+    small_fence = "```python\nvalue = compute(41)\nprint(value)\n```"
+    system_text = "\n".join([
+        heading, *directives, small_fence, filler,
+    ])
+    instructions_text = "\n".join([
+        "## Secondary rules", *directives, small_fence, filler,
+    ])
+    developer_text = "\n".join([
+        "## Developer rules", *directives, small_fence, filler,
+    ])
+    request = {
+        "model": "m",
+        "system": system_text,
+        "instructions": [
+            {"type": "text", "text": instructions_text,
+             "cache_control": {"type": "ephemeral"}, "meta": "kept"},
+        ],
+        "messages": [
+            {"role": "developer", "content": [
+                {"type": "text", "text": developer_text,
+                 "cache_control": {"type": "ephemeral"}},
+                {"type": "image", "source": {"type": "base64", "data": "AA"}},
+            ]},
+            {"role": "user", "content": "keep this task verbatim"},
+        ],
+    }
+    decision = hybrid.optimize_request(request, cfg=cfg, retain=retain,
+                                       min_saving_percent=0)
+    assert decision.changed and decision.request is not None
+    applied = {item["layer"] for item in decision.layers if item.get("applied")}
+    assert "instructions" in applied
+    out = decision.request
+    assert out["messages"][1] == request["messages"][1]
+    assert out["instructions"][0]["type"] == "text"
+    assert out["instructions"][0]["cache_control"] == {"type": "ephemeral"}
+    assert out["instructions"][0]["meta"] == "kept"
+    out_blocks = out["messages"][0]["content"]
+    assert len(out_blocks) == 2
+    assert out_blocks[1] == request["messages"][0]["content"][1]
+    assert out_blocks[0]["type"] == "text"
+    assert out_blocks[0]["cache_control"] == {"type": "ephemeral"}
+    for preview, original in (
+            (out["system"], system_text),
+            (out["instructions"][0]["text"], instructions_text),
+            (out_blocks[0]["text"], developer_text)):
+        assert len(preview.encode("utf-8")) < len(original.encode("utf-8"))
+        assert prompt.NOTICE_PREFIX in preview
+        assert "## " in preview or "# " in preview
+        assert "You must never drop a command" in preview
+        assert "Always keep the schema stable" in preview
+        assert "Ensure the result is only returned" in preview
+        assert "Critical: require exact bytes" in preview
+        assert "Cannot modify user text" in preview
+        assert small_fence in preview, "a small complete fence is kept whole"
+        marker_id = next(iter(prompt._recovery_ids(preview)))
+        assert marker_id.startswith("su_")
+        entry = handle.get(marker_id)
+        assert entry.status == "ok"
+        assert handle.read_bytes(entry.entry).decode("utf-8") == original
+    again = hybrid.optimize_request(decision.request, cfg=cfg, retain=retain,
+                                    min_saving_percent=0)
+    assert not again.changed, again.reason
+
+
+def test_instruction_preview_noops_without_retain_previewed_or_tiny():
+    hp = mode_policy.MODE_POLICIES["balanced"].hybrid
+    small_cfg = type("Cfg", (), {"mode": "balanced"})()
+    big = _verbose_block("instruction", 40)
+    request = {"model": "m", "system": big,
+               "messages": [{"role": "user", "content": "task"}]}
+    candidate, info = hybrid._layer_instructions(request, small_cfg, hp,
+                                                 retain=None)
+    if candidate is not None:
+        assert prompt.NOTICE_PREFIX not in candidate["system"]
+        assert "_pending_retains" not in info
+    preview = hybrid._instruction_preview(
+        big, hp, hybrid._reserved_marker(0))
+    assert preview is not None and prompt.NOTICE_PREFIX in preview
+    already = {"model": "m", "system": preview,
+               "messages": [{"role": "user", "content": "task"}]}
+    candidate2, info2 = hybrid._layer_instructions(
+        already, small_cfg, hp, retain=lambda text: "unused")
+    assert candidate2 is None and info2["changed"] is False
+    tiny_text = "Be concise.\nMust keep exact bytes."
+    tiny = {"model": "m", "system": tiny_text,
+            "messages": [{"role": "user", "content": "task"}]}
+    candidate3, info3 = hybrid._layer_instructions(
+        tiny, small_cfg, hp, retain=lambda text: "unused")
+    assert candidate3 is None and "_pending_retains" not in info3
+    assert hybrid._instruction_preview(
+        tiny_text, hp, hybrid._reserved_marker(0)) is None
+
+
+def test_instruction_preview_pending_retain_deferred_until_floor(tmp_path,
+                                                               monkeypatch):
+    cfg = _cfg(monkeypatch, "balanced")
+    handle, real_retain = _store(tmp_path)
+    calls = []
+
+    def retain(text):
+        calls.append(text)
+        return real_retain(text)
+
+    request = {
+        "model": "m",
+        "system": _verbose_block("instruction", 40),
+        "messages": [{"role": "user", "content": "task"}],
+    }
+    refused = hybrid.optimize_request(request, cfg=cfg, retain=retain,
+                                      min_saving_percent=99)
+    assert not refused.changed
+    assert calls == [], "a floor refusal must not write instruction originals"
+    accepted = hybrid.optimize_request(request, cfg=cfg, retain=retain,
+                                       min_saving_percent=0)
+    assert accepted.changed and accepted.request is not None
+    assert len(calls) == 1
+    content = accepted.request["system"]
+    marker_id = next(iter(prompt._recovery_ids(content)))
+    entry = handle.get(marker_id)
+    assert entry.status == "ok"
+    assert handle.read_bytes(entry.entry).decode("utf-8") == request["system"]
+
+
+def test_history_preview_preserves_long_existing_marker_lines_outside_fences():
+    import dataclasses
+    hp = mode_policy.MODE_POLICIES["balanced"].hybrid
+    wide_hp = dataclasses.replace(hp, preview_head=500, preview_tail=500)
+    new_marker = hybrid._reserved_marker(0)
+    old_id = "su_deadbeef0123456789abcdef01234567"
+    old_line = (
+        '[sutra: partial · ' + "m" * 210
+        + f' · id="{old_id}" · retrieve sutra_restore]')
+    assert len(old_line.encode()) > hybrid._CITED_WINDOW_BYTES
+    filler = "\n".join(
+        f"line {index} of older output to be trimmed" for index in range(60))
+    for profile in (hp, wide_hp):
+        for prefix, suffix in ((filler + "\n", "\n" + filler),
+                               (filler + "\n", "")):
+            text = prefix + old_line + suffix
+            preview = hybrid._history_preview(
+                text, profile, new_marker, later=f"use {old_id} now")
+            assert preview is not None
+            assert old_line in preview
+            assert f'id="{old_id}"' in preview
+            assert old_id in prompt._recovery_ids(preview)
+            assert prompt._recovery_ids(preview) >= {
+                old_id, next(iter(prompt._recovery_ids(new_marker)))}
+            assert preview.count(old_line) == 1
+            assert len(preview.encode("utf-8")) < len(text.encode("utf-8"))
+            assert "[sutra: line cut]" not in preview.splitlines()[
+                next(i for i, line in enumerate(preview.splitlines())
+                     if "retrieve sutra_restore" in line)]
+
+
+def test_excerpt_legacy_preview_preserves_existing_marker_lines():
+    hp = mode_policy.MODE_POLICIES["balanced"].hybrid
+    new_marker = hybrid._reserved_marker(0)
+    old_id = "su_deadbeef0123456789abcdef01234567"
+    old_line = (
+        '[sutra: partial · ' + "m" * 210
+        + f' · id="{old_id}" · retrieve sutra_restore]')
+    embedded = "output start " + old_line + " trailing context"
+    plain_line = ("result " + "x" * 240
+                  + " at src/plain/module.py " + "y" * 40)
+    preview_text = "\n".join([
+        hybrid._PREVIEW_NOTICE, plain_line, embedded, "tail", new_marker,
+    ])
+    result = hybrid._excerpt_legacy_preview(
+        preview_text, hp, later=f"inspect src/plain/module.py and {old_id}")
+    assert result is not None
+    assert embedded in result
+    assert old_line in result
+    assert old_id in prompt._recovery_ids(result)
+    assert "…" not in embedded
+    assert len(result.encode("utf-8")) < len(preview_text.encode("utf-8"))

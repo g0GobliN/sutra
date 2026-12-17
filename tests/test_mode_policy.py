@@ -436,6 +436,10 @@ def test_hybrid_profiles_include_tool_history_and_mode_thresholds():
     assert profiles["off"].strip_schema_annotations is False
     assert profiles["off"].top_description_cap == 0
     assert profiles["off"].nested_description_cap == 0
+    assert profiles["off"].instruction_preview is False
+    assert profiles["off"].instruction_preview_head == 0
+    assert profiles["off"].instruction_preview_tail == 0
+    assert profiles["off"].instruction_preview_directives is False
     for mode in MODES:
         profile = profiles[mode]
         assert "tool_history" in profile.layers
@@ -447,9 +451,9 @@ def test_hybrid_profiles_include_tool_history_and_mode_thresholds():
     assert (balanced.history_min_bytes, aggressive.history_min_bytes,
             beast.history_min_bytes) == (256, 128, 64)
     assert (balanced.preview_head, aggressive.preview_head,
-            beast.preview_head) == (384, 256, 192)
+            beast.preview_head) == (128, 96, 64)
     assert (balanced.preview_tail, aggressive.preview_tail,
-            beast.preview_tail) == (192, 128, 96)
+            beast.preview_tail) == (64, 48, 32)
     assert (balanced.max_history_messages, aggressive.max_history_messages,
             beast.max_history_messages) == (32, 64, 128)
     assert (balanced.extra_tool_min_bytes, aggressive.extra_tool_min_bytes,
@@ -459,19 +463,52 @@ def test_hybrid_profiles_include_tool_history_and_mode_thresholds():
             beast.extra_tool_max_messages) == (64, 128, 256)
     assert (balanced.extra_tool_preview_head,
             aggressive.extra_tool_preview_head,
-            beast.extra_tool_preview_head) == (384, 256, 192)
+            beast.extra_tool_preview_head) == (80, 64, 48)
     assert (balanced.extra_tool_preview_tail,
             aggressive.extra_tool_preview_tail,
-            beast.extra_tool_preview_tail) == (192, 128, 96)
+            beast.extra_tool_preview_tail) == (40, 32, 24)
+    assert (balanced.cited_max_lines, aggressive.cited_max_lines,
+            beast.cited_max_lines) == (24, 24, 32)
+    assert (balanced.fence_keep_bytes, aggressive.fence_keep_bytes,
+            beast.fence_keep_bytes) == (1024, 768, 512)
+    assert (balanced.instruction_preview_head,
+            aggressive.instruction_preview_head,
+            beast.instruction_preview_head) == (384, 384, 256)
+    assert (balanced.instruction_preview_tail,
+            aggressive.instruction_preview_tail,
+            beast.instruction_preview_tail) == (192, 192, 128)
+    assert (balanced.instruction_preview_directives,
+            aggressive.instruction_preview_directives,
+            beast.instruction_preview_directives) == (True, True, False)
+    assert (balanced.instruction_preview_directive_bytes,
+            aggressive.instruction_preview_directive_bytes,
+            beast.instruction_preview_directive_bytes) == (256, 256, 0)
+    assert (balanced.instruction_preview_fence_bytes,
+            aggressive.instruction_preview_fence_bytes,
+            beast.instruction_preview_fence_bytes) == (256, 256, 256)
     assert (balanced.top_description_cap, aggressive.top_description_cap,
-            beast.top_description_cap) == (160, 120, 80)
+            beast.top_description_cap) == (48, 40, 32)
     assert (balanced.nested_description_cap,
             aggressive.nested_description_cap,
-            beast.nested_description_cap) == (100, 80, 60)
+            beast.nested_description_cap) == (24, 24, 16)
     for mode in ("balanced", "aggressive", "beast"):
         assert profiles[mode].strip_schema_annotations is True
+        assert profiles[mode].instruction_preview is True
         payload = profiles[mode].as_dict()
         assert payload["strip_schema_annotations"] is True
         assert payload["top_description_cap"] == profiles[mode].top_description_cap
         assert payload["nested_description_cap"] == \
             profiles[mode].nested_description_cap
+        assert payload["cited_max_lines"] == profiles[mode].cited_max_lines
+        assert payload["fence_keep_bytes"] == profiles[mode].fence_keep_bytes
+        assert payload["instruction_preview"] is True
+        assert payload["instruction_preview_head"] == \
+            profiles[mode].instruction_preview_head
+        assert payload["instruction_preview_tail"] == \
+            profiles[mode].instruction_preview_tail
+        assert payload["instruction_preview_directives"] == \
+            profiles[mode].instruction_preview_directives
+        assert payload["instruction_preview_directive_bytes"] == \
+            profiles[mode].instruction_preview_directive_bytes
+        assert payload["instruction_preview_fence_bytes"] == \
+            profiles[mode].instruction_preview_fence_bytes
