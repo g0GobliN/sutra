@@ -68,7 +68,8 @@ allowlist of session headers (`x-opencode-session`, `x-session-id`,
 ledger never reads authorization headers or API keys, never writes to disk,
 never logs request content, and fails open on malformed state. Bytes accounting
 tracks the frozen snapshot bytes and subtracts them on TTL expiry, invalidation,
-cold-miss clearing, eviction and clearing. It is bounded by
+cold-miss clearing, eviction and clearing; expired rows are purged from entry
+counts on trim, `stats()` and `len()`. It is bounded by
 `SUTRA_CACHE_MAX_ENTRIES` (default 64), `SUTRA_CACHE_MAX_BYTES` (default 32 MiB
 of frozen snapshots) and `SUTRA_CACHE_TTL_SECONDS` (default 3600; `0` disables
 freezing and replay). A request without a known session keeps the previous
@@ -109,6 +110,16 @@ and a 1-hour extended TTL, while DeepSeek documents automatic clearing
 below both windows and can be lowered or disabled by the operator. A provider
 that never reports cache buckets cannot confirm a hit, so SUTRA keeps the
 snapshot within the TTL rather than inventing a miss or a saving.
+
+The ledger and its frozen prefix are per-process in-memory state. Restarting
+the host or the loopback proxy, or running each turn in a fresh subprocess —
+for example the OpenCode plugin's short-lived subprocess per tool call or
+request stage, or the stateless `sutra optimize-request` CLI — starts with an
+empty ledger. Frozen-prefix replay and cache-hit accounting are lost, and the
+next request takes a cold full pass that can rewrite a prefix the provider had
+already cached. Recovery remains exact: existing markers still restore their
+stored originals. For cross-turn prefix replay, keep the requesting process
+alive (Hermes `llm_request` in the host process or the loopback proxy).
 
 Freezing stabilizes the prefix; it does not by itself compress newly appended
 content. New messages are still optimized under the active `keep_last` window.

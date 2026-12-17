@@ -342,6 +342,49 @@ def test_tsc_evidence_keeps_error_codes_and_locations():
     assert any("src/index.ts(10,5)" in e for e in evidence.errors)
 
 
+def test_tsc_detection_ignores_error_text_in_source_comments_and_strings():
+    lines = [
+        "// Configuration loader source file (not compiler output).",
+        "export const DEFAULT_MAX_RETRIES = 7;",
+    ]
+    for index in range(500):
+        lines.append(
+            f"export function step_{index:03d}(x: string | undefined): string {{")
+        if index == 0:
+            lines.append("  // error TS2345 mentioned in a comment for docs")
+        if index == 1:
+            lines.append('  const note = "error TS2345 in a string";')
+        lines.append("  return (x ?? '').trim();")
+        lines.append("}")
+    source = "\n".join(lines) + "\n"
+
+    assert TscParser().detect(source) is False
+    found = PARSER_REGISTRY.find(source)
+    assert found is None or found.name != "tsc"
+    out, stats = engine._compress_impl(source, max_bytes=24_576)
+    assert stats["rule"] != "parser:tsc"
+    assert "export function step_000" in out
+    assert "export function step_499" in out
+    assert len(out.encode()) > 1_000
+
+
+def test_tsc_detection_still_accepts_real_compiler_output():
+    assert TscParser().detect(TSC_ERRORS) is True
+    assert TscParser().detect("app.ts: error TS2451: duplicate\n") is True
+    assert TscParser().detect("src/a.ts:10:5 - error TS2322: bad\n") is True
+    assert TscParser().detect("error TS2451: duplicate\n"
+                              "error TS2452: duplicate\n") is True
+    log = "".join(
+        f"Compiling module src/gen_{index}.ts\n"
+        f"src/gen_{index}.ts(10,5): error TS2345: Argument of type "
+        f"'string' is not assignable to parameter of type 'number'.\n"
+        for index in range(60)
+    )
+    out, stats = engine._compress_impl(log, max_bytes=4_096)
+    assert stats["rule"] == "parser:tsc"
+    assert "error TS2345" in out
+
+
 def test_traceback_evidence_preserves_full_traceback():
     evidence = PythonTracebackParser().extract_evidence(PYTHON_TRACEBACK)
     assert "Traceback (most recent call last):" in evidence.errors[0]
@@ -457,6 +500,35 @@ def test_compress_collapse_reduces_bytes_and_marks_omitted_passes():
     assert "Received: 4" in result.text
     assert "adds 2 + 2 to equal 5" in result.text
     assert len(result.text.encode()) < len(text.encode())
+
+
+def test_go_test_parser_collapses_passing_runs_and_keeps_failures():
+    lines = ["$ go test ./... -v"]
+    for index in range(400):
+        if index == 200:
+            lines.extend([
+                "=== RUN   TestParseDurationWindow",
+                "--- FAIL: TestParseDurationWindow (0.00s)",
+                "    window_test.go:42: got 3 slots, want 4",
+                "    window_test.go:43: expected window length 4",
+            ])
+        lines.append(f"=== RUN   TestPass{index:04d}")
+        lines.append(f"--- PASS: TestPass{index:04d} (0.00s)")
+    lines.extend(["FAIL", "FAIL\texample.com/math\t0.12s"])
+    text = "\n".join(lines) + "\n"
+
+    parser = PARSER_REGISTRY.find(text)
+    assert parser is not None and parser.name == "go-test"
+    result = parser.compress(text, Limits(24_576, 12_288, 6_144))
+    assert result.changed is True and result.rule == "go-test"
+    assert len(result.text.encode()) < len(text.encode()) // 10
+    assert "--- FAIL: TestParseDurationWindow" in result.text
+    assert "window_test.go:42: got 3 slots, want 4" in result.text
+    assert "window_test.go:43: expected window length 4" in result.text
+    out, stats = engine._compress_impl(text, max_bytes=900)
+    assert stats["rule"] == "parser:go-test"
+    assert "TestParseDurationWindow" in out
+    assert "got 3 slots, want 4" in out
 
 
 # --- fallback --------------------------------------------------------------

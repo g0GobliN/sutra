@@ -25,6 +25,7 @@ proxy = plugin_module("proxy")
 prompt = plugin_module("prompt")
 config = plugin_module("config")
 metrics = plugin_module("metrics")
+recovery = plugin_module("recovery")
 store_module = plugin_module("store")
 
 MARKER = 'id="deadbeef"'
@@ -118,7 +119,7 @@ def pair(tmp_path, monkeypatch):
     handle = store_module.Store(store_module.StoreConfig(directory=str(tmp_path / "originals")))
     server = proxy.make_server(host="127.0.0.1", port=0,
                                upstream=f"http://127.0.0.1:{upstream.server_address[1]}",
-                               cfg=cfg, retain=prompt.host_retainer(store=handle))
+                               cfg=cfg)
     serving = threading.Thread(target=server.serve_forever, daemon=True)
     serving.start()
     try:
@@ -170,7 +171,8 @@ def test_a_messages_request_is_shortened_and_the_key_survives_the_hop(pair):
 
 
 def test_a_host_produced_result_is_retained_and_its_id_restores_the_bytes(pair):
-    original = json.dumps(conversation(marked=False)).encode("utf-8")
+    conversation_request = conversation(marked=False)
+    original = json.dumps(conversation_request).encode("utf-8")
     send(pair["port"], "/v1/messages", original)
     forwarded = json.loads(Upstream.seen[-1]["body"])
     shortened = [m["content"] for m in forwarded["messages"]
@@ -182,6 +184,49 @@ def test_a_host_produced_result_is_retained_and_its_id_restores_the_bytes(pair):
     lookup = handle.get(ids[0])
     assert lookup.status == "ok"
     assert b"Traceback (most recent call last)" in handle.read_bytes(lookup.entry)
+    # Without a session header the entry stays unowned: an unscoped local
+    # restore works as before and a session-aware caller cannot claim it.
+    restored = json.loads(recovery.restore(
+        {"id": ids[0], "mode": "full", "max_bytes": 65_536},
+        store=handle))
+    assert restored["status"] == "ok"
+    assert restored["content"] == conversation_request["messages"][3]["content"]
+
+
+def test_a_session_scoped_proxy_preview_restores_only_for_its_session(pair):
+    conversation_request = conversation(marked=False)
+    original = json.dumps(conversation_request).encode("utf-8")
+    headers = {"x-opencode-session": "proxy-owner-1"}
+    status, _, _ = send(pair["port"], "/v1/messages", original, headers=headers)
+    assert status == 200
+    forwarded = json.loads(Upstream.seen[-1]["body"])
+    changed = [
+        (index, message)
+        for index, message in enumerate(forwarded["messages"])
+        if message.get("role") == "tool"
+        and "[sutra: request copy" in message.get("content", "")
+    ]
+    assert len(changed) == 1
+    index, message = changed[0]
+    ids = re.findall(r'id="(su_[0-9a-f]{32})"', message["content"])
+    assert len(ids) == 1
+    handle = pair["handle"]
+    meta = json.loads(
+        pathlib.Path(handle.meta_path(ids[0])).read_text(encoding="utf-8"))
+    assert meta["session_id"] == "proxy-owner-1"
+    original_text = conversation_request["messages"][index]["content"]
+
+    restored = json.loads(recovery.restore(
+        {"id": ids[0], "mode": "full", "max_bytes": 65_536},
+        store=handle, session_id="proxy-owner-1"))
+    assert restored["status"] == "ok"
+    assert restored["content"] == original_text
+
+    denied = json.loads(recovery.restore(
+        {"id": ids[0], "mode": "full", "max_bytes": 65_536},
+        store=handle, session_id="proxy-other-session"))
+    assert denied["status"] == "denied"
+    assert "content" not in denied
 
 
 def test_a_non_messages_path_is_forwarded_untouched(pair):

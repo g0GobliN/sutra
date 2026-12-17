@@ -267,7 +267,11 @@ already shortened. When a host supplies a session id, Hermes `llm_request` and
 the HTTP proxy also record the sent prefix in the bounded in-memory
 `cache_state.py` ledger and replay it byte-for-byte on matching later requests
 while it is within TTL, optimizing only newly appended messages; a cold-miss
-report refreshes the freeze epoch for one full pass. Missing or unrecognized
+report refreshes the freeze epoch for one full pass. The ledger is per-process
+in-memory state: restarting the host or proxy, or using a fresh subprocess per
+turn (the OpenCode plugin or stateless `sutra optimize-request`), loses
+frozen-prefix replay and cache-hit accounting and can cold-rewrite the prefix,
+while recovery stays exact. Missing or unrecognized
 sessions fall back to the plain per-request path without a ledger entry. See
 [cache.md](cache.md#cache-aware-request-state-in-memory). Retention itself is
 single-flight: two sessions retaining the same payload at the same moment agree

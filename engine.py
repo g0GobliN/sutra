@@ -94,16 +94,37 @@ _SHAPE_RE = re.compile(r"\d+")
 # Inside a traceback only a frame is quotable: the first cause of a chained
 # traceback is deliberately elided, so arbitrary prose must not leak back in.
 # What counts as a failure-locating line outside a traceback: a quoted line is
-# only worth the bytes when it tells the caller something broke. The historical
-# pattern is kept for `off` mode, which must reproduce the previous output
-# byte-for-byte; the wider pattern (bracketed log levels and Maven's build
-# failure line) is an optimization-mode improvement.
+# only worth the bytes when it tells the caller something broke. The legacy
+# pattern is kept for `off` mode so its existing payloads stay byte-identical;
+# the wider pattern adds bracketed log levels and Maven's build failure line for
+# the optimization modes. Timestamp-prefixed failure levels and `--- FAIL:` name
+# a failure directly, so both patterns recognize them.
+#: A log timestamp prefix: ISO date/time (with optional zone), time-of-day or
+#: syslog month/day time, optionally bracketed, followed by up to three common
+#: fields (host, process, pid) before the failure level.
+_TIMESTAMP_PREFIX = (
+    r"\[?(?:"
+    r"[0-9]{4}[-/][0-9]{2}[-/][0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}"
+    r"(?:[.,][0-9]+)?(?:Z|[+-][0-9]{2}:?[0-9]{2})?"
+    r"|[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.,][0-9]+)?"
+    r"|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
+    r"[ \t]+[0-9]{1,2}[ \t]+[0-9]{2}:[0-9]{2}:[0-9]{2}"
+    r")\]?"
+)
+_LOG_FIELD = r"(?:\[[^\]\n]{1,64}\]|[^ \t\r\n:]{1,64}:?)"
+_TIMESTAMP_FAILURE = (
+    _TIMESTAMP_PREFIX + r"[ \t]+(?:" + _LOG_FIELD + r"[ \t]+){0,3}"
+    r"(?:\[(?:ERROR|FATAL|CRITICAL|PANIC)\](?:\s|:|$)"
+    r"|(?:FAILED|ERROR|FATAL|CRITICAL|PANIC)\b)"
+)
 _LEGACY_FAILURE_LINE_RE = re.compile(
     r"^\s*(?:(?:FAILED|ERROR|FATAL|CRITICAL|PANIC)\b"
     r"|(?:E\s{1,4})?AssertionError\b"
     r"|Traceback \(most recent call last\)"
     r"|\S+::\S+\s+FAILED\b"
-    r"|(?:[A-Za-z]:)?[^\s:]{1,256}:[0-9]{1,8}(?::[0-9]{1,6})?: (?:fatal )?error: \S)",
+    r"|--- FAIL:"
+    r"|(?:[A-Za-z]:)?[^\s:]{1,256}:[0-9]{1,8}(?::[0-9]{1,6})?: (?:fatal )?error: \S"
+    r"|" + _TIMESTAMP_FAILURE + r")",
     re.MULTILINE)
 _FAILURE_LINE_RE = re.compile(
     r"^\s*(?:(?:FAILED|ERROR|FATAL|CRITICAL|PANIC)\b"
@@ -112,7 +133,9 @@ _FAILURE_LINE_RE = re.compile(
     r"|(?:E\s{1,4})?AssertionError\b"
     r"|Traceback \(most recent call last\)"
     r"|\S+::\S+\s+FAILED\b"
-    r"|(?:[A-Za-z]:)?[^\s:]{1,256}:[0-9]{1,8}(?::[0-9]{1,6})?: (?:fatal )?error: \S)",
+    r"|--- FAIL:"
+    r"|(?:[A-Za-z]:)?[^\s:]{1,256}:[0-9]{1,8}(?::[0-9]{1,6})?: (?:fatal )?error: \S"
+    r"|" + _TIMESTAMP_FAILURE + r")",
     re.MULTILINE)
 _TRACEBACK_LINE_RE = re.compile(
     r'(?:File "[^"\n]{1,256}", line \d{1,7}|^\s*at .*\(.*:\d+\)$)',

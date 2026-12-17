@@ -249,6 +249,13 @@ def rewrite_body(body: bytes, cfg: Any, retain: Callable[[str], str | None],
         return body, None
     if not isinstance(request, dict):
         return body, None
+    if session_id:
+        bind = getattr(retain, "for_session", None)
+        if callable(bind):
+            try:
+                retain = bind(session_id)
+            except Exception:
+                pass
     model = request.get("model") if isinstance(request.get("model"), str) else ""
     state = None
     scope = _cache_state.config_signature(cfg)
@@ -318,7 +325,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     #: stdlib request loop can construct handlers without arguments.
     config: Any = None
     upstream: str = DEFAULT_UPSTREAM
-    retain: Callable[[str], str | None] = staticmethod(lambda text: None)
+    retain: Callable[[str], str | None] | None = None
     cache_ledger: Any = None
     timeout: float = DEFAULT_TIMEOUT
 
@@ -441,8 +448,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         "session_id": session_id,
                         "namespace": namespace,
                     }
+            retain = self.retain
+            if retain is None:
+                retain = _prompt.host_retainer(session_id=session_id or None)
             new_body, reason = rewrite_body(
-                body, self.config, self.retain,
+                body, self.config, retain,
                 session_id=session_id, provider=provider,
                 ledger=self.cache_ledger, namespace=namespace)
             if reason is not None:
@@ -516,8 +526,7 @@ def make_server(*, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT,
     handler = type("SutraProxyHandler", (Handler,), {
         "config": resolved,
         "upstream": upstream,
-        "retain": staticmethod(retain) if retain is not None
-                  else staticmethod(_prompt.host_retainer()),
+        "retain": staticmethod(retain) if retain is not None else None,
         "cache_ledger": cache_ledger,
     })
     server = http.server.ThreadingHTTPServer((host, port), handler)

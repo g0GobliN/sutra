@@ -69,7 +69,11 @@ The `SUTRA_CACHE_*` variables size the in-memory provider-prefix ledger
 request path when no session key is available. Rows are scoped by host,
 profile (`HERMES_HOME`), store directory, proxy upstream and provider/model/
 session, so profiles or upstreams sharing a process never share a ledger row.
-See [cache.md](cache.md#cache-aware-request-state-in-memory).
+The ledger is per-process: restarting the host or proxy, or using a fresh
+subprocess per turn (the OpenCode plugin or stateless `sutra optimize-request`),
+loses frozen-prefix replay and cache-hit accounting and can cold-rewrite the
+prefix, while recovery stays exact. See
+[cache.md](cache.md#cache-aware-request-state-in-memory).
 
 The result stage follows the same ladder for test- and log-shaped text: in
 `aggressive` and `beast` its effective cap is `2048` bytes, while `off` and

@@ -186,6 +186,14 @@ def test_ttl_expiry_bounds_and_malformed_state_fail_open():
     ledger.record_sent("p", "m", "s3", t1, t1)
     assert ledger.get("p", "m", "s3").epoch == 2
 
+    now[0] = 122.0
+    assert ledger.stats()["entries"] == 0
+    assert ledger.stats()["bytes"] == 0
+    assert len(ledger) == 0
+    ledger.record_sent("p", "m", "s3", t1, t1)
+    assert ledger.stats()["entries"] == 1
+    assert ledger.get("p", "m", "s3").epoch == 1
+
     tiny = cache_state.CacheLedger(ttl_seconds=60, max_entries=2,
                                    max_bytes=16)
     tiny.record_sent("p", "m", "big", t1, t1)
