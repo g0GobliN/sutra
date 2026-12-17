@@ -291,9 +291,14 @@ def main(argv=None) -> int:
             output = decision.request if decision.changed else request
             out_text = json.dumps(output, ensure_ascii=False, sort_keys=True)
             after_bytes = len(out_text.encode("utf-8"))
-            before_tokens, estimator = _tokens(before_text)
-            after_tokens, _ = _tokens(out_text)
             import re
+            # Marker ids are keyed per local store; normalize them to one
+            # fixed same-length placeholder so token counts stay reproducible.
+            fixed_id = "su_1b32c28cb38c05480eccc1bd60ff9702"
+            stable_before = re.sub(r"su_[0-9a-f]{32}", fixed_id, before_text)
+            stable_after = re.sub(r"su_[0-9a-f]{32}", fixed_id, out_text)
+            before_tokens, estimator = _tokens(stable_before)
+            after_tokens, _ = _tokens(stable_after)
             ids = sorted(set(re.findall(r'id=\\"?(su_[0-9a-f]{32})\\"?', out_text)))
             recovered = 0
             for rid in ids:

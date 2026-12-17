@@ -473,16 +473,16 @@ def test_hybrid_profiles_include_tool_history_and_mode_thresholds():
             beast.fence_keep_bytes) == (1024, 768, 512)
     assert (balanced.instruction_preview_head,
             aggressive.instruction_preview_head,
-            beast.instruction_preview_head) == (1024, 512, 256)
+            beast.instruction_preview_head) == (512, 512, 256)
     assert (balanced.instruction_preview_tail,
             aggressive.instruction_preview_tail,
-            beast.instruction_preview_tail) == (512, 256, 128)
+            beast.instruction_preview_tail) == (256, 256, 128)
     assert (balanced.instruction_preview_directives,
             aggressive.instruction_preview_directives,
             beast.instruction_preview_directives) == (True, True, False)
     assert (balanced.instruction_preview_directive_bytes,
             aggressive.instruction_preview_directive_bytes,
-            beast.instruction_preview_directive_bytes) == (1024, 512, 0)
+            beast.instruction_preview_directive_bytes) == (512, 512, 0)
     assert (balanced.instruction_preview_fence_bytes,
             aggressive.instruction_preview_fence_bytes,
             beast.instruction_preview_fence_bytes) == (256, 256, 256)

@@ -10,12 +10,14 @@ Threat model and limits:
   tightened to it. A directory owned by another user, a symlink, or a mode
   that cannot be restricted makes the store refuse to operate. Every file is
   ``0600`` and opened ``O_NOFOLLOW`` (data and metadata alike).
-- Recovery ids are content-addressed: ``su_`` plus the first 128 bits of the
-  payload SHA-256 (32 lowercase hex digits). They are deterministic, not
-  random, and not a secret or capability token. Every id is validated against
-  ``^su_[0-9a-f]{32}$`` before it touches the filesystem, so a request cannot
-  name a path. Treat ids and markers as untrusted claims; integrity is
-  verified at the store/recovery boundary.
+- Recovery ids use ``su_`` plus 32 lowercase hex digits: engine ids may be
+  content-addressed from the payload SHA-256, while host-retainer ids are
+  keyed with a per-store local secret so the id is stable on this install but
+  cannot be derived offline from the payload. They are identifiers, not
+  capability tokens. Every id is validated against ``^su_[0-9a-f]{32}$``
+  before it touches the filesystem, so a request cannot name a path. Treat ids
+  and markers as untrusted claims; integrity is verified at the store/recovery
+  boundary.
 - Writes are atomic: a temp file in the same directory is renamed into place,
   so an interrupted write can never be read as a complete entry. There is no
   fsync — this is a cache, and a lost entry is reported missing rather than
@@ -32,6 +34,7 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -51,6 +54,8 @@ from .telemetry import get_telemetry
 logger = logging.getLogger(__name__)
 
 ID_RE = re.compile(r"^su_[0-9a-f]{32}$")
+_HOST_KEY_FILENAME = ".sutra-host-key"
+_HOST_KEY_BYTES = 32
 
 # Keep the caller trail bounded; the entry is a payload, not an audit log.
 _CALLERS_MAX = 8
@@ -187,6 +192,59 @@ class Store:
 
     def meta_path(self, entry_id: str) -> str:
         return os.path.join(self.dir, entry_id + META_SUFFIX)
+
+    def _load_host_key(self) -> bytes | None:
+        """Read the local host-retainer key without following symlinks."""
+        path = os.path.join(self.dir, _HOST_KEY_FILENAME)
+        try:
+            fd = os.open(path, os.O_RDONLY | O_NOFOLLOW
+                         | getattr(os, "O_BINARY", 0))
+        except FileNotFoundError:
+            return None
+        except OSError:
+            logger.debug("sutra: host retainer key unavailable")
+            return None
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                return None
+            with os.fdopen(fd, "rb") as fh:
+                fd = -1
+                data = fh.read(_HOST_KEY_BYTES + 1)
+        except OSError:
+            return None
+        finally:
+            if fd != -1:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+        if len(data) != _HOST_KEY_BYTES:
+            return None
+        return data
+
+    def host_entry_id(self, text: str) -> str | None:
+        """Stable opaque entry id keyed by this store directory's local key."""
+        if not self.config.enabled or not isinstance(text, str):
+            return None
+        try:
+            payload = text.encode("utf-8", "surrogatepass")
+        except UnicodeEncodeError:
+            return None
+        try:
+            with self._mutation():
+                path = os.path.join(self.dir, _HOST_KEY_FILENAME)
+                key = self._load_host_key()
+                if key is None:
+                    if os.path.lexists(path):
+                        return None
+                    key = secrets.token_bytes(_HOST_KEY_BYTES)
+                    self._write_atomic(path, key)
+                digest = hmac.new(key, payload, hashlib.sha256).hexdigest()
+                return "su_" + digest[:32]
+        except (OSError, StoreUnavailable):
+            logger.debug("sutra: could not derive a host retainer id")
+            return None
 
     def _ensure_dir(self) -> None:
         parent = os.path.dirname(os.path.abspath(self.dir))

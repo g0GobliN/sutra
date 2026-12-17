@@ -1352,40 +1352,90 @@ def test_a_trim_below_the_savings_floor_is_refused(tmp_path):
     assert accepted.bytes_after < accepted.bytes_before
 
 
-def test_host_retainer_ids_are_stable_content_addressed_and_reject_mismatch(
-        tmp_path):
+def test_host_retainer_ids_are_keyed_stable_and_reject_mismatch(tmp_path):
+    import base64
     import hashlib
+    import os
+    import stat
+    import subprocess
+    import sys
     payload = host_body(4_000)
-    expected_id = "su_" + hashlib.sha256(
+    raw_id = "su_" + hashlib.sha256(
         payload.encode("utf-8")).hexdigest()[:32]
     first_handle = store_at(tmp_path)
     first_marker = prompt.host_retainer(store=first_handle)(payload)
     assert first_marker is not None
-    assert entry_ids(first_marker) == [expected_id]
+    ids = entry_ids(first_marker)
+    assert len(ids) == 1
+    first_id = ids[0]
+    assert re.fullmatch(r"su_[0-9a-f]{32}", first_id)
+    assert first_id != raw_id, "outbound id must not expose a raw content hash"
+    key_path = tmp_path / "originals" / ".sutra-host-key"
+    assert key_path.is_file()
+    if os.name == "posix":
+        assert stat.S_IMODE(key_path.stat().st_mode) & 0o777 == 0o600
     assert first_handle.read_bytes(
-        first_handle.get(expected_id).entry).decode() == payload
+        first_handle.get(first_id).entry).decode() == payload
 
-    # A fresh store handle and retainer in the same directory reuse the id
-    # and the exact bytes without retaining a second copy.
-    second_handle = prompt.host_retainer(store=store_at(tmp_path))(payload)
-    assert second_handle is not None
-    assert entry_ids(second_handle) == [expected_id]
-    assert store_at(tmp_path).usage()[0] == 1
+    saved_retained = dict(prompt._RETAINED)
+    try:
+        prompt._RETAINED.clear()
+        reloaded = prompt.host_retainer(store=store_at(tmp_path))(payload)
+        assert reloaded is not None
+        assert entry_ids(reloaded) == [first_id]
+        assert store_at(tmp_path).usage()[0] == 1
+    finally:
+        prompt._RETAINED.clear()
+        prompt._RETAINED.update(saved_retained)
 
-    # Clearing the process memo still yields the same deterministic marker.
-    prompt._RETAINED.clear()
-    reloaded = prompt.host_retainer(store=store_at(tmp_path))(payload)
-    assert reloaded is not None and entry_ids(reloaded) == [expected_id]
+    # The same store directory and key produce the same id from another process.
+    root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    script = (
+        "import base64, importlib, importlib.util, sys\n"
+        "root = sys.argv[1]\n"
+        "spec = importlib.util.spec_from_file_location("
+        "'sutra_plugin', root + '/__init__.py', submodule_search_locations=[root])\n"
+        "module = importlib.util.module_from_spec(spec)\n"
+        "sys.modules['sutra_plugin'] = module\n"
+        "spec.loader.exec_module(module)\n"
+        "prompt = importlib.import_module('sutra_plugin.prompt')\n"
+        "store = importlib.import_module('sutra_plugin.store')\n"
+        "handle = store.Store(store.StoreConfig(directory=sys.argv[2]))\n"
+        "text = base64.b64decode(sys.argv[3]).decode('utf-8')\n"
+        "print(prompt.host_retainer(store=handle)(text))\n"
+    )
+    completed = subprocess.run(
+        [sys.executable, "-c", script, root_dir,
+         str(tmp_path / "originals"),
+         base64.b64encode(payload.encode("utf-8")).decode("ascii")],
+        check=True, capture_output=True, text=True, timeout=30)
+    assert entry_ids(completed.stdout.strip()) == [first_id]
 
-    # A readable entry under the content-addressed id holding other bytes is
-    # never overwritten; retention fails closed instead.
-    store_module = plugin_module("store")
-    other_dir = tmp_path / "mismatch"
-    other_handle = store_module.Store(store_module.StoreConfig(
-        directory=str(other_dir)))
-    assert other_handle.put("different bytes", tool_name="request",
-                            entry_id=expected_id) is not None
-    assert prompt.host_retainer(store=other_handle)(payload) is None
-    entry = other_handle.get(expected_id)
+    # A different store directory has its own key and therefore its own id.
+    other_root = tmp_path / "other"
+    other_handle = store_at(other_root)
+    other_marker = prompt.host_retainer(store=other_handle)(payload)
+    assert other_marker is not None
+    other_id = entry_ids(other_marker)[0]
+    assert other_id != first_id
+
+    # A readable entry under the derived id holding other bytes is never
+    # overwritten; retention fails closed instead.
+    mismatch = store_at(tmp_path / "mismatch")
+    mismatch_id = mismatch.host_entry_id(payload)
+    assert mismatch_id is not None
+    assert mismatch.put("different bytes", tool_name="request",
+                        entry_id=mismatch_id) is not None
+    assert prompt.host_retainer(store=mismatch)(payload) is None
+    entry = mismatch.get(mismatch_id)
     assert entry.status == "ok"
-    assert other_handle.read_bytes(entry.entry) == b"different bytes"
+    assert mismatch.read_bytes(entry.entry) == b"different bytes"
+
+    # A corrupt key fails closed without overwriting the key or retaining.
+    corrupt = store_at(tmp_path / "corrupt")
+    corrupt.host_entry_id(payload)
+    corrupt_key = tmp_path / "corrupt" / "originals" / ".sutra-host-key"
+    corrupt_key.write_bytes(b"short")
+    assert prompt.host_retainer(store=corrupt)(payload) is None
+    assert corrupt_key.read_bytes() == b"short"
+    assert corrupt.usage()[0] == 0
