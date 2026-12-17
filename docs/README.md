@@ -54,7 +54,6 @@ need the detail behind a claim.
 | [competitive-analysis.md](competitive-analysis.md) | Source-backed comparison with Caveman and Ponytail: architecture, capabilities, adopt/adapt/retain/reject decisions and remaining optional work |
 | [benchmark.md](benchmark.md) | Fixtures, method, timings, memory and reproduction |
 | [optimization-model.md](optimization-model.md) | The SPC/SROF/SEOF/SACE/SMESP model, where each formula runs, and what is estimated rather than measured |
-| [research/hybrid-cost-optimizer.md](research/hybrid-cost-optimizer.md) | Research and evidence for the request-wide hybrid cost optimizer: related approaches, cache economics, overlap and open questions |
 | [context-intelligence.md](context-intelligence.md) | Budgeted context selection: relevance formula, exact and greedy algorithms, measured near-duplicate accuracy |
 | [accounting.md](accounting.md) | The full token and cost accounting set — formulas, fields, a worked example, enforced rules — plus the durable savings log and the `sutra stats` report over it |
 | [phase2-hermes-cost-report.md](phase2-hermes-cost-report.md) | Model-free Hermes cost replay: definitions, savings, quality and what is not measured |
