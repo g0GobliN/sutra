@@ -101,7 +101,7 @@ sutra setup
 | aggressive | 102,541 -> 36,717 | 21,798 -> 8,768 | 59.8% | + smaller previews |
 | beast | 102,541 -> 35,155 | 21,798 -> 8,447 | 61.2% | + smaller previews |
 
-<p><sub>Reproduce with <code>python bench/hybrid_stack.py --json</code>. User task, tool schema structure and fenced code stayed intact; all 17 marker recoveries were exact. An offline aggregate replay over 8 local Hermes sessions (281,687 <code>o200k_base</code> tokens) recorded tool results as 67.7% of tokens; session bodies, system prompts and tool catalogs were not stored, and this is a tokenizer measurement, not provider billing or live task evidence. Live task correctness and billing remain unmeasured; see <a href="docs/research/hybrid-cost-optimizer.md">research paper</a> and <a href="docs/hybrid-optimizer-design.md">design</a>.</sub></p>
+<p><sub>Reproduce with <code>python bench/hybrid_stack.py --json</code>. User task, tool schema structure and fenced code stayed intact; all 17 marker recoveries were exact. Live task correctness and billing remain unmeasured; see <a href="docs/hybrid-optimizer-design.md">design</a>.</sub></p>
 
 ### Offline deterministic benchmark
 
@@ -285,7 +285,6 @@ See [all configuration options](docs/configuration.md) and [agent policy details
 | [Integrations](docs/integrations.md) | Supported clients, mechanisms, evidence and limits |
 | [Optimization modes](docs/modes.md) | Mode selection, effort bounds, hybrid layer pressure and migration |
 | [Hybrid optimizer design](docs/hybrid-optimizer-design.md) | Request-wide controller: layers, weighted cost, cache guard, host seams |
-| [Hybrid optimizer research](docs/research/hybrid-cost-optimizer.md) | Research paper: related work, audit, cost model, offline validation |
 | [Configuration](docs/configuration.md) | Environment variables, defaults and storage bounds |
 | [Terminal dashboard](docs/tui.md) | `sutra-tui` panels, keys, theme, data sources and limits |
 | [CLI theme](docs/ui.md) | Shared CLI/TUI palette, themed commands, and plain/JSON fallbacks |
