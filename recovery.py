@@ -115,6 +115,18 @@ def _lookup_error(lookup: Lookup) -> str | None:
             "error",
             error="invalid id: expected 'su_' followed by 32 hex characters")
     if lookup.status == "unavailable":
+        if lookup.reason == "key":
+            return _response(
+                "unavailable",
+                note="The recovery store key is unavailable, so this encrypted "
+                     "original cannot be decrypted. Restore the key file or re-run "
+                     "the tool with a narrower query to see the omitted part.")
+        if lookup.reason == "crypto":
+            return _response(
+                "unavailable",
+                note="Store encryption support is unavailable, so this encrypted "
+                     "original cannot be decrypted. Re-run the tool with a narrower "
+                     "query to see the omitted part.")
         return _response(
             "unavailable",
             note="Original-output storage is disabled (SUTRA_STORE=0). Re-run the "

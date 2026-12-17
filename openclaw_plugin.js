@@ -244,6 +244,7 @@ function readSeamLimits() {
           tailBytes: parsed.tail_bytes,
           ttlHours: parsed.store_ttl_hours,
           storeDir: expandHome(parsed.store_dir),
+          storeKeyFile: expandHome(parsed.store_key_file),
           storeTtlHours: parsed.store_ttl_hours,
           // Result-affecting settings the native path must match exactly.
           mode: parsed.mode,
@@ -259,9 +260,13 @@ function readSeamLimits() {
           totalBytes: parsed.store_max_bytes,
           entries: parsed.store_max_entries,
         }
+        if (!seamLimits.storeKeyFile && seamLimits.storeDir) {
+          seamLimits.storeKeyFile = seamLimits.storeDir.replace(/[\\/]+$/, "") + ".key"
+        }
         // Decline before touching disk when retention is disabled or the
         // installed config command cannot supply complete storage limits.
-        if (parsed.store_enabled !== true || !seamLimits.storeDir ||
+        if (parsed.store_enabled !== true || !seamLimits.storeDir
+            || typeof seamLimits.storeKeyFile !== "string" || !seamLimits.storeKeyFile ||
             ![seamLimits.maxBytes, seamLimits.headBytes, seamLimits.tailBytes,
               seamLimits.ttlHours, seamLimits.entryBytes, seamLimits.totalBytes,
               seamLimits.entries].every(n => Number.isSafeInteger(n) && n >= 0)) {
@@ -307,11 +312,10 @@ async function nativeCompress(toolName, sessionId, text) {
   if (Buffer.byteLength(text, "utf8") > MAX_NATIVE_INPUT_BYTES) return undefined
   const limits = await readSeamLimits()
   if (!limits) return undefined
-  // Guard against an older 8-argument binding build: it would silently drop
-  // the new settings arguments and run the old, non-declining path, exactly
-  // the divergence we are removing. Refuse to call it.
+  // Guard against an older binding build: it would silently drop settings or
+  // the key file path and could write plaintext storage. Refuse to call it.
   if (typeof core.processResultArity !== "function"
-      || core.processResultArity() < 20) {
+      || core.processResultArity() < 21) {
     return undefined
   }
   try {
@@ -333,7 +337,7 @@ async function nativeCompress(toolName, sessionId, text) {
       limits.jsonItems !== undefined ? limits.jsonItems : null,
       limits.reuse !== undefined ? limits.reuse : null,
       limits.maxTokens !== undefined ? limits.maxTokens : null,
-      limits.entryBytes, limits.totalBytes, limits.entries,
+      limits.entryBytes, limits.totalBytes, limits.entries, limits.storeKeyFile,
     ]
     const reply = await callNativeWorker(nativeCorePath, args, NATIVE_TIMEOUT_MS)
     if (!reply || typeof reply !== "object") return undefined

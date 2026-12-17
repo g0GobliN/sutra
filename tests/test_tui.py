@@ -418,16 +418,19 @@ def test_store_panel_shows_usage_without_reading_contents(tmp_path,
     tui.clear_cache()
     body = "\n".join(tui.store_lines())
     assert "entries      1 /" in body
-    assert f"{len(secret_text):,} B" in body
+    assert f"{len(secret_text) + 48:,} B" in body
     assert "metadata only" in body
     assert "terminal" in body
     assert "entry cap" in body and "ttl" in body and "recovery cap" in body
     assert "Read-only:" in body
     assert secret_text not in body
     assert "session-1" not in body
-    # The contents really are in the store; the panel simply never reads them.
+    # The contents really are in the store (encrypted); the panel never reads them.
     data_files = list((tmp_path / "store").glob("*.txt"))
-    assert data_files and secret_text in data_files[0].read_text(encoding="utf-8")
+    assert data_files and secret_text.encode() not in data_files[0].read_bytes()
+    found = store.get(entry.id)
+    assert found.status == "ok" and found.entry is not None
+    assert store.read_bytes(found.entry).decode("utf-8") == secret_text
 
 
 def test_store_panel_disabled_and_unavailable(tmp_path, monkeypatch):

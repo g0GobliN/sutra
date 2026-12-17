@@ -51,7 +51,8 @@ function processResult(text) {
       throw new Error("unknown stub mode: " + MODE)
   }
 }
-module.exports = { processResult, processResultArity: () => 20 }
+const ARITY = Number(process.env.SUTRA_STUB_ARITY || "21")
+module.exports = { processResult, processResultArity: () => ARITY }
 """
 
 RUNNER = r"""
@@ -259,6 +260,17 @@ def test_stub_binding_answers_the_native_path(tmp_path, kind):
     assert report["changed"] is True
     assert report["output"] == LONG[:80]
     assert _compression_spawns(report) == [], "native success must not spawn Python"
+
+
+@pytest.mark.parametrize("kind", PLUGIN_KINDS)
+def test_old_arity_binding_falls_back_to_python_encrypted_store(tmp_path, kind):
+    report = _run_hook(tmp_path, kind, "changed",
+                       extra_env={"SUTRA_STUB_ARITY": "20"})
+    assert report["changed"] is True
+    assert report["output"] == _engine_output(tmp_path, kind, LONG)
+    stored = list(tmp_path.rglob("su_*.txt"))
+    assert stored, "the Python fallback must retain the original"
+    assert all(LONG.encode() not in path.read_bytes() for path in stored)
 
 
 @pytest.mark.parametrize("kind", PLUGIN_KINDS)

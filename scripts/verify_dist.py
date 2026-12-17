@@ -36,7 +36,7 @@ RUNTIME_MODULES = frozenset({
     "impact", "installer", "jsonc", "language", "mcp", "metrics", "opencode", "openclaw",
     "optimize", "orchestrator", "parsers", "policy", "preserve", "prompt", "proxy",
     "providers", "recovery", "redact", "redundancy", "replay", "repomap", "reuse",
-    "runner", "scoring", "store", "telemetry", "theme", "tui", "ui", "update", "utf8",
+    "runner", "scoring", "store", "store_crypto", "telemetry", "theme", "tui", "ui", "update", "utf8",
 })
 RUNTIME_SCRIPTS = frozenset({
     "_sutra.py", "sutra-cli.py", "sutra-mcp-server.py", "sutra-claude-code-hook.py",
@@ -63,6 +63,10 @@ TEXT_SUFFIXES = (".py", ".md", ".txt", ".yaml", ".yml", ".toml", ".cfg", ".js")
 # distribution ships exactly one `_native` artifact: its own crate's
 # `_native.abi3.so` (`.pyd` on Windows). Nothing else may carry `_native`.
 NATIVE_SUFFIXES = (".abi3.so", ".pyd")
+
+# The only unconditional runtime requirement. It must be present and nothing
+# else may be added without updating this list and the audit workflow.
+EXPECTED_RUNTIME_REQUIREMENTS = frozenset({"cryptography>=46"})
 NATIVE_DISTINFO_PREFIX = "sutra_agent_native_"
 
 
@@ -205,11 +209,19 @@ def _check_pure_wheel(archive: zipfile.ZipFile, names: list[str],
                      "Description-Content-Type: text/markdown"):
         if expected not in metadata:
             _fail(problems, f"wheel: METADATA lacks {expected!r}")
-    # Only unconditional Requires-Dist entries are forbidden; optional deps (with extra == "...") are fine.
+    # Unconditional runtime requirements are pinned to the expected set;
+    # optional extras carry an `extra == "..."` marker and are not matched.
+    unconditional: set[str] = set()
     for line in metadata.splitlines():
         if line.startswith("Requires-Dist:") and "extra ==" not in line:
-            _fail(problems, "wheel: the distribution must stay dependency-free")
-            break
+            unconditional.add(line[len("Requires-Dist:"):].strip())
+    if unconditional != EXPECTED_RUNTIME_REQUIREMENTS:
+        missing_reqs = sorted(EXPECTED_RUNTIME_REQUIREMENTS - unconditional)
+        extra_reqs = sorted(unconditional - EXPECTED_RUNTIME_REQUIREMENTS)
+        if missing_reqs:
+            _fail(problems, f"wheel: METADATA lacks runtime requirement(s) {missing_reqs}")
+        if extra_reqs:
+            _fail(problems, f"wheel: unexpected runtime requirement(s) {extra_reqs}")
 
     entry_points = reader(f"{distinfo}/entry_points.txt").decode("utf-8", "replace")
     for line in ("sutra = sutra.cli:main", "sutra-mcp = sutra.mcp:main",

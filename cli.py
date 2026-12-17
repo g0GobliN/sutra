@@ -2407,6 +2407,7 @@ def _config_show(argv: list[str]) -> int:
         if isinstance(value, str):
             value = _redact_path(value)
         payload[key] = value
+    payload["store_key_file"] = _redact_path(cfg.store_key_file)
     payload["mode_features"] = cfg.mode_policy.as_dict()
     if args.json:
         print(_json.dumps(payload, indent=2, sort_keys=True))

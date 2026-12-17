@@ -25,9 +25,10 @@ from __future__ import annotations
 
 import logging
 import os
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 
 from . import mode_policy as _mode_policy
+from . import store_crypto as _store_crypto
 
 logger = logging.getLogger(__name__)
 
@@ -469,6 +470,14 @@ class Config:
     prompt_preview_tail: int = DEFAULT_PROMPT_PREVIEW_TAIL
     mode: str = DEFAULT_MODE
     mode_source: str = "default"
+    _store_key_file_override: str = field(default="", repr=False)
+
+    @property
+    def store_key_file(self) -> str:
+        """The keyring path; the default follows ``store_dir`` when it changes."""
+        if self._store_key_file_override:
+            return self._store_key_file_override
+        return _store_crypto.default_key_path(self.store_dir)
 
     @property
     def mode_explicit(self) -> bool:
@@ -532,6 +541,8 @@ class Config:
 
     def as_dict(self) -> dict[str, object]:
         data = asdict(self)
+        data.pop("_store_key_file_override", None)
+        data["store_key_file"] = self.store_key_file
         data["mode_features"] = self.mode_policy.as_dict()
         return data
 
@@ -565,6 +576,12 @@ def resolve() -> Config:
     # ``SUTRA_PROMPT=0`` remains an advanced override in active modes.
     prompt_enabled = (False if mode == "off"
                       else _flag("SUTRA_PROMPT", request.enabled))
+    store_dir = os.path.expanduser(
+        os.environ.get("SUTRA_STORE_DIR")
+        or os.path.join(cache, "sutra-store"))
+    raw_key_file = os.environ.get("SUTRA_STORE_KEY_FILE")
+    key_file_override = (os.path.abspath(os.path.expanduser(raw_key_file))
+                         if raw_key_file and raw_key_file.strip() else "")
     return Config(
         enabled=enabled,
         max_bytes=_int("SUTRA_MAX_BYTES", DEFAULT_MAX_BYTES),
@@ -578,10 +595,9 @@ def resolve() -> Config:
         # rotation, which is how the adapter has always read this one.
         stats_max_bytes=_int("SUTRA_STATS_MAX_BYTES", DEFAULT_STATS_MAX_BYTES,
                              minimum=None),
-        store_dir=os.path.expanduser(
-            os.environ.get("SUTRA_STORE_DIR")
-            or os.path.join(cache, "sutra-store")),
+        store_dir=store_dir,
         store_enabled=_flag("SUTRA_STORE", True),
+        _store_key_file_override=key_file_override,
         store_ttl_hours=_int("SUTRA_STORE_TTL_HOURS", DEFAULT_STORE_TTL_HOURS),
         store_max_bytes=_int("SUTRA_STORE_MAX_BYTES", DEFAULT_STORE_MAX_BYTES,
                              minimum=1024),

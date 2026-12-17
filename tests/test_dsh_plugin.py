@@ -37,6 +37,21 @@ def _normalized(value: str) -> str:
     return ID_RE.sub("su_<id>", value)
 
 
+def store_from_home(home):
+    from sutra import store as store_module
+    import os
+    previous = os.environ.get("SUTRA_STORE_DIR")
+    os.environ["SUTRA_STORE_DIR"] = str(Path(home) / "store")
+    try:
+        cfg = store_module.StoreConfig.from_env()
+    finally:
+        if previous is None:
+            os.environ.pop("SUTRA_STORE_DIR", None)
+        else:
+            os.environ["SUTRA_STORE_DIR"] = previous
+    return store_module.Store(cfg)
+
+
 def _prose_payload() -> str:
     return (
         "Note that this is due to the fact that it is cold. "
@@ -307,7 +322,11 @@ say({id, calls: children.map(child => child.spawnargs[3]), text})
     if enabled:
         assert report["calls"] == ["config"]
         data = home / "store" / (report["id"] + ".txt")
-        assert data.read_bytes() == report["text"].encode()
+        assert report["text"].encode() not in data.read_bytes()
+        from_store = store_from_home(home)
+        found = from_store.get(report["id"])
+        assert found.status == "ok" and found.entry is not None
+        assert from_store.read_bytes(found.entry) == report["text"].encode()
     else:
         assert report["calls"] == ["config", "process-result"]
         assert "id" not in report

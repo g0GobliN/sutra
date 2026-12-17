@@ -63,6 +63,12 @@ function configuredMode(rawConfig) {
   return MODES.includes(normalized) ? normalized : undefined
 }
 
+function expandHome(value) {
+  if (typeof value !== 'string' || value === '') return ''
+  if (value !== '~' && !value.startsWith('~/') && !value.startsWith('~\\')) return value
+  return value === '~' ? homedir() : join(homedir(), value.slice(2))
+}
+
 function seamEnvironment(config) {
   const env = {
     ...process.env,
@@ -288,6 +294,9 @@ async function nativeProcess(config, exec, text, session, limits) {
   if (!core || typeof core.processResult !== 'function' || typeof core.processResultArity !== 'function') return null
   if (Buffer.byteLength(text, 'utf8') > MAX_NATIVE_INPUT_BYTES) return null
   if (!limits || limits.store_enabled !== true || !limits.store_dir) return null
+  const storeKeyFile = typeof limits.store_key_file === 'string' && limits.store_key_file
+    ? expandHome(limits.store_key_file)
+    : join(config.home, 'store') + '.key'
   const numbers = ['max_bytes', 'head_bytes', 'tail_bytes', 'store_ttl_hours',
     'store_max_entry_bytes', 'store_max_bytes', 'store_max_entries', 'search_passes', 'search_budget_ms', 'json_items']
   if (!numbers.every(key => Number.isSafeInteger(limits[key]) && limits[key] >= 0)) return null
@@ -296,7 +305,7 @@ async function nativeProcess(config, exec, text, session, limits) {
   if (session && exec.arguments !== undefined && !['terminal', 'bash', 'pwsh'].includes(exec.name)) return null
   try {
     const arity = core.processResultArity()
-    if (arity < 18) return null
+    if (arity < 21) return null
     const args = [
       text,
       limits.max_bytes,
@@ -318,10 +327,10 @@ async function nativeProcess(config, exec, text, session, limits) {
       limits.reuse,
       limits.max_tokens,
     ]
-    // Quota-aware bindings take the storage quota as three trailing arguments.
-    if (arity >= 20) {
-      args.push(limits.store_max_entry_bytes, limits.store_max_bytes, limits.store_max_entries)
-    }
+    // Encrypted-store bindings take the quota and key file path as four
+    // trailing arguments; an older binding is refused above.
+    args.push(limits.store_max_entry_bytes, limits.store_max_bytes,
+      limits.store_max_entries, storeKeyFile)
     const timeoutMs = Number.isFinite(Number(config.timeoutMs)) && Number(config.timeoutMs) > 0
       ? Math.min(NATIVE_TIMEOUT_MS, Number(config.timeoutMs))
       : NATIVE_TIMEOUT_MS
