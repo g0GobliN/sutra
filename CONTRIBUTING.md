@@ -6,7 +6,7 @@ This is a small, deliberately conservative plugin: it sits in front of a model's
 
 ## The rules that will not be relaxed
 
-- **Never invent content.** Only remove, collapse, or elide — and always leave a marker naming what was removed.
+- **Never invent content.** Only remove, collapse, elide or compact existing wording. Recoverable previews and elisions carry a marker naming what was removed and how to restore it; preserve-gated prose and tool-schema compaction in the hybrid request optimizer rewrite wording without a recovery id. See [docs/contract.md](docs/contract.md).
 - **Never rewrite a diff.** Patches and `git diff` output must be byte-identical.
 - **Never reshape a payload.** A JSON array in is a JSON array out; a document in re-parses as a document. If a truncation cannot be represented without changing the schema, do not perform it.
 - **Never lose the end of a traceback.**
@@ -24,7 +24,8 @@ cd sutra
 python3 -m venv .venv
 .venv/bin/pip install pytest ruff
 .venv/bin/python -m pytest tests -q
-.venv/bin/python bench/benchmark.py      # optional: refreshes every number in the README
+.venv/bin/python bench/benchmark.py      # optional: refreshes deterministic fixture artifacts
+.venv/bin/python bench/hybrid_stack.py   # optional: refreshes the offline combined-stack benchmark
 ```
 
 If you have Hermes installed, also run the loader the way Hermes does:
@@ -42,15 +43,19 @@ fails it does not load in a real session.
 
 ## Continuous integration
 
-Every pull request runs the suite before a maintainer looks at it:
+Every code pull request runs the suite before a maintainer looks at it;
+documentation-only changes skip the heavy matrix through path classification
+while the lint and link checks still run.
 
-- `ci.yml` — Python 3.11–3.14 on Linux, macOS 3.13, Windows 3.11–3.14, the
-  installed wheel exercised through the CLI, a hyphenated checkout, Hermes
-  validation and the live adapter tests.
+- `ci.yml` — Python 3.11–3.14 on Linux, Windows 3.11–3.14, macOS 3.13 on pushes
+  to `main` and manual runs (not pull requests because hosted macOS runners have
+  not been assigned on this repository), the installed wheel exercised through
+  the CLI, a hyphenated checkout, Hermes validation and the live adapter tests.
 - `lint.yml` — `ruff check .` at the pinned version, plus
   `scripts/check_github_config.py`, which validates the workflows, issue forms,
   Dependabot configuration and `CODEOWNERS`, and checks the workflows'
-  permissions and triggers.
+  permissions and triggers; a separate docs job runs
+  `scripts/check_markdown_links.py`.
 
 `security.yml` audits the optional dependencies and the workflow trust
 boundaries, `codeql.yml` analyzes the Python sources, and
@@ -58,8 +63,8 @@ boundaries, `codeql.yml` analyzes the Python sources, and
 advisory. None of them need anything from you beyond a normal pull request.
 
 Run the same commands locally before opening it: `python -m pytest tests -q` and
-`ruff check .`. The release workflow is manual and only publishes from a tag;
-you do not need to touch it. What each workflow enforces, and which protections
+`ruff check .`. The release workflow is manual (`workflow_dispatch`) and only
+publishes from a tag; you do not need to touch it. What each workflow enforces, and which protections
 live in repository settings rather than in these files, is recorded in
 [docs/repository-settings.md](docs/repository-settings.md).
 
@@ -77,7 +82,8 @@ Report a vulnerability through the private advisory page described in
    the `sutra_restore` call that gets the elided content back, and the byte
    count of both.
 4. **The byte numbers.** Before and after, for the fixture, from
-   `bench/benchmark.py`.
+   `bench/benchmark.py`; request-wide changes also report
+   `bench/hybrid_stack.py`.
 5. **No new dependencies** unless the standard library genuinely cannot do the
    job. The plugin currently has zero.
 
@@ -94,8 +100,9 @@ A report that says "it broke my output" cannot be acted on; a report with a 4 KB
 ## Scope
 
 In scope: compression rules, safety rules, the original-output store, the
-retrieval protocol, configuration, measurement, Hermes plugin wiring, and the
-stdio MCP server that exposes the same two tools to any MCP client.
+retrieval protocol, configuration, measurement, the request-wide hybrid
+optimizer, Hermes plugin wiring, host adapters and the stdio MCP server that
+exposes the same two tools to any MCP client.
 
 Out of scope: summarising with a model, rewriting content, network calls made
 by compression, new telemetry backends, and adapters that reimplement SUTRA for

@@ -57,7 +57,7 @@ need the detail behind a claim.
 | [context-intelligence.md](context-intelligence.md) | Budgeted context selection: relevance formula, exact and greedy algorithms, measured near-duplicate accuracy |
 | [accounting.md](accounting.md) | The full token and cost accounting set — formulas, fields, a worked example, enforced rules — plus the durable savings log and the `sutra stats` report over it |
 | [eval-harness.md](eval-harness.md) | Development-only eval harness: three-condition A/B/C task runner and model-free replay; not shipped in the installed wheel |
-| [ab-benchmark.md](ab-benchmark.md) | The frozen live-model A/B protocols: v1 (8 tasks, default) and v2 (30 tasks); not yet run |
+| [ab-benchmark.md](ab-benchmark.md) | The frozen live-model A/B protocols: v1 (8 tasks, default), v2 (30 tasks) and v3 (6 large-result tasks), with measured pairs and provider-token checks |
 
 ## Operations and contribution
 
@@ -69,10 +69,3 @@ need the detail behind a claim.
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | Development, tests and pull-request expectations |
 | [release.md](release.md) | Trusted Publishing, versioning, TestPyPI rehearsal and production approval |
 | [repository-settings.md](repository-settings.md) | What the files in `.github/` enforce, the current protection and environment state inspected on GitHub, and the settings only an administrator can change |
-
-## Historical prototypes
-
-The original OpenCode bridge spike and internal prototypes were removed from the
-public release. The shipped integration is documented in
-[automatic-install.md](automatic-install.md) and
-[integrations.md](integrations.md).

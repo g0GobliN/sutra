@@ -28,8 +28,32 @@ Domain terms used across SUTRA's code, documentation and adapters.
   dependency stamps, session and TTL; mandatory checks are never reused.
 - **Request stage** — the outbound-request trimming path (Hermes `llm_request`
   middleware and the OpenCode `shorten-results` seam) that shortens older
-  recoverable tool results in a copy of the request. It is mode-enabled in
-  active modes and disabled in `off`, with explicit `SUTRA_PROMPT=0` override.
+  recoverable tool results in a copy of the request. It is the `tool_results`
+  layer of the request-wide controller, mode-enabled in active modes and
+  disabled in `off`, with explicit `SUTRA_PROMPT=0` override.
+- **Hybrid request-wide optimizer** — the deterministic controller in
+  `hybrid.py` that active modes run on seams exposing the full outbound request
+  (Hermes `llm_request`, the HTTP proxy, `sutra optimize-request` and OpenCode's
+  opt-in `spoken_texts` extension). It evaluates the request against one
+  immutable baseline, composes recoverable tool-result trimming with
+  preserve-gated prose compaction, recoverable history previews and conditional
+  policy guidance, and accepts a candidate only when the cache-aware weighted
+  token objective and combined savings floor improve. `off` and legacy
+  `SUTRA_SEARCH` profiles keep it disabled.
+- **Hybrid layer** — one named mutation evaluated by the request-wide
+  optimizer: `tool_results`, `instructions`, `tool_catalog`,
+  `assistant_history`, `tool_history`, `memory` and `policy`. Each layer applies
+  at most once per request, is preserve-gated or recoverable, and must clear its
+  own thresholds plus the final combined floor and weighted-objective check.
+  Prose and tool-schema compaction carry no recovery id; history previews and
+  tool-result elisions carry a marker and id only when the original was
+  retained.
+- **Request seam** — a host boundary that exposes the assembled outbound
+  request rather than one tool result, allowing the request-wide optimizer to
+  evaluate the whole request. The supported seams are Hermes `llm_request`, the
+  HTTP proxy (`proxy.py`), the `sutra optimize-request` CLI and OpenCode's
+  opt-in `spoken_texts` extension; other hosts are tool-result or call-hook
+  seams unless routed through the proxy.
 - **Seam** — the host-agnostic Python boundary (`core.process_text`,
   `core.process_result`, `core.restore`, configuration resolution) that every
   adapter and integration routes through so behaviour is shared and adapters

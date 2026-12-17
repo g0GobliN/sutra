@@ -39,7 +39,7 @@ CODE_PATHS = [
     "scripts/classify_changes.py",
     "tests/test_ci_workflow.py",
     "bench/run_benchmarks.py",
-    "eval/run.py",
+    "eval/run_harness.py",
     "rust/core-rs/src/lib.rs",
     "opencode_plugin.js",
     ".github/workflows/ci.yml",

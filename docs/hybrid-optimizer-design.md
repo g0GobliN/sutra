@@ -39,9 +39,9 @@ cost.
 The provider-reported token gap is why the controller measures the whole
 request: on one OpenCode `deepseek-v4.1-flash` task in the repository README,
 prompt tokens fell 28,479 -> 23,702 (-16.8%) while tool bytes fell 38,410 ->
-18,519 (-51.8%). `docs/benchmark.md` also records why the request stage has a
-savings floor: an 18-24% rewrite could cost more prompt tokens than it saved; the
-mode floors are 25% / 10% / 0%.
+18,519 (-51.8%). [ab-benchmark.md](ab-benchmark.md#the-cost-of-the-request-stage)
+also records why the request stage has a savings floor: an 18-24% rewrite could
+cost more prompt tokens than it saved; the mode floors are 25% / 10% / 0%.
 
 ## 2. Design goals and invariants
 

@@ -21,6 +21,12 @@ SUTRA follows Semantic Versioning (SemVer) for its public APIs:
 - **MINOR**: When adding new features, new API endpoints, or extensions
 - **PATCH**: When fixing bugs, security issues, or minor improvements
 
+### Version source
+The package version is declared in `__init__.py` (`__version__`) and mirrored in
+`plugin.yaml` (`version`); `pyproject.toml` reads `sutra.__version__` dynamically.
+`scripts/check_version.py <tag>` verifies the tag, both files and the
+`CHANGELOG.md` heading agree; see [release.md](release.md).
+
 ## API Contracts
 
 ### External APIs
@@ -70,7 +76,7 @@ Internal modules are not versioned but follow these guidelines:
 The following guarantees are maintained across MINOR and PATCH releases:
 
 1. **Functional contracts**: Core functionality, compression rules, recovery protocol
-2.'Assemblée compatible: JSON schema changes that preserve parsing
+2. **JSON compatibility**: JSON output remains parseable and preserves the documented top-level shape
 3. **Storage format**: Existing store entries remain readable
 4. **Recovery protocol**: `sutra_restore` interface unchanged
 5. **Configuration**: All existing configuration variables maintained
@@ -94,32 +100,11 @@ Breaking changes require a MAJOR version bump and are communicated in:
 
 ## Version Support Policy
 
-### Support Tiers
-
-| Version Type | Support Duration | Guarantees |
-|--------------|-----------------|------------|
-| **Stable (main)** | Indefinite | All guarantees maintained |
-| **Legacy (historical tags)** | Until removed | Bug fixes only |
-| **Unsupported (past releases)** | Until end-of-life | No support provided |
-
-### Support Levels
-
-#### Level 1: Full Support
-- All backward compatibility guarantees maintained
-- Full test coverage for versioned APIs
-- Active bug fix and enhancement work
-- Documentation updates
-
-#### Level 2: Limited Support
-- Bug fixes only (no new features)
-- Critical security fixes only
-- Minimal testing
-- Documentation maintenance
-
-#### Level 3: End-of-Life
-- No support provided
-- Users directed to upgrade
-- Security vulnerabilities not addressed
+SUTRA supports the latest published release; older lines are not patched (see
+[SECURITY.md](../SECURITY.md)). There are no separate long-term support branches
+or published per-version compatibility matrices: fixes land on `main` and ship
+in the next release. Past releases and their migration notes are listed in
+[CHANGELOG.md](../CHANGELOG.md) and [release.md](release.md).
 
 ## Versioning Process
 
@@ -193,28 +178,29 @@ main (stable)
 1. **Dependency specification**: Use compatible version ranges
    ```
    # PEP 508 example for Python projects
-   sutra-agent >=0.4.0,<0.5.0
+   sutra-agent >=0.6.0,<0.7.0
    
    # Semantic versioning example
-   sutra-agent >=0.4.0,<0.5.0
+   sutra-agent >=0.6.0,<0.7.0
    ```
 
 2. **Feature detection**: Check for feature availability at runtime
    ```python
    # Python example
-   import sutra
-   if hasattr(sutra, 'process_text_v2'):
-       # Feature available in newer version
+   from sutra import core
+   if core.OUTCOME_SCHEMA_VERSION >= 1:
+       # Payload shape version available in this release
    ```
 
 3. **Fallback mechanisms**: Provide graceful degradation
    ```python
    # Example of version-aware feature selection
-   def compress_output(text, tool_name="", use_v2=False):
-       if use_v2 and hasattr(sutra.core, 'process_text_v2'):
-           return sutra.core.process_text_v2(text, tool_name)
-       else:
-           return sutra.core.process_text(text, tool_name)
+   import sutra
+
+   def compress_output(text, tool_name="", use_structured=False):
+       if use_structured:
+           return sutra.core.process_result({"output": text}, tool_name=tool_name)
+       return sutra.core.process_text(text, tool_name=tool_name)
    ```
 
 #### For Host Environments
@@ -229,8 +215,8 @@ main (stable)
    ```ini
    # Configuration based on detected version
    [sutra]
-   version = 0.4.2
-   features = adaptive-budgets,structured-parsers
+   version = 0.6.3
+   features = adaptive-budgets,structured-parsers,hybrid-request-optimizer
    compatibility_level = full
    ```
 
@@ -256,7 +242,7 @@ main (stable)
 #!/bin/bash
 
 # Deploy new version
-python3 -m pip install --upgrade "sutra-agent==0.5.0"
+python3 -m pip install --upgrade "sutra-agent==0.6.3"
 
 # Start monitoring
 sutra --version && sutra status
@@ -298,11 +284,11 @@ class MigrationManager:
 
 #### Version Compatibility Matrix
 
-| From → To | v0.4.2 | v0.5.0 | v0.5.1 |
-|-----------|--------|--------|--------|
-| v0.4.2    | ✓      | ✓      | ✓      |
-| v0.5.0    | ✓      | ✓      | ✓      |
-| v0.5.1    | ✓      | ✓      | ✓      |
+No per-release compatibility matrix is published. Backward compatibility rests
+on the external contracts above, the `outcome_json` schema version and the
+storage format; the test suite exercises those on every change. The current
+release line is 0.6.x; see [release.md](release.md) for version sources and the
+release process.
 
 #### Test Coverage Requirements
 
@@ -314,28 +300,9 @@ class MigrationManager:
 
 #### Automated Version Testing
 
-```python
-# Example version compatibility test
-import pytest
-import sutra
-
-class TestVersionCompatibility:
-    def test_backward_compatibility_v0_4_2(self):
-        # Test that v0.5.0 can handle v0.4.2 store entries
-        # Test that v0.5.0 can parse v0.4.2 configuration
-        # Test that v0.5.0 can restore v0.4.2 markers
-        pass
-    
-    def test_forward_compatibility_v0_5_0(self):
-        # Test that new v0.5.0 features work correctly
-        # Test that new v0.5.0 configuration works
-        # Test that new v0.5.0 recovery features work
-        pass
-    
-    def test_cross_version_recovery(self):
-        # Test recovery between different version store entries
-        pass
-```
+`tests/test_core_seam.py` pins the `outcome_json` key set and
+`core.OUTCOME_SCHEMA_VERSION`; storage and recovery compatibility are covered by
+`tests/test_store.py` and `tests/test_recovery.py`.
 
 ## Release Management
 
@@ -344,7 +311,7 @@ class TestVersionCompatibility:
 #### Release Notes Template
 
 ```markdown
-# Release v0.5.0
+# Release v0.6.0
 
 ## Summary
 Description of major changes
@@ -437,7 +404,9 @@ python3 -m pytest tests/ -q --tb=short
 # Ensure examples work correctly
 
 # 7. Release preparation
-# Update version in pyproject.toml
+# Update __version__ in __init__.py and version in plugin.yaml
+# (pyproject.toml reads sutra.__version__ dynamically)
+# Move the CHANGELOG.md heading for the release version
 # Create git tag
 # Build distribution packages
 # Generate release notes
@@ -465,24 +434,24 @@ python3 -m pytest tests/ -q --tb=short
 - [Release notes](https://github.com/g0GobliN/sutra/releases): Release history
 - [Migration guides](migration.md): Version migration procedures
 
-#### Support Contacts
-- **Primary**: SUTRA maintainers
-- **Security**: security@g0gobliN.com (for security issues only)
-- **Documentation**: docs@g0gobliN.com (for documentation issues)
-
 #### Support Channels
-- **GitHub Issues**: For feature requests and bug reports
-- **GitHub Discussions**: For general questions and discussions
-- **Email**: For support requests and escalations
-- **Slack/Discord**: If available for community support
+- **GitHub Issues**: Bug reports, feature requests and documentation issues,
+  using the issue templates in the repository.
+- **GitHub Security Advisories**: Vulnerabilities and anything that could expose
+  stored output, escape the store directory or make a protected payload lose
+  content. Report privately through **Security → Report a vulnerability** on the
+  GitHub repository, as described in [SECURITY.md](../SECURITY.md).
+- **Documentation**: The documentation in this repository and the issue tracker.
 
 ### Critical Support Procedures
 
 #### Security Issues
-1. **Immediate reporting**: Report to security@g0gobliN.com
-2. **Coordinated disclosure**: Follow coordinated disclosure guidelines
-3. **Patch development**: Emergency patch if critical
-4. **Public notification**: Responsible disclosure as appropriate
+1. **Private reporting**: Use the GitHub private security advisory described in
+   [SECURITY.md](../SECURITY.md); do not open a public issue.
+2. **Coordinated disclosure**: Follow the coordinated disclosure process in
+   [SECURITY.md](../SECURITY.md).
+3. **Patch development**: Fix and release the next patch version.
+4. **Publication**: Follow [release.md](release.md).
 
 #### Data Loss or Corruption
 1. **Immediate action**: Stop using affected version

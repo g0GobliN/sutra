@@ -23,7 +23,7 @@ who can approve the protected `pypi` environment (see
 |---|---|
 | Distribution name | `sutra-agent` |
 | Import package | `sutra` |
-| Console commands | `sutra`, `sutra-mcp`, `sutra-hook` |
+| Console commands | `sutra`, `sutra-mcp`, `sutra-hook`, `sutra-tui` |
 | Repository | [`g0GobliN/sutra`](https://github.com/g0GobliN/sutra) |
 | Publishing workflow | `.github/workflows/release.yml` |
 | Production environment | `pypi` |
@@ -40,18 +40,20 @@ the publisher registration on the index and requires it to be registered again.
   validating a release.
 - **PyPI** (`https://pypi.org`) is production. A version published there is
   visible to every user and cannot be reused.
-- The workflow's `publish-pypi` job targets the `pypi` environment. That
-  environment is protected by required reviewers in the repository settings, so
-  the job pauses until an authorized maintainer approves it. The `testpypi`
-  environment has no such protection, because a rehearsal cannot affect users.
+- The workflow's `publish-pypi` job targets the `pypi` environment. Create both
+  the `pypi` and `testpypi` environments in the repository settings before the
+  first release (see [repository-settings.md](repository-settings.md)); configure
+  `pypi` with required reviewers so the job pauses until an authorized maintainer
+  approves it. `testpypi` needs no required reviewers because a rehearsal cannot
+  affect users.
 - Contributors can prepare, test and review a release change, but cannot publish
   it without environment approval and a valid Trusted Publishing registration.
 
 The workflow is started manually (`workflow_dispatch`) with the release tag to
 build, the target index (`testpypi` or `pypi`) and an optional
-`artifact_run_id`. It builds from the tag, never from a moving branch tip, and
-the build refuses to continue when the tag, `__init__.py` and `plugin.yaml`
-disagree.
+`artifact_run_id`; pushing a tag does not publish or start a build. It builds
+from the tag, never from a moving branch tip, and the build refuses to continue
+when the tag, `__init__.py` and `plugin.yaml` disagree.
 
 A run builds once. `test` checks out the tagged commit and runs the product
 suite before anything is produced, so a tag whose commit fails the tests never
@@ -136,15 +138,17 @@ Describe user-visible behaviour, not the internal sequence of commits.
 2. Move the `CHANGELOG.md` entries from `Unreleased` under the new version.
 3. Update the `README.md` install section if what users install or run changed.
 4. Open a pull request and wait for CI. Every job must pass:
-   - the product suite on Python 3.11, 3.12, 3.13 and 3.14, plus macOS and
-     Windows;
+   - the product suite on Python 3.11, 3.12, 3.13 and 3.14 on Linux and Windows;
+     the macOS 3.13 job runs on pushes to `main` and manual runs, not pull
+     requests (see [repository-settings.md](repository-settings.md));
    - `ruff check .` and the GitHub configuration validator, which `lint.yml`
-     runs separately from the product suite;
+     runs separately from the product suite, plus the Markdown link check;
    - `hermes plugins validate .` at the pinned Hermes revision;
    - the `package` job, which builds the sdist and wheel, runs
      `twine check --strict`, validates the archive contents, installs the
      wheel in a clean environment and exercises the installed CLI: `detect`,
-     `doctor`, `status`, all five adapter dry runs, and OpenCode and OpenClaw
+     `doctor`, `status`, the adapter dry runs for `hermes`, `claude`,
+     `opencode`, `openclaw` and `codex`, and OpenCode and OpenClaw
      install/reinstall/uninstall round trips;
    - the hyphen-checkout job, which proves the suite runs from a directory whose
      name is not a valid Python module name (as GitHub tarballs extract).
@@ -170,7 +174,7 @@ every runtime module, bundled adapter script, `plugin.yaml` and
 `opencode_plugin.js` in the wheel; it rejects tests, caches, benchmark and probe
 trees, and absolute local paths; and it checks that metadata
 declares `License-Expression: MIT`, that the distribution stays dependency-free
-and that the three console entry points exist. With `--check-index` it asks PyPI
+and that the four console entry points exist. With `--check-index` it asks PyPI
 whether that version already exists and fails the build before an upload could be
 rejected halfway.
 
@@ -262,8 +266,7 @@ silently.
 ## Post-publication verification
 
 - Open <https://pypi.org/project/sutra-agent/> and confirm the long description
-  renders: headings, tables, links and the `how-it-works.svg` diagram should all
-  display. README links are absolute for this reason.
+  renders as expected: headings, tables and links should display.
 - Confirm the release shows the wheel, the sdist and the attestation.
 - Install from PyPI in a clean environment:
 

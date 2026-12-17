@@ -17,9 +17,9 @@ Related: [recovery.md](recovery.md) (the retrieval protocol in full),
 |---|---|
 | A tool result of any type is returned as the same type. `str` in → `str` out; `dict` in → `dict` out with the same key set; anything else (`None`, numbers, lists, bytes, objects) is returned unchanged. | `test_unknown_result_shapes_pass_through`, `test_json_envelope_keeps_its_top_level_type_and_keys` |
 | When Claude Code persists a large Bash/PowerShell result, the hook rewrites only the complete file named by `persistedOutputPath`; a symlink, a size disagreement, a path outside the session's `tool-results` tree, a non-Bash tool, or a decode failure leaves the result untouched. The 30,000-character preview is never stored as an "original". | `test_a_persisted_result_is_compressed_from_the_full_file`, `test_a_persisted_result_that_disagrees_with_its_size_is_left_alone`, `test_a_symlinked_persisted_result_is_never_followed`, `test_a_persisted_path_outside_the_transcript_tree_is_refused`, `test_persisted_metadata_from_a_non_bash_tool_is_not_read` |
-| Only the top-level text fields of a dict result are candidates (`output`, `stdout`, `stderr`, `content`, `text`, `result`, `data`); nested structures and unknown keys are never rewritten. | probe P1/P7 (2026-10-24); `test_dict_result_compresses_text_fields_only` |
+| Only the top-level text fields of a dict result are candidates (`output`, `stdout`, `stderr`, `content`, `text`, `result`, `data`); nested structures and unknown keys are never rewritten. | `test_dict_result_compresses_text_fields_only`, `test_nested_dict_text_fields_are_untouched`, `test_non_text_keys_are_untouched` |
 | Results at or below `SUTRA_MAX_BYTES` (24,576 B default) are returned untouched in `off` and `balanced`; `SUTRA_ENABLED=0` returns the input object itself. In `aggressive` and `beast`, test- and log-shaped text above the mode's lower adaptive cap (2,048 / 1,024 B) is trimmed with the same head/tail preview and recovery marker; JSON, diffs, tracebacks and ordinary prose keep the configured threshold. | `test_small_result_untouched`, `test_disabled_returns_result_untouched`, `test_the_result_cap_ladder_saves_more_as_the_mode_deepens`, `test_json_and_diff_stay_untouched_under_the_adaptive_cap`, `test_adaptive_rewrites_restore_byte_for_byte` |
-| The pipeline is idempotent: feeding a rewritten result through again changes nothing. | probe P6 (2026-10-24); `test_tabular_is_deterministic_and_idempotent`, `test_report_engine_integration_recovery_and_idempotence` |
+| The pipeline is idempotent: feeding a rewritten result through again changes nothing. | `test_rewritten_output_is_stable_on_a_second_pass`, `test_tabular_is_deterministic_and_idempotent`, `test_report_engine_integration_recovery_and_idempotence` |
 | In `off` mode the tabular (CSV, TSV, Markdown tables, SQL-style pipe rows) and structured test-report (JUnit XML, pytest JSON, Jest JSON) parsers do not claim a payload; output stays byte-identical to the earlier parser set, head-tail and JSON paths. | `test_off_mode_keeps_historical_output_for_new_parser_inputs` |
 
 ## 2. Size and budgets
@@ -29,7 +29,7 @@ Related: [recovery.md](recovery.md) (the retrieval protocol in full),
 | A rewrite — marker included — fits `max_bytes`. Head and tail are scaled proportionally when the configured budgets exceed it; a JSON rewrite that cannot fit is declined and the original bytes are returned. | `test_max_bytes_is_a_real_cap`, `test_traceback_respects_max_bytes`, `test_a_document_that_cannot_fit_keeps_its_original_bytes`, `test_a_field_rewrite_that_cannot_fit_keeps_the_original` |
 | One JSON document shares one budget across its string fields; no document grows past the cap, and multi-field documents each keep their own share. | `test_json_document_stays_within_the_budget`, `test_json_fields_share_one_budget` |
 | Budgets too small to be useful (head + tail under 64 B after the marker reserve) return the original with `rule: budget-too-small`. | `test_budget_too_small_returns_the_original` |
-| Inputs above 64 MiB are never rewritten (`too-large-kept`). | probe P4 (2026-10-24); `store` refuses entries above `SUTRA_STORE_MAX_ENTRY_BYTES` |
+| Inputs above 64 MiB are never rewritten (`too-large-kept`). | `test_over_max_input_is_returned_untouched`, `test_too_large_entry_is_refused_and_leaves_nothing` |
 
 ## 3. Content that is never rewritten
 
@@ -37,7 +37,7 @@ Related: [recovery.md](recovery.md) (the retrieval protocol in full),
 |---|---|
 | A payload that *is or contains* a patch — `diff --git`, `--- `/`+++ ` header pairs, `@@ ` hunks, or plain `diff` output (change command + `<`/`>` rows) — is returned byte-identical (`diff-kept`). One marker line anywhere protects the whole payload; this is deliberate conservatism, priced visibly in the benchmark (the patch row saves 0%). | `test_diff_is_never_rewritten`, `test_plain_unified_diff_without_git_prefix_is_never_rewritten`, `test_plain_diff_output_is_never_rewritten`, `test_a_patch_fragment_protects_the_whole_payload` |
 | A traceback keeps its error end: at least 1 KiB of tail, at most 2 KiB of head, inside the same budget. | `test_traceback_keeps_the_error_end`, `test_traceback_respects_max_bytes` |
-| A payload that is empty after ANSI stripping is not rewritten. | probe P2 (2026-10-24) |
+| A payload that is empty after ANSI stripping is not rewritten. | `test_ansi_only_payload_is_not_rewritten` |
 | Text fidelity: CRLF and the final newline survive; cuts never split a UTF-8 character, and the marker's offsets name the cut boundaries in the stored original — the visible copy may drop ANSI escapes or collapsed lines after the offsets are fixed; repeat collapse removes whole lines and preserves terminators. | `test_crlf_and_final_newline_are_preserved`, `test_missing_final_newline_is_preserved`, `test_unicode_cut_does_not_produce_replacement_characters`, `test_a_head_cut_inside_a_character_is_moved_to_its_boundary`, `test_a_tail_cut_inside_a_character_is_moved_to_its_boundary`, `test_collapse_repeats_preserves_line_endings` |
 | Text that cannot be encoded as UTF-8 — a lone surrogate such as the JSON escape `\ud800` — is returned unchanged (`invalid-utf8-kept`), with no replacement character or `?`, no marker and no id. Because it has no UTF-8 representation, both reported byte counts are 0. | `test_unencodable_text_is_never_replaced`, `test_compress_preserves_text_that_is_not_utf8_encodable` |
 | Transport boundaries never silently repair bytes: the CLI rejects invalid UTF-8 on stdin or `--file` with exit 1 and an explicit error; the Claude Code hook returns `{}` for an invalid-UTF-8 envelope; the MCP server returns one `-32700` for that line and keeps serving. JSON responses are ASCII-escaped, so a non-UTF-8 stdout cannot fail them. | `test_invalid_utf8_on_stdin_is_rejected_not_replaced`, `test_invalid_utf8_file_is_rejected_not_replaced`, `test_malformed_and_unexpected_inputs_fail_open`, `test_invalid_utf8_is_one_parse_error_and_the_server_survives`, `test_non_ascii_output_survives_an_ascii_stdout` |
@@ -88,7 +88,7 @@ Full protocol: [recovery.md](recovery.md). The guarantees:
 | `mode=full` reports `sha256_verified` from the store's own digest check over exactly the bytes returned. | `test_full_mode_verifies_the_hash`, `test_full_mode_uses_the_store_verifier`, `test_full_mode_reports_a_corrupted_entry` |
 | Field-scoped requests resolve RFC 6901 pointers against the stored original and serve that field's bytes; unresolvable pointers error without content. | `test_field_scope_returns_the_exact_field_text`, `test_unresolvable_field_pointer_errors_without_content` |
 | Every issued id resolves to the original it was issued for, or to an explicit failure (`not_found`/`expired`) — never to a different payload. | `test_end_to_end_journey`, `test_profiles_do_not_share_the_store` |
-| Host dependency: the tool is visible to the model only when the `sutra` toolset is enabled for the platform. With Hermes' Tool Search active, plugin tools may additionally be **deferred** behind the `tool_search`/`tool_describe`/`tool_call` bridge; the tool still exists and dispatches, but a model may need to search for it first. Operators can keep it eager via Hermes' `tools.tool_search` defer configuration. | verified against Hermes v0.22.2+3030.g4d04303 (2026-10-24, see baseline mission log); not testable without the host |
+| Host dependency: the tool is visible to the model only when the `sutra` toolset is enabled for the platform. With Hermes' Tool Search active, plugin tools may additionally be **deferred** behind the `tool_search`/`tool_describe`/`tool_call` bridge; the tool still exists and dispatches, but a model may need to search for it first. Operators can keep it eager via Hermes' `tools.tool_search` defer configuration. | verified against Hermes v0.22.2+3030.g4d04303; not testable without the host |
 
 ## 7. Storage and security
 
@@ -221,13 +221,11 @@ prose layers and recoverable history previews; `off` and legacy
 
 ## Verification status
 
-Every table row above cites the test or probe that fails if the guarantee
-breaks. The suite runs on Python 3.11–3.14 in CI; the plugin manifest is
-validated against the pinned Hermes revision. The end-to-end loop (real Hermes
-gateway, real terminal tool, real middleware, real store, recovery through the
-host's Tool Search bridge) was verified manually on 2026-10-24 against Hermes
-Agent v0.22.2+3030.g4d04303; see the repository's baseline mission log for the
-transcript-level evidence.
+Every table row above cites the test that fails if the guarantee breaks. The
+suite runs on Python 3.11–3.14 in CI; the plugin manifest is validated against
+the pinned Hermes revision. The end-to-end loop (real Hermes gateway, real
+terminal tool, real middleware, real store, recovery through the host's Tool
+Search bridge) was verified against Hermes Agent v0.22.2+3030.g4d04303.
 
 ## OpenClaw adapter support
 
