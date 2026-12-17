@@ -108,6 +108,57 @@ class CacheUsage:
         }
 
 
+_USAGE_INPUT_PATHS = (
+    "prompt_tokens", "input_tokens", "promptTokenCount", "prompt_token_count",
+)
+_USAGE_OUTPUT_PATHS = (
+    "completion_tokens", "output_tokens", "candidatesTokenCount",
+    "completionTokens", "completion_tokens",
+)
+_USAGE_CACHED_PATHS = (
+    "prompt_tokens_details.cached_tokens",
+    "input_tokens_details.cached_tokens",
+    "prompt_cache_hit_tokens",
+    "cache_read_input_tokens",
+    "cache_read_tokens",
+    "cached_tokens",
+    "cachedContentTokenCount",
+    "cacheReadInputTokens",
+)
+_USAGE_WRITE_PATHS = (
+    "cache_creation_input_tokens",
+    "cache_write_tokens",
+    "cacheCreationInputTokens",
+    "cache_creation_tokens",
+)
+
+
+def _unwrap_usage(raw: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    # Accept a full response wrapper as well as a bare usage object.
+    nested = raw.get("usage")
+    if isinstance(nested, Mapping):
+        return nested if nested else None
+    message = raw.get("message")
+    if isinstance(message, Mapping) and isinstance(message.get("usage"), Mapping):
+        return message["usage"] or None
+    metadata = raw.get("usageMetadata")
+    if isinstance(metadata, Mapping):
+        return metadata or None
+    return raw if raw else None
+
+
+def _read_counts(node: Mapping[str, Any]):
+    inputs, has_input = _first_valid_int(node, *_USAGE_INPUT_PATHS)
+    outputs, has_output = _first_valid_int(node, *_USAGE_OUTPUT_PATHS)
+    cached, has_cached = _first_valid_int(node, *_USAGE_CACHED_PATHS)
+    written, has_write = _first_valid_int(node, *_USAGE_WRITE_PATHS)
+    if inputs is None and outputs is None and cached is None and written is None:
+        return None
+    if not any((has_input, has_output, has_cached, has_write)):
+        return None
+    return inputs, has_input, outputs, cached, written, has_cached, has_write
+
+
 def normalize_usage(raw: Any) -> CacheUsage | None:
     """Read provider usage shapes into one flat bucket set; ``None`` if absent.
 
@@ -121,49 +172,13 @@ def normalize_usage(raw: Any) -> CacheUsage | None:
     try:
         if not isinstance(raw, Mapping):
             return None
-        node: Mapping[str, Any] = raw
-        # Accept a full response wrapper as well as a bare usage object.
-        nested = node.get("usage")
-        if isinstance(nested, Mapping):
-            node = nested
-        elif isinstance(node.get("message"), Mapping):
-            message_usage = node["message"].get("usage")
-            if isinstance(message_usage, Mapping):
-                node = message_usage
-        elif isinstance(node.get("usageMetadata"), Mapping):
-            node = node["usageMetadata"]
-        if not node:
+        node = _unwrap_usage(raw)
+        if node is None:
             return None
-
-        inputs, has_input = _first_valid_int(
-            node, "prompt_tokens", "input_tokens", "promptTokenCount",
-            "prompt_token_count")
-        outputs, has_output = _first_valid_int(
-            node, "completion_tokens", "output_tokens", "candidatesTokenCount",
-            "completionTokens", "completion_tokens")
-        cached, has_cached = _first_valid_int(
-            node,
-            "prompt_tokens_details.cached_tokens",
-            "input_tokens_details.cached_tokens",
-            "prompt_cache_hit_tokens",
-            "cache_read_input_tokens",
-            "cache_read_tokens",
-            "cached_tokens",
-            "cachedContentTokenCount",
-            "cacheReadInputTokens",
-        )
-        written, has_write = _first_valid_int(
-            node,
-            "cache_creation_input_tokens",
-            "cache_write_tokens",
-            "cacheCreationInputTokens",
-            "cache_creation_tokens",
-        )
-        if inputs is None and outputs is None and cached is None and written is None:
+        counts = _read_counts(node)
+        if counts is None:
             return None
-        if not any((has_input, has_output, has_cached, has_write)):
-            return None
-
+        inputs, has_input, outputs, cached, written, has_cached, has_write = counts
         anthropic_shape = (
             "cache_read_input_tokens" in node
             or "cache_creation_input_tokens" in node

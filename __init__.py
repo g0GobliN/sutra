@@ -290,6 +290,9 @@ def request_middleware(*, request: Any = None, session_id: str | None = None,
             cache_state=state,
         )
         if ledger is not None:
+            # Record the bytes actually sent, including an unchanged raw
+            # request, so a warm next turn replays them exactly and keeps the
+            # provider prefix cache hit; a cold miss or config change refreshes.
             outbound = (decision.request if decision.changed
                         and isinstance(decision.request, dict) else request)
             ledger.record_sent(

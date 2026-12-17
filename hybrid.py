@@ -2837,7 +2837,9 @@ def _attribute_cache_penalty(records: list[dict[str, object]],
 def _optimize_with_frozen(request: dict, *, cfg: config.Config, retain,
                           weights: CostWeights, state: _cache_state.RequestCacheState,
                           tokenizer_name: str, restores: int,
-                          retries: int) -> prompt.Decision | None:
+                          retries: int,
+                          min_saving_percent: int | None = None
+                          ) -> prompt.Decision | None:
     """Replay the frozen sent prefix and optimize only appended messages."""
     frozen = state.frozen_prefix
     if not isinstance(frozen, _cache_state.FrozenPrefix):
@@ -2859,6 +2861,8 @@ def _optimize_with_frozen(request: dict, *, cfg: config.Config, retain,
     suffix_elided = 0
     suffix_messages: list[int] = []
     suffix_reason = ""
+    floor = (min_saving_percent if min_saving_percent is not None
+             else cfg.prompt_min_saving_percent)
     if new_raw:
         suffix_request: dict[str, object] = {shape: copy.deepcopy(new_raw)}
         if "model" in request:
@@ -2868,7 +2872,7 @@ def _optimize_with_frozen(request: dict, *, cfg: config.Config, retain,
                 suffix_request, cfg=cfg, retain=retain, weights=weights,
                 cached_prefix_tokens=0, expected_output_tokens=0,
                 output_saving_fraction=0.0, expected_output_confidence=1.0,
-                restores=0, retries=0, min_saving_percent=0,
+                restores=0, retries=0, min_saving_percent=floor,
                 inject_policy=False, _message_groups=None, _message_count=None,
                 _disable_policy=True)
         except Exception as exc:
@@ -2917,10 +2921,11 @@ def _optimize_with_frozen(request: dict, *, cfg: config.Config, retain,
         "reason": f"replayed frozen prefix of {consumed} raw message(s)",
     }]
     records.extend(suffix_layers)
-    # The frozen prefix already passed the mode's floor when it was accepted;
-    # re-applying a whole-request floor as the conversation grows would refuse
-    # a stable prefix and defeat cache replay. Only a smaller weighted and
-    # byte-sized request beats the baseline here.
+    # The frozen prefix already passed the mode's floor when it was accepted
+    # and its replay changes none of the sent bytes; the floor above gates any
+    # new suffix rewrite. Re-applying a whole-request floor as the conversation
+    # grows would refuse a stable prefix and defeat cache replay, so the final
+    # replay decision only requires a smaller weighted and byte-sized request.
     if not weighted_after < weighted_before:
         return prompt.Decision(
             reason=("candidate does not lower weighted cost after output "
@@ -2996,7 +3001,8 @@ def optimize_request(request: dict, *, cfg: config.Config | None = None,
                     frozen_decision = _optimize_with_frozen(
                         request, cfg=cfg, retain=retain, weights=w,
                         state=state, tokenizer_name=tokenizer_name,
-                        restores=restores, retries=retries)
+                        restores=restores, retries=retries,
+                        min_saving_percent=min_saving_percent)
                 except Exception as exc:
                     logger.debug("sutra: frozen prefix replay failed open: %s",
                                  type(exc).__name__)
