@@ -393,12 +393,12 @@ Input size  →  Core compress  →  Store write  →  Marker generation
 
 | Payload | Before | After | Saved |
 |---------|--------|-------|-------|
-| 12,000-line command output | 60.9 kB | 18.6 kB | 70.0% |
+| 12,000-line command output | 60.9 kB | 18.6 kB | 69.5% |
 | JSON tool envelope | 85.9 kB | 19.2 kB | 77.7% |
 | Test run, 2,000 cases | 99.8 kB | 18.6 kB | 81.4% |
 | 3,000-frame traceback | 359.4 kB | 10.3 kB | 97.1% |
 | 432 kB patch | 432.1 kB | 432.1 kB | 0.0% |
-| 900-row SQL result | 46.6 kB | 18.5 kB | 60.1% |
+| 900-row SQL result | 46.6 kB | 18.5 kB | 60.2% |
 | 8,000-line build log | 334.9 kB | 18.6 kB | 94.5% |
 | 8,000-item JSON array | 206.9 kB | 206.9 kB | 0.0% |
 

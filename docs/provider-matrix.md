@@ -48,7 +48,8 @@ Rules encoded in `cost.Accounting`:
 The agent integrations are separate from model providers and are documented in
 one place: [integrations.md](integrations.md) has the authoritative matrix
 (mechanism, automatic or explicit, install, verification, limits) for Hermes,
-Claude Code, OpenCode, Codex, OpenClaw, MCP and the CLI. None of them sees the
+Claude Code, OpenCode, Codex, OpenClaw, DeepSeek Harness, MCP, the CLI and the
+HTTP proxy. None of them sees the
 model's usage metadata by itself; a host that wants cost accounting passes the
 provider's numbers to `sutra cost`.
 

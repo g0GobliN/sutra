@@ -273,7 +273,7 @@ with the numbers, so a claim can be traced to a session:
 | Claude Code live turn | `claude -p` on a 24,376-byte traceback | **not run**: the host answered `Failed to authenticate: OAuth session expired` |
 | OpenCode, Codex, OpenClaw installed packages | installed with SUTRA (`opencode 1.19.6`, `codex-cli 0.171.0`, `OpenClaw 2026.11.6`; plugins written, Codex hook awaiting `/hooks` trust) | **no live model turn in that run**: Codex token refresh failed, the stored OpenCode Go tokens returned 403, and no provider key was configured. Later recorded evidence is in [integrations.md](integrations.md) and the rows below |
 | Claude Code and Codex scripted-provider host proofs | isolated config, real Bash tool, local scripted provider (recorded in [integrations.md](integrations.md) and [automatic-install.md](automatic-install.md)) | Claude Code 2.1.268: 70,888 B → 18,645 B model-facing, restored through MCP; Codex 0.166.0: 10,110 B → 4,837 B, omitted line restored |
-| OpenCode 1.19.6 real-model tool loop and 24-session comparison | recorded in [integrations.md](integrations.md) and [README.md](../README.md) | tool results 36,001 B → 18,671 B and 55,687 B → 18,585 B; the model answered the buried key from compressed text; the 24-session uncached-input comparison reported **inconclusive** |
+| OpenCode 1.19.6 real-model tool loop and provider-token check | recorded in [integrations.md](integrations.md) and [README.md](../README.md) | tool results 36,001 B → 18,671 B and 55,687 B → 18,585 B; the model answered the buried key from compressed text. The README live provider-token table reports one large-result task per host on `opencode-go/deepseek-v4.1-flash` (OpenCode Python core 28,479 → 23,702 prompt tokens; not a billing forecast) |
 | OpenCode host loop, scripted provider | `scripts/ab/mock_provider.py` (OpenAI-shaped SSE asking for one `bash` call), `opencode run` with `XDG_DATA_HOME` isolated to a fresh database | the host executed the command (36,001 bytes) and its next request carried the tool message at **18,671 bytes with `[sutra: partial … id=su_…]`**; `sutra_restore` was in the advertised tool list and the original was on disk under `~/.sutra/cache/sutra-store/` |
 | `sutra proxy` | unit tests only | **no live pair** |
 
@@ -281,8 +281,8 @@ Two limits follow. The request stage's saving is a byte measurement: on the
 paired task it billed more prompt tokens than the control until a savings floor
 refused the small rewrites, and two seeds per arm cannot separate that from
 trajectory noise. Live-model evidence is recorded for Hermes, DeepSeek Harness
-and OpenCode (the last as an inconclusive 24-session comparison plus a 1.19.6
-tool-loop record in [integrations.md](integrations.md)); scripted-provider host
+and OpenCode (the last as a 1.19.6 tool-loop record and the README live
+provider-token table; see [integrations.md](integrations.md)); scripted-provider host
 proofs for Claude Code, Codex and OpenClaw 0.1.0 prove the host path and bytes,
 not general model behaviour. OpenClaw 2026.11.6 end-to-end trim and OpenCode's
 request-stage hook remain unverified live. OpenCode's scripted-provider loop

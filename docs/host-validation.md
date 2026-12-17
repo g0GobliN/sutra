@@ -11,7 +11,7 @@ A host integration is correct when, for one tool result that SUTRA changed:
 
 1. the host receives the compact text and the marker,
 2. the marker quotes a recovery id, and
-3. `sutra restore <id>` returns bytes identical to the original.
+3. `sutra restore --id <id>` returns bytes identical to the original.
 
 If any step fails, the host must keep the original text. SUTRA never trades
 correctness for pressure: a failed store, an over-limit payload, a refused
@@ -72,7 +72,7 @@ think it does.
 2. Look for the marker in the result the model sees. It has the shape
    `[sutra:<id> … omitted …]`; the ellipsis text differs per mode but the id does
    not.
-3. Copy the id and run `sutra restore <id>`. The output must be byte-identical to
+3. Copy the id and run `sutra restore --id <id>`. The output must be byte-identical to
    the original command output; `sutra stats` must show the entry.
 4. Repeat with compression off (`SUTRA_MODE=off` or the host's own switch): the
    result must be untouched.
@@ -133,8 +133,9 @@ installation rather than through a fake seam, using the same 43,719-byte,
 - **OpenCode 1.19.5 / 1.19.6** — fixed tool stage with a scripted provider and
   real Bash tool: 48,436 B → 18,649 B model-facing with the clue restored. A
   1.19.6 run against a real model compressed 36,001 B → 18,671 B and 55,687 B →
-  18,585 B tool results and the model answered the buried key; the 24-session
-  uncached-input comparison is reported as inconclusive in the README. The
+  18,585 B tool results and the model answered the buried key. The README's
+  live provider-token table reports one large-result task per host on
+  `opencode-go/deepseek-v4.1-flash`; it is not a billing forecast. The
   request-stage hook is plugin-contract tested, not live-session verified.
 - **OpenClaw** — 0.1.0 with a scripted provider and real Bash tool: 48,436 B →
   18,649 B model-facing with the clue restored through MCP. On 2026.11.6 the

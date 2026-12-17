@@ -255,10 +255,12 @@ and host lifecycle adapters.
 - **SUTRA** reports payload bytes and separate `o200k_base` tokenizer counts,
   distinguishes offline measurements from live/provider evidence, counts
   recovery calls, and observes provider-reported usage without controlling
-  provider cache flags. Its README reports uncached-input reductions of 32.4%
-  for Hermes and 45.0% for DeepSeek Harness across 24 sessions each, and marks
-  OpenCode inconclusive (`README.md`, `docs/benchmark.md`,
-  `docs/accounting.md`, `docs/cache.md`).
+  provider cache flags. Its README reports provider-reported prompt-token
+  reductions on one 38 KB log task per host (`opencode-go/deepseek-v4.1-flash`):
+  16.8% for OpenCode's Python core, 16.6% for its native path, 29.4% for Hermes
+  and 17.9% for DeepSeek Harness; the table is a single-task observation, not a
+  billing forecast (`README.md`, `docs/benchmark.md`, `docs/accounting.md`,
+  `docs/cache.md`).
 - **Caveman** labels `inferred` token estimates, benchmark counterfactuals,
   provider-reported and hosted verified numbers separately, and reports a
   32-task benchmark with negative rows (legal and finance tasks increased
@@ -360,11 +362,11 @@ and host lifecycle adapters.
 ### Task-completion evidence
 
 - **SUTRA** reports live host evidence separately from deterministic fixtures:
-  Hermes and DeepSeek Harness tool-stage measurements, a scripted-provider
-  OpenCode loop, a live Claude Code host proof, a Codex host proof, and a
-  README live-session table that marks OpenCode's uncached-input result
-  inconclusive. It does not turn payload byte savings into a task-success claim
-  (`docs/integrations.md`, `docs/host-validation.md`).
+  Hermes and DeepSeek Harness tool-stage measurements, scripted-provider
+  OpenCode and Claude Code host proofs, a Codex host proof, and a README live
+  provider-token table covering one large-result task per host. It does not turn
+  payload byte savings into a task-success claim (`docs/integrations.md`,
+  `docs/host-validation.md`).
 - **Caveman** reports a 32/32 live benchmark result and token/cost changes with
   explicit counterfactual boundaries, plus negative-task rows and a
   fail-closed control. Those are single-trial per-task counterfactual results,

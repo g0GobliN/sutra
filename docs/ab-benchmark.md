@@ -24,9 +24,10 @@ task prompts, same fixture files, same toolsets, same time budget.
 
 ## Task protocols
 
-Both protocols are fixed before the first live-model run. Protocol v1 is the
-original eight-task experiment and is the default for a live run. Protocol v2
-is the expanded 30-task corpus and must be selected explicitly.
+All three protocols are fixed before the first live-model run. Protocol v1 is
+the original eight-task experiment and is the default for a live run. Protocol
+v2 is the expanded 30-task corpus and protocol v3 is the six-task large-result
+corpus; both must be selected explicitly.
 
 | Protocol | Task set | Sessions per pass |
 |---|---|---:|
@@ -101,6 +102,7 @@ bytes), because Hermes truncates a terminal result at 50,000 bytes. One pass is
 
 - Protocol v1 minimum: one full pass per arm (8 tasks × 2 arms = 16 sessions).
 - Protocol v2 minimum: one full pass per arm (30 tasks × 2 arms = 60 sessions).
+- Protocol v3 minimum: one full pass per arm (6 tasks × 2 arms = 12 sessions).
 - Preferred: two passes with **reversed arm order** (ABBA) to expose drift and
   ordering effects. Task 8 and any task whose first attempt timed out get a
   second attempt, recorded as such.
@@ -122,9 +124,9 @@ python scripts/ab/run.py --protocol v1 --arm on --out results/ab-v1-pass1
 ```
 
 `--protocol v1` is the default and may be omitted. Select `--protocol v2`
-explicitly for the expanded corpus. Each result row and filename carries the
-protocol, so evidence from different protocols cannot be mistaken for one
-experiment.
+explicitly for the expanded corpus or `--protocol v3` for the large-result
+corpus. Each result row and filename carries the protocol, so evidence from
+different protocols cannot be mistaken for one experiment.
 
 `--task NAME` (repeatable) runs only the named tasks of the selected protocol,
 which is how a single paired comparison is made without spending a full pass:
@@ -319,7 +321,7 @@ default headroom without the net token cost measured above.
 
 `--dry-run` builds the fixtures and records without starting a session and
 without probing the host; it honors `--protocol` and writes 8 rows per arm for
-v1 or 30 for v2. It is the safe mechanics check before an arm is set.
+v1, 30 for v2 or 6 for v3. It is the safe mechanics check before an arm is set.
 A live run probes `hermes plugins list` once, before any fixture work, with a
 default budget of 120 s. `--probe-timeout SECONDS` overrides that budget and
 must be greater than zero. It bounds only the arm-state probe; the per-task
