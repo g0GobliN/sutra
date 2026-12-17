@@ -1063,6 +1063,56 @@ def test_schema_annotation_removal_saves_bytes_without_changing_contract(
     assert record["applied"] and record["saved_bytes"] >= 100
 
 
+def test_pending_retains_are_unique_across_both_history_layers(
+        tmp_path, monkeypatch):
+    cfg = _cfg(monkeypatch, "beast", SUTRA_PROMPT_KEEP_LAST=1)
+    handle, retain = _store(tmp_path)
+    assistant_one = (
+        _verbose_block("assistanthistory", 80)
+        + "\nThe key file is src/engine.py.\n"
+        + _verbose_block("assistanttail", 80))
+    assistant_two = _verbose_block("secondassistant", 80)
+    filler = "\n".join(
+        f"line {i} of output that the model has already read" for i in range(100))
+    tool_one = ('[sutra: partial · 10 bytes elided · id="old0001"]\n'
+                + filler + "\nConfig lives in src/runtime/config.py.\n" + filler)
+    tool_two = ('[sutra: partial · 10 bytes elided · id="old0002"]\n'
+                + filler + "\nLimits live in src/runtime/limits.py.\n" + filler)
+    messages = [
+        {"role": "assistant", "content": assistant_one},
+        {"role": "tool", "tool_call_id": "c1", "content": tool_one},
+        {"role": "assistant", "content": assistant_two},
+        {"role": "tool", "tool_call_id": "c2", "content": tool_two},
+        {"role": "user", "content":
+         "Use engine.py, config.py, limits.py, old0001 and old0002 next."},
+    ]
+    originals = {index: item["content"] for index, item in enumerate(messages)}
+    request = {"model": "m", "messages": messages}
+    decision = hybrid.optimize_request(request, cfg=cfg, retain=retain,
+                                       min_saving_percent=0)
+    assert decision.changed and decision.request is not None
+    applied = {item["layer"] for item in decision.layers if item.get("applied")}
+    assert {"assistant_history", "tool_history"} <= applied
+    out = decision.request["messages"]
+    assert out[4] == messages[4]
+    new_ids: list[str] = []
+    for index in (0, 1, 2, 3):
+        content = out[index]["content"]
+        assert content != originals[index]
+        marker_ids = sorted(
+            marker_id
+            for marker in prompt._markers(content)
+            for marker_id in prompt._recovery_ids(marker)
+            if marker_id.startswith("su_"))
+        assert len(marker_ids) == 1, content[:200]
+        marker_id = marker_ids[0]
+        new_ids.append(marker_id)
+        entry = handle.get(marker_id)
+        assert entry.status == "ok"
+        assert handle.read_bytes(entry.entry).decode("utf-8") == originals[index]
+    assert len(set(new_ids)) == len(new_ids)
+
+
 def test_tool_history_protocol_group_boundary_is_a_prefix(tmp_path, monkeypatch):
     cfg = _cfg(monkeypatch, "beast", SUTRA_PROMPT_KEEP_LAST=1)
     _handle, retain = _store(tmp_path)

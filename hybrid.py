@@ -205,6 +205,22 @@ def _reserved_marker(index: int = 0) -> str:
     return prompt._host_marker("su_" + f"{index + 1:032x}")
 
 
+def _request_recovery_ids(request: object) -> set[str]:
+    """Collect recovery ids already present anywhere in a request value."""
+    found: set[str] = set()
+    stack: list[object] = [request]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, str):
+            if "sutra:" in value:
+                found.update(prompt._recovery_ids(value))
+        elif isinstance(value, dict):
+            stack.extend(value.values())
+        elif isinstance(value, list):
+            stack.extend(value)
+    return found
+
+
 def _compact_string(value: str, level: str, *, tool: bool) -> tuple[str, int, int]:
     new = (prose.compact_tool_description(value, level=level) if tool
            else prose.compact_instructions(value, level=level))
@@ -856,13 +872,19 @@ def _history_preview(text: str, hp, marker: str, *, later: str = "",
 
 def _layer_assistant_history(request: dict, cfg: config.Config, hp,
                              retain, *, _message_groups: list[int] | None = None,
-                             _message_count: int | None = None
+                             _message_count: int | None = None,
+                             _placeholder_factory=None
                              ) -> tuple[dict | None, dict]:
     candidate = copy.deepcopy(request)
     changed_messages: list[int] = []
     pending_retains: list[tuple[str, str]] = []
     total_saved = 0
     evaluated = 0
+
+    def _next_marker() -> str:
+        if _placeholder_factory is not None:
+            return _placeholder_factory()
+        return _reserved_marker(len(pending_retains))
 
     def _eligible_position(index: int, item_count: int) -> bool:
         return index < _history_cutoff(
@@ -898,7 +920,7 @@ def _layer_assistant_history(request: dict, cfg: config.Config, hp,
             if cited:
                 # Cited messages stay recoverable and keep cited lines visible.
                 if callable(retain):
-                    marker = _reserved_marker(len(pending_retains))
+                    marker = _next_marker()
                     preview = _history_preview(
                         original, hp, marker, later=later)
                     if (preview is not None
@@ -912,7 +934,7 @@ def _layer_assistant_history(request: dict, cfg: config.Config, hp,
                 # Reserve a unique marker of the final marker length now; the
                 # store write happens only after the greedy controller selects
                 # this candidate and the final floor accepts it.
-                marker = _reserved_marker(len(pending_retains))
+                marker = _next_marker()
                 preview = _history_preview(new, hp, marker, later=later)
                 if (preview is not None
                         and len(preview.encode("utf-8"))
@@ -1044,7 +1066,8 @@ def _preview_rewrite_result_item(shape: str, item: dict, rewrite
 
 def _layer_tool_history(request: dict, cfg: config.Config, hp, retain, *,
                         _message_groups: list[int] | None = None,
-                        _message_count: int | None = None
+                        _message_count: int | None = None,
+                        _placeholder_factory=None
                         ) -> tuple[dict | None, dict]:
     """Trim older tool results the mode's request caps left untouched.
 
@@ -1130,7 +1153,9 @@ def _layer_tool_history(request: dict, cfg: config.Config, hp, retain, *,
                     if (prompt.NOTICE_PREFIX in text
                             or "[sutra: elided for this request" in text):
                         return None
-                    marker = _reserved_marker(len(pending_retains))
+                    marker = (_placeholder_factory()
+                              if _placeholder_factory is not None
+                              else _reserved_marker(len(pending_retains)))
                     preview = _history_preview(
                         text, hp, marker, later=later,
                         head=head if head > 0 else None,
@@ -1396,17 +1421,32 @@ def optimize_request(request: dict, *, cfg: config.Config | None = None,
         total_cache_penalty = 0.0
 
         if layers:
+            reserved_ids = (_request_recovery_ids(baseline)
+                            | _request_recovery_ids(current))
+            placeholder_counter = [0]
+
+            def _next_placeholder() -> str:
+                while True:
+                    placeholder_counter[0] += 1
+                    marker = _reserved_marker(placeholder_counter[0] - 1)
+                    ids = prompt._recovery_ids(marker)
+                    if ids and not (ids & reserved_ids):
+                        reserved_ids.update(ids)
+                        return marker
+
             layer_fns = {
                 "instructions": lambda req: _layer_instructions(req, cfg, hp),
                 "tool_catalog": lambda req: _layer_tool_catalog(req, cfg, hp),
                 "assistant_history": lambda req: _layer_assistant_history(
                     req, cfg, hp, retain,
                     _message_groups=_message_groups,
-                    _message_count=_message_count),
+                    _message_count=_message_count,
+                    _placeholder_factory=_next_placeholder),
                 "tool_history": lambda req: _layer_tool_history(
                     req, cfg, hp, retain,
                     _message_groups=_message_groups,
-                    _message_count=_message_count),
+                    _message_count=_message_count,
+                    _placeholder_factory=_next_placeholder),
                 "memory": lambda req: _layer_memory(req, cfg, hp, retain),
                 "policy": lambda req: _layer_policy(req, cfg, hp),
             }
@@ -1547,6 +1587,15 @@ def optimize_request(request: dict, *, cfg: config.Config | None = None,
                     reason=(f"only {pct:.1f}% of this request could be removed, "
                             f"below the {floor}% floor"))
         if selected_pending:
+            placeholder_ids: set[str] = set()
+            for placeholder, _original in selected_pending:
+                ids = prompt._recovery_ids(placeholder)
+                if len(ids) != 1:
+                    return prompt.Decision(reason="retention unavailable")
+                placeholder_id = next(iter(ids))
+                if placeholder_id in placeholder_ids:
+                    return prompt.Decision(reason="placeholder collision")
+                placeholder_ids.add(placeholder_id)
             replacements: list[tuple[str, str]] = []
             for placeholder, original in selected_pending:
                 marker = retain(original) if callable(retain) else None
@@ -1555,6 +1604,10 @@ def optimize_request(request: dict, *, cfg: config.Config | None = None,
                         or len(marker.encode("utf-8"))
                         > len(placeholder.encode("utf-8"))):
                     return prompt.Decision(reason="retention unavailable")
+                marker_ids = prompt._recovery_ids(marker)
+                if len(marker_ids) != 1 or next(iter(marker_ids)) in placeholder_ids:
+                    return prompt.Decision(
+                        reason="retained id collides with placeholder")
                 replacements.append((placeholder, marker))
             for placeholder, marker in replacements:
                 current = _replace_text(current, placeholder, marker)
