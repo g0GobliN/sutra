@@ -62,12 +62,14 @@ guarantees.
 
 | Setting | State |
 | --- | --- |
+| Dependency graph | enabled at inspection; the SBOM endpoint returned 113 packages, so dependency review can compare manifests |
+| Dependabot alerts / vulnerability alerts | enabled at inspection; the vulnerability-alerts endpoint returned 204 with no open alerts |
 | Dependabot security updates | disabled |
 | Secret scanning | enabled |
 | Secret scanning push protection | enabled |
 | Secret scanning validity checks | disabled |
 | Secret scanning non-provider patterns | disabled |
-| Dependency graph / alerts | dependency-graph manifests were empty and the vulnerability-alerts endpoint returned 404 at inspection; enable the dependency graph before relying on dependency review or Dependabot alerts |
+| Code scanning alerts | 0 open alerts at inspection (5 fixed); the ruleset requires CodeQL alerts at errors/warnings and security alerts high or higher |
 
 ### Actions
 
@@ -89,6 +91,18 @@ At inspection GitHub listed only `github-pages`. The release workflow targets
 registered for each); create and protect them before the first release. See
 [release.md](release.md).
 
+### Repository metadata
+
+At inspection the repository description reads "Deterministic request-wide cost
+optimizer for coding agents: compress tool results, history, instructions and
+tool catalogs, with exact recovery and cache-aware guards. Offline fixtures: 55%
+fewer tokens; combined request: up to 61%. Works with Hermes, OpenCode, Claude
+Code, Codex CLI, DeepSeek Harness and any MCP client." Six topics are set:
+`agent-tools`, `ai-agents`, `context-compression`, `cost-optimization`, `llm`
+and `python`. The description states offline fixture figures and the combined
+request result from the version that was current at inspection; it is not a
+billing or live task-quality claim.
+
 ### Merge and repository flags
 
 Merge commits, squash merges and rebase merges are all allowed. Automatic merge
@@ -97,8 +111,10 @@ Issues, projects and a wiki are enabled; discussions are off.
 
 ## Administrator actions
 
-None of these can be done by a workflow, and none of them are claimed below as
-already done.
+None of these can be done by a workflow. The dependency graph and vulnerability
+alerts were enabled through the GitHub API after the first inspection, and the
+CodeQL alerts were resolved; the remaining items are owner decisions or still
+outstanding.
 
 1. **Choose required status checks.** The ruleset currently requires no named
    status checks. Add the CI jobs you want to block merges (for example the
@@ -106,11 +122,12 @@ already done.
    check names. `dependency-review` and CodeQL analysis are path-gated or can be
    absent for some pull-request shapes, so do not require a check that will not
    report on every pull request.
-2. **Enable the dependency graph.** Dependency review is path-gated to manifest
-   and lock-file changes, but it needs GitHub's dependency graph to compare a
-   change; Dependabot alerts and security updates use the same data. Enable the
-   graph and Dependabot alerts/security updates if those checks and updates are
-   wanted.
+2. **Keep dependency graph and alerting enabled.** Dependency review is
+   path-gated to manifest and lock-file changes and uses GitHub's dependency
+   graph to compare a change. The graph and vulnerability alerts are enabled;
+   Dependabot security updates remain disabled. Enable Dependabot security
+   updates if automatic fix pull requests are wanted, and keep watching the
+   CodeQL alert count as the code changes.
 3. **Create and protect release environments.** Create `pypi` and `testpypi` and
    configure `pypi` with required reviewers (and any branch/tag restriction you
    want) to match the release workflow and Trusted Publishing setup. Do not
@@ -142,6 +159,9 @@ gh api repos/g0GobliN/sutra/rulesets/29757607
 gh api repos/g0GobliN/sutra/actions/permissions
 gh api repos/g0GobliN/sutra/actions/permissions/workflow
 gh api repos/g0GobliN/sutra/environments
+gh api repos/g0GobliN/sutra/code-scanning/alerts --jq 'group_by(.state) | map({state: .[0].state, count: length})'
+gh api repos/g0GobliN/sutra/dependency-graph/sbom --jq '.sbom.packages | length'
+gh repo view g0GobliN/sutra --json description,repositoryTopics
 ```
 
 The workflows' own trust boundaries are checked without GitHub access:

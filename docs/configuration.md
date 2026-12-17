@@ -113,9 +113,13 @@ Originals live under `$HERMES_HOME/cache/sutra-store/` by default, or under
 `SUTRA_STORE_DIR` when set. The directory is created `0700`; files are written
 atomically as `0600`; ids are validated against `^su_[0-9a-f]{32}$` before any
 path is built. Engine recovery ids are deterministic truncated SHA-256 content
-hashes, not secrets; a direct `Store.put()` without a content-addressed id uses
-random `secrets.token_hex(16)`. Retention is bounded by the entry, total-size,
-count and age limits above.
+hashes; host-retainer ids are keyed with a per-store local secret
+(`.sutra-host-key`, `0600`, no-follow) as a truncated HMAC-SHA256 so they stay
+stable on this install without exposing a raw content fingerprint; a direct
+`Store.put()` without an explicit id uses random `secrets.token_hex(16)`. None
+of these are capability tokens; restore checks recorded session ownership and
+entry integrity. Retention is bounded by the entry, total-size, count and age
+limits above.
 
 The store is **not encrypted**. Tool output can contain secrets, and any process
 running as the same user can read the store. Set `SUTRA_STORE=0` if that is not

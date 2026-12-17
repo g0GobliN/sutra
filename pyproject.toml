@@ -7,13 +7,13 @@ build-backend = "setuptools.build_meta"
 # distribution is `sutra-agent`, the import package and commands stay `sutra`.
 name = "sutra-agent"
 dynamic = ["version"]
-description = "Cost optimization middleware for AI agents: deterministic tool-output reduction, recoverable originals and bounded agent guidance."
+description = "Deterministic request-wide cost optimizer for AI coding agents: compress tool results, history, instructions and tool catalogs with exact recovery, cache-aware guards and fail-open protection."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Vishal Gurung" }]
-keywords = ["ai-agents", "context-compression", "tool-output", "cost-optimization", "mcp"]
+keywords = ["ai-agents", "context-compression", "cost-optimization", "llm", "mcp", "prompt-optimization", "agent-tools", "tool-output", "prompt-caching"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",

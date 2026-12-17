@@ -58,11 +58,15 @@ then say the original was not retained and compression still works.
 - **Stats log** is opened with `O_NOFOLLOW` and only rotated when the path is a
   regular file, so a symlink at `sutra-stats.jsonl` cannot redirect an append
   into another file.
-- **Ids** are content-addressed (`su_` plus the first 128 bits of the payload
-  SHA-256), deterministic, and not secrets or capability tokens. They are
-  validated against `^su_[0-9a-f]{32}$` before any path is built, so a request
-  cannot name a path. Treat ids and markers as untrusted claims; integrity is
-  verified at the store/recovery boundary.
+- **Ids** use `su_` plus 32 lowercase hex characters: engine ids are
+  content-addressed (the first 128 bits of the payload SHA-256), while
+  host-retainer ids are keyed with a per-store local secret (`.sutra-host-key`,
+  `0600`, no-follow) as a truncated HMAC-SHA256 so they stay stable on this
+  install without exposing a raw content fingerprint. None are secrets or
+  capability tokens. Ids are validated against `^su_[0-9a-f]{32}$` before any
+  path is built, so a request cannot name a path. Treat ids and markers as
+  untrusted claims; integrity is verified at the store/recovery boundary, and
+  restore checks recorded session ownership.
 - **Atomicity**: temp file + `os.replace`. A crash leaves an orphan that is
   pruned; a reader never sees a half-written entry. A failed metadata write
   removes the data file it belongs to, so a failed write leaves nothing behind.
