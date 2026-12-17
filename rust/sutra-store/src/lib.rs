@@ -72,12 +72,31 @@ fn read_regular(path: &Path, max: usize) -> std::io::Result<Vec<u8>> {
 }
 
 fn read_meta(path: &Path) -> Option<serde_json::Value> {
-    let info = fs::symlink_metadata(path).ok()?;
-    if !info.file_type().is_file() || info.file_type().is_symlink() || info.len() > 65536 {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    #[cfg(not(unix))]
+    {
+        let info = fs::symlink_metadata(path).ok()?;
+        if !info.file_type().is_file() || info.file_type().is_symlink() {
+            return None;
+        }
+    }
+    let file = options.open(path).ok()?;
+    let info = file.metadata().ok()?;
+    if !info.is_file() || info.len() > 65536 {
         return None;
     }
-    let file = fs::File::open(path).ok()?;
-    serde_json::from_reader(file.take(65537)).ok()
+    let mut data = Vec::new();
+    file.take(65537).read_to_end(&mut data).ok()?;
+    if data.len() > 65536 {
+        return None;
+    }
+    serde_json::from_slice(&data).ok()
 }
 
 fn is_su_name(name: &str, suffix: &str) -> Option<String> {
@@ -261,25 +280,56 @@ pub fn retain(
     retain_with_quota(store, None, id, text, tool_name, session_id, ttl_hours, None)
 }
 
+fn ensure_private_store_dir(store: &Path) -> std::io::Result<()> {
+    match fs::symlink_metadata(store) {
+        Ok(info) => {
+            if info.file_type().is_symlink() || !info.is_dir() {
+                return Err(std::io::ErrorKind::InvalidInput.into());
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            let mut directory = fs::DirBuilder::new();
+            directory.recursive(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                directory.mode(0o700);
+            }
+            directory.create(store)?;
+        }
+        Err(err) => return Err(err),
+    }
+    let info = fs::symlink_metadata(store)?;
+    if info.file_type().is_symlink() || !info.is_dir() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        if info.uid() != unsafe { libc::geteuid() } {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "store directory is owned by another user",
+            ));
+        }
+        if info.mode() & 0o077 != 0 {
+            // Match Python: an owned directory on a filesystem without chmod
+            // support stays usable; ownership was verified above.
+            let _ = fs::set_permissions(store, fs::Permissions::from_mode(0o700));
+        }
+    }
+    Ok(())
+}
+
 /// Use the same lock as store.py. The file is persistent, but the OS
 /// releases the lock when the handle closes, including on process exit.
 fn admission(store: &Path) -> std::io::Result<fs::File> {
-    let mut directory = fs::DirBuilder::new();
-    directory.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        directory.mode(0o700);
-    }
-    directory.create(store)?;
+    ensure_private_store_dir(store)?;
     let path = store.join(".sutra.lock");
     match fs::symlink_metadata(&path) {
-        Ok(meta) if meta.is_file() => (),
+        Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => (),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
         _ => return Err(std::io::ErrorKind::InvalidInput.into()),
-    }
-    if !fs::symlink_metadata(store)?.is_dir() {
-        return Err(std::io::ErrorKind::InvalidInput.into());
     }
     let mut options = fs::OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
@@ -287,15 +337,20 @@ fn admission(store: &Path) -> std::io::Result<fs::File> {
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
+        options.custom_flags(libc::O_NOFOLLOW);
     }
     let file = options.open(&path)?;
+    let info = file.metadata()?;
+    if !info.is_file() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
     if !fs::symlink_metadata(path)?.is_file() {
         return Err(std::io::ErrorKind::InvalidInput.into());
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        if file.metadata()?.nlink() != 1 {
+        if info.nlink() != 1 || info.uid() != unsafe { libc::geteuid() } {
             return Err(std::io::ErrorKind::InvalidInput.into());
         }
     }
@@ -495,9 +550,12 @@ pub fn rotate_key(store: &Path, key_file: Option<&Path>) -> Option<String> {
             }
             let fresh = new_keyring()?;
             match create_keyring_file(&key_path, &fresh) {
-                Ok(()) => Some(fresh.active_key_id),
+                Ok(()) => Some(fresh.active_key_id.clone()),
                 Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-                    read_keyring(&key_path).ok().flatten().map(|r| r.active_key_id)
+                    read_keyring(&key_path)
+                        .ok()
+                        .flatten()
+                        .map(|r| r.active_key_id.clone())
                 }
                 Err(_) => None,
             }
@@ -505,7 +563,7 @@ pub fn rotate_key(store: &Path, key_file: Option<&Path>) -> Option<String> {
         Ok(Some(ring)) => {
             let updated = crypto::add_key(&ring)?;
             replace_keyring_file(&key_path, &updated).ok()?;
-            Some(updated.active_key_id)
+            Some(updated.active_key_id.clone())
         }
     }
 }
@@ -751,5 +809,61 @@ mod tests {
         drop(held);
         assert!(retain(&store, ID, "abc", "", "", 0));
         assert_eq!(fs::metadata(lock).unwrap().len(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn loose_preexisting_store_directory_is_tightened() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = Directory::new();
+        let store = dir.store();
+        fs::create_dir(&store).unwrap();
+        fs::set_permissions(&store, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(retain(&store, ID, "abc", "", "", 0));
+        let mode = fs::symlink_metadata(&store).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_or_nondirectory_store_is_refused() {
+        let dir = Directory::new();
+        let real = dir.0.join("real-store");
+        fs::create_dir(&real).unwrap();
+        let link = dir.store();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert!(!retain(&link, ID, "abc", "", "", 0));
+        assert!(fs::read_dir(&real).unwrap().next().is_none());
+        assert!(!dir.0.join("store.key").exists());
+        let file_store = dir.0.join("plain-file");
+        fs::write(&file_store, b"not a directory").unwrap();
+        assert!(!retain(&file_store, ID, "abc", "", "", 0));
+        assert_eq!(fs::read(&file_store).unwrap(), b"not a directory");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_lock_and_metadata_are_refused() {
+        let dir = Directory::new();
+        let store = dir.store();
+        fs::create_dir(&store).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&store, fs::Permissions::from_mode(0o700)).unwrap();
+        let target = dir.0.join("target");
+        fs::write(&target, b"do not touch").unwrap();
+        let lock = store.join(".sutra.lock");
+        std::os::unix::fs::symlink(&target, &lock).unwrap();
+        assert!(!retain(&store, ID, "abc", "", "", 0));
+        assert_eq!(fs::read(&target).unwrap(), b"do not touch");
+        fs::remove_file(&lock).unwrap();
+
+        let meta_target = dir.0.join("meta-target");
+        fs::write(&meta_target, br#"{"version":2}"#).unwrap();
+        let meta = store.join(format!("{ID}.json"));
+        std::os::unix::fs::symlink(&meta_target, &meta).unwrap();
+        assert!(read_meta(&meta).is_none());
+        assert!(!retain(&store, ID, "abc", "", "", 0));
+        assert_eq!(fs::read(&meta_target).unwrap(), br#"{"version":2}"#);
+        assert!(meta.symlink_metadata().unwrap().file_type().is_symlink());
     }
 }

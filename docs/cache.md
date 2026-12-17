@@ -13,7 +13,7 @@ saved by the first when the provider reports cached input tokens.
 | Local result | **implemented** (`store.py`, `store_crypto.py`, `reuse.py`) | encrypted originals keyed by SHA-256 | content hash | TTL, size caps, content mismatch, delete, key loss |
 | Context | library only (`context.py`) | nothing automatically | item ids and hashes | dependency snapshot |
 | Tool result | **implemented where a pre-dispatch frame exists** (`replay.py`) | read-only tool results, served by the Hermes `tool_execution` middleware | call fingerprint plus a hash/mtime/size stamp of every file named | changed dependency, expiry, session end, size caps |
-| Provider prompt | **observed and prefix-stabilized** (`providers.py`, `cache_state.py`) | the provider keeps the prefix; SUTRA keeps an in-memory snapshot of the prefix it last sent | provider-specific prefix; the SUTRA ledger is keyed by `(provider, model, session_id)` | provider policy; cold-miss observation, TTL, raw prefix mismatch, new session/model, config/mode change |
+| Provider prompt | **observed and prefix-stabilized** (`providers.py`, `cache_state.py`) | the provider keeps the prefix; SUTRA keeps an in-memory snapshot of the prefix it last sent | provider-specific prefix; the SUTRA ledger is keyed by `(namespace, provider, model, session_id)` where namespace covers host, profile, store and proxy upstream | provider policy; cold-miss observation, TTL, raw prefix mismatch, new session/model, config/mode change |
 | Semantic | **not implemented** | nothing | would need embeddings | n/a |
 
 Local result cache detail: entries are AES-256-GCM encrypted payloads plus
@@ -56,14 +56,19 @@ zero.
 
 `cache_state.py` turns that observation into a small bounded in-process
 `CacheLedger` so a multi-turn conversation does not keep rewriting the prefix
-a provider already cached. Each row is keyed by `(provider, model, session_id)`
-and holds the timestamps, last normalized usage, the raw prefix digest and the
-transformed prefix SUTRA last sent. Session keys come only from the host's own
-non-auth fields (`session_id`, `model`, `provider` in the Hermes payload) or an
-explicit allowlist of session headers (`x-opencode-session`, `x-session-id`,
+a provider already cached. Each row is keyed by `(namespace, provider, model,
+session_id)` and holds the timestamps, last normalized usage, the raw prefix
+digest and the transformed prefix SUTRA last sent. The namespace includes the
+host (`hermes` or `proxy`), active profile (`HERMES_HOME`), store directory and
+the proxy upstream, so profiles, stores or upstreams sharing one process do not
+share ledger rows. Session keys come only from the host's own non-auth fields
+(`session_id`, `model`, `provider` in the Hermes payload) or an explicit
+allowlist of session headers (`x-opencode-session`, `x-session-id`,
 `x-sutra-session`, `x-conversation-id`, `x-thread-id`, `session-id`). The
 ledger never reads authorization headers or API keys, never writes to disk,
-never logs request content, and fails open on malformed state. It is bounded by
+never logs request content, and fails open on malformed state. Bytes accounting
+tracks the frozen snapshot bytes and subtracts them on TTL expiry, invalidation,
+cold-miss clearing, eviction and clearing. It is bounded by
 `SUTRA_CACHE_MAX_ENTRIES` (default 64), `SUTRA_CACHE_MAX_BYTES` (default 32 MiB
 of frozen snapshots) and `SUTRA_CACHE_TTL_SECONDS` (default 3600; `0` disables
 freezing and replay). A request without a known session keeps the previous
@@ -72,7 +77,12 @@ behaviour and bypasses the ledger.
 When the raw prefix matches the previously sent raw prefix within the TTL,
 the optimizer replays the previously sent `system`/`instructions`/`tools` and
 message prefix byte-for-byte from the in-memory snapshot and optimizes only
-messages appended after it. Already-sent messages are not rewritten when they
+messages appended after it. The savings floor applies to the appended suffix
+only: the frozen prefix already passed the floor when it was accepted and its
+replay changes none of the sent prefix bytes, so re-applying a whole-request
+floor as the conversation grows would refuse a stable prefix and defeat cache
+replay. The final replay decision still requires a smaller byte-sized request
+and a lower weighted cost. Already-sent messages are not rewritten when they
 leave `keep_last`, so a later citation cannot mutate a frozen preview; earlier
 recovery markers and their store entries are unchanged, and `cache_control`
 blocks inside frozen messages are copied exactly. The first request of a
@@ -83,6 +93,14 @@ cold (`cached_tokens == 0`), when the TTL expires, when the session/model/
 provider or optimization mode/configuration changes, when the raw prefix no
 longer matches, or when freezing is disabled; the next request then gets one
 full optimization pass and freezes the new output.
+
+On the loopback HTTP proxy, session headers are client-supplied. A local client
+that reuses another session's header value can at most cause state pollution
+(warm/cold bookkeeping) for that namespace/provider/model/session row: it
+cannot replay another session's content because the exact raw-prefix hash is
+the content gate, and the proxy never serves a stored response or discloses
+another row's bytes. Do not expose the proxy beyond loopback without adding an
+authentication boundary.
 
 The TTL is conservative because providers do not expose a guaranteed cache
 lifetime: Anthropic documents a 5-minute default TTL (refreshed on each hit)

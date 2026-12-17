@@ -10,12 +10,12 @@ The SUTRA store is a bounded, permission-restricted storage system designed to r
 
 #### Threat Model and Limits:
 
-- **Directory Security**: The directory is ``0700``: created that way, and an existing directory is tightened to it. A directory owned by another user, a symlink, or a mode that cannot be restricted makes the store refuse to operate. Every file is ``0600`` and opened ``O_NOFOLLOW`` (data and metadata alike).
+- **Directory Security**: On POSIX the directory is ``0700`` when created, and an existing loose directory owned by the current user is tightened to ``0700`` where chmod is supported (an owned directory on a filesystem without chmod stays usable). A directory owned by another user, a symlink, or a non-directory is refused. Every file is created ``0600``; data and metadata are opened ``O_NOFOLLOW`` where the platform supports it. Windows has no POSIX owner/mode checks and relies on the user-profile ACLs for the store path.
 - **Identifier Validation**: Recovery ids use ``su_`` plus 32 lowercase hex digits. Engine ids are content-addressed from the payload SHA-256; host-retainer ids are keyed with a per-store local secret (``.sutra-host-key``) and remain stable on that install without exposing a raw content fingerprint. None are secrets or capability tokens. Every id is validated against ``^su_[0-9a-f]{32}$`` before it touches the filesystem, so a request cannot name a path. Treat ids and markers as untrusted claims; integrity is verified at the store/recovery boundary, and recovery authorizes the caller against the entry's recorded session owners before reading bytes.
-- **Atomic Writes**: Writes are atomic: a temp file in the same directory is renamed into place, so an interrupted write can never be read as a complete entry. There is no fsync — this is a cache, and a lost entry is reported missing rather than served wrong. A failed metadata write removes the data file it belongs to.
+- **Atomic Writes**: Writes are atomic: a temp file in the same directory is renamed into place, so an interrupted write can never be read as a complete entry. There is no fsync — this is a cache, and a lost entry is reported missing rather than served wrong. A failed new-entry metadata write removes the data file it belongs to; a failed rewrap metadata write leaves a crash window that the next access authenticates and repairs under the store lock.
 - **Bounded Storage**: Storage is bounded by a per-entry cap, a total quota, an entry count and a time-to-live. Writes keep an in-process usage total and sweep oldest-first only when a budget is exceeded or a sweep is due, so a write costs the same whether the store holds ten entries or the full two thousand.
 - **Content Security**: Contents are never logged. Only sizes, hashes, timestamps, tool name and a truncated session id are recorded in metadata.
-- **Encryption at rest**: Payloads are AES-256-GCM ciphertext under a random 32-byte key from a local keyring file, `sutra-store.key` beside the store directory (`0600`, override `SUTRA_STORE_KEY_FILE`). A copied store without the key cannot be read; same-user processes, a copy including the key, and the plaintext metadata (sizes, SHA-256, tool/session labels) remain exposed. New writes never fall back to plaintext; legacy v1 plaintext entries are readable and migrate lazily. No secure-erase, compliance or FIPS claim is made.
+- **Encryption at rest**: Payloads are AES-256-GCM ciphertext under a random 32-byte key from a local keyring file, `sutra-store.key` beside the store directory (`0600` on POSIX, override `SUTRA_STORE_KEY_FILE`). A copied store without the key cannot be read; same-user processes, a copy including the key, and the plaintext metadata (sizes, SHA-256, tool/session labels) remain exposed. New writes never fall back to plaintext; legacy v1 plaintext entries are readable and migrate lazily. No secure-erase, compliance or FIPS claim is made. Python key and plaintext bytes are immutable and not zeroized; the Rust native store zeroizes key arrays on drop and temporary keyring buffers, while copies held by crypto libraries, the allocator, core dumps or swap remain outside SUTRA's control.
 
 ### Bounded Storage Model
 
@@ -173,7 +173,7 @@ def put(self, text: str, *, tool_name: str = "", session_id: str = "",
 #### Key Features:
 
 - **Atomic writes**: Temp file + rename ensures no partial reads
-- **Failure recovery**: Complete rollback on any failure
+- **Failure recovery**: A failed new-entry write removes both data and metadata files
 - **Metadata-first visibility**: Data files without metadata are invisible to readers
 - **No exceptions for expected failures**: Returns `None` for disabled store, encoding errors, oversized content
 
@@ -193,10 +193,10 @@ None of these ids are capability tokens. All IDs are validated against the regex
 
 ### Keyring and rotation
 
-The keyring file is strict JSON `{version: 1, active_key_id, keys: {id: 64-hex}}` (16 lowercase hex key ids, 32-byte keys, at most 16 keys and 64 KiB). On POSIX it must be a single-link regular file owned by the current user with mode exactly `0600`; symlinks, hardlinks, loose modes and malformed content are refused and never overwritten. Creation is atomic and never replaces an existing file.
+The keyring file is strict JSON `{version: 1, active_key_id, keys: {id: 64-hex}}` (16 lowercase hex key ids, 32-byte keys, at most 16 keys and 64 KiB). On POSIX it must be a single-link regular file owned by the current user with mode exactly `0600`; symlinks, hardlinks, loose modes and malformed content are refused and never overwritten. Windows relies on `lstat` regular-file checks and user-profile ACLs. Creation is atomic and never replaces an existing file; every failure after creating the temp file (write, fsync, link or rename) removes the temp file, and the no-hard-link fallback removes a partially written final file. Python key bytes are immutable and not zeroized; the Rust store zeroizes key arrays on drop and temporary keyring buffers.
 
 - `Store.rotate_key()` adds a new random active key while retaining old keys.
-- `Store.rewrap()` re-encrypts every v2 entry under the active key with fresh nonces, preserving id, created_at, sha256, original_bytes, tool, session_id, callers and ownership.
+- `Store.rewrap()` re-encrypts every v2 entry under the active key with fresh nonces, preserving id, created_at, sha256, original_bytes, tool, session_id, callers and ownership. If the process stops after writing new encrypted data but before rewriting metadata, the next `get()`/`read_bytes()` authenticates the record under its header key id (header, AAD, tag and plaintext SHA-256 must all match) and repairs metadata under the store lock; unknown keys and tampered records are rejected without repair.
 - `Store.migrate_legacy()` encrypts legacy v1 entries and returns counts (`migrated`, `deferred`, `corrupt`, `failed`).
 
 Key loss makes encrypted entries unreadable (the cache is lost; tools can rerun). Recording old keys is required to read old encrypted backups; delete old entries instead if a key is compromised because rewrapping does not protect already-stolen ciphertext and key copies.
@@ -258,15 +258,15 @@ def verify(self, entry: Entry, data: bytes | None = None) -> bool:
 #### Verification Options:
 
 1. **Pre-read data**: When caller already has the data, compute hash directly
-2. **File reading**: When data not provided, read the stored file and compute hash
-3. **Security**: Uses O_NOFOLLOW for all file reads
+2. **File reading**: When data is not provided, authenticate/read the whole entry once and compute its hash
+3. **Security**: Opens data with `O_NOFOLLOW` on POSIX and decrypts/authenticates encrypted records
 4. **Error handling**: Returns `False` for any verification failures
 
 #### Key Features:
 
 - **Dual verification modes**: With or without pre-read data
-- **Incremental reading**: Reads file in 1MB chunks for large files
-- **O_NOFOLLOW protection**: Prevents symlink attacks during verification
+- **Bounded read**: Reads the entry once, capped at 32 MiB plus record overhead
+- **O_NOFOLLOW protection**: Prevents symlink attacks during verification where supported (POSIX)
 - **Graceful failure**: Returns `False` instead of raising exceptions
 
 ## Housekeeping
@@ -313,9 +313,9 @@ def usage(self) -> tuple[int, int]:
 
 #### Features:
 
-- **Authoritative scan**: Actually scans disk for real totals (not just accounting)
-- **Cache refresh**: Updates in-process accounting counters
-- **Ignores temp files**: Only counts valid entry files
+- **Unlocked disk snapshot**: Scans disk for reporting; does not modify the quota cache
+- **Ignores temp files and key files**: Only counts `.txt` entry files
+- **Reporting only**: A snapshot can be stale under concurrent writes; quota enforcement uses the store lock and in-process accounting
 
 ### delete() Operation
 
@@ -362,13 +362,13 @@ The store implements per-directory, cross-process accounting using thread-safe p
 
 - **`_note_write(size, now)`**: Updates accounting under lock when entries are written. Increments `entries`, `bytes`, and `writes` counters. Returns `True` when sweep is due (quota exceeded or interval threshold reached).
 
-- **`_note_removed(size)`**: Updates accounting under lock when entries are deleted. Decrements `entries` and `bytes` counters. Thread-safe and process-safe via the shared lock.
+- **`_note_removed(size)`**: Updates accounting under lock when entries are deleted. Decrements `entries` and `bytes` counters.
 
-- **`usage()`**: Authoritative disk scan under lock. Refreshes in-process accounting counters by scanning disk for real totals (ignoring temp files) and updating `_ACCOUNTING` dictionary.
+- **`usage()`**: Unlocked reporting snapshot (`(entries, total_bytes)` on disk, ignoring temp/key files); it does not refresh or publish accounting totals.
 
 #### Cross-Instance Coordination:
 
-Concurrent `Store` instances sharing the same directory coordinate through the shared `_ACCOUNTING_LOCK` and `_ACCOUNTING` dictionary. All accounting operations are performed under lock protection to ensure consistency across processes. This prevents race conditions and ensures accurate quota enforcement and sweep triggering across the entire SUTRA system.
+Within one process, concurrent `Store` instances sharing a directory share `_ACCOUNTING_LOCK`, the `_ACCOUNTING` dictionary and the per-instance re-entrant write lock. Across processes, mutations coordinate through the `.sutra.lock` file and its `SUTRA01:` cookie: a changed cookie invalidates the process-local cache, and the store lock serialises admission, publication, cleanup and sweeps. Quota is enforced against the reconciled totals on writes and sweeps.
 
 #### Concurrency Guarantee:
 
@@ -385,17 +385,17 @@ The lock protects both read and write accounting operations, ensuring that:
 
 #### Ownership Verification
 
-1. **POSIX systems**: Store directory must be owned by current user
-2. **Windows**: Permission bits are advisory only
+1. **POSIX systems**: Store directory must be owned by current user and loose mode bits are tightened to `0700` where chmod is supported
+2. **Windows**: Permission bits and owner checks are not available; user-profile ACLs govern access and Windows relies on `lstat` regular-file checks
 3. **Symlink prevention**: Store path cannot be a symlink
 4. **Directory validation**: Store path must be a directory, not a file
 
 #### Permission Enforcement
 
-- **Directory**: 0700 permissions (owner read/write/execute only)
-- **Files**: 0600 permissions (owner read/write only)
-- **O_NOFOLLOW**: All file opens use O_NOFOLLOW to prevent symlink attacks
-- **Directory tightening**: Existing directories are chmod 0700 on first access
+- **Directory**: On POSIX, 0700 permissions (owner read/write/execute only); existing loose directories are chmod 0700 on access where supported
+- **Files**: 0600 permissions on POSIX; created with `O_EXCL`
+- **O_NOFOLLOW**: Data, metadata, key file and lock opens use `O_NOFOLLOW` on POSIX; Windows uses `lstat` regular-file checks and ACLs
+- **Key file**: single-link regular file owned by the current user with mode `0600` on POSIX
 
 ### ID Validation
 
@@ -422,7 +422,7 @@ All writes follow a strict atomic pattern:
 - **No content logging**: Original content is never logged to any system
 - **Limited metadata**: Only sizes, hashes, timestamps, tool name, truncated session ID
 - **Permission enforcement**: File system permissions provide access control
-- **O_NOFOLLOW**: Prevents symlink-based attacks on all file operations
+- **O_NOFOLLOW**: Prevents symlink-based attacks on POSIX file operations (`lstat` checks on Windows)
 
 ## Sweep Policy
 

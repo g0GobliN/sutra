@@ -436,8 +436,13 @@ already-sent preview. The decision records a `frozen_prefix` layer and charges
 no prefix-invalidation penalty because the cached prefix is unchanged. A
 malformed snapshot, mismatched raw prefix, expired TTL, changed session/model/
 provider or changed optimization configuration falls back to one full pass and
-freezes the new output. The ledger is bounded, in-memory only, and never reads
-credentials.
+freezes the new output. The mode's savings floor applies to the appended suffix
+only: the frozen prefix already passed the floor and replay leaves its bytes
+unchanged, so the final replay decision requires only a smaller byte-sized
+request and a lower weighted cost rather than re-applying a whole-request floor
+that would defeat a stable cached prefix as the conversation grows. The ledger
+is bounded, in-memory only, scoped by host/profile/store/upstream as well as
+provider/model/session, and never reads credentials.
 
 ## 7. Greedy controller algorithm
 

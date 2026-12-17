@@ -152,7 +152,7 @@ def parse_keyring(raw: bytes) -> Keyring | None:
         return None
     try:
         data = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         return None
     if not isinstance(data, dict) or set(data) != {"version", "active_key_id", "keys"}:
         return None
@@ -266,12 +266,16 @@ def create_keyring_file(path: str, keyring: Keyring) -> Keyring:
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | O_NOFOLLOW | O_BINARY
     fd = os.open(tmp, flags, 0o600)
     try:
-        _temp_mode(fd)
-        _write_all(fd, data)
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    try:
+        try:
+            _temp_mode(fd)
+            _write_all(fd, data)
+            os.fsync(fd)
+        finally:
+            try:
+                os.close(fd)
+            except OSError as exc:
+                logger.debug("sutra: key temp descriptor close failed (%s)",
+                             exc.__class__.__name__)
         try:
             os.link(tmp, path)
         except FileExistsError:
@@ -283,19 +287,30 @@ def create_keyring_file(path: str, keyring: Keyring) -> Keyring:
             # Filesystem without hard links: exclusive create at the final path.
             final_fd = os.open(path, flags, 0o600)
             try:
-                _temp_mode(final_fd)
-                _write_all(final_fd, data)
-                os.fsync(final_fd)
-            finally:
-                os.close(final_fd)
-            return keyring
+                try:
+                    _temp_mode(final_fd)
+                    _write_all(final_fd, data)
+                    os.fsync(final_fd)
+                finally:
+                    try:
+                        os.close(final_fd)
+                    except OSError as exc:
+                        logger.debug("sutra: key descriptor close failed (%s)",
+                                     exc.__class__.__name__)
+            except BaseException:
+                try:
+                    os.unlink(path)
+                except OSError as cleanup:
+                    logger.debug("sutra: key partial file cleanup failed (%s)",
+                                 cleanup.__class__.__name__)
+                raise
+        return keyring
     finally:
         try:
             os.unlink(tmp)
         except OSError as exc:
             logger.debug("sutra: key temp file cleanup failed (%s)",
                          exc.__class__.__name__)
-    return keyring
 
 
 def replace_keyring_file(path: str, keyring: Keyring) -> None:
@@ -308,23 +323,16 @@ def replace_keyring_file(path: str, keyring: Keyring) -> None:
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | O_NOFOLLOW | O_BINARY
     fd = os.open(tmp, flags, 0o600)
     try:
-        _temp_mode(fd)
-        _write_all(fd, data)
-        os.fsync(fd)
-    except BaseException:
         try:
-            os.close(fd)
-        except OSError as exc:
-            logger.debug("sutra: key temp descriptor close failed (%s)",
-                         exc.__class__.__name__)
-        try:
-            os.unlink(tmp)
-        except OSError as exc:
-            logger.debug("sutra: key temp file cleanup failed (%s)",
-                         exc.__class__.__name__)
-        raise
-    os.close(fd)
-    try:
+            _temp_mode(fd)
+            _write_all(fd, data)
+            os.fsync(fd)
+        finally:
+            try:
+                os.close(fd)
+            except OSError as exc:
+                logger.debug("sutra: key temp descriptor close failed (%s)",
+                             exc.__class__.__name__)
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -369,6 +377,11 @@ def parse_header(blob: bytes) -> RecordHeader:
 
 def seal(plaintext: bytes, entry_id: str, original_bytes: int, sha256_hex: str,
          keyring: Keyring, *, nonce: bytes | None = None) -> bytes:
+    """Encrypt one record with a fresh random nonce.
+
+    ``nonce`` is for known-answer tests only; production callers must omit it
+    because reusing a nonce under one key breaks AES-GCM confidentiality.
+    """
     if nonce is None:
         nonce = secrets.token_bytes(NONCE_BYTES)
     key = keyring.keys.get(keyring.active_key_id)

@@ -1,7 +1,8 @@
 """In-memory, cache-aware request state for multi-turn hosts.
 
 This module never decides what a provider caches. It keeps a small bounded
-ledger of what SUTRA last sent per ``(provider, model, session)`` and what the
+ledger of what SUTRA last sent per ``(namespace, provider, model, session)``
+(where namespace covers host, profile, store and proxy upstream) and what the
 provider reported in its usage payload, so the request stage can keep the
 already-sent prefix byte-identical while the provider's prompt cache is warm
 and only optimize newly appended messages.
@@ -303,6 +304,7 @@ class RequestCacheState:
     frozen_prefix: FrozenPrefix | None = None
     epoch: int = 0
     scope: str = ""
+    namespace: str = ""
 
 
 @dataclass
@@ -325,6 +327,7 @@ class CacheEntry:
     last_sent_replayed: bool = False
     last_sent_at: float | None = None
     scope: str = ""
+    namespace: str = ""
 
 
 def _coerce_frozen(value: Any) -> FrozenPrefix | None:
@@ -381,6 +384,21 @@ def config_signature(cfg: Any) -> str:
         return ""
 
 
+def ledger_namespace(*, host: str = "", profile: str = "",
+                     store: str = "", upstream: str = "") -> str:
+    """Stable namespace so ledger rows never cross host, profile or store."""
+    payload = {
+        "host": str(host or ""),
+        "profile": str(profile or ""),
+        "store": str(store or ""),
+        "upstream": str(upstream or ""),
+    }
+    encoded = _canonical(payload)
+    if encoded is None:
+        return ""
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:32]
+
+
 def coerce_request_state(value: Any) -> RequestCacheState | None:
     """Read a host or test cache state safely; malformed input is ``None``."""
     try:
@@ -398,6 +416,7 @@ def coerce_request_state(value: Any) -> RequestCacheState | None:
                 cached_prefix_tokens=int(value.cached_tokens),
                 frozen_prefix=value.frozen,
                 epoch=value.epoch,
+                namespace=value.namespace,
             )
         if isinstance(value, FrozenPrefix):
             return RequestCacheState(matched=True, frozen_prefix=value,
@@ -434,6 +453,7 @@ def coerce_request_state(value: Any) -> RequestCacheState | None:
             frozen_prefix=frozen,
             epoch=_int(value.get("epoch", 0)),
             scope=str(value.get("scope") or ""),
+            namespace=str(value.get("namespace") or ""),
         )
     except Exception as exc:
         logger.debug("sutra: cache state coercion failed open: %s",
@@ -507,7 +527,7 @@ class CacheLedger:
         self.max_entries = max(1, _int(max_entries) or DEFAULT_MAX_ENTRIES)
         self.max_bytes = max(1, _int(max_bytes) or DEFAULT_MAX_BYTES)
         self._clock = clock if callable(clock) else time.time
-        self._entries: "OrderedDict[tuple[str, str, str], CacheEntry]" = OrderedDict()
+        self._entries: "OrderedDict[tuple[str, str, str, str], CacheEntry]" = OrderedDict()
         self._bytes = 0
         self._lock = threading.RLock()
 
@@ -534,22 +554,26 @@ class CacheLedger:
             return time.time()
 
     @staticmethod
-    def _key(provider: Any, model: Any, session_id: Any) -> tuple[str, str, str]:
-        return (str(provider or ""), str(model or ""), str(session_id or ""))
+    def _key(namespace: Any, provider: Any, model: Any,
+             session_id: Any) -> tuple[str, str, str, str]:
+        return (str(namespace or ""), str(provider or ""), str(model or ""),
+                str(session_id or ""))
 
-    def _find_locked(self, provider: str, model: str, session_id: str) -> CacheEntry | None:
+    def _find_locked(self, namespace: str, provider: str, model: str,
+                     session_id: str) -> CacheEntry | None:
         if not session_id:
             return None
-        exact = self._entries.get((provider, model, session_id))
+        exact_key = (namespace, provider, model, session_id)
+        exact = self._entries.get(exact_key)
         if exact is not None:
-            self._entries.move_to_end((provider, model, session_id))
+            self._entries.move_to_end(exact_key)
             return exact
         # A response hook may name the provider/model that the request hook
         # could not see (or vice versa). Match the missing parts only within
-        # the same session; never cross sessions.
+        # the same namespace and session; never cross profiles or sessions.
         matches: list[CacheEntry] = []
         for entry in self._entries.values():
-            if entry.session_id != session_id:
+            if entry.namespace != namespace or entry.session_id != session_id:
                 continue
             if provider and entry.provider and entry.provider != provider:
                 continue
@@ -568,8 +592,8 @@ class CacheLedger:
         if now - entry.updated_at >= self.ttl_seconds:
             self._clear_entry_locked(entry)
 
-    @staticmethod
-    def _clear_entry_locked(entry: CacheEntry) -> None:
+    def _clear_entry_locked(self, entry: CacheEntry) -> None:
+        self._bytes = max(0, self._bytes - self._entry_bytes(entry))
         entry.frozen = None
         entry.warm = False
         entry.cached_tokens = 0
@@ -592,19 +616,20 @@ class CacheLedger:
             self._bytes = max(0, self._bytes - self._entry_bytes(entry))
 
     def request_state(self, provider: Any, model: Any, session_id: Any,
-                      request: Any, *, scope: str = "") -> RequestCacheState:
+                      request: Any, *, scope: str = "",
+                      namespace: str = "") -> RequestCacheState:
         """Return the state for one outbound request; fail open to cold."""
         try:
-            p, m, s = self._key(provider, model, session_id)
+            ns, p, m, s = self._key(namespace, provider, model, session_id)
             scope = str(scope or "")
             if not s or self.ttl_seconds <= 0:
                 return RequestCacheState(provider=p, model=m, session_id=s,
-                                         scope=scope)
+                                         scope=scope, namespace=ns)
             with self._lock:
-                entry = self._find_locked(p, m, s)
+                entry = self._find_locked(ns, p, m, s)
                 if entry is None:
                     return RequestCacheState(provider=p, model=m, session_id=s,
-                                             scope=scope)
+                                             scope=scope, namespace=ns)
                 self._expire_locked(entry)
                 if entry.provider == "" and p:
                     entry.provider = p
@@ -615,7 +640,7 @@ class CacheLedger:
                         provider=entry.provider or p, model=entry.model or m,
                         session_id=entry.session_id, matched=False, warm=False,
                         cached_prefix_tokens=0, frozen_prefix=None,
-                        epoch=entry.epoch, scope=scope)
+                        epoch=entry.epoch, scope=scope, namespace=ns)
                 if entry.frozen is not None and frozen_matches_request(
                         request, RequestCacheState(
                             provider=entry.provider, model=entry.model,
@@ -623,14 +648,14 @@ class CacheLedger:
                             matched=True, warm=entry.warm,
                             cached_prefix_tokens=entry.cached_tokens,
                             frozen_prefix=entry.frozen, epoch=entry.epoch,
-                            scope=scope)):
+                            scope=scope, namespace=ns)):
                     return RequestCacheState(
                         provider=entry.provider, model=entry.model,
                         session_id=entry.session_id, matched=True,
                         warm=entry.warm,
                         cached_prefix_tokens=entry.cached_tokens,
                         frozen_prefix=copy.deepcopy(entry.frozen),
-                        epoch=entry.epoch, scope=scope,
+                        epoch=entry.epoch, scope=scope, namespace=ns,
                     )
                 # Without a matching frozen snapshot, the previous cached
                 # prefix is not the current prefix. A warm observation for a
@@ -648,21 +673,22 @@ class CacheLedger:
                     warm=bool(entry.warm and matches_last),
                     cached_prefix_tokens=(entry.cached_tokens if matches_last else 0),
                     frozen_prefix=None,
-                    epoch=entry.epoch, scope=scope,
+                    epoch=entry.epoch, scope=scope, namespace=ns,
                 )
         except Exception as exc:
             logger.debug("sutra: cache ledger request lookup failed open: %s",
                          type(exc).__name__)
-            p, m, s = self._key(provider, model, session_id)
+            ns, p, m, s = self._key(namespace, provider, model, session_id)
             return RequestCacheState(provider=p, model=m, session_id=s,
-                                     scope=str(scope or ""))
+                                     scope=str(scope or ""), namespace=ns)
 
     def record_sent(self, provider: Any, model: Any, session_id: Any,
                     raw_request: Any, outbound_request: Any, *,
-                    replayed: bool = False, scope: str = "") -> CacheEntry | None:
+                    replayed: bool = False, scope: str = "",
+                    namespace: str = "") -> CacheEntry | None:
         """Remember the raw prefix and transformed outbound snapshot just sent."""
         try:
-            p, m, s = self._key(provider, model, session_id)
+            ns, p, m, s = self._key(namespace, provider, model, session_id)
             scope = str(scope or "")
             if not s or self.ttl_seconds <= 0:
                 return None
@@ -692,22 +718,25 @@ class CacheLedger:
             snapshot_bytes = frozen_raw.snapshot_bytes()
             now = self._now()
             with self._lock:
-                entry = self._find_locked(p, m, s)
+                entry = self._find_locked(ns, p, m, s)
+                new_key = (ns, p, m, s)
                 if entry is None:
                     entry = CacheEntry(provider=p, model=m, session_id=s,
-                                       created_at=now, updated_at=now)
-                    self._entries[(p, m, s)] = entry
+                                       created_at=now, updated_at=now,
+                                       namespace=ns)
+                    self._entries[new_key] = entry
                 else:
                     # Re-key a wildcard entry now that the host named it.
                     for old_key, value in list(self._entries.items()):
-                        if value is entry and old_key != (p, m, s):
+                        if value is entry and old_key != new_key:
                             del self._entries[old_key]
-                            self._entries[(p, m, s)] = entry
+                            self._entries[new_key] = entry
                             break
                     if p:
                         entry.provider = p
                     if m:
                         entry.model = m
+                    entry.namespace = ns
                 old_frozen = entry.frozen
                 old_matched = bool(
                     old_frozen is not None and entry.scope == scope
@@ -729,7 +758,7 @@ class CacheLedger:
                 entry.last_sent_at = now
                 entry.updated_at = now
                 self._bytes += self._entry_bytes(entry)
-                self._entries.move_to_end((p, m, s))
+                self._entries.move_to_end(new_key)
                 self._trim_locked()
                 return entry
         except Exception as exc:
@@ -738,27 +767,36 @@ class CacheLedger:
             return None
 
     def observe_usage(self, provider: Any, model: Any, session_id: Any,
-                      usage: Any) -> CacheUsage | None:
+                      usage: Any, *, namespace: str = "") -> CacheUsage | None:
         """Apply one provider-reported usage summary to the matching session."""
         try:
             normalized = normalize_usage(usage)
             if normalized is None:
                 return None
-            p, m, s = self._key(provider, model, session_id)
+            ns, p, m, s = self._key(namespace, provider, model, session_id)
             if not s:
                 return normalized
             now = self._now()
+            new_key = (ns, p, m, s)
             with self._lock:
-                entry = self._find_locked(p, m, s)
+                entry = self._find_locked(ns, p, m, s)
                 if entry is None:
                     entry = CacheEntry(provider=p, model=m, session_id=s,
-                                       created_at=now, updated_at=now)
-                    self._entries[(p, m, s)] = entry
+                                       created_at=now, updated_at=now,
+                                       namespace=ns)
+                    self._entries[new_key] = entry
                 else:
                     if entry.provider == "" and p:
                         entry.provider = p
                     if entry.model == "" and m:
                         entry.model = m
+                    entry.namespace = ns
+                    # Re-key a wildcard row now that the caller named it.
+                    for old_key, value in list(self._entries.items()):
+                        if value is entry and old_key != new_key:
+                            del self._entries[old_key]
+                            self._entries[new_key] = entry
+                            break
                 self._expire_locked(entry)
                 entry.usage = normalized
                 if normalized.reported_cache:
@@ -766,19 +804,16 @@ class CacheLedger:
                         entry.cached_tokens = normalized.cached_input_tokens
                         entry.warm = True
                     else:
-                        entry.cached_tokens = 0
-                        entry.warm = False
                         if entry.last_sent_replayed:
                             # A prefix we replayed came back with zero cached
                             # tokens: refresh the freeze epoch so the next
                             # request runs one full optimization pass.
-                            entry.frozen = None
-                            entry.last_raw_prefix_hash = ""
-                            entry.last_raw_shape = ""
-                            entry.last_raw_count = 0
-                            entry.last_sent_replayed = False
+                            self._clear_entry_locked(entry)
+                        else:
+                            entry.cached_tokens = 0
+                            entry.warm = False
                 entry.updated_at = now
-                self._entries.move_to_end((p, m, s))
+                self._entries.move_to_end(new_key)
                 self._trim_locked()
                 return normalized
         except Exception as exc:
@@ -786,13 +821,14 @@ class CacheLedger:
                          type(exc).__name__)
             return None
 
-    def get(self, provider: Any, model: Any, session_id: Any) -> CacheEntry | None:
+    def get(self, provider: Any, model: Any, session_id: Any, *,
+            namespace: str = "") -> CacheEntry | None:
         try:
-            p, m, s = self._key(provider, model, session_id)
+            ns, p, m, s = self._key(namespace, provider, model, session_id)
             if not s:
                 return None
             with self._lock:
-                entry = self._find_locked(p, m, s)
+                entry = self._find_locked(ns, p, m, s)
                 if entry is None:
                     return None
                 self._expire_locked(entry)
@@ -802,22 +838,17 @@ class CacheLedger:
                          type(exc).__name__)
             return None
 
-    def invalidate(self, provider: Any, model: Any, session_id: Any) -> bool:
+    def invalidate(self, provider: Any, model: Any, session_id: Any, *,
+                   namespace: str = "") -> bool:
         try:
-            p, m, s = self._key(provider, model, session_id)
+            ns, p, m, s = self._key(namespace, provider, model, session_id)
             if not s:
                 return False
             with self._lock:
-                entry = self._find_locked(p, m, s)
+                entry = self._find_locked(ns, p, m, s)
                 if entry is None:
                     return False
-                entry.frozen = None
-                entry.warm = False
-                entry.cached_tokens = 0
-                entry.last_raw_prefix_hash = ""
-                entry.last_raw_shape = ""
-                entry.last_raw_count = 0
-                entry.last_sent_replayed = False
+                self._clear_entry_locked(entry)
                 entry.updated_at = self._now()
                 return True
         except Exception as exc:
@@ -891,6 +922,7 @@ __all__ = [
     "default_ledger",
     "frozen_fields",
     "frozen_matches_request",
+    "ledger_namespace",
     "normalize_usage",
     "raw_prefix_hash",
     "reset_default_ledger",

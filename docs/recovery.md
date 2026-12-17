@@ -395,11 +395,17 @@ writer's provenance. `store.get()` derives the `Entry.owners` tuple (writer
 first, then callers) from that metadata, so old metadata with only a writer
 `session_id` still resolves its owner.
 
-The directory is `0700`, and a pre-existing one is tightened to it; a directory
-owned by another user is refused. Both files are opened with `O_NOFOLLOW`, so a
-symlink planted at either path is not followed. Writes go to a `.tmp-*` file in
-the same directory and are renamed into place, metadata last; a data file
-without metadata is invisible, and a failed metadata write removes it. The entry count and byte quota are checked on every write against
+On POSIX the directory is `0700` and a pre-existing loose directory owned by
+the current user is tightened to it; a directory owned by another user is
+refused. Data and metadata files are opened with `O_NOFOLLOW`, so a symlink
+planted at either path is not followed. Windows relies on `lstat` regular-file
+checks and user-profile ACLs instead of POSIX mode/owner/`O_NOFOLLOW` checks.
+Writes go to a `.tmp-*` file in the same directory and are renamed into place,
+metadata last; a data file without metadata is invisible, and a failed new-entry
+metadata write removes it. A rewrap crash between the data and metadata writes
+is repaired on next access only after the record authenticates under its header
+key id and matches the metadata id, length and plaintext SHA-256; unknown keys
+or tampered records are rejected without repairing metadata. The entry count and byte quota are checked on every write against
 in-process totals. A full sweep — expired entries first, then oldest-first until
 the quotas are satisfied — runs when a budget is exceeded, every 128 writes, or
 every ten minutes, so a write does not scan the whole store. The first write in

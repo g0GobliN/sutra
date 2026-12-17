@@ -518,7 +518,8 @@ class Store:
             fd = os.open(path, flags, 0o600)
             try:
                 info = os.fstat(fd)
-                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                        or (os.name == "posix" and info.st_uid != os.geteuid())):
                     raise StoreUnavailable("invalid store lock")
                 _lock_file(fd)
                 key = self._accounting_key()
@@ -855,6 +856,23 @@ class Store:
             except OSError:
                 self.delete(entry_id)  # orphaned meta: no data file behind it
                 return None, False
+            if fields["key_id"] != keyring.active_key_id:
+                try:
+                    header = self._read_record_header(
+                        entry_id, fields["stored_bytes"])
+                except (OSError, _crypto.CryptoError):
+                    return None, True
+                if header.key_id != fields["key_id"]:
+                    outcome, _ = self._recover_v2_crash_window(entry_id, meta)
+                    if outcome != "ok":
+                        return None, True
+                    meta = self._read_meta(entry_id)
+                    fields = (self._parse_meta_fields(entry_id, meta)
+                              if meta is not None else None)
+                    if fields is None or fields["version"] != 2:
+                        return None, True
+                    created = fields["created"]
+                    size = fields["original_bytes"]
             if fields["sha256"] != digest:
                 return None, True
             entry = Entry(
@@ -1062,6 +1080,113 @@ class Store:
         except (OSError, StoreUnavailable):
             logger.warning("sutra: store crash-window recovery failed")
             return "deferred"
+
+    def _recover_v2_crash_window(
+            self, entry_id: str,
+            meta: dict[str, Any]) -> tuple[str, bytes | None]:
+        """Repair v2 metadata when rewrap wrote data under another valid key.
+
+        The record must parse, both the metadata and header key ids must be in
+        the keyring, and the record must authenticate under the header key id
+        with the full AAD, tag and plaintext SHA-256 checks before metadata is
+        rewritten under the store lock. Every other metadata field is kept.
+        """
+        try:
+            with self._mutation():
+                current = self._read_meta(entry_id)
+                if current is None:
+                    return "missing", None
+                if current != meta:
+                    return "changed", None
+                fields = self._parse_meta_fields(entry_id, current)
+                if fields is None or fields["version"] != 2:
+                    return "corrupt", None
+                original = fields["original_bytes"]
+                digest = fields["sha256"]
+                if not ID_RE.match(entry_id) or not _crypto.SHA256_HEX_RE.match(digest):
+                    return "corrupt", None
+                try:
+                    keyring = self._require_keyring()
+                except (_crypto.CryptoUnavailable, _crypto.KeyUnavailable) as exc:
+                    logger.warning("sutra: encrypted store entry unavailable (%s)", exc)
+                    return "unavailable", None
+                if fields["key_id"] not in keyring.keys:
+                    return "unavailable", None
+                expected = original + _RECORD_OVERHEAD
+                if expected > _MAX_DECRYPT_BYTES:
+                    return "corrupt", None
+                try:
+                    fd = os.open(self.data_path(entry_id),
+                                 os.O_RDONLY | O_NOFOLLOW
+                                 | getattr(os, "O_BINARY", 0))
+                    with os.fdopen(fd, "rb") as fh:
+                        info = os.fstat(fh.fileno())
+                        if not stat.S_ISREG(info.st_mode) or info.st_size != expected:
+                            return "corrupt", None
+                        blob = fh.read(expected + 1)
+                except OSError:
+                    return "missing", None
+                if len(blob) != expected:
+                    return "corrupt", None
+                try:
+                    header = _crypto.parse_header(blob)
+                except _crypto.CryptoError:
+                    return "corrupt", None
+                if header.key_id == fields["key_id"]:
+                    return "changed", None
+                if header.key_id not in keyring.keys:
+                    return "unavailable", None
+                try:
+                    plaintext = _crypto.open_record(
+                        blob, entry_id, original, digest, keyring,
+                        expected_key_id=header.key_id)
+                except _crypto.KeyUnavailable:
+                    return "unavailable", None
+                except (_crypto.CryptoError, OSError):
+                    return "corrupt", None
+                if hashlib.sha256(plaintext).hexdigest() != digest:
+                    return "corrupt", None
+                updated = self._v2_meta_from(current, entry_id, len(blob),
+                                             header.key_id)
+                updated["original_bytes"] = original
+                updated["sha256"] = digest
+                try:
+                    self._write_atomic(
+                        self.meta_path(entry_id),
+                        json.dumps(updated, sort_keys=True).encode("utf-8"))
+                except OSError:
+                    return "changed", None
+                self._update_accounting_size(entry_id, fields["created"], len(blob))
+                return "ok", plaintext
+        except (OSError, StoreUnavailable):
+            logger.warning("sutra: store crash-window recovery failed")
+            return "deferred", None
+
+    def _read_record_header(self, entry_id: str,
+                            expected_size: int) -> _crypto.RecordHeader:
+        """Read and parse one record header without following symlinks."""
+        fd = os.open(self.data_path(entry_id), os.O_RDONLY | O_NOFOLLOW
+                     | getattr(os, "O_BINARY", 0))
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise _crypto.RecordCorrupt("encrypted entry is not a regular file")
+            if info.st_size != expected_size:
+                raise _crypto.RecordCorrupt(
+                    "encrypted record length does not match metadata")
+            with os.fdopen(fd, "rb") as fh:
+                fd = -1
+                head = fh.read(_crypto.RECORD_HEADER_BYTES)
+        finally:
+            if fd != -1:
+                try:
+                    os.close(fd)
+                except OSError as exc:
+                    logger.debug("sutra: record header descriptor close failed (%s)",
+                                 exc.__class__.__name__)
+        if len(head) != _crypto.RECORD_HEADER_BYTES:
+            raise _crypto.RecordCorrupt("encrypted record is truncated")
+        return _crypto.parse_header(head)
 
     def _migrate_legacy_scan(self, now: float | None = None) -> dict[str, int]:
         report = {"migrated": 0, "deferred": 0, "corrupt": 0, "failed": 0}
@@ -1339,6 +1464,22 @@ class Store:
                     self._discard_observed(entry_id, meta)  # orphaned meta
                     self._telemetry.record_recovery("missing")
                     return Lookup(None, "missing")
+                if fields["key_id"] != keyring.active_key_id:
+                    try:
+                        header = self._read_record_header(
+                            entry_id, fields["stored_bytes"])
+                    except (OSError, _crypto.CryptoError):
+                        header = None
+                    if header is not None and header.key_id != fields["key_id"]:
+                        outcome, _ = self._recover_v2_crash_window(entry_id, meta)
+                        if outcome in ("ok", "changed"):
+                            continue
+                        if outcome == "unavailable":
+                            self._telemetry.record_recovery("unavailable")
+                            return Lookup(None, "unavailable", reason="key")
+                        self._discard_observed(entry_id, meta)
+                        self._telemetry.record_recovery("missing")
+                        return Lookup(None, "missing")
                 self._telemetry.record_recovery("ok")
                 return Lookup(Entry(
                     id=entry_id,
@@ -1439,10 +1580,42 @@ class Store:
                                  exc.__class__.__name__)
         if len(blob) != expected:
             raise _crypto.RecordCorrupt("encrypted record is truncated")
+        header = _crypto.parse_header(blob)
         keyring = self._require_keyring()
-        return _crypto.open_record(
-            blob, entry.id, entry.original_bytes, entry.sha256, keyring,
-            expected_key_id=entry.key_id)
+        if header.key_id == entry.key_id:
+            return _crypto.open_record(
+                blob, entry.id, entry.original_bytes, entry.sha256, keyring,
+                expected_key_id=entry.key_id)
+        # Rewrap crash window: data was replaced under another valid key but
+        # metadata still names the old one. Authenticate and repair it first.
+        outcome = "corrupt"
+        for _attempt in range(2):
+            current = self._read_meta(entry.id)
+            if current is None:
+                raise _crypto.RecordCorrupt("encrypted entry metadata is missing")
+            fields = self._parse_meta_fields(entry.id, current)
+            if fields is None or fields["version"] != 2:
+                raise _crypto.RecordCorrupt("encrypted entry metadata is invalid")
+            if fields["key_id"] == header.key_id:
+                plaintext = _crypto.open_record(
+                    blob, entry.id, entry.original_bytes, entry.sha256, keyring,
+                    expected_key_id=header.key_id)
+                if (len(plaintext) == entry.original_bytes
+                        and hashlib.sha256(plaintext).hexdigest() == entry.sha256):
+                    return plaintext
+                raise _crypto.RecordCorrupt("recovered record does not match entry")
+            outcome, plaintext = self._recover_v2_crash_window(entry.id, current)
+            if outcome == "ok" and plaintext is not None:
+                if (len(plaintext) == entry.original_bytes
+                        and hashlib.sha256(plaintext).hexdigest() == entry.sha256):
+                    return plaintext
+                raise _crypto.RecordCorrupt("recovered record does not match entry")
+            if outcome == "changed":
+                continue
+            break
+        if outcome == "unavailable":
+            raise _crypto.KeyUnavailable("record key id is missing from the keyring")
+        raise _crypto.RecordCorrupt("encrypted record key id does not match metadata")
 
     def read_bytes(self, entry: Entry, start: int = 0, length: int | None = None) -> bytes:
         """Read a slice of the stored original; raises OSError if it vanished.

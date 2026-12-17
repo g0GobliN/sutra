@@ -273,6 +273,9 @@ def request_middleware(*, request: Any = None, session_id: str | None = None,
         ledger = None
         state = None
         scope = cache_module.config_signature(cfg)
+        namespace = cache_module.ledger_namespace(
+            host="hermes", profile=_config.hermes_home(),
+            store=str(getattr(cfg, "store_dir", "") or ""))
         if isinstance(session_id, str) and session_id.strip() and model:
             ledger = cache_module.default_ledger(
                 ttl_seconds=cfg.cache_ttl_seconds,
@@ -280,7 +283,8 @@ def request_middleware(*, request: Any = None, session_id: str | None = None,
                 max_bytes=cfg.cache_max_bytes)
             if cfg.cache_ttl_seconds > 0:
                 state = ledger.request_state(provider, model, session_id,
-                                             request, scope=scope)
+                                             request, scope=scope,
+                                             namespace=namespace)
         decision = hybrid_module.optimize_request(
             request,
             cfg=cfg,
@@ -297,7 +301,8 @@ def request_middleware(*, request: Any = None, session_id: str | None = None,
                         and isinstance(decision.request, dict) else request)
             ledger.record_sent(
                 provider, model, session_id, request, outbound,
-                replayed=bool(state and state.matched), scope=scope)
+                replayed=bool(state and state.matched), scope=scope,
+                namespace=namespace)
     except Exception:  # fail open: a request rewrite is never worth a broken call
         return None
     metrics.record_request_rewrite(
@@ -339,10 +344,13 @@ def api_usage(**payload: Any) -> None:
                         ttl_seconds=cfg.cache_ttl_seconds,
                         max_entries=cfg.cache_max_entries,
                         max_bytes=cfg.cache_max_bytes)
+                    namespace = cache_module.ledger_namespace(
+                        host="hermes", profile=_config.hermes_home(),
+                        store=str(getattr(cfg, "store_dir", "") or ""))
                     ledger.observe_usage(
                         provider if isinstance(provider, str) else "",
                         model if isinstance(model, str) else "",
-                        session_id, usage)
+                        session_id, usage, namespace=namespace)
     except Exception:  # observation must never break the turn
         logger.debug("sutra: provider usage observation failed", exc_info=True)
     return None

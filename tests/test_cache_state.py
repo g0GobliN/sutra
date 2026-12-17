@@ -197,3 +197,78 @@ def test_ttl_expiry_bounds_and_malformed_state_fail_open():
     malformed = cache_state.CacheLedger()
     assert malformed.request_state("p", "m", "s", "not a request").matched is False
     assert cache_state.session_from_headers(None) == ""
+
+
+def test_ledger_bytes_accounting_across_invalidate_ttl_and_cold_miss():
+    now = [100.0]
+    ledger = cache_state.CacheLedger(ttl_seconds=10, clock=lambda: now[0])
+    t1 = _turn(1)
+    ledger.record_sent("p", "m", "s1", t1, t1)
+    entry = ledger.get("p", "m", "s1")
+    assert entry is not None and entry.frozen is not None
+    snapshot = entry.frozen.snapshot_bytes()
+    assert snapshot > 0
+    assert ledger.stats()["bytes"] == snapshot
+
+    assert ledger.invalidate("p", "m", "s1") is True
+    assert ledger.stats()["bytes"] == 0
+    assert ledger.get("p", "m", "s1").frozen is None
+
+    ledger.record_sent("p", "m", "s1", t1, t1)
+    assert ledger.stats()["bytes"] == snapshot
+    now[0] += 11
+    assert ledger.request_state("p", "m", "s1", t1).matched is False
+    assert ledger.stats()["bytes"] == 0
+
+    now[0] = 100.0
+    ledger.record_sent("p", "m", "s1", t1, t1)
+    ledger.record_sent("p", "m", "s1", t1, t1, replayed=True)
+    assert ledger.stats()["bytes"] == snapshot
+    ledger.observe_usage("p", "m", "s1", {
+        "prompt_tokens": 120, "completion_tokens": 2,
+        "prompt_tokens_details": {"cached_tokens": 0}})
+    assert ledger.get("p", "m", "s1").frozen is None
+    assert ledger.stats()["bytes"] == 0
+
+    ledger.record_sent("p", "m", "s1", t1, t1)
+    assert ledger.stats()["bytes"] == snapshot
+    ledger.configure(ttl_seconds=0)
+    assert ledger.stats()["bytes"] == 0
+
+
+def test_ledger_namespace_isolation_and_raw_prefix_content_gate():
+    ledger = cache_state.CacheLedger(ttl_seconds=3_600)
+    t1, t2 = _turn(1), _turn(2)
+    ns_a = cache_state.ledger_namespace(
+        host="hermes", profile="/home/a", store="/store/a")
+    ns_b = cache_state.ledger_namespace(
+        host="hermes", profile="/home/b", store="/store/a")
+    ns_proxy = cache_state.ledger_namespace(
+        host="proxy", profile="/home/a", store="/store/a",
+        upstream="https://api.example")
+    assert len({ns_a, ns_b, ns_proxy}) == 3
+
+    ledger.record_sent("p", "m", "s1", t1, t1, namespace=ns_a)
+    assert ledger.request_state(
+        "p", "m", "s1", t2, namespace=ns_a).matched is True
+    for other in (ns_b, ns_proxy, ""):
+        state = ledger.request_state("p", "m", "s1", t2, namespace=other)
+        assert state.matched is False
+        assert state.frozen_prefix is None
+        assert state.cached_prefix_tokens == 0
+        assert ledger.get("p", "m", "s1", namespace=other) is None
+        assert ledger.invalidate("p", "m", "s1", namespace=other) is False
+
+    # Reusing another session's header value with different content cannot
+    # replay the frozen prefix: the raw-prefix hash is the content gate.
+    changed = _turn(2)
+    changed["system"] = "attacker controlled system prompt"
+    spoof = ledger.request_state("p", "m", "s1", changed, namespace=ns_a)
+    assert spoof.matched is False and spoof.frozen_prefix is None
+
+    ledger.observe_usage("p", "m", "s1", {
+        "prompt_tokens": 120, "completion_tokens": 2,
+        "prompt_tokens_details": {"cached_tokens": 90}},
+        namespace=ns_b)
+    assert ledger.get("p", "m", "s1", namespace=ns_b).warm is True
+    assert ledger.get("p", "m", "s1", namespace=ns_a).warm is False
