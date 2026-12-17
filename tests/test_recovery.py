@@ -53,7 +53,8 @@ def test_a_preexisting_loose_store_directory_is_tightened(sutra, tmp_path):
     """
     directory = tmp_path / "store"
     directory.mkdir()
-    os.chmod(directory, 0o755)
+    # Intentional loose fixture: the assertion below proves make_store tightens it.
+    directory.chmod(0o755)
     store = make_store(sutra, directory=directory)
     entry = store.put("payload")
     assert entry is not None

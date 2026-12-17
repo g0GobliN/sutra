@@ -36,6 +36,7 @@ from .ui import (
     print_summary,
     emit_json,
     theme_session,
+    trust_label,
     _json_env,
 )
 
@@ -565,12 +566,10 @@ def _status(as_json: bool = False) -> int:
                   f"automatic={'yes' if row.get('automatic') else 'no'} "
                   f"plugin_path={row.get('plugin')}")
         elif row["client"] == "codex":
-            trusted = row.get("trusted")
-            trusted_text = ("unknown" if trusted is None
-                            else ("yes" if trusted else "no"))
+            hook_trust = row.get("trusted")
             print(f"codex: binary={'yes' if row.get('binary') else 'no'} "
                   f"hook={row.get('hook', 'not installed')} "
-                  f"trusted={trusted_text} mcp={row.get('mcp')} "
+                  f"trusted={trust_label(hook_trust)} mcp={row.get('mcp')} "
                   f"automatic={'yes' if row.get('automatic') else 'no'} "
                   f"tier={row.get('tier')} reason={row.get('host_limit')}")
         elif row["client"] == "openclaw":

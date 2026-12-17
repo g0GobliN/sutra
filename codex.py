@@ -33,7 +33,7 @@ import sys
 import tempfile
 import tomllib
 
-from .ui import print_error, print_info, print_success
+from .ui import print_error, print_info, print_success, trust_label
 
 CLIENT = "codex"
 SERVER_NAME = "sutra"
@@ -627,9 +627,8 @@ def doctor(*, python: str | None = None) -> dict:
 def format_doctor(report: dict) -> str:
     if "error" in report:
         return f"codex: error: {report['error']}"
-    trusted = report.get("trusted")
-    trusted_text = "unknown" if trusted is None else ("yes" if trusted else "no")
+    hook_trust = report.get("trusted")
     return (f"codex: hook={'yes' if report.get('hook') else 'no'} "
-            f"trusted={trusted_text} mcp={report.get('mcp')} "
+            f"trusted={trust_label(hook_trust)} mcp={report.get('mcp')} "
             f"automatic={'yes' if report.get('automatic') else 'no'} "
             f"status={report.get('status')} probe={report.get('probe')}")
