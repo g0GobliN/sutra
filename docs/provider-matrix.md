@@ -1,8 +1,9 @@
 # Providers, tokenizers and usage metadata
 
-SUTRA sits in a tool-result path. It reads bytes on the way back to the model,
-writes a smaller result plus a recovery marker, and never calls a model
-provider. That has three consequences this page states plainly:
+SUTRA sits between the agent and the model: it shrinks tool results and, in
+active modes on seams that expose the outbound request, the whole request; it
+never calls a model provider. That has three consequences this page states
+plainly:
 
 1. **No tokenizer is universal.** The project measures tokens with
    `o200k_base` (via `tiktoken`, the encoding family OpenAI documents) and says
@@ -47,7 +48,8 @@ Rules encoded in `cost.Accounting`:
 The agent integrations are separate from model providers and are documented in
 one place: [integrations.md](integrations.md) has the authoritative matrix
 (mechanism, automatic or explicit, install, verification, limits) for Hermes,
-Claude Code, OpenCode, Codex, OpenClaw, MCP and the CLI. None of them sees the
+Claude Code, OpenCode, Codex, OpenClaw, DeepSeek Harness, MCP, the CLI and the
+HTTP proxy. None of them sees the
 model's usage metadata by itself; a host that wants cost accounting passes the
 provider's numbers to `sutra cost`.
 

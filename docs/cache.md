@@ -100,7 +100,9 @@ reported as such rather than being given a flattering number.
 - Validation state is explicit; an `unverified` entry is not usable.
 - Nothing in this module calls a provider or measures a token. It is
   arithmetic and metadata; the measurements live in
-  [benchmark.md](benchmark.md) and [phase2-hermes-cost-report.md](phase2-hermes-cost-report.md).
+  [benchmark.md](benchmark.md), the request-wide
+  [hybrid optimizer design](hybrid-optimizer-design.md), and the repository
+  [eval harness](eval-harness.md).
 
 ## Why there is no semantic cache
 

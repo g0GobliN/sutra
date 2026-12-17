@@ -2,13 +2,14 @@
 
 ## Overview
 
-SUTRA (Less Output. More Signal.) is a deterministic cost-optimization middleware for AI coding agents. Its architecture centers on **recoverable tool-output compression** without model calls, preserving evidence while reducing context growth.
+SUTRA (Less Output. More Signal.) is a deterministic cost-optimization middleware for AI coding agents. Its architecture has two optimization surfaces without model calls: **recoverable tool-output compression** on the result path, and a **request-wide hybrid optimizer** that evaluates the whole outbound request in active modes. Both preserve evidence and fail open.
 
 ### Core Philosophy
-- **Deterministic**: Same input always produces identical compression and markers
-- **Recoverable**: Every elided byte can be retrieved when needed
-- **Fail-open**: Any error leaves original results untouched
-- **Host-agnostic**: Works across Hermes, Claude Code, OpenCode, OpenClaw, Codex CLI, DeepSeek Harness, CLI and MCP clients
+- **Deterministic**: Same input always produces identical compression, decisions and markers
+- **Recoverable**: Tool-result elision and history previews keep an original retrievable by id; prose compaction is preserve-gated and carries a marker only when a retained preview is used
+- **Preserve-gated**: Every rewrite keeps protected spans, schema contracts, role boundaries and container shapes
+- **Fail-open**: Any error leaves the original result or request untouched
+- **Host-agnostic**: Works across Hermes, Claude Code, OpenCode, OpenClaw, Codex CLI, DeepSeek Harness, CLI and MCP clients, with request-wide layers wherever the host exposes the outbound request
 - **Agent-agnostic**: Same core for all AI platforms
 
 ## System Components
@@ -142,7 +143,61 @@ if tool_name in ["sutra_restore", "sutra_compress"]:
   [optimization-model.md](optimization-model.md) for the formulas and their
   limits
 
-### 7. Configuration (`config.py`)
+### 7. Request-Wide Hybrid Optimizer (`hybrid.py`, `prose.py`)
+
+**Purpose**: Active modes optimize the whole outbound provider request against
+one immutable baseline rather than treating each surface independently.
+
+- **Layers**: existing recoverable `tool_results` trimming (`prompt.prepare`)
+  runs first; the greedy controller then evaluates `instructions`,
+  `tool_catalog`, `assistant_history`, `tool_history`, `memory` and conditional
+  `policy` layers in fixed order.
+- **Preserve-gated prose (`prose.py`)**: deterministic terse-prose compaction
+  reuses the wording table, protects code fences, inline code, markers, quotes
+  and templates, and requires `preserve.preservation_ok`; it never calls a
+  model. Instructions and memory entries use prose compaction only.
+- **Tool catalog**: top-level and nested schema `description` strings are
+  compacted and capped; `$schema` annotations are stripped recursively. Tool
+  names, schema structure, `required`, `enum`, `default`, types, ordering and
+  other keys stay unchanged, and these prose/annotation changes carry no
+  recovery marker.
+- **Recoverable history**: older assistant messages outside `keep_last` may
+  become recoverable previews with a marker and retained id; older tool results
+  beyond the request-stage cap are handled by `tool_history` only when a
+  retainer is callable. Cited or dependency-referenced messages keep cited
+  lines visible, and code fences are never split. Marker ids are written only
+  after the layer is selected and the final floor accepts the request.
+- **Weighted cost and cache guard**: candidates are compared on relative token
+  weights (`uncached_input`, `cached_input`, `cache_write`, `output`, `restore`,
+  `retry`, configurable through `SUTRA_COST_WEIGHT_*`). A prefix-changing
+  rewrite charges `cached_prefix_tokens * max(0, cache_write - cached_input)`
+  when the caller supplies cached-prefix state. Weights are relative policy
+  defaults, not provider prices; currency requires caller-supplied
+  `cost.Pricing`.
+- **Greedy controller**: `max_rounds` (6 in every active mode) bounds rounds;
+  each layer applies at most once, so a second pass is idempotent. A layer is
+  accepted only with positive net weighted saving, its layer thresholds and a
+  strictly smaller request. The final request must clear the mode's
+  `min_saving_percent` floor and beat the baseline weighted objective; policy-only
+  injection may skip the byte floor when its explicit output benefit clears the
+  objective.
+- **Conditional policy**: the `policy` layer never duplicates a host-frozen
+  section and inserts `"SUTRA cost policy"` guidance only when explicit output
+  benefit makes it net-positive (or the caller opts in with expected-output
+  inputs). It is idempotent and absent in `off`.
+- **Fail-open**: invalid input, a layer exception, retention refusal, floor
+  refusal or a non-improving result returns the original request unchanged.
+  `off` and legacy `SUTRA_SEARCH` profiles keep hybrid disabled.
+- **Profiles**: frozen `HybridPolicy` in `mode_policy.py` sets per-mode layer
+  thresholds, history bounds, preview sizes, schema/description caps, cache
+  guard and policy injection; `sutra config --json` / `sutra mode --json`
+  expose it under `mode_features`.
+- **Host seams**: Hermes `llm_request`, the HTTP proxy rewrite boundary, the
+  `sutra optimize-request` CLI command, and OpenCode's opt-in
+  `SUTRA_OPENCODE_SPOKEN_TEXT=1` spoken-text extension. Proxy failures or a
+  non-shrinking serialization forward the original bytes.
+
+### 8. Configuration (`config.py`)
 
 **Purpose**: Single-source configuration resolution with per-call defaults
 
@@ -158,26 +213,31 @@ if tool_name in ["sutra_restore", "sutra_compress"]:
 3. Apply explicit advanced `SUTRA_*` overrides, validation and fallback defaults
 4. Return a validated `Config` object, including `mode_features` in JSON output
 
-### 8. Request Stage and Agent Policy (`prompt.py`, `policy.py`)
+### 9. Request Stage and Agent Policy (`prompt.py`, `policy.py`)
 
 - **Request-stage trimming (`prompt.py`)**: older recoverable tool results in
   the outbound request are shortened to a head, tail and recovery marker
   against a recovery id; the newest messages and stored conversation are never
-  touched. Active modes enable it through `ModePolicy.request`: `balanced`
-  (default) requires a 25% savings floor, `aggressive` 10% and `beast` 0%;
-  `off` disables it. `SUTRA_PROMPT=0` is an explicit override in active modes,
-  and the legacy `SUTRA_SEARCH` path keeps its opt-in `SUTRA_PROMPT=1`
-  behavior. Hermes uses `llm_request`; the OpenCode plugin uses
-  `experimental.chat.messages.transform` (`sutra shorten-results`).
+  touched. `prompt.prepare` remains the tool-result stage used inside the
+  hybrid controller and standalone callers. Active modes enable it through
+  `ModePolicy.request`: `balanced` (default) requires a 25% savings floor,
+  `aggressive` 10% and `beast` 0%; `off` disables it. `SUTRA_PROMPT=0` is an
+  explicit override in active modes, and the legacy `SUTRA_SEARCH` path keeps
+  its opt-in `SUTRA_PROMPT=1` behavior. Hermes uses `llm_request` and the proxy
+  its rewrite boundary; the OpenCode plugin uses
+  `experimental.chat.messages.transform` (`sutra shorten-results`), with the
+  additive `spoken_texts` extension opt-in for hybrid spoken-text compaction.
 - **Agent policy (`policy.py`)**: a bounded guidance section is frozen into
   each new Hermes session through `register_system_prompt_section`. Its level
   follows `ModePolicy.policy_level` (`off`→empty and byte-identical prompt,
   `balanced`→balanced, `aggressive`/`beast`→aggressive); `SUTRA_POLICY` is an
   advanced override in active modes. The text never overrides host, task or
-  repository instructions and preserves the safety floor. See
+  repository instructions and preserves the safety floor. The hybrid request
+  controller can also add the same guidance conditionally at request seams when
+  explicit output benefit makes it net-positive. See
   [agent-policy.md](agent-policy.md).
 
-### 9. Client Adapters
+### 10. Client Adapters
 
 **Purpose**: Translate host-specific tool execution to SUTRA core
 
@@ -230,14 +290,15 @@ if tool_name in ["sutra_restore", "sutra_compress"]:
 
 | Host | Automatic? | Reason |
 |------|------------|--------|
-| Hermes Agent | Yes | Native `tool_execution` and `llm_request` middleware |
-| Claude Code | Yes | `PostToolUse` hook verified; MCP recovery |
-| OpenCode | Yes | Generated plugin (tool and mode-enabled request stage) |
-| OpenClaw | Yes | Generated plugin (live trim on 2026.11.6 unverified) |
-| Codex CLI | Yes | Trusted hook after one-time `/hooks` trust review |
-| DeepSeek Harness | Yes | Host bundle once attached, loaded and restarted |
+| Hermes Agent | Yes | Native `tool_execution` and `llm_request` middleware; full-request hybrid layers |
+| Claude Code | Yes | `PostToolUse` hook verified; MCP recovery; tool-result stage only (use proxy for request-wide layers) |
+| OpenCode | Yes | Generated plugin (tool stage and request transform; opt-in spoken-text hybrid layers) |
+| OpenClaw | Yes | Generated plugin (live trim on 2026.11.6 unverified); post-call stage only |
+| Codex CLI | Yes | Trusted hook after one-time `/hooks` trust review; post-call stage only |
+| DeepSeek Harness | Yes | Host bundle once attached, loaded and restarted; post-call stage only |
+| HTTP proxy | Optional | Separate loopback boundary for full-request optimization when a host exposes no request hook |
 | MCP clients | No | Explicit `sutra_compress`/`sutra_restore`; no server-side interception |
-| CLI | No | Subprocess filter |
+| CLI | No | Subprocess filter plus explicit `optimize-request` / `shorten-results` commands |
 
 ### Integration Flow
 
@@ -252,6 +313,15 @@ host adapter                    tool execution                    SUTRA core
       ▼                           │                       │
    model sees                     model reads            recovery ready
    smaller result                 smaller result
+
+outbound request (Hermes llm_request / proxy / optimize-request / OpenCode spoken_texts)
+      │
+      ▼
+   baseline snapshot → prompt.prepare tool_results → greedy preserve-gated layers
+   (instructions, tool_catalog, assistant_history, tool_history, memory, policy)
+      │
+      ▼
+   weighted cost + cache guard + combined floor → new request or original unchanged
 ```
 
 ## Safety Guarantees
@@ -281,6 +351,26 @@ host adapter                    tool execution                    SUTRA core
 - **Storage failure**: Return original unchanged with no marker and no id (`recovery-store-failed-kept`)
 - **Recovery/marker failure**: Return original unchanged; a marker is never emitted without a retained original (`recovery-*-kept`)
 
+### Request-Wide Optimization Guarantees
+- **Immutable baseline**: the caller's request object is never mutated; every
+  accepted layer runs on a new copy and a failed final check returns the
+  original unchanged.
+- **Preservation and schema contract**: prose and description rewrites pass
+  `preserve.preservation_ok`; user messages, roles, container keys and non-text
+  blocks stay intact; tool names, schema structure, `required`, `enum`,
+  `default` and ordering stay unchanged when `$schema` is stripped or
+  descriptions compacted.
+- **Recoverability stays explicit**: assistant-history and tool-history
+  previews use a marker and stored id only after retention succeeds and the
+  request is accepted; without a retainer, `tool_history` does nothing. Prose
+  compaction of instructions, tool descriptions and memory is preserve-gated
+  wording reduction without a recovery marker.
+- **Cost and cache guard**: no candidate is accepted without positive net
+  weighted saving; a cached-prefix rewrite must pay back its supplied cache
+  penalty; the combined request must clear the mode floor.
+- **Off and errors**: `off` and legacy profiles disable the controller and
+  leave requests byte-identical; any error fails open to the original request.
+
 ## Performance Characteristics
 
 ### Compression Cost
@@ -303,16 +393,20 @@ Input size  →  Core compress  →  Store write  →  Marker generation
 
 | Payload | Before | After | Saved |
 |---------|--------|-------|-------|
-| 12,000-line command output | 60.9 kB | 18.6 kB | 70.0% |
+| 12,000-line command output | 60.9 kB | 18.6 kB | 69.5% |
 | JSON tool envelope | 85.9 kB | 19.2 kB | 77.7% |
 | Test run, 2,000 cases | 99.8 kB | 18.6 kB | 81.4% |
 | 3,000-frame traceback | 359.4 kB | 10.3 kB | 97.1% |
 | 432 kB patch | 432.1 kB | 432.1 kB | 0.0% |
-| 900-row SQL result | 46.6 kB | 18.5 kB | 60.1% |
+| 900-row SQL result | 46.6 kB | 18.5 kB | 60.2% |
 | 8,000-line build log | 334.9 kB | 18.6 kB | 94.5% |
 | 8,000-item JSON array | 206.9 kB | 206.9 kB | 0.0% |
 
 **Total**: 1.63 MB → 742.7 kB (54.3%)
+
+These are tool-result fixture measurements. Whole-request hybrid measurements
+are reproduced by `bench/hybrid_stack.py` and documented in
+[hybrid-optimizer-design.md](hybrid-optimizer-design.md).
 
 ## Recovery Protocol
 
@@ -404,6 +498,8 @@ SUTRA's parser framework allows extending compression to specific CLI output:
 - [Contract docs](../docs/contract.md): Correctness guarantees and tests
 - [ADR 0001: One ModePolicy seam](adr/0001-mode-policy-seam.md): Why one table owns every mode-controlled feature
 - [ADR 0002: Python reference engine with optional Rust accelerators](adr/0002-python-reference-rust-accelerators.md): Why Python is canonical and native paths decline unsupported cases
+- [ADR 0003: Hybrid request-wide cost optimizer](adr/0003-hybrid-cost-optimizer.md): Why request-wide optimization is one cache-aware, preserving controller
+- [Hybrid optimizer design](hybrid-optimizer-design.md): Layers, weighted cost, greedy control and host seams
 - [Glossary](../GLOSSARY.md): Shared domain terms for modes, policy, recovery, adapters and the seam
 
-This architecture document provides the foundation for understanding SUTRA's deterministic, recoverable tool-output compression system while maintaining the safety guarantees required for production AI coding assistance.
+This architecture document describes SUTRA's deterministic, recoverable tool-output compression and request-wide hybrid optimization while maintaining the safety guarantees required for production AI coding assistance.

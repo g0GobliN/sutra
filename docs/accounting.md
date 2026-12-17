@@ -83,14 +83,14 @@ must be supplied by the host (`--billed-input`, `--cached`, `--output`,
 `--provider-ms`) or read from a saved response body with
 `--usage-file response.json --provider anthropic` (parsing in `providers.py`,
 shapes in [provider-matrix.md](provider-matrix.md)). The project's measured, model-free numbers live in
-[benchmark.md](benchmark.md) and
-[phase2-hermes-cost-report.md](phase2-hermes-cost-report.md); the frozen live
-A/B protocols in [ab-benchmark.md](ab-benchmark.md) have not been run.
+[benchmark.md](benchmark.md) and the repository
+[eval harness](eval-harness.md); the frozen live A/B protocols in
+[ab-benchmark.md](ab-benchmark.md) have not been run.
 
 ## The savings log
 
 Every rewritten tool result appends one record to `SUTRA_STATS_FILE`
-(`$XDG_CACHE_HOME/sutra/sutra-stats.jsonl` by default, rotated once to `.1`).
+(`$HERMES_HOME/cache/sutra-stats.jsonl` by default, rotated once to `.1`).
 The record holds the rule and tool that produced it, the before/after byte
 counts and whether the result was partial or failed open; it never holds the
 content that was removed.
@@ -100,7 +100,7 @@ numbers are the same from any process:
 
 ```console
 $ sutra stats
-sutra stats: /home/me/.cache/sutra/sutra-stats.jsonl
+sutra stats: /home/me/.hermes/cache/sutra-stats.jsonl
   rewrites: 12
   bytes: 1,204,881 before → 200,114 after (1,004,767 saved, 83.4%)
   latency: p50 189.29 ms, p95 556.28 ms per rewrite

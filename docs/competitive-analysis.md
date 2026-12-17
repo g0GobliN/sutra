@@ -31,7 +31,7 @@ The three projects intervene at different layers:
 | Layer | SUTRA | Caveman | Ponytail |
 |---|---|---|---|
 | Tool results sent back to the model | Deterministic compression with recoverable originals and protected-span validation | Format-specific compressors with exact recovery store (CCR), plus an optional query-aware line selector | None; no tool-result interception, request rewrite or runtime call skip |
-| Outbound request and prompt | Mode-enabled request-stage trimming of older recoverable results (balanced default, 25% savings floor; disabled in `off`; `SUTRA_PROMPT=0` override); bounded policy guidance derived from the mode (balanced by default) | Proxy zones, prefix-cache awareness, tool-catalog shrinking, provider levers | Prompt/skill injected into the model's instructions; levels and host-native hooks |
+| Outbound request and prompt | Request-wide hybrid optimizer in active modes: recoverable tool-result trimming, preserve-gated prose compaction of instructions and memory, tool-catalog `$schema` stripping and description caps, recoverable history previews, cache-penalty guard, combined savings floor and conditional policy guidance (Hermes, proxy, CLI, OpenCode opt-in spoken text); bounded mode policy guidance (balanced by default) | Proxy zones, prefix-cache awareness, tool-catalog shrinking, provider levers | Prompt/skill injected into the model's instructions; levels and host-native hooks |
 | What the model chooses to write | Not its primary control; bounded guidance only | Response-style skill and agent instructions | Core focus: "lazy senior developer" minimal-change rules |
 | Repeated work | Pre-dispatch read-only reuse with file-freshness stamps; exact-duplicate markers | Cross-turn deltas, gateway deduplication, canonical tool order, tool deferral | Prompt guidance and repository map; no runtime skip |
 | Safety mechanism | Deterministic span validation, format invariants, fail-open, bounded store, session ownership | Safety classes S0–S4, fail-closed recovery requirement, classifier rails, fail-open | Explicit never-cut prompt floor, validated by benchmark controls |
@@ -47,9 +47,10 @@ and host lifecycle adapters.
 ### Architecture
 
 - **SUTRA** is a Python 3.11+ stdlib-first middleware package (`engine.py`,
-  `store.py`, `recovery.py`, `core.py`) with a shared seam and thin host
-  adapters: Hermes middleware, Claude Code and Codex hooks, OpenCode, OpenClaw
-  and DeepSeek Harness plugins, CLI, MCP server and an opt-in forwarding proxy.
+  `store.py`, `recovery.py`, `core.py`, `prompt.py`, `hybrid.py`, `prose.py`)
+  with a shared seam and thin host adapters: Hermes middleware, Claude Code and
+  Codex hooks, OpenCode, OpenClaw and DeepSeek Harness plugins, CLI, MCP server
+  and an opt-in forwarding proxy.
   Optional Rust extensions accelerate hot paths and the Node binding can answer
   the default balanced configuration in process, declining anything it cannot
   reproduce exactly to the Python seam. All automatic hosts receive the same
@@ -75,9 +76,14 @@ and host lifecycle adapters.
   shrinking/compaction, traceback tail retention and patch protection. Active
   modes evaluate ordered formatting and prose-wording candidates under
   SPC/SROF/SEOF/SACE/SMESP scoring; every candidate must pass
-  `preserve.preservation_ok` (`docs/optimization-model.md`). Context selection
-  uses deterministic value scoring, exact knapsack or greedy closure and
-  SimHash/MinHash near-duplicate detection (`context.py`).
+  `preserve.preservation_ok` (`docs/optimization-model.md`). A request-wide
+  hybrid controller (`hybrid.py`) adds deterministic preserve-gated prose
+  compaction (`prose.py`), recursive `$schema` annotation stripping and
+  description caps, recoverable older-history previews, and a cache-aware
+  weighted greedy selection over the whole request
+  (`docs/hybrid-optimizer-design.md`). Context selection uses deterministic
+  value scoring, exact knapsack or greedy closure and SimHash/MinHash
+  near-duplicate detection (`context.py`).
 - **Caveman** has 16 registered compressors for JSON, log, test reports, code,
   diff, search results, text, HTML, tabular, config, tool schema, TOON, a11y
   tree, repetition and terminal output (`engine/compressors/*`). It combines
@@ -95,9 +101,11 @@ and host lifecycle adapters.
 ### Optimization targets
 
 - **SUTRA** targets oversized tool output, repeated identical results,
-  repeated read-only calls where a host has a pre-dispatch boundary, older
-  tool results in outbound requests, and bounded prose wording. It does not
-  alter responses, token budgets, model choice or provider policy.
+  repeated read-only calls where a host has a pre-dispatch boundary, and the
+  whole outbound request in active modes: older recoverable tool results and
+  history, instructions and memory prose, tool-catalog `$schema` annotations
+  and descriptions, and conditional policy guidance. It does not alter
+  responses, token budgets, model choice or provider policy.
 - **Caveman** targets tool results, tool catalogs, history compaction,
   provider request headers/thinking settings, code-mode tool execution, browser
   snapshots and vision transport, in addition to response style through its
@@ -109,23 +117,26 @@ and host lifecycle adapters.
 
 ### Context and prompt handling
 
-- **SUTRA** keeps request-stage changes narrow and recoverable. Hermes
-  `llm_request` and OpenCode `experimental.chat.messages.transform` shorten
-  older tool results only when an id can restore them; the stage is enabled by
-  active modes (`balanced` default with a 25% savings floor), disabled in
-  `off`, and `SUTRA_PROMPT=0` is an advanced override in active modes (the
-  legacy `SUTRA_SEARCH` path remains opt-in); the newest messages,
-  system prompts, cited results and results referred to by distinctive tokens
-  are protected. The policy layer injects one bounded static section into a
-  host section API. Its guidance level is mode-controlled: `off` resolves to
-  `off` (no section, prompt byte-identical to a session without SUTRA),
-  `balanced` resolves to `balanced` and is enabled by default in the installed
-  `balanced` mode, and `aggressive`/`beast` resolve to `aggressive`;
-  `SUTRA_POLICY` remains an advanced explicit override in active modes. Prompt
-  cost is measured separately (`prompt.py`, `policy.py`, `config.py`,
-  `docs/agent-policy.md`, `docs/integrations.md`). The guidance includes
-  operational scope, reuse, caller/root-cause and safety-floor wording. The
-  live behavioural effect on a model is still unmeasured.
+- **SUTRA** keeps tool-result request-stage changes recoverable and extends
+  active modes with a request-wide hybrid controller where the host exposes the
+  request (Hermes `llm_request`, proxy rewrite, `sutra optimize-request`, and
+  OpenCode's opt-in spoken-text extension). Tool-result trimming and history
+  previews require a restorable id; prose compaction of instructions, memory
+  and tool descriptions is preserve-gated and deterministic; tool-catalog
+  `$schema` annotations are stripped and descriptions capped while schema
+  structure and other keys stay unchanged. The newest messages, user task,
+  cited results and results referred to by distinctive tokens are protected,
+  `off` stays byte-identical, and the combined request must clear the mode
+  savings floor and weighted-cost objective (`prompt.py`, `hybrid.py`,
+  `prose.py`, `docs/contract.md`). The mode policy also provides one bounded
+  static section through the host section API: `off` resolves to `off` (no
+  section), `balanced` to `balanced` (enabled by default), and
+  `aggressive`/`beast` to `aggressive`; `SUTRA_POLICY` remains an advanced
+  explicit override. The hybrid controller can add conditional policy guidance
+  only when explicit output benefit pays for its added input/cache cost. Prompt
+  cost is measured separately (`policy.py`, `config.py`,
+  `docs/agent-policy.md`, `docs/integrations.md`). The live behavioural effect
+  on a model is still unmeasured.
 - **Caveman** splits requests into immutable head, frozen history and live
   turn zones; it splices only changed spans, memoizes replacements, observes
   prefix-cache busts, canonicalizes tool order and can defer MCP tools
@@ -244,10 +255,12 @@ and host lifecycle adapters.
 - **SUTRA** reports payload bytes and separate `o200k_base` tokenizer counts,
   distinguishes offline measurements from live/provider evidence, counts
   recovery calls, and observes provider-reported usage without controlling
-  provider cache flags. Its README reports uncached-input reductions of 32.4%
-  for Hermes and 45.0% for DeepSeek Harness across 24 sessions each, and marks
-  OpenCode inconclusive (`README.md`, `docs/benchmark.md`,
-  `docs/accounting.md`, `docs/cache.md`).
+  provider cache flags. Its README reports provider-reported prompt-token
+  reductions on one 38 KB log task per host (`opencode-go/deepseek-v4.1-flash`):
+  16.8% for OpenCode's Python core, 16.6% for its native path, 29.4% for Hermes
+  and 17.9% for DeepSeek Harness; the table is a single-task observation, not a
+  billing forecast (`README.md`, `docs/benchmark.md`, `docs/accounting.md`,
+  `docs/cache.md`).
 - **Caveman** labels `inferred` token estimates, benchmark counterfactuals,
   provider-reported and hosted verified numbers separately, and reports a
   32-task benchmark with negative rows (legal and finance tasks increased
@@ -312,8 +325,10 @@ and host lifecycle adapters.
 - **SUTRA**'s deterministic eight-fixture benchmark records 54.3% payload-byte
   reduction and 55.2% `o200k_base` token reduction offline, with stage-separated
   timing, load policy, heap and RSS reported separately, and a request-stage
-  replay on recorded and stored conversations (`docs/benchmark.md`,
-  `docs/integrations.md`).
+  replay on recorded and stored conversations; a separate offline whole-request
+  hybrid-stack benchmark reports bytes, tokens, per-layer deltas and exact
+  marker recovery (`docs/benchmark.md`, `docs/integrations.md`,
+  `bench/hybrid_stack.py`, `docs/hybrid-optimizer-design.md`).
 - **Caveman** reports its engine proxy/MCP benchmark results with per-task rows,
   recovery counts and cache-bust controls; its `trim2` model adds compute and
   asset weight that SUTRA does not carry (`benchmarks/trim2-bench/README.md`).
@@ -347,11 +362,11 @@ and host lifecycle adapters.
 ### Task-completion evidence
 
 - **SUTRA** reports live host evidence separately from deterministic fixtures:
-  Hermes and DeepSeek Harness tool-stage measurements, a scripted-provider
-  OpenCode loop, a live Claude Code host proof, a Codex host proof, and a
-  README live-session table that marks OpenCode's uncached-input result
-  inconclusive. It does not turn payload byte savings into a task-success claim
-  (`docs/integrations.md`, `docs/host-validation.md`).
+  Hermes and DeepSeek Harness tool-stage measurements, scripted-provider
+  OpenCode and Claude Code host proofs, a Codex host proof, and a README live
+  provider-token table covering one large-result task per host. It does not turn
+  payload byte savings into a task-success claim (`docs/integrations.md`,
+  `docs/host-validation.md`).
 - **Caveman** reports a 32/32 live benchmark result and token/cost changes with
   explicit counterfactual boundaries, plus negative-task rows and a
   fail-closed control. Those are single-trial per-task counterfactual results,
@@ -389,12 +404,12 @@ and stay model-free and deterministic.
 | Structured test-report parsers (JUnit XML, pytest JSON, Jest JSON) | Caveman `engine/compressors/testreport.go`, detection ordering in `engine/detect.go` | Implemented on `main` (`parsers.py`): summary counts plus every failure name/message/stack with recovery marker; malformed/non-report/zero-test fails open; active modes only. SUTRA also keeps existing text test parsers | Better compression and consistent failure preservation for XML/JSON test artifacts | Dropping a failure; XML entity/nesting errors; JSON shape regression | Done | Already covered by `tests/test_tabular_and_report_parsers.py`: counts match source, every failure preserved, non-reports unchanged, `off` byte-identical, idempotent | **Adopt — implemented** |
 | Mode-derived operational policy guidance and safety floor | Ponytail `skills/ponytail/SKILL.md`, `hooks/ponytail-instructions.js`; SUTRA `docs/agent-policy.md` | Implemented on `main` (`policy.py`, `config.py`): guidance follows `SUTRA_MODE` (`off`→`off`; `balanced`→`balanced`; `aggressive`/`beast`→`aggressive`), so the installed `balanced` default enables balanced guidance; `SUTRA_POLICY` is an advanced override in active modes. Adds existing-code reuse, caller/root-cause, scope and trust-boundary/data-loss/accessibility safeguards. No mandatory workflow, response footer or model loop | Fewer duplicated helpers and wrong-symptom fixes if model follows guidance; explicit never-cut floor | Prompt tokens charged every turn; model-dependent effect; policy could conflict with host/repo rules | Done on `main`; live behavioural effect unmeasured | Policy tests and deterministic prompt-contract eval tasks assert off/empty, bounded length, reuse/root-cause/safety wording; live paired eval only if a behavioural claim is needed | **Adapt — implemented and enabled by default in `balanced`; live behavioural effect unmeasured** |
 | Hardened repository map | Ponytail `hooks/ponytail-map.js`, `tests/map.test.js`, `tests/activation-map.test.js`; SUTRA `repomap.py` | Hardened map on `main` adds path/identifier sanitization, control-character and symlink refusal, per-folder bounds and fail-open behavior while keeping `sutra map` deterministic. No prompt injection is added by this report | Prevents prompt injection or outside-repo leakage if map output is ever shown to a model; tighter map | Changes output on hostile/odd filenames; symlink edge cases; path-filtering bugs | Done on `main` | Hostile-name/newline/symlink tests leak no text or outside identifiers; normal map tests unchanged; budget/determinism tests pass | **Adopt — implemented; prompt injection remains optional** |
-| Tool-catalog annotation stripping and constraint-preserving description compaction | Caveman `engine/compressors/toolschema_annotations.go`, `toolschema.go`, `proxy/internal/gateway/toolschema_strip.go`, `shrink/shrink.go` | SUTRA has deterministic wording for prose and mode-enabled request trimming (`language.py`, `prompt.py`, `proxy.py`; balanced default with a 25% savings floor, `SUTRA_PROMPT=0` override, disabled in `off`) but no schema walker or tool-catalog rewrite; proxy re-encodes whole request JSON | Fixed reduction on repeated `tools[]` at request head; prefix-stable span splice preserves `cache_control` | Dropping `enum`/`required`/`default`/`const` or user keys; description changes affect tool selection; malformed JSON | Medium: JSON span scanner + allowlist + schema/selection tests | On tool-catalog fixtures: ≥20–40% bytes saved, valid JSON, selection profile (names/params/types/enums/required) identical, bytes outside spans exact, `cache_control` preserved, `off` unchanged | **Adapt — annotation-only default behind opt-in; description compaction opt-in after eval** |
+| Tool-catalog annotation stripping and constraint-preserving description compaction | Caveman `engine/compressors/toolschema_annotations.go`, `toolschema.go`, `proxy/internal/gateway/toolschema_strip.go`, `shrink/shrink.go` | SUTRA's hybrid `tool_catalog` layer (`hybrid.py`, active modes) strips `$schema` keys recursively from `parameters`/`input_schema`, then applies preserve-gated prose compaction and mode-specific caps to top-level and nested `description` strings only; names, `title`, types, `required`, `enum`, `default`, `$id`, property order and other keys stay unchanged. The proxy still re-encodes whole request JSON rather than splicing byte spans | Reduces repeated schema boilerplate and verbose descriptions at request head | Dropping `enum`/`required`/`default`/`const` or user keys; description changes affect tool selection; malformed JSON | Done for annotation stripping and description caps (schema/selection tests cover it); byte-span splicing remains optional | Tests require schema structure, enums, defaults, required fields and key order unchanged, `$schema_extra`/`$id`/`title` kept, descriptions capped, `off` byte-identical and idempotent; byte-span splicing needs bytes outside spans exact and `cache_control` preservation | **Adapt — annotation stripping and description caps implemented in active modes; byte-span splice still optional** |
 | Verified omission invariant summaries in markers | Caveman `engine/compressors/invariants.go`; use in `log.go`, `tabular.go`, `json.go` | SUTRA markers report counts and exact recovery ranges (`engine.py`, `parsers.py`) but no constant/enum/range/coverage summaries | Answers aggregate/state/range questions from marker, reducing restore calls | False aggregate claim; secret-like field leakage; marker overhead outweighing savings | Low–medium | Independent checker verifies every added fact on fixtures; secret-named fields excluded; marker capped; zero change when no structured fields; clue retention not worse; `off` unchanged | **Adapt — high safety, low cost** |
 | Query-aware BM25 selection with chronological query scope | Caveman `engine/compressors/relevance.go`, `proxy/internal/gateway/compression_query.go`, `engine/trim2/*` | SUTRA's request ranking uses context values and identifier overlap (`context.py`, `prompt.py`) but block compression is query-agnostic and recovery search is literal | Keeps query-relevant middle rows/lines visible without restoration; especially tables/logs/mixed JSON | Query changes cut unless scoped/memoized; vague/exhaustive query over-cuts; extra compute; synonym misses | Medium–high | Planted-clue fixtures show higher visible-clue rate at equal byte cap; output deterministic per `(bytes, query digest)`; stale cuts never reused; vague/exhaustive queries unchanged; `off` identical | **Adapt — opt-in flag/mode first** |
 | HTML article/data-page structural compressor | Caveman `engine/compressors/html.go`, `html_structural.go` | SUTRA has no dedicated HTML handling; HTML text falls to head/tail, parsers do not detect HTML | Large savings on fetched pages/browser/doc outputs while keeping headings/links/tables | Dropping task-relevant visible text; editing template/source HTML; malformed markup | Medium–high; stdlib `html.parser` | Fixtures show ≥40% bytes saved on article/data pages, visible headings/links/numbers/key rows retained or recoverable, template/source HTML byte-identical, deterministic, `off` unchanged | **Adapt — opt-in after tabular** |
-| Byte-span request splicing, replacement memoization and prefix monitoring | Caveman `providers/toolzone.go`, `providers/jsonsplice`, `proxy/internal/gateway/prefix_monitor.go` | SUTRA proxy re-encodes whole JSON body (`proxy.py`), despite retaining a request memo (`prompt.py`); no prefix monitor | Prevents self-inflicted prompt-cache busts; preserves exact bytes outside rewritten results; supports more provider shapes safely | Span parser security risk (escapes, duplicate keys, depth, malformed JSON); must fail open | Medium–high | Bytes outside rewritten spans identical; second identical request byte-identical; zero transformer-caused prefix changes on recorded traces; malformed JSON forwarded unchanged; `off` unchanged | **Adapt — incremental, safest next proxy work** |
-| Cache-economics-aware aged compaction gate | Caveman `proxy/internal/gateway/epoch.go`, provider TTL/pricing logic | SUTRA request trimming has size floors and `min_saving_percent` but no provider TTL/write-break-even gate or frozen epoch (`prompt.py`, `docs/cache.md`) | Lower provider cost in long conversations by avoiding repeated cache writes for small savings | Pricing/TTL tables drift; per-conversation state; wrong trigger can raise cost | Medium–high; injected clock/prices | Recorded multi-turn traces show lower cost-weighted input, zero uncounted cache busts, deterministic with injected clock/prices, legacy output unchanged when pricing unknown | **Adapt — opt-in with recorded-trace tests** |
+| Byte-span request splicing, replacement memoization and prefix monitoring | Caveman `providers/toolzone.go`, `providers/jsonsplice`, `proxy/internal/gateway/prefix_monitor.go` | SUTRA proxy re-encodes whole JSON body (`proxy.py`), despite retaining a request memo (`prompt.py`); the hybrid controller charges a cache-invalidation penalty when cached-prefix state is supplied, but it has no byte-span splice or prefix monitor | Prevents self-inflicted prompt-cache busts; preserves exact bytes outside rewritten results; supports more provider shapes safely | Span parser security risk (escapes, duplicate keys, depth, malformed JSON); must fail open | Medium–high | Bytes outside rewritten spans identical; second identical request byte-identical; zero transformer-caused prefix changes on recorded traces; malformed JSON forwarded unchanged; `off` unchanged | **Adapt — incremental, safest next proxy work** |
+| Cache-economics-aware aged compaction gate | Caveman `proxy/internal/gateway/epoch.go`, provider TTL/pricing logic | SUTRA request trimming has size floors and `min_saving_percent`, and the hybrid controller has a relative cache-weight penalty/guard when the caller supplies cached-prefix tokens, but there is no provider TTL/write-break-even table or frozen epoch (`prompt.py`, `hybrid.py`, `docs/cache.md`) | Lower provider cost in long conversations by avoiding repeated cache writes for small savings | Pricing/TTL tables drift; per-conversation state; wrong trigger can raise cost | Medium–high; injected clock/prices | Recorded multi-turn traces show lower cost-weighted input, zero uncounted cache busts, deterministic with injected clock/prices, legacy output unchanged when pricing unknown | **Adapt — opt-in with recorded-trace tests** |
 | Query-targeted ranked section retrieval | Caveman `engine/retrieve_query.go`, retrieval tool in `gateway/retrieve_tool.go` | SUTRA `recovery.py` has literal bounded search only; ranked/semantic retrieval is deferred (`docs/semantic-retrieval.md`) | Fewer bytes per restore call; whole units in original order with explicit non-adjacent gap markers | Approximate hits; wrong attribution if gaps/offsets omitted; fragmenting units | Low–medium; deterministic, no dependency | Whole units only; exact offsets and gap markers; no-match returns full original; literal/bytes/lines/full outputs byte-identical; median recovery bytes lower | **Adapt — opt-in lexical mode only, never replace exact modes** |
 | Non-code cross-turn shingle delta | Caveman `proxy/internal/gateway/delta.go` | SUTRA has exact whole-result reuse (`reuse.py`) and request duplicate collapse (`prompt.py`) but no partial line-run delta across distinct outputs | Captures repeated runs across similar logs/greps that exact reuse misses | Breaking code/edit anchors; stale source references; replacing text without recovery pointer | Medium | Synthetic repeated-run fixtures shrink only when source is active; code/diff unchanged; pointer quotes existing restore id; incremental recovery calls not higher; `off` unchanged | **Adapt — non-code results only** |
 | Config and search-result compressors | Caveman `engine/compressors/config.go`, `searchresult.go` | SUTRA has no dedicated config/search-result parser; terminal ANSI stripping exists in `engine.py` | Better savings on YAML/TOML/INI dumps and grep/rg output; lossless path grouping | Misclassifying Markdown/prose; YAML block scalars/parse failure | Low–medium | YAML output still parses; top-level keys retained; Markdown unchanged; search grouping round-trips lines; savings exceed head-tail; `off` unchanged | **Adopt later — lower priority** |
@@ -406,7 +421,7 @@ and stay model-free and deterministic.
 | Code body elision and tree-sitter outline | Caveman `engine/compressors/code_cgo.go`, `code_nocgo.go` | SUTRA has no tree-sitter dependency and keeps code reads edit-safe | Large cut on long source reads | Breaks edit anchors; parser dependency/license/CGO complexity; language gaps | High | Not chosen unless edit-task fidelity evals pass; needs language parsers and edit-anchor tests | **Reject; retain edit-safe behavior** |
 | Full learned `trim2` model port | Caveman `engine/trim2/*`, `docs/technical/trim-2.md` | SUTRA has deterministic heuristics/context scoring, no embedded ML model | Strong query-aware line savings on code/logs | 3.57 MB model asset, Go/runtime weight, drift, unproven on SUTRA corpus | High for full port; low for heuristic subset | Full port: parity/golden fixtures and quality/latency budgets; subset: clue retention no worse, query-refusal tests | **Reject full model port; adapt deterministic query refusal and code rails** |
 | Provider behavioral levers and product surfaces | Caveman provider `clear_thinking`, effort/TTL levers, `mcp/codemode`, `browse`, `engine/pixel`, hosted routing | Outside SUTRA's deterministic middleware scope; changes model behavior or adds provider-specific state | Potential savings on those surfaces | Behavioral model changes, provider/model gating, extra dependencies, non-deterministic claims | High | Separate product decision with provider-specific billing evidence; no fit to current SUTRA contract | **Reject / out of scope** |
-| Response-style skill, prompt terseness and always-on instructions | Caveman `skills/caveman/SKILL.md`; Ponytail `skills/ponytail/SKILL.md`, benchmark arms | SUTRA has bounded deterministic wording (`language.py`) and bounded mode-derived policy guidance (enabled by default in `balanced`, `SUTRA_POLICY` advanced override); no response-style skill or per-turn prompt injection | Could reduce output tokens or code volume on some models | Input/reasoning token overhead; model/provider-dependent (OpenAI reasoning runs cost more); prompt can drop safety guards unless explicit; not deterministic | Low text, medium live validation | Only if paired live eval shows net lower tokens/cost with no correctness/safety regression and prompt cost reported separately | **Reject default prompt terseness; retain deterministic wording and mode-derived policy guidance** |
+| Response-style skill, prompt terseness and always-on instructions | Caveman `skills/caveman/SKILL.md`; Ponytail `skills/ponytail/SKILL.md`, benchmark arms | SUTRA has bounded deterministic wording (`language.py`, `prose.py`) and bounded mode-derived policy guidance (enabled by default in `balanced` as a host session section, `SUTRA_POLICY` advanced override); the hybrid request layer can add the same static guidance only when explicit output benefit pays for it. There is no response-style skill or always-on per-turn prompt injection | Could reduce output tokens or code volume on some models | Input/reasoning token overhead; model/provider-dependent (OpenAI reasoning runs cost more); prompt can drop safety guards unless explicit; not deterministic | Low text, medium live validation | Only if paired live eval shows net lower tokens/cost with no correctness/safety regression and prompt cost reported separately | **Reject default prompt terseness; retain deterministic wording and cost-gated mode-derived policy guidance** |
 | Hidden-check tasks, instrument selftests, completeness/mutation checks and paired statistics | Ponytail `benchmarks/agentic/*`, results `2026-10-07-agentic.md`; Caveman `engine/evals/*` | SUTRA has deterministic fixtures, replay, paired A/B protocols and host evidence, but fewer policy-behaviour tasks and no mutation/completeness scorers | Turns guidance changes into measurable decisions; catches stub/shallow "less code" wins | Eval effort; overfitting wording to fixtures; live spend only if run | Medium; offline scorers low cost | New offline task fixtures + scorers selftest good/bad without API; paired live run reports prompt cost separately and treatment does not regress completeness/safety | **Adapt — add focused fixtures/scorers; keep policy mode-controlled** |
 | Host-portable frozen instruction distribution | Ponytail `hooks/ponytail-instructions.js`, `docs/agent-portability.md` | SUTRA policy text is one Python source but injected only where host exposes a frozen section API; no CLI export or per-host frozen wiring beyond Hermes | Makes mode-derived guidance available host-independently without duplicating wording | Per-turn injection cost; duplicate instructions with repo rules; host API differences | Low–medium | Export text equals policy section; `off` empty; adapter default output byte-identical; freeze per conversation rather than per turn | **Adapt — export single source; freeze per conversation; no per-turn injection** |
 | Levels, slash commands, shortcut debt ledger, review/report skills and task-to-PR loops | Ponytail `SKILL.md` levels, `skills/ponytail-debt`, `skills/ponytail-review`, `skills/ponytail-audit`, `skills/ponytail-task-to-pr` | SUTRA already has compression modes; debt/review/PR workflows are outside middleware and some require GitHub/LLM-in-loop | Maintainability or review convenience in suitable hosts | Adds output tokens, workflow mandates, autonomy/GitHub side effects; conflicts with model-free middleware scope | Medium–high | Not part of runtime behavior; if ever built, separate opt-in workflow with its own tests | **Reject as SUTRA runtime; keep optional external practice** |
@@ -427,16 +442,24 @@ and stay model-free and deterministic.
   tests cover the wording; the live behavioural effect remains unmeasured. It
   remains bounded and does not add mandatory workflows, response footers or
   model loops.
+- **Request-wide hybrid optimizer** is implemented in active modes (`hybrid.py`,
+  `prose.py`, `mode_policy.py`, `docs/hybrid-optimizer-design.md`): recoverable
+  tool-result trimming, preserve-gated instruction/memory prose compaction,
+  tool-catalog `$schema` annotation stripping and description caps, recoverable
+  older-history previews, weighted cost with cache guard, combined savings
+  floor, conditional policy guidance and host seams at Hermes, proxy, CLI and
+  OpenCode's opt-in spoken-text extension. See `docs/contract.md` and
+  `docs/optimization-model.md` for the guarantees and decision model.
 - **Hardened repository map** is implemented on `main`
   (`repomap.py`, `tests/test_repomap.py`): hostile path/identifier handling,
   symlink refusal, bounded output and deterministic results; the map remains
   CLI-exposed rather than injected into prompts.
 - **Remaining optional/future work** is the non-implemented adopt/adapt rows
-  above: tool-catalog annotation stripping/description compaction, verified
-  omission invariants, query-aware selection, HTML structural compression,
-  byte-span proxy splicing and prefix observability, cache-economics gating,
-  ranked lexical retrieval, non-code shingle deltas, config/search compressors,
-  canonical tool order, and a safety-class/capability manifest.
+  above: byte-span proxy splicing and prefix observability, provider-TTL
+  cache-economics gating, verified omission invariants, query-aware selection,
+  HTML structural compression, ranked lexical retrieval, non-code shingle
+  deltas, config/search compressors, canonical tool order, and a
+  safety-class/capability manifest.
 - **Explicitly rejected as defaults**: JSON array element elision, TOON
   re-encoding, diff context elision, tree-sitter code-body elision, a full
   learned selector model, provider behavioral levers/product surfaces, and
@@ -445,10 +468,12 @@ and stay model-free and deterministic.
 ## Compatibility constraints for future changes
 
 SUTRA's contract stays the same: no model in the loop, deterministic output for
-the same input and configuration, no silent data loss (lossy output requires a
-retained original and an accurate marker), fail-open on parse or storage
-failure, and existing modes including `off` remain byte-identical unless a user
-opts into a new behavior. Evaluation should keep using generated fixtures,
+the same input and configuration, fail-open on parse or storage failure, and
+existing modes including `off` remain byte-identical unless a user opts into a
+new behavior. Elided tool results and history previews require a retained
+original and an accurate marker; request-wide prose and description compaction
+is preserve-gated wording reduction that must keep schema, role and container
+contracts intact. Evaluation should keep using generated fixtures,
 planted clues with visible-or-recoverable checks, `o200k_base` counts reported
 separately from bytes, recovery calls counted in full, and provider/cache cost
 claims backed by recorded usage rather than inferred ratios.
@@ -468,8 +493,9 @@ claims backed by recorded usage rather than inferred ratios.
   `tests/map.test.js`, `tests/activation-map.test.js`.
 - SUTRA repository: <https://github.com/g0GobliN/sutra> (MIT):
   `engine.py`, `core.py`, `parsers.py`, `store.py`, `recovery.py`, `prompt.py`,
-  `policy.py`, `repomap.py`, `reuse.py`, `replay.py`, `calls.py`,
-  `redundancy.py`, `context.py`, `proxy.py`, `docs/contract.md`,
+  `hybrid.py`, `prose.py`, `mode_policy.py`, `policy.py`, `repomap.py`,
+  `reuse.py`, `replay.py`, `calls.py`, `redundancy.py`, `context.py`,
+  `proxy.py`, `docs/contract.md`, `docs/hybrid-optimizer-design.md`,
   `docs/benchmark.md`, `docs/ab-benchmark.md`, `docs/json-array-preview.md`,
   `docs/semantic-retrieval.md`, `docs/capability-matrix.md`,
   `docs/integrations.md`.
