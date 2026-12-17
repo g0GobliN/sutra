@@ -536,6 +536,68 @@ def test_the_counters_never_change_what_the_client_receives(pair):
     assert headers.get("X-Sutra-Rewritten") == "1"
 
 
+def test_session_header_freezes_prefix_and_response_usage_warms_the_ledger(pair):
+    headers = {"x-opencode-session": "proxy-session-1"}
+    first = conversation()
+    answer = json.dumps({
+        "id": "msg_1", "type": "message",
+        "usage": {"input_tokens": 100, "output_tokens": 5,
+                  "cache_read_input_tokens": 0,
+                  "cache_creation_input_tokens": 0},
+    }).encode("utf-8")
+    Upstream.answer_payload = answer
+    try:
+        status, response_headers, payload = send(
+            pair["port"], "/v1/messages", json.dumps(first).encode("utf-8"),
+            headers=headers)
+        assert status == 200 and payload == answer
+        assert response_headers.get("X-Sutra-Rewritten") == "1"
+        sent0 = json.loads(Upstream.seen[-1]["body"].decode("utf-8"))
+        assert Upstream.seen[-1]["headers"]["x-api-key"] == SECRET
+        assert Upstream.seen[-1]["headers"]["x-opencode-session"] == \
+            "proxy-session-1"
+        ledger = pair["server"].cache_ledger
+        assert len(ledger) == 1
+        entry = ledger.get("anthropic", "claude-test", "proxy-session-1")
+        assert entry is not None and entry.frozen is not None
+
+        second = json.loads(json.dumps(first))
+        second["messages"].extend([
+            {"role": "assistant", "content": "the trace is above"},
+            {"role": "user", "content": "run the next command"},
+            {"role": "assistant", "content": "",
+             "tool_calls": [{"id": "call9", "type": "function",
+                             "function": {"name": "bash", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "call9", "content": body(14_000)},
+            {"role": "user", "content": "fix it again"},
+        ])
+        Upstream.answer_payload = json.dumps({
+            "id": "msg_2", "type": "message",
+            "usage": {"input_tokens": 30, "output_tokens": 5,
+                      "cache_read_input_tokens": 900,
+                      "cache_creation_input_tokens": 0},
+        }).encode("utf-8")
+        status, response_headers, _ = send(
+            pair["port"], "/v1/messages", json.dumps(second).encode("utf-8"),
+            headers=headers)
+        assert status == 200
+        assert response_headers.get("X-Sutra-Rewritten") == "1"
+        sent1 = json.loads(Upstream.seen[-1]["body"].decode("utf-8"))
+        prefix = len(sent0["messages"])
+        assert sent1["messages"][:prefix] == sent0["messages"]
+        entry = ledger.get("anthropic", "claude-test", "proxy-session-1")
+        assert entry is not None and entry.warm is True
+        assert entry.cached_tokens == 900
+
+        # Without a session header the proxy keeps the plain rewrite path and
+        # does not create a ledger row.
+        ledger.clear()
+        send(pair["port"], "/v1/messages", json.dumps(first).encode("utf-8"))
+        assert len(ledger) == 0
+    finally:
+        Upstream.answer_payload = b'{"id": "msg_1", "type": "message"}'
+
+
 # --- targets and headers ----------------------------------------------------
 
 

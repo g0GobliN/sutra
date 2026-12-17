@@ -263,9 +263,15 @@ The stage also keeps the prefix it already sent. A request whose results already
 carry the notice comes back unchanged, so the second submission of the same
 conversation differs from the first only where the conversation grew, and a
 provider that caches processed prefixes is never asked to re-read text SUTRA
-already shortened. Retention itself is single-flight: two sessions retaining the
-same payload at the same moment agree on one id, and the store holds one entry,
-not two.
+already shortened. When a host supplies a session id, Hermes `llm_request` and
+the HTTP proxy also record the sent prefix in the bounded in-memory
+`cache_state.py` ledger and replay it byte-for-byte on matching later requests
+while it is within TTL, optimizing only newly appended messages; a cold-miss
+report refreshes the freeze epoch for one full pass. Missing or unrecognized
+sessions fall back to the plain per-request path without a ledger entry. See
+[cache.md](cache.md#cache-aware-request-state-in-memory). Retention itself is
+single-flight: two sessions retaining the same payload at the same moment agree
+on one id, and the store holds one entry, not two.
 
 Three consequences follow, and they are the reason the capability set differs by
 host rather than by SUTRA version:
@@ -283,17 +289,22 @@ host rather than by SUTRA version:
    `sutra context` takes its items explicitly and the selection code in
    [context-intelligence.md](context-intelligence.md) runs where a caller can
    supply them and consume the plan.
-3. **Provider usage is reported by one host, and only observed.** Hermes fires
+3. **Provider usage is observed by Hermes and the HTTP proxy.** Hermes fires
    `post_api_request` with the usage summary of the response it already
-   received, so SUTRA counts the buckets there — requests, reported versus
-   unreported summaries, input and output tokens, and the cache read and write
-   tokens when the provider sends them — and exposes them under `provider` in
-   `sutra.metrics_snapshot()`. That is observation: SUTRA never sets a cache flag, moves a
-   cache breakpoint or asks a provider to cache anything, because a cache it
-   cannot control would be a claim rather than a measurement. No other adapter
-   reports usage; `sutra cost --usage-file` still prices a payload the caller
-   supplies, and cache buckets stay labelled unavailable where the payload does
-   not carry them.
+   received and the payload's `session_id`, `model` and `provider`; the proxy
+   reads the usage object from the answer it forwards and derives a session key
+   only from an allowlist of non-auth headers (`x-opencode-session`,
+   `x-session-id` and related names), never from authorization headers or API
+   keys. SUTRA counts the buckets there — requests, reported versus unreported
+   summaries, input and output tokens, and the cache read and write tokens when
+   the provider sends them — and exposes them under `provider` in
+   `sutra.metrics_snapshot()`. The same normalized usage updates the in-memory
+   cache ledger when a session is known. That is observation: SUTRA never sets
+   a cache flag, moves a cache breakpoint or asks a provider to cache anything,
+   because a cache it cannot control would be a claim rather than a measurement.
+   `sutra cost --usage-file` still prices a payload the caller supplies, and
+   cache buckets stay labelled unavailable where the payload does not carry
+   them.
 
 ### Request-stage status by host
 
@@ -319,7 +330,7 @@ The check that separates *installed* from *current* is `hermes.deployment()`: it
 |---|---|---|
 | Hermes Agent | `llm_request` | **Implemented and verified in the repository.** The policy has tests, the host executes it end to end in `tests/test_hermes_dispatch.py` (discovery → middleware → rewritten request → observation hook), and `hermes plugins validate` accepts the declared stage. It is **pending deployment** in any gateway whose installed plugin copy predates it, and `sutra doctor` names that state instead of passing it: `copy=stale` with the stages the installed copy does not declare. |
 | Claude Code | none for the request | **Not implemented, and audited.** Claude Code 2.1.268 accepts `SessionStart`, `SessionEnd`, `Notification`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `Stop`, `SubagentStop` and `PreCompact`. None of them receives the assembled provider request; `UserPromptSubmit` may add context and `PostToolUse` may replace the result of the call that fired it, and neither can shorten the conversation already built. |
-| Claude Code | `ANTHROPIC_BASE_URL` (forwarding proxy) | **Implemented in the repository, opt-in, not verified against the live client.** Claude Code honours `ANTHROPIC_BASE_URL` (the string appears 54 times in the 2.1.268 bundle), so `sutra proxy` gives the policy a request boundary the hook system does not: the client sends `/v1/messages` here, older recoverable tool results are shortened, and the request continues to the upstream with every other header, path and query untouched; the response streams back byte for byte. A rewrite never fails a request — the original bytes are forwarded once. `tests/test_proxy.py` drives a real socket pair (client → proxy → fake upstream) and asserts the credential header survives, a host-produced result's id restores the exact bytes, non-messages paths and malformed JSON pass through, `off` mode forwards untouched, a streamed `text/event-stream` answer arrives as four intact events, `HEAD`/`OPTIONS` are forwarded with their headers, the CLI process serves the same request when started the way an operator starts it, and a dead upstream returns 502 without echoing the URL. A Messages-API body is handled in its own shape: a `tool_result` block inside a user message is shortened in place, `tool_use_id`, `is_error` and `cache_control` survive, and only a message carrying a single result is ever replaced by a pointer, so no `tool_use` loses its answer. A live attempt on this machine reached the proxy — the client sent its `HEAD /w/claude/api/hello` check, which the proxy answered from the upstream — but the installed client's OAuth session had expired (`Failed to authenticate: OAuth session expired and could not be refreshed`), so no model turn completed and the rewrite path is proven by the socket tests, not by a live turn. |
+| Claude Code | `ANTHROPIC_BASE_URL` (forwarding proxy) | **Implemented in the repository, opt-in, not verified against the live client.** Claude Code honours `ANTHROPIC_BASE_URL` (the string appears 54 times in the 2.1.268 bundle), so `sutra proxy` gives the policy a request boundary the hook system does not: the client sends `/v1/messages` here, older recoverable tool results are shortened, and the request continues to the upstream with every other header, path and query untouched; the response streams back byte for byte. A rewrite never fails a request — the original bytes are forwarded once. `tests/test_proxy.py` drives a real socket pair (client → proxy → fake upstream) and asserts the credential header survives, a host-produced result's id restores the exact bytes, non-messages paths and malformed JSON pass through, `off` mode forwards untouched, a streamed `text/event-stream` answer arrives as four intact events, `HEAD`/`OPTIONS` are forwarded with their headers, the CLI process serves the same request when started the way an operator starts it, and a dead upstream returns 502 without echoing the URL. A Messages-API body is handled in its own shape: a `tool_result` block inside a user message is shortened in place, `tool_use_id`, `is_error` and `cache_control` survive, and only a message carrying a single result is ever replaced by a pointer, so no `tool_use` loses its answer. When a session header from the non-auth allowlist is present, the proxy also records the sent prefix and the answer's usage in the in-memory cache ledger and replays a matching frozen prefix on later turns; without one it falls back to the plain rewrite path. A live attempt on this machine reached the proxy — the client sent its `HEAD /w/claude/api/hello` check, which the proxy answered from the upstream — but the installed client's OAuth session had expired (`Failed to authenticate: OAuth session expired and could not be refreshed`), so no model turn completed and the rewrite path is proven by the socket tests, not by a live turn. |
 | Codex CLI | none for the request | **Not implemented.** The Responses `input` shape is handled whenever a host supplies it, but Codex CLI offers no hook at that boundary. |
 | OpenCode | `experimental.chat.messages.transform` | **Implemented in the repository, mode-enabled in active modes, plugin-contract tested.** OpenCode 1.19.6 hands a plugin the assembled conversation before the provider call, so the generated plugin sends `part.state.output` strings together with message order and roles to `sutra shorten-results` in one subprocess; setting `SUTRA_OPENCODE_SPOKEN_TEXT=1` opts into sending writable system/developer/assistant spoken text as an additive `spoken_texts` field. The command applies the same policy as Hermes `llm_request`: `SUTRA_PROMPT_KEEP_LAST`, `SUTRA_PROMPT_MIN_REQUEST_BYTES`, `SUTRA_PROMPT_MIN_MESSAGE_BYTES`, `SUTRA_PROMPT_MIN_SAVING_PERCENT`, citation/dependency protection, duplicate collapse, `SUTRA_PROMPT_MAX_MESSAGES` and `SUTRA_PROMPT_STORE_HOST`. It writes back only a string whose original the store kept, fails open, touches nothing but that string, and the marker's id restores the exact bytes. The generated module exports a default definition with `id`, `server()` (OpenCode 1.19.6 module loader) and `setup(ctx)` (V2 loader), plus the legacy named `Sutra` factory; helper functions are not exported, so neither loader mistakes one for a plugin. `tests/test_opencode_request_stage.py` pins the command seam and policy parity with `prompt.prepare`; the loader shape is checked by the OpenCode doctor and Node probes. The request hook has not been driven by a live OpenCode session. |
 | OpenClaw | none for the request | **Not implemented**, for the same reason as OpenCode. |

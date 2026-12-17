@@ -48,6 +48,12 @@ DEFAULT_RECOVERY_MAX_BYTES = 8_192
 DEFAULT_REPLAY_TTL_SECONDS = 600
 DEFAULT_REPLAY_MAX_ENTRIES = 64
 DEFAULT_REPLAY_MAX_RESULT_BYTES = 256 * 1024
+#: In-memory provider-prefix cache state (cache_state.py). One hour is a
+#: conservative default below Anthropic's 1-hour extended TTL and DeepSeek's
+#: documented "hours to days" clearing window; 0 disables prefix freezing.
+DEFAULT_CACHE_TTL_SECONDS = 3_600
+DEFAULT_CACHE_MAX_ENTRIES = 64
+DEFAULT_CACHE_MAX_BYTES = 32 * 1024 * 1024
 DEFAULT_RECOVERY_MAX_MATCHES = 5
 RECOVERY_MAX_BYTES_FLOOR = 512
 HARD_RECOVERY_MAX_BYTES = 65_536
@@ -468,6 +474,9 @@ class Config:
     prompt_preview: bool = DEFAULT_PROMPT_PREVIEW
     prompt_preview_head: int = DEFAULT_PROMPT_PREVIEW_HEAD
     prompt_preview_tail: int = DEFAULT_PROMPT_PREVIEW_TAIL
+    cache_ttl_seconds: int = DEFAULT_CACHE_TTL_SECONDS
+    cache_max_entries: int = DEFAULT_CACHE_MAX_ENTRIES
+    cache_max_bytes: int = DEFAULT_CACHE_MAX_BYTES
     mode: str = DEFAULT_MODE
     mode_source: str = "default"
     _store_key_file_override: str = field(default="", repr=False)
@@ -659,6 +668,12 @@ def resolve() -> Config:
                                   request.preview_head, minimum=0),
         prompt_preview_tail=_int("SUTRA_PROMPT_PREVIEW_TAIL",
                                   request.preview_tail, minimum=0),
+        cache_ttl_seconds=_int("SUTRA_CACHE_TTL_SECONDS",
+                               DEFAULT_CACHE_TTL_SECONDS, minimum=0),
+        cache_max_entries=_int("SUTRA_CACHE_MAX_ENTRIES",
+                               DEFAULT_CACHE_MAX_ENTRIES, minimum=1),
+        cache_max_bytes=_int("SUTRA_CACHE_MAX_BYTES",
+                             DEFAULT_CACHE_MAX_BYTES, minimum=1024),
         replay_max_result_bytes=_int("SUTRA_REPLAY_MAX_RESULT_BYTES",
                                      DEFAULT_REPLAY_MAX_RESULT_BYTES,
                                      minimum=1024),

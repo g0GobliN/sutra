@@ -13,7 +13,7 @@ saved by the first when the provider reports cached input tokens.
 | Local result | **implemented** (`store.py`, `store_crypto.py`, `reuse.py`) | encrypted originals keyed by SHA-256 | content hash | TTL, size caps, content mismatch, delete, key loss |
 | Context | library only (`context.py`) | nothing automatically | item ids and hashes | dependency snapshot |
 | Tool result | **implemented where a pre-dispatch frame exists** (`replay.py`) | read-only tool results, served by the Hermes `tool_execution` middleware | call fingerprint plus a hash/mtime/size stamp of every file named | changed dependency, expiry, session end, size caps |
-| Provider prompt | **observed, not controlled** (`providers.py`) | nothing of SUTRA's — the provider keeps the prefix | provider-specific prefix | provider policy |
+| Provider prompt | **observed and prefix-stabilized** (`providers.py`, `cache_state.py`) | the provider keeps the prefix; SUTRA keeps an in-memory snapshot of the prefix it last sent | provider-specific prefix; the SUTRA ledger is keyed by `(provider, model, session_id)` | provider policy; cold-miss observation, TTL, raw prefix mismatch, new session/model, config/mode change |
 | Semantic | **not implemented** | nothing | would need embeddings | n/a |
 
 Local result cache detail: entries are AES-256-GCM encrypted payloads plus
@@ -45,11 +45,59 @@ The provider prompt cache is observable but not controllable. SUTRA never
 decides what a provider caches, so it never counts a provider cache hit as a
 SUTRA saving. What it does read is the provider's own usage payload: OpenAI's
 `cached_tokens`, Anthropic's `cache_read_input_tokens` and
-`cache_creation_input_tokens`, Google's `cachedContentTokenCount`, plus the
-OpenAI-compatible `prompt_tokens_details.cached_tokens` shape. Those numbers are
-priced by `sutra cost --usage-file` and labelled as provider-reported, never as
+`cache_creation_input_tokens`, Google's `cachedContentTokenCount`, DeepSeek's
+`prompt_cache_hit_tokens`, plus the OpenAI-compatible
+`prompt_tokens_details.cached_tokens` shape. Those numbers are priced by
+`sutra cost --usage-file` and labelled as provider-reported, never as
 estimated. A payload without them leaves the field unavailable rather than
 zero.
+
+## Cache-aware request state (in memory)
+
+`cache_state.py` turns that observation into a small bounded in-process
+`CacheLedger` so a multi-turn conversation does not keep rewriting the prefix
+a provider already cached. Each row is keyed by `(provider, model, session_id)`
+and holds the timestamps, last normalized usage, the raw prefix digest and the
+transformed prefix SUTRA last sent. Session keys come only from the host's own
+non-auth fields (`session_id`, `model`, `provider` in the Hermes payload) or an
+explicit allowlist of session headers (`x-opencode-session`, `x-session-id`,
+`x-sutra-session`, `x-conversation-id`, `x-thread-id`, `session-id`). The
+ledger never reads authorization headers or API keys, never writes to disk,
+never logs request content, and fails open on malformed state. It is bounded by
+`SUTRA_CACHE_MAX_ENTRIES` (default 64), `SUTRA_CACHE_MAX_BYTES` (default 32 MiB
+of frozen snapshots) and `SUTRA_CACHE_TTL_SECONDS` (default 3600; `0` disables
+freezing and replay). A request without a known session keeps the previous
+behaviour and bypasses the ledger.
+
+When the raw prefix matches the previously sent raw prefix within the TTL,
+the optimizer replays the previously sent `system`/`instructions`/`tools` and
+message prefix byte-for-byte from the in-memory snapshot and optimizes only
+messages appended after it. Already-sent messages are not rewritten when they
+leave `keep_last`, so a later citation cannot mutate a frozen preview; earlier
+recovery markers and their store entries are unchanged, and `cache_control`
+blocks inside frozen messages are copied exactly. The first request of a
+conversation reports zero cached tokens because no prefix existed yet; its
+snapshot is still kept so the next matching request can produce a hit. A
+snapshot is refreshed (a new freeze epoch) when a replayed prefix is observed
+cold (`cached_tokens == 0`), when the TTL expires, when the session/model/
+provider or optimization mode/configuration changes, when the raw prefix no
+longer matches, or when freezing is disabled; the next request then gets one
+full optimization pass and freezes the new output.
+
+The TTL is conservative because providers do not expose a guaranteed cache
+lifetime: Anthropic documents a 5-minute default TTL (refreshed on each hit)
+and a 1-hour extended TTL, while DeepSeek documents automatic clearing
+"usually within a few hours to a few days" with no fixed value. One hour stays
+below both windows and can be lowered or disabled by the operator. A provider
+that never reports cache buckets cannot confirm a hit, so SUTRA keeps the
+snapshot within the TTL rather than inventing a miss or a saving.
+
+Freezing stabilizes the prefix; it does not by itself compress newly appended
+content. New messages are still optimized under the active `keep_last` window.
+Lowering `SUTRA_PROMPT_KEEP_LAST` (for example to `0`) is an explicit
+operator trade-off that lets new content be compressed on first send; the
+default values stay unchanged until quality evaluation justifies a different
+default.
 
 ## Entry metadata
 
