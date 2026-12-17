@@ -2,35 +2,73 @@
   <img src="public/logo/sutra-logo.png" alt="SUTRA logo — the winged stone guard on a navy field." width="200">
 </p>
 
-<h1 align="center">SUTRA</h1>
-
-<p align="center"><strong>Less output. More signal. Cut the cost of agent context — keep the evidence.</strong></p>
+<h1 align="center">Cut your coding agent's token costs by 60–90%</h1>
 
 <p align="center">
-  <a href="https://pypi.org/project/sutra-agent/"><img src="https://img.shields.io/pypi/v/sutra-agent.svg" alt="PyPI version"></a>
-  <a href="https://pypi.org/project/sutra-agent/"><img src="https://img.shields.io/pypi/pyversions/sutra-agent.svg" alt="Python versions"></a>
-  <a href="https://github.com/g0GobliN/sutra/actions/workflows/ci.yml"><img src="https://github.com/g0GobliN/sutra/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/g0GobliN/sutra" alt="MIT license"></a>
+  <strong>SUTRA sits between your agent and the model, shrinks everything it sends — tool outputs, history, instructions, tool catalogs — and gives back any removed text byte-for-byte when the agent needs it.</strong>
 </p>
 
-<p align="center"><strong>Deterministic request-wide cost optimizer for AI coding agents</strong></p>
+<p align="center"><sub>Local and deterministic. Fail-open. No second model, no compression API call, no API key.</sub></p>
 
-<p>Coding agents burn their context budget on verbose instructions, sprawling tool catalogs, stale history and oversized tool output. SUTRA is a local-first, deterministic optimizer that treats the whole outbound request as one system: it compresses what can be compressed, protects what must stay exact, and fails open when anything looks wrong. No second model. No compression API call. No API key.</p>
-
-<p>One controller composes recoverable tool-result trimming with instruction, tool-catalog, assistant-history, tool-history, memory and optional policy layers under weighted cost and cache-aware guards. Recoverable layers keep exact originals one <code>sutra_restore</code> call away, and the same engine serves Hermes, OpenCode, Claude Code, Codex CLI, DeepSeek Harness, OpenClaw, the HTTP proxy, the CLI and any MCP client.</p>
+<p align="center">
+  <a href="https://pypi.org/project/sutra-agent/"><strong>pip install sutra-agent</strong></a>
+  &nbsp;·&nbsp;
+  <a href="#install">One-line installer</a>
+  &nbsp;·&nbsp;
+  <a href="#results">Results</a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/g0GobliN/sutra/actions/workflows/ci.yml">CI</a>
+  &nbsp;·&nbsp;
+  <a href="LICENSE">MIT</a>
+</p>
 
 <table align="center">
 <tr>
-<td width="25%"><h3>90.7–91.1% fewer tokens</h3>request-wide combined fixture<br><sub>30,688 → 2,720–2,869 <code>o200k_base</code> tokens; 24/24 exact restores; deterministic offline</sub></td>
-<td width="25%"><h3>64–71% fewer tokens</h3>full-prompt aggregate over 8 local Hermes sessions<br><sub>rich 64.6–66.8% · content-only 68.7–71.1%; offline <code>o200k_base</code></sub></td>
-<td width="25%"><h3>55.2% fewer tokens</h3>across 8 tool-output fixtures<br><sub>54.3% fewer bytes; 8/8 clues recoverable; patches and JSON array protected</sub></td>
-<td width="25%"><h3>61.9–72.9% lower list cost</h3>realistic 4-turn live pipeline A/B<br><sub>4-turn synthetic conversation; 16 calls; list cost, not a billing forecast; one sample per cell</sub></td>
+<td align="center" width="50%">
+<h3>62–73%</h3>
+<strong>lower live API list cost</strong><br>
+<sub>4-turn coding task · list cost, not billing</sub>
+</td>
+<td align="center" width="50%">
+<h3>64.6–66.8%</h3>
+<strong>fewer tokens across 8 local Hermes sessions</strong><br>
+<sub>rich full-prompt count · 68.7–71.1% content-only · offline tokenizer</sub>
+</td>
+</tr>
+<tr>
+<td align="center" width="50%">
+<h3>Up to 91.1%</h3>
+<strong>fewer tokens on large tool-heavy requests</strong><br>
+<sub>30,688 → 2,720–2,869 <code>o200k_base</code> tokens · offline fixture · 24/24 exact restores</sub>
+</td>
+<td align="center" width="50%">
+<h3>Byte-exact</h3>
+<strong>recovery for removed previews</strong><br>
+<sub>every previewed tool output, history block and instruction restores exactly via <code>sutra_restore</code>; preserve-gated wording compaction is lossy by design</sub>
+</td>
 </tr>
 </table>
 
-<p><sub>Offline fixture and aggregate token counts are deterministic <code>o200k_base</code> measurements over serialized payloads, not provider bills or live task-quality evidence. Live figures are bounded provider-reported checks on one model: a single-turn request-wide check on three synthetic tasks, a separate four-turn pipeline check, and one large-result task per host, not statistical billing forecasts. Method and qualifications: <a href="#results">Results</a>.</sub></p>
+<p align="center">
+  <strong>Same 4-turn coding task, SUTRA off → on</strong><br>
+  <strong>184,952 → 46,901 tokens</strong> &nbsp;·&nbsp; <strong>$0.0106 → $0.0029 list cost</strong><br>
+  <sub><code>beast</code> mode, 4/4 correct · provider prompt tokens over 4 turns · <code>balanced</code>: 61,139 tokens, $0.0040 (4/4 correct)</sub>
+</p>
 
-## Install and quick start
+<p align="center">
+  <strong>Works with</strong> Claude Code · Codex CLI · OpenCode · Hermes · DeepSeek Harness · OpenClaw · MCP · HTTP proxy · CLI
+</p>
+
+<p align="center">
+  <strong>Install:</strong> <code>pip install sutra-agent</code><br>
+  <sub>or the <a href="#install">one-line installer</a> (Linux, macOS, Windows) — one command wires every supported agent</sub>
+</p>
+
+<p align="center"><sub>Offline tokenizer counts (<code>o200k_base</code>) on fixtures and eight local Hermes sessions; live provider-reported list cost on one model for one synthetic four-turn conversation, not subscription billing or a billing forecast. Method, caveats and full tables: <a href="#results">Results</a>.</sub></p>
+
+---
+
+## Install
 
 <p><strong>Linux / macOS one-liner</strong> — isolated virtual environment and automatic wiring:</p>
 
@@ -94,6 +132,8 @@ sutra-tui
 </div>
 
 ## Results
+
+<p><strong>Does it save money? Yes — on the measured workloads below, with the basis stated beside each number.</strong> The headline tiles above come from these tables: live list cost on a synthetic four-turn coding task, the offline full-prompt aggregate over eight local Hermes sessions, the offline request-wide fixture, and the exact-recovery checks. Two payload classes — patches and a large JSON array — are intentionally protected and show 0% by design.</p>
 
 <p><sub>Unless marked live, figures below are deterministic offline measurements using <code>o200k_base</code> token counts over serialized payloads. They are not provider bills or live task-quality evidence. Live figures are bounded provider-reported checks on one model, not billing forecasts.</sub></p>
 
@@ -244,7 +284,9 @@ sutra mode off --clear     # clear the saved mode selection
 
 <p>The mode is stored in <code>~/.sutra/mode</code> unless <code>SUTRA_MODE_FILE</code> is set. An explicit <code>SUTRA_MODE</code> environment variable takes precedence; existing <code>SUTRA_SEARCH</code> settings remain supported for migration. Full tables, thresholds and migration: <a href="docs/modes.md">Optimization modes</a> and <a href="docs/hybrid-optimizer-design.md">Hybrid optimizer design</a>.</p>
 
-## What SUTRA protects
+## Does it break my agent?
+
+<p>No — SUTRA protects the parts that must stay exact and returns the original request or result unchanged whenever a rewrite cannot be proven safe.</p>
 
 - **User task and conversation structure:** user message text, roles, non-text blocks, container shapes and tool-call identifiers stay intact. The newest `keep_last` messages and entire protocol message groups are never rewritten.
 - **Citations and existing evidence:** a result or older message cited by later spoken user or assistant text (not later tool results or tool-call arguments), or matching a distinctive path/symbol/identifier token, keeps cited lines visible; existing `[sutra:` marker lines are preserved, including legacy marker forms. Long cited lines get bounded excerpts that keep every cited token whole; unclosed fences refuse safely rather than being split.
