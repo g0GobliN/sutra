@@ -686,11 +686,10 @@ def _preview_edges(lines: list[str], fences: list[tuple[int, int, bool]],
     return selected
 
 
-def _preview_additions(selected: set[int], lines: list[str],
-                       fences: list[tuple[int, int, bool]], fence_of: list[int],
-                       sizes: dict[int, int], closed: dict[int, bool],
-                       budget: int, cited_indices: list[int],
-                       marker_indices: list[int]) -> tuple[set[int], list[str]] | None:
+def _preview_add_fences(selected: set[int],
+                        fences: list[tuple[int, int, bool]],
+                        fence_of: list[int], sizes: dict[int, int],
+                        closed: dict[int, bool], budget: int) -> None:
     fence_used = 0
     for start, end, fence_closed in fences:
         seg = fence_of[start]
@@ -705,6 +704,11 @@ def _preview_additions(selected: set[int], lines: list[str],
             _add_fence(fences, selected, seg)
             fence_used += cost
 
+
+def _preview_add_cited(selected: set[int], lines: list[str],
+                       fences: list[tuple[int, int, bool]], fence_of: list[int],
+                       sizes: dict[int, int], closed: dict[int, bool],
+                       budget: int, cited_indices: list[int]) -> bool:
     cited_count = 0
     cited_used = 0
     for line_index in cited_indices:
@@ -713,7 +717,7 @@ def _preview_additions(selected: set[int], lines: list[str],
         seg = fence_of[line_index]
         if seg >= 0:
             if not _fence_allowed(seg, fences, closed, sizes, budget):
-                return None
+                return False
             if cited_count >= _CITED_MAX_LINES:
                 continue
             _add_fence(fences, selected, seg)
@@ -727,7 +731,15 @@ def _preview_additions(selected: set[int], lines: list[str],
         selected.add(line_index)
         cited_count += 1
         cited_used += line_bytes
+    return True
 
+
+def _preview_add_markers_salient(selected: set[int], lines: list[str],
+                                 fences: list[tuple[int, int, bool]],
+                                 fence_of: list[int], sizes: dict[int, int],
+                                 closed: dict[int, bool], budget: int,
+                                 marker_indices: list[int]
+                                 ) -> list[str]:
     marker_count = 0
     marker_used = 0
     for line_index in marker_indices:
@@ -767,6 +779,22 @@ def _preview_additions(selected: set[int], lines: list[str],
               <= _SALIENT_MAX_BYTES):
             salient_extra.append(salient)
             salient_used += len(salient.encode("utf-8")) + 1
+    return salient_extra
+
+
+def _preview_additions(selected: set[int], lines: list[str],
+                       fences: list[tuple[int, int, bool]], fence_of: list[int],
+                       sizes: dict[int, int], closed: dict[int, bool],
+                       budget: int, cited_indices: list[int],
+                       marker_indices: list[int]) -> tuple[set[int], list[str]] | None:
+    _preview_add_fences(selected, fences, fence_of, sizes, closed, budget)
+    if not _preview_add_cited(
+            selected, lines, fences, fence_of, sizes, closed, budget,
+            cited_indices):
+        return None
+    salient_extra = _preview_add_markers_salient(
+        selected, lines, fences, fence_of, sizes, closed, budget,
+        marker_indices)
     return selected, salient_extra
 
 

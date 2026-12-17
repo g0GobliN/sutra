@@ -921,9 +921,7 @@ def test_tool_history_preserves_anthro_and_responses_containers(
     assert prompt.NOTICE_PREFIX in out_item["output"]
 
 
-def test_tool_catalog_strips_only_schema_annotation_and_caps_descriptions(
-        monkeypatch):
-    cfg = _cfg(monkeypatch, "balanced")
+def _catalog_request():
     long_top = ("This tool reads one file for review. " * 12).strip()
     long_nested = ("This parameter names the file path to read. " * 6).strip()
     schema = {
@@ -981,14 +979,20 @@ def test_tool_catalog_strips_only_schema_annotation_and_caps_descriptions(
         ],
         "messages": [{"role": "user", "content": "task"}],
     }
+    return request, schema, flat_schema, long_nested
+
+
+def test_tool_catalog_strips_only_schema_annotation_and_caps_descriptions(
+        monkeypatch):
+    cfg = _cfg(monkeypatch, "balanced")
+    request, schema, _flat_schema, long_nested = _catalog_request()
     decision = hybrid.optimize_request(request, cfg=cfg,
                                        min_saving_percent=0)
     assert decision.changed and decision.request is not None
     out_tools = decision.request["tools"]
     out_schema = out_tools[0]["function"]["parameters"]
     out_flat = out_tools[1]["input_schema"]
-    assert "$schema" not in out_schema
-    assert "$schema" not in out_flat
+    assert "$schema" not in out_schema and "$schema" not in out_flat
     assert out_schema["properties"]["path"].get("$schema") is None
     assert out_schema["properties"]["options"]["properties"]["follow"][
         "$schema_extra"] == "kept"
