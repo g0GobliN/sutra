@@ -51,7 +51,12 @@ window, and an exact `sutra_restore` call for the omitted range (byte offsets) o
 the omitted lines (repeat collapse). A lossless rewrite — formatting or wording
 with `omitted_bytes == 0` — changes the text without a marker because there is
 no omitted content to recover. The request-wide hybrid prose layers are
-governed separately in §10.
+governed separately in §10. Engine-generated request-stage markers and hybrid
+preview notices use compact forms such as
+`[sutra: elided id="su_…" sutra_restore]` and
+`[sutra: request copy · restore id below]`; legacy forms remain recognised,
+and the `[sutra: request copy ·` prefix, `su_` plus 32 lowercase hex id grammar
+and `sutra_restore` pointer are unchanged.
 
 | Guarantee | Enforced by |
 |---|---|
@@ -142,7 +147,7 @@ prose layers and recoverable history previews; `off` and legacy
 | The caller's request is never mutated. Each layer evaluates a copy against one immutable baseline; the decision returns a new request only when it changes. Invalid input, a layer exception, a retention refusal, a floor refusal or a candidate whose weighted objective does not beat the baseline returns the original request unchanged. | `test_combined_request_compresses_layers_and_preserves_contracts`, `test_fail_open_on_bad_input_and_layer_error`, `test_combined_floor_refuses_small_change` |
 | User task text, roles, non-text blocks and the tool schema contract stay intact. The `tool_catalog` layer compacts and caps top-level and nested `description` strings and removes only `$schema` keys recursively; tool names, `title`, types, `required`, `enum`, `default`, property order, `$id` and any other keys are unchanged. Prose and description caps/annotation removal carry no recovery marker or id. | `test_combined_request_compresses_layers_and_preserves_contracts`, `test_tool_catalog_compacts_nested_descriptions_and_preserves_structure`, `test_tool_catalog_strips_only_schema_annotation_and_caps_descriptions`, `test_schema_annotation_removal_saves_bytes_without_changing_contract` |
 | Instructions, tool descriptions and memory entries are compacted only by deterministic, preserve-gated prose (`prose.py`) or, for instructions when a retainer is available and the profile enables `instruction_preview`, by a strictly smaller recoverable line-based preview that keeps head/tail lines, headings/directive lines within budget and complete small fences. Protected spans survive, code fences/inline code/markers/quotes/templates stay byte-identical, and the candidate must be strictly smaller. No model is called. Retained instruction previews carry a marker id and restore byte-exactly; prose fallback, tool-description compaction and memory compaction emit no recovery id and do not retain omitted wording. | `test_compact_text_preserves_negations_numbers_paths_and_urls`, `test_code_fences_inline_code_and_markers_are_untouched`, `test_template_and_code_like_lines_are_untouched`, `test_fenced_code_indentation_and_content_stay_byte_identical`, `test_inline_code_multiple_spaces_stay_unchanged`, `test_marker_line_double_space_stays_unchanged`, `test_preserve_rejection_returns_original`, `test_hybrid_instructions_layer_preserves_fenced_system_whitespace`, `test_hybrid_instructions_layer_compacts_nested_text_blocks`, `test_prose_saving_is_kept_when_preview_would_not_be_smaller`, `test_instruction_preview_preserves_shape_directives_fences_and_exact_restore`, `test_instruction_preview_prioritizes_hard_directives_within_budget`, `test_instruction_preview_preserves_compact_fenced_directive_block`, `test_instruction_preview_noops_without_retain_previewed_or_tiny`, `test_instruction_preview_pending_retain_deferred_until_floor`, `test_instruction_preview_is_linear_on_large_unselected_fence` |
-| Assistant-history and tool-history previews that elide content are recoverable and a marker id appears only when the original was retained. Cited non-fence long lines use bounded citation-window excerpts that keep every cited token span whole; cited lines are capped per mode; a closed cited fence is kept whole up to the fence cap or replaced by a bounded syntactically closed excerpt, and an unclosed cited fence refuses safely. Already-previewed older assistant/tool messages are re-previewed at the active mode's budgets, preserving existing marker lines exactly without a new store write, and are idempotent. Retention is deferred until the layer is selected and the final floor accepts the request; a refused retention or absent retainer leaves the message unchanged, and `tool_history` is a no-op without a retainer. A code fence is never split; existing marker lines stay visible. | `test_cited_assistant_history_is_compacted_with_cited_line_visible`, `test_code_fence_in_old_assistant_message_is_not_split`, `test_complete_small_fence_fits_preview_intact`, `test_assistant_history_retains_only_after_selection`, `test_pending_retains_are_unique_across_both_history_layers`, `test_tool_history_trims_results_beyond_request_cap_and_restores`, `test_tool_history_is_disabled_without_a_retainer`, `test_tool_history_compacts_cited_old_result_and_restores`, `test_tool_history_preserves_anthro_and_responses_containers`, `test_history_preview_keeps_cited_marker_lines_and_complete_fences`, `test_cited_line_excerpt_preserves_all_tokens_within_byte_budget`, `test_cited_line_excerpt_multiple_tokens_unicode_and_impossible_budget`, `test_cited_fence_is_excerpted_when_body_budget_is_tight`, `test_fence_excerpt_preserves_long_marker_line_whole`, `test_excerpt_legacy_preview_never_breaks_long_fence_opener_with_token`, `test_repreview_shrinks_preserves_markers_and_restores_existing_id`, `test_tool_history_repreviews_baseline_first_pass_preview` |
+| Assistant-history and tool-history previews that elide content are recoverable and a marker id appears only when the original was retained. Cited non-fence long lines use bounded citation-window excerpts that keep every cited token span whole; cited lines are capped per mode; a closed cited fence is kept whole up to the fence cap or replaced by a bounded syntactically closed excerpt, and an unclosed cited fence refuses safely. Later-text citation checks read only later spoken user and assistant text, excluding later tool results and assistant tool-call arguments. Already-previewed older assistant/tool messages are re-previewed at the active mode's budgets, preserving existing marker lines exactly without a new store write, and are idempotent; previews with the current compact notice are treated as up to date, while legacy notices still re-preview. Notices and host/duplicate markers are compact while keeping the `[sutra: request copy ·` prefix, `su_` plus 32 lowercase hex id grammar and `sutra_restore`; legacy marker forms remain recognised. Retention is deferred until the layer is selected and the final floor accepts the request; a refused retention or absent retainer leaves the message unchanged, and `tool_history` is a no-op without a retainer. A code fence is never split; existing marker lines stay visible. | `test_cited_assistant_history_is_compacted_with_cited_line_visible`, `test_code_fence_in_old_assistant_message_is_not_split`, `test_complete_small_fence_fits_preview_intact`, `test_assistant_history_retains_only_after_selection`, `test_pending_retains_are_unique_across_both_history_layers`, `test_tool_history_trims_results_beyond_request_cap_and_restores`, `test_tool_history_is_disabled_without_a_retainer`, `test_tool_history_compacts_cited_old_result_and_restores`, `test_tool_history_preserves_anthro_and_responses_containers`, `test_history_preview_keeps_cited_marker_lines_and_complete_fences`, `test_cited_line_excerpt_preserves_all_tokens_within_byte_budget`, `test_cited_line_excerpt_multiple_tokens_unicode_and_impossible_budget`, `test_cited_fence_is_excerpted_when_body_budget_is_tight`, `test_fence_excerpt_preserves_long_marker_line_whole`, `test_excerpt_legacy_preview_never_breaks_long_fence_opener_with_token`, `test_repreview_shrinks_preserves_markers_and_restores_existing_id`, `test_tool_history_repreviews_baseline_first_pass_preview`, `test_short_marker_reaches_legacy_id_grammar_and_is_recognised`, `test_legacy_host_marker_is_recognised_and_preserved_on_repreview`, `test_later_text_uses_only_spoken_user_and_assistant_text`, `test_tool_result_echo_does_not_pin_earlier_preview`, `test_spoken_assistant_citation_pins_preview_line`, `test_repreview_shrinks_when_mode_budgets_tighten`, `test_repreview_shrinks_cited_fence_when_mode_budget_tightens`, `test_cited_line_that_exceeds_remaining_budget_is_excerpted_not_dropped` |
 | Keep-last and protocol message groups hold for both history layers: the newest messages, every user message and items after the first kept protocol group stay byte-identical. | `test_assistant_history_respects_protocol_message_groups`, `test_tool_history_respects_protocol_message_groups`, `test_tool_history_protocol_group_boundary_is_a_prefix`, `test_the_recent_messages_are_never_touched`, `test_keep_last_never_rewrites_recent_messages` |
 | Weighted cost validation and selection are deterministic: all six weights are finite non-negative numbers, token counts are non-negative integers, and cache buckets cannot exceed input. A cached-prefix rewrite pays `cached_prefix_tokens * max(0, cache_write - cached_input)` when cached-prefix state is supplied; greedy rounds are bounded, each layer applies at most once, and a second pass is idempotent in every active mode. Prose and tool-history changes must beat the combined floor and weighted objective; a policy-only change may skip the byte floor only when explicit output benefit beats the objective; `--inject-policy` or `policy_inject` only permits evaluation, and without expected-output benefit the added input cost makes the layer net-negative and it is refused. | `test_weighted_cost_formula_includes_every_bucket`, `test_request_tokens_is_deterministic_and_falls_as_request_shrinks`, `test_restores_and_retries_are_reported`, `test_max_rounds_bounds_greedy_applications`, `test_hybrid_is_idempotent_in_every_active_mode`, `test_cache_guard_rejects_small_rewrite_on_cached_prefix`, `test_tool_history_respects_cache_guard`, `test_memory_only_compaction_uses_consistent_request_bytes`, `test_policy_layer_requires_explicit_output_benefit`, `test_policy_inject_without_output_inputs_does_not_apply`, `test_policy_with_insufficient_output_benefit_refuses`, `test_policy_with_sufficient_output_benefit_records_it`, `test_policy_only_skips_default_balanced_floor_with_net_benefit`, `test_policy_never_replaces_unmodeled_system_content` |
 | `off` and legacy profiles disable the hybrid controller and leave requests byte-identical; active host seams run the same controller and fail open. Hermes middleware and `sutra optimize-request` return a changed request plus report only when accepted; parsing failures in the CLI return an error or the original object; the OpenCode `spoken_texts` extension is opt-in and preserves the legacy result-only payload shape. | `test_off_and_legacy_disable_hybrid`, `test_hermes_middleware_runs_the_hybrid_layer_on_a_full_request`, `test_hermes_middleware_tool_history_trims_beyond_request_cap`, `test_cli_optimize_request_round_trip`, `test_shorten_results_spoken_texts_extension_compacts_old_assistant_text`, `test_a_messages_request_is_shortened_and_the_key_survives_the_hop`, `test_off_mode_forwards_every_messages_body_untouched`, `test_unparsable_json_is_forwarded_untouched` |
@@ -157,13 +162,14 @@ prose layers and recoverable history previews; `off` and legacy
   it plus a count. Shape matching blanks numbers before it compares, so twenty
   log lines that differ only in a frame number or a byte offset are one shape:
   the first is shown, the other nineteen are a count, and the numbers they
-  carried are not in the visible copy. The notice states that a collapsed run was
-  matched by shape and that the lines behind a count are not shown, so a reader
-  is sent to `sutra_restore` rather than told the run's content survived. A kept
-  line longer than the preview's per-line bound ends in `[sutra: line cut]`
-  instead of stopping silently. `test_a_same_shape_run_does_not_claim_its_numbers_survived`
-  and `test_a_line_cut_by_the_preview_says_it_was_cut` fail if either statement
-  stops being true.
+  carried are not in the visible copy. The notice only says the repeated lines
+  were collapsed and points to the restore id below; the visible copy also keeps
+  a shaped-omission line, so a reader is sent to `sutra_restore` rather than
+  told the run's content survived. A kept line longer than the preview's
+  per-line bound ends in `[sutra: line cut]` instead of stopping silently.
+  `test_a_same_shape_run_does_not_claim_its_numbers_survived` and
+  `test_a_line_cut_by_the_preview_says_it_was_cut` fail if either statement stops
+  being true.
 - **Recoverability has a lifetime.** `expired` and `not_found` are normal,
   expected outcomes; the marker's retention window is the promise's duration.
 - **Local key file, no multi-user ACL.** The store is encrypted with a sibling
@@ -174,13 +180,16 @@ prose layers and recoverable history previews; `off` and legacy
   remain exposed. The raw MCP stdio
   boundary has no per-call session id, so an operator who opts it into
   `SUTRA_RESTORE_UNSCOPED=1` makes that local channel unscoped by design.
-- **No live-model claims.** Token counts in the README are `tiktoken o200k_base`
-  measurements of payload text, not bills; the eight-session full-prompt
-  aggregate is an offline measurement over local Hermes sessions, not provider
-  billing or live task-quality evidence; task success has not been broadly
-  measured against a live model (see benchmark.md, "Not measured"). The hybrid
+- **No broad live-model claims.** Unless marked live, token counts in the README
+  are `tiktoken o200k_base` measurements of payload text, not bills; the
+  eight-session full-prompt aggregate is an offline measurement over local
+  Hermes sessions, not provider billing or live task-quality evidence. The
+  bounded live checks cover one large-result task per host and three small
+  synthetic tasks per mode on one model, with list cost rather than subscription
+  billing and no multi-turn warm-cache measurement; broad coding-workload task
+  success has not been measured (see benchmark.md, "Not measured"). The hybrid
   optimizer's weighted cost is a relative token objective, not provider
-  currency; live behavioural and billing effects of prose compaction and
+  currency; broad live behavioural and billing effects of prose compaction and
   policy guidance are unmeasured.
 - **Hybrid prose compaction is not byte-recoverable.** Prose fallback for
   instructions, tool descriptions, memory entries and non-preview
@@ -218,13 +227,14 @@ prose layers and recoverable history previews; `off` and legacy
   filesystem, which the store TTL bounds.
 - **A collapsed run is a run of lines with the same shape, not the same text.**
   When the middle of a large result repeats itself, the run is collapsed in
-  place, and the notice says every line that differs is still shown. Shape
-  matching blanks numbers before it compares, so twenty log lines that differ
-  only in their frame number or byte offset count as one shape: the first is
-  shown and the other nineteen are replaced by a count. A kept line longer than
-  400 bytes is also cut at the cut with no ellipsis, which can drop the tail
-  that made it differ. The original stays recoverable through the marker, but a
-  collapsed preview is not a complete list of the distinct lines it replaced.
+  place, and the notice says the repeated lines were collapsed and points to
+  the restore id below rather than claiming every differing line survived.
+  Shape matching blanks numbers before it compares, so twenty log lines that
+  differ only in their frame number or byte offset count as one shape: the first
+  is shown and the other nineteen are replaced by a count. A kept line longer
+  than 400 bytes ends in `[sutra: line cut]`, which can drop the tail that made
+  it differ. The original stays recoverable through the marker, but a collapsed
+  preview is not a complete list of the distinct lines it replaced.
 
 ## Verification status
 

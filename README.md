@@ -21,14 +21,14 @@
 
 <table align="center">
 <tr>
-<td width="25%"><h3>86–88% fewer tokens</h3>request-wide combined fixture<br><sub>30,688 → 3,660–4,013 <code>o200k_base</code> tokens; 24/24 exact restores; deterministic offline</sub></td>
-<td width="25%"><h3>60–66% fewer tokens</h3>full-prompt aggregate over 8 local Hermes sessions<br><sub>rich 60.4–61.8% · content-only 64.3–65.8%; offline <code>o200k_base</code></sub></td>
+<td width="25%"><h3>90.4–90.9% fewer tokens</h3>request-wide combined fixture<br><sub>30,688 → 2,805–2,955 <code>o200k_base</code> tokens; 24/24 exact restores; deterministic offline</sub></td>
+<td width="25%"><h3>64–71% fewer tokens</h3>full-prompt aggregate over 8 local Hermes sessions<br><sub>rich 64.1–66.3% · content-only 68.2–70.6%; offline <code>o200k_base</code></sub></td>
 <td width="25%"><h3>55.2% fewer tokens</h3>across 8 tool-output fixtures<br><sub>54.3% fewer bytes; 8/8 clues recoverable; patches and JSON array protected</sub></td>
-<td width="25%"><h3>16.6–29.4% fewer prompt tokens</h3>narrow live single-task check<br><sub>one 38 KB log task per host; provider-reported; not a billing forecast</sub></td>
+<td width="25%"><h3>75.6–84.5% fewer prompt tokens</h3>bounded live request-wide A/B<br><sub>3 synthetic tasks; list cost, not a billing forecast; one sample per cell</sub></td>
 </tr>
 </table>
 
-<p><sub>Offline fixture and aggregate token counts are deterministic <code>o200k_base</code> measurements over serialized payloads, not provider bills or live task-quality evidence. Live figures cover one large-result task per host on one model. Method and qualifications: <a href="#results">Results</a>.</sub></p>
+<p><sub>Offline fixture and aggregate token counts are deterministic <code>o200k_base</code> measurements over serialized payloads, not provider bills or live task-quality evidence. Live figures are bounded provider-reported checks on one model: three synthetic tasks per mode and one large-result task per host, not statistical billing forecasts. Method and qualifications: <a href="#results">Results</a>.</sub></p>
 
 ## Install and quick start
 
@@ -95,7 +95,7 @@ sutra-tui
 
 ## Results
 
-<p><sub>Unless marked live, figures below are deterministic offline measurements using <code>o200k_base</code> token counts over serialized payloads. They are not provider bills or live task-quality evidence.</sub></p>
+<p><sub>Unless marked live, figures below are deterministic offline measurements using <code>o200k_base</code> token counts over serialized payloads. They are not provider bills or live task-quality evidence. Live figures are bounded provider-reported checks on one model, not billing forecasts.</sub></p>
 
 ### Request-wide hybrid optimizer — deterministic combined request
 
@@ -104,9 +104,9 @@ sutra-tui
 | Mode | Bytes before → after | `o200k_base` tokens before → after | Token cut | Exact recoveries |
 |---|---:|---:|---:|---:|
 | `off` | 143,459 → 143,459 | 30,688 → 30,688 | 0.00% | 0/0 |
-| `balanced` | 143,459 → 14,210 | 30,688 → 4,013 | 86.923% | 24/24 |
-| `aggressive` | 143,459 → 13,245 | 30,688 → 3,804 | 87.604% | 24/24 |
-| `beast` | 143,459 → 12,514 | 30,688 → 3,660 | 88.074% | 24/24 |
+| `balanced` | 143,459 → 9,937 | 30,688 → 2,955 | 90.371% | 24/24 |
+| `aggressive` | 143,459 → 9,881 | 30,688 → 2,955 | 90.371% | 24/24 |
+| `beast` | 143,459 → 9,194 | 30,688 → 2,805 | 90.860% | 24/24 |
 
 <p>Checks pass in every active mode: deterministic output; 24/24 marker restores exact; user task unchanged; tool-schema structure unchanged while <code>$schema</code> annotations are removed and descriptions compacted; fenced code intact; cited lines visible; instruction preview restored exact with its directive line visible; an existing preview re-previewed smaller with its marker preserved; single-line cited output restored exact; oversized cited fence closed, cited and restored exact.</p>
 
@@ -116,17 +116,19 @@ sutra-tui
 
 <p>Aggregate measurement over eight local Hermes sessions with host system prompts and tool catalogs, deterministic offline <code>o200k_base</code> token count; not provider billing or live task-quality evidence. Baseline: content 393,028 tokens, rich 418,184 tokens. Content-only excludes protocol metadata; rich includes <code>tool_calls</code> metadata. Opaque keyed marker ids can shift token counts by a few tokens between local stores.</p>
 
-| Mode | Content-only saved | Rich saved | System tokens after | Catalog tokens after |
-|---|---:|---:|---:|---:|
-| `off` | 0.00% | 0.00% | 58,499 | 52,786 |
-| `balanced` | 64.28% | 60.42% | 1,067 | 17,354 |
-| `aggressive` | 64.96% | 61.06% | 1,061 | 17,182 |
-| `beast` | 65.79% | 61.83% | 606 | 16,105 |
+| Mode | Content-only saved | Rich saved |
+|---|---:|---:|
+| `off` | 0.00% | 0.00% |
+| `balanced` | 68.24% | 64.13% |
+| `aggressive` | 69.60% | 65.41% |
+| `beast` | 70.56% | 66.32% |
 
-- **Fresh preview restore bytes verified against the stored original:** 188/188 `balanced`, 254/254 `aggressive`, 260/260 `beast` — 0 mismatches, 0 missing.
+The same pass compacts system prompts from 58,499 tokens to roughly 0.4–0.8k and tool catalogs from 52,786 to 15,036 tokens; opaque keyed marker ids shift token counts slightly between runs.
+
+- **Fresh preview restore bytes verified against the stored original:** 319/319 `balanced`, 325/325 `aggressive`, 330/330 `beast` — 0 mismatches, 0 missing.
 - **Instruction preview restore exact:** 8/8 in each active mode; 0 mismatches, 0 missing.
 - **Idempotent:** a second pass changed 0/8 sessions in every active mode, and `off` changed 0/8.
-- **Untouched:** user messages changed 0; protected `keep_last` tail changed 0; protocol metadata changed 0; schema contract unchanged across modes.
+- **Untouched:** user messages changed 0; protected `keep_last` tail changed 0; protocol metadata changed 0; schema structure and key order unchanged across modes.
 - One source message already carried a pre-existing marker whose backing entry was absent from the isolated measurement store; it was preserved as-is without a new write and counted separately from fresh preview restores.
 
 ### Deterministic tool-output fixtures
@@ -162,6 +164,19 @@ sutra-tui
 
 <p><sub>Single large-result task per host, provider-reported prompt tokens, not a billing forecast. Small outputs and structured JSON with many small fields may see 0%; overhead can cost a little on small results.</sub></p>
 
+### Bounded live request-wide A/B check
+
+<p>Live on <code>opencode-go/deepseek-v4.1-flash</code>: three small synthetic coding/context tasks (about 26 kB each; 7,093–7,548 provider-reported prompt tokens with <code>off</code>) sent once per mode through the request-wide optimizer with a fresh local store.</p>
+
+| Mode | Provider prompt tokens | Saved vs off | Provider list cost | Saved vs off | Correct (primary) |
+|---|---:|---:|---:|---:|---:|
+| `off` | 22,042 | — | $0.00345570 | — | 3/3 |
+| `balanced` | 5,377 | 75.6% | $0.00095835 | 72.3% | 3/3 |
+| `aggressive` | 3,422 | 84.5% | $0.00077130 | 77.7% | 2/3 |
+| `beast` | 4,131 | 81.3% | $0.00083385 | 75.9% | 3/3 |
+
+<p><sub>12 primary calls plus one retry (13 paid calls, $0.00623677 total list cost including the retry). The initial <code>aggressive</code> <code>parse_ports</code> call spent all 300 output tokens on reasoning and returned no final answer; the retry at 400 tokens answered correctly, so 12/12 task-mode cells were correct after the retry. Every active-mode cell restored 7/7 recovery markers exactly; first calls reported 0 cached tokens and the retry reported 1,024 cached tokens. List cost uses the models.dev/OpenCode Go published prices retrieved 2026-12-17 (input $0.15/M, output $0.60/M, cache read $0.003/M), not the subscription's actual charge. Three synthetic tasks, one sample per cell, one model: not a statistical billing forecast, and multi-turn warm-cache behaviour and broad coding-workload task quality were not measured.</sub></p>
+
 ## How it works
 
 <p>SUTRA is a middleware between the agent host and the model provider. It never runs your command twice, never changes a tool's result type, and never mutates the caller's original request object.</p>
@@ -176,7 +191,7 @@ sutra-tui
    - **`memory`:** string memory entries are prose-compacted under the preservation gate, with keys and non-text fields untouched.
    - **`policy`:** optional terse-output/minimal-code guidance is considered only when explicit expected-output benefit beats the added input and cache cost; it is idempotent and never overrides host, repository or user instructions.
 3. **Cost and contract gates decide.** Every non-policy layer must save enough relative weighted tokens and bytes, keep the request smaller and pass preservation; policy guidance is considered only when explicit expected-output benefit clears its added input and cache cost. The controller compares relative weighted token costs — uncached input, cached input, cache writes, output, restores and retries — and charges a cache-invalidation penalty for a cached-prefix rewrite when cache state is supplied. The final request must clear the mode's savings floor and beat the baseline objective.
-4. **Store writes happen only after selection.** Preview markers use reserved placeholders during evaluation; originals are retained and markers finalized only after the layer is selected and the final floor passes. Matching host-retainer ids are keyed by a per-store local secret, so they are stable on this installation without exposing a raw content fingerprint; engine recovery ids remain content-addressed truncated SHA-256 hashes. Both are validated as `su_` plus 32 lowercase hex characters.
+4. **Store writes happen only after selection.** Preview markers use reserved placeholders during evaluation; originals are retained and markers finalized only after the layer is selected and the final floor passes. Matching host-retainer ids are keyed by a per-store local secret, so they are stable on this installation without exposing a raw content fingerprint; engine recovery ids remain content-addressed truncated SHA-256 hashes. Both are validated as `su_` plus 32 lowercase hex characters. Engine-generated preview notices and host/duplicate markers are compact; the `[sutra: request copy ·` prefix, id grammar and `sutra_restore` pointer stay stable, and older marker and notice forms remain recognised.
 5. **The model gets signal, with a way back.** The host receives the smaller request. Markers quote the recovery id; `sutra_restore` serves bounded slices, literal search, field scope or verified full content with session ownership checks. Any error returns the original request or result unchanged.
 
 ## Modes
@@ -194,11 +209,11 @@ sutra-tui
 
 | Mode | History preview H/T | Cited lines / fence keep | Extra tool min B / max msgs / preview H/T | Instruction preview H/T / directives | Instruction fence B / description caps top/nested |
 |---|---:|---|---|---|---|
-| `balanced` | 128 / 64 | 24 / 1024 B | 512 / 64 / 80 / 40 | 384 / 192; on, 256 B budget | 256 B / 48 / 24 |
-| `aggressive` | 96 / 48 | 24 / 768 B | 256 / 128 / 64 / 32 | 384 / 192; on, 256 B budget | 256 B / 40 / 24 |
-| `beast` | 64 / 32 | 32 / 512 B | 128 / 256 / 48 / 24 | 256 / 128; off, 0 B budget | 256 B / 32 / 16 |
+| `balanced` | 48 / 24 | 24 / 1024 B | 64 / 256 / 32 / 16 | 384 / 64; on, 192 B budget | 256 B / 16 / 8 |
+| `aggressive` | 32 / 16 | 24 / 768 B | 64 / 256 / 24 / 12 | 384 / 64; on, 192 B budget | 256 B / 16 / 8 |
+| `beast` | 24 / 12 | 32 / 512 B | 64 / 256 / 16 / 8 | 96 / 48; off, 0 B budget | 256 B / 16 / 8 |
 
-<p>Additional active-mode profiles: request-stage <code>keep_last</code> 6/5/4, <code>min_message_bytes</code> 8192/1024/512, <code>min_request_bytes</code> 65536/8192/4096, <code>max_messages</code> 8/32/64, request-stage preview head/tail 1536/768, 512/256, 384/192, and hybrid <code>min_layer_ratio</code>/<code>min_layer_bytes</code> 5%/64 B, 2%/32 B, 0%/16 B for balanced/aggressive/beast. `off` and legacy `SUTRA_SEARCH` installs keep the hybrid controller disabled.</p>
+<p>Additional active-mode profiles: request-stage <code>keep_last</code> 6/5/4, <code>min_message_bytes</code> 8192/1024/512, <code>min_request_bytes</code> 65536/8192/4096, <code>max_messages</code> 8/32/64, request-stage preview head/tail 1536/768, 512/256, 384/192, and hybrid <code>min_layer_ratio</code>/<code>min_layer_bytes</code> 5%/64 B, 2%/32 B, 0%/16 B, with hybrid <code>history_min_bytes</code> 64 B and <code>max_history_messages</code> 128 in every active mode, for balanced/aggressive/beast. `off` and legacy `SUTRA_SEARCH` installs keep the hybrid controller disabled.</p>
 
 ```bash
 sutra mode                 # show the resolved mode and its source
@@ -214,7 +229,7 @@ sutra mode off --clear     # clear the saved mode selection
 ## What SUTRA protects
 
 - **User task and conversation structure:** user message text, roles, non-text blocks, container shapes and tool-call identifiers stay intact. The newest `keep_last` messages and entire protocol message groups are never rewritten.
-- **Citations and existing evidence:** a result or older message cited by a later message, or matching a distinctive path/symbol/identifier token, keeps cited lines visible; existing `[sutra:` marker lines are preserved. Long cited lines get bounded excerpts that keep every cited token whole; unclosed fences refuse safely rather than being split.
+- **Citations and existing evidence:** a result or older message cited by later spoken user or assistant text (not later tool results or tool-call arguments), or matching a distinctive path/symbol/identifier token, keeps cited lines visible; existing `[sutra:` marker lines are preserved, including legacy marker forms. Long cited lines get bounded excerpts that keep every cited token whole; unclosed fences refuse safely rather than being split.
 - **Patches and diffs:** never rewritten by the optimization layer; a payload that is or contains a patch is returned byte-identical (`diff-kept`).
 - **JSON and schema contracts:** JSON stays valid and type-preserving; the 8,000-item array shape is untouched. Tool schemas keep names, types, `required`, `enum`, `default`, property order, `$id` and all other keys — only `$schema` annotations are removed and `description` prose is compacted/capped. Prose and description compaction carries no recovery marker because wording, not schema, changes.
 - **Protected spans:** paths, URLs, commands, identifiers, numbers, negations, error and security terms, code fences, inline code, markers, quotes and templates are validated by the preservation gate before any prose candidate is accepted.

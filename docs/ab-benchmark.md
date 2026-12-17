@@ -567,9 +567,10 @@ that differs survives, and the preview still elides 24 KB of 26 KB.
 
 A bounded preview cannot guarantee a needle that only exists in the removed
 middle, and the old notice did not say that a middle had been removed at all.
-The notice now reads "N bytes were removed from the middle of this older tool
-result; if the part you need may be the removed one, call sutra_restore with the
-id below", so a model that suspects a gap has an explicit way to close it.
+The notice now reads
+`[sutra: request copy · N bytes removed; restore id below]`, so a model that
+suspects a gap has an explicit way to close it through the restore id below the
+preview. The older longer notice text is still recognised on re-preview.
 
 ## Provider-token check across the four modes
 
@@ -614,6 +615,39 @@ Three things this establishes, and two it does not:
   repeated. This is evidence that the measurement works and where the savings
   come from, not a distribution. Whole-session task success still requires the
   protocol above.
+
+## Bounded live request-wide A/B check (2026-12-17)
+
+This narrow check measures the whole request-wide optimizer, not just the tool
+result: three small synthetic coding/context tasks (about 26 kB each; 7,093–
+7,548 provider-reported prompt tokens with `off`) were optimized once per mode
+with a fresh local store and sent to `opencode-go/deepseek-v4.1-flash`.
+Provider-reported prompt tokens and provider list cost:
+
+| Mode | Provider prompt tokens | Change vs off | Provider list cost | Change vs off | Correct (primary) |
+|---|---:|---:|---:|---:|---:|
+| `off` | 22,042 | — | $0.00345570 | — | 3/3 |
+| `balanced` | 5,377 | −75.6% | $0.00095835 | −72.3% | 3/3 |
+| `aggressive` | 3,422 | −84.5% | $0.00077130 | −77.7% | 2/3* |
+| `beast` | 4,131 | −81.3% | $0.00083385 | −75.9% | 3/3 |
+
+`*` The initial `aggressive` `parse_ports` call spent all 300 output tokens on
+reasoning and returned no final answer; a retry at `max_tokens=400` answered
+correctly. All 12 task-mode cells were therefore correct after the retry.
+
+- Paid calls: 12 primary calls plus 1 retry = 13; total provider list cost
+  $0.00623677 ($0.00601920 for the 12 primary calls).
+- Recovery: each active-mode task/mode cell restored 7/7 markers exactly; `off`
+  writes none. First calls reported 0 cached tokens; the retry reported 1,024
+  cached tokens.
+- List cost uses the models.dev and OpenCode Go published base prices retrieved
+  2026-12-17: input $0.15/M, output $0.60/M and cache read $0.003/M (the
+  provider's 2x weekday peak multiplier was not applied). It is not the
+  subscription's actual charge; the provider's own `cost` field was 0.
+- Caveats: three synthetic tasks, one sample per cell, one model; this is not a
+  statistical billing forecast, multi-turn warm-cache behaviour was not
+  measured, and broad coding-workload task quality is still covered only by the
+  whole-session protocols above.
 
 ## Amendment record
 

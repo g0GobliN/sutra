@@ -879,7 +879,7 @@ CAPABILITIES = [
         "id": "hybrid-tool-catalog",
         "name": "tool catalog schema annotation stripping and description caps",
         "group": "Request side",
-        "what_full": "Active modes strip `$schema` keys recursively from tool parameters/input_schema and compact/cap top-level and nested description strings (balanced 160/100, aggressive 120/80, beast 80/60 bytes); names, title, $id, $schema_extra, schema structure, required, enum, default, types and key order stay unchanged; no recovery marker or id.",
+        "what_full": "Active modes strip `$schema` keys recursively from tool parameters/input_schema and compact/cap top-level and nested description strings (16/8 bytes in balanced, aggressive and beast); names, title, $id, $schema_extra, schema structure, required, enum, default, types and key order stay unchanged; no recovery marker or id.",
         "surfaces": {
             "engine": ("partial",
                        "hybrid.py:423 _layer_tool_catalog; hybrid.py:300 _strip_schema_annotations; hybrid.py:332 _compact_descriptions; mode_policy.py:86-88 schema fields and :203-226 mode caps; not in core.process_result",
