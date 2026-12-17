@@ -129,6 +129,27 @@ contract is the id plus the optional field and either the two byte offsets (a
 partial elision) or the line range (a repeat-collapse marker). A repeat marker
 that cannot quote a resolvable line range deliberately quotes no call.
 
+### Request-stage and hybrid markers
+
+The request-stage and hybrid layers write these compact forms, all with the
+same `su_` plus 32 lowercase hex id grammar, the `sutra_restore` pointer and
+exact byte recovery:
+
+```
+[sutra: elided id="su_…" sutra_restore]
+[sutra: repeated result 12,345 bytes · id="su_…" · sutra_restore]
+[sutra: request copy · restore id below]
+[sutra: request copy · instructions; restore id below]
+[sutra: request copy · 20,000 bytes removed; restore id below]
+[sutra: request copy · 20,000 bytes of repeated lines collapsed; restore id below]
+```
+
+The `[sutra: request copy ·` prefix is stable. Older, longer host/duplicate
+marker and preview notice strings remain recognised; a preview already carrying
+the current compact notice is treated as up to date, while legacy preview
+notices still re-preview at the active mode budgets. Existing recovery marker
+lines are preserved unchanged on re-preview.
+
 ![The evidence loop: the tool result enters the middleware, which retains the original bytes under an id and hands the model a smaller result whose marker carries that id; the agent can then call sutra_restore to get an exact slice of the original, bounded to 8 KiB per response](recovery-flow.svg)
 
 ## 3. The tool
