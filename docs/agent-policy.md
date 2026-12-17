@@ -38,8 +38,8 @@ unrecognised value logs one warning and uses the mode-derived level.
 
 `SUTRA_ENABLED=0` disables compression, retention and the policy together.
 
-The balanced section is 1,888 characters (392 tokens, measured with `tiktoken`
-`o200k_base`) and the aggressive section is 2,341 characters (484 tokens), both
+The balanced section is 1,957 characters (406 tokens, measured with `tiktoken`
+`o200k_base`) and the aggressive section is 2,410 characters (498 tokens), both
 within the 4,000-character host cap. No live run has yet shown that the
 guidance changes model behaviour; the model-free replay reports its prompt cost
 separately and does not claim a net saving from it.
@@ -101,7 +101,7 @@ mandatory workflow:
 - **Context:** reuse valid retrieved information, read narrowly, avoid
   repeating successful calls and passing verification, use `sutra_restore` for
   omitted bytes, and find the actual caller or shared root cause before patching
-  a symptom without skipping validation.
+  a symptom, keeping scope without skipping validation.
 
 `aggressive` adds stronger planning, combined checks, retrieval paging,
 minimal-code and direct-prose guidance, and prefers extending an existing

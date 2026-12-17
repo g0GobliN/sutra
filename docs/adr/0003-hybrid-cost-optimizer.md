@@ -53,7 +53,7 @@ Add a request-wide hybrid controller as a separate stage after existing
   templates, and requiring `preserve.preservation_ok`. It never calls a model.
 - **`HybridPolicy`** is a frozen dataclass nested in `ModePolicy` and reported
   by `as_dict()`. It is disabled in `off` and in `legacy_policy()`, and defines
-  balanced/aggressive/beast layer thresholds, round limits, history bounds,
+  balanced/aggressive/beast layer thresholds, round limits (5 in every active mode so all five layers fit within the configured bound), history bounds,
   preview sizes, cache guard and conditional policy injection. Cost weights
   are relative policy defaults (`uncached_input=1.0`, `cached_input=0.1`,
   `cache_write=1.25`, `output=5.0`, `restore=1.0`, `retry=1.0`), configurable by
@@ -62,7 +62,7 @@ Add a request-wide hybrid controller as a separate stage after existing
 - **Host integration** is staged: Hermes full request middleware and the proxy
   `/v1/messages` and `/chat/completions` body can expose all layers; OpenCode's
   `messages.transform` currently exposes only tool-result strings and needs an
-  additive optional spoken-text extension for older assistant text, while its
+  additive opt-in spoken-text extension (`SUTRA_OPENCODE_SPOKEN_TEXT=1`, off by default) for older assistant text, while its
   top-level system prompt and tool catalog remain outside that payload. The CLI
   gains an explicit `optimize-request` stage. Existing adapter shapes, tests and
   recovery contracts stay intact.
@@ -91,7 +91,7 @@ Research and evidence: [research/hybrid-cost-optimizer.md](../research/hybrid-co
   requires one mode table and four modes; the hybrid controller is a feature
   level inside the existing balanced/aggressive/beast profiles.
 - **Force a policy section into every request.** Rejected: the measured policy
-  section costs 378 tokens in balanced and 470 in aggressive per turn and its
+  section costs 406 tokens in balanced and 498 in aggressive per turn and its
   live behavioral effect is unmeasured. Injection is conditional, opt-in and
   skipped when a frozen host section exists.
 - **Use provider price tables or a second model.** Rejected: prices are

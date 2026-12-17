@@ -631,3 +631,87 @@ console.log("opencode slow hook ok")
                             encoding="utf-8", timeout=30, cwd=str(tmp_path), env=env)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "opencode slow hook ok" in result.stdout
+
+
+def test_plugin_spoken_text_is_opt_in_and_default_shape_is_result_only(
+        paths, tmp_path):
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    if os.name != "posix":
+        pytest.skip("the fake interpreter wrapper is a POSIX shell script")
+    _, config = paths
+    home = tmp_path / "home"
+    record = tmp_path / "record.jsonl"
+    recorder = tmp_path / "record.py"
+    recorder.write_text(
+        "import json, os, sys\n"
+        "raw = sys.stdin.read()\n"
+        "payload = json.loads(raw) if raw.strip() else {}\n"
+        "with open(os.environ['SUTRA_RECORD'], 'a', encoding='utf-8') as handle:\n"
+        "    handle.write(json.dumps({'argv': sys.argv[1:], 'payload': payload}) + '\\n')\n"
+        "out = {'texts': payload.get('texts', []), 'changed': 0}\n"
+        "if 'spoken_texts' in payload:\n"
+        "    out['spoken_texts'] = ['spoken-short' if isinstance(x, str) else x for x in payload['spoken_texts']]\n"
+        "    out['changed'] = len(payload['spoken_texts'])\n"
+        "print(json.dumps(out))\n",
+        encoding="utf-8")
+    wrapper = tmp_path / "fake-python"
+    wrapper.write_text(
+        "#!/bin/sh\n"
+        f"exec {shlex.quote(sys.executable)} {shlex.quote(str(recorder))} \"$@\"\n",
+        encoding="utf-8")
+    wrapper.chmod(0o755)
+    plugin = tmp_path / "spoken-plugin.mjs"
+    plugin.write_text(opencode.render(python=str(wrapper), home=home),
+                      encoding="utf-8")
+    script = tmp_path / "spoken.mjs"
+    script.write_text(f"""
+import assert from "node:assert/strict"
+import {{ readFileSync }} from "node:fs"
+const plugin = await import({json.dumps(plugin.as_uri())})
+const hooks = await plugin.Sutra({{}})
+const assistantText = "Note that old assistant text can shrink in order to confirm behavior."
+const bigTool = "T".repeat(200)
+const makeMessages = () => [
+  {{ info: {{ role: "assistant" }}, parts: [{{ type: "text", text: assistantText }}] }},
+  {{ info: {{ role: "assistant" }}, parts: [{{ type: "tool", state: {{ output: bigTool }} }}] }},
+]
+const recordPath = process.env.SUTRA_RECORD
+const readRecords = () => {{
+  try {{
+    return readFileSync(recordPath, "utf8").trim().split("\\n")
+      .filter(Boolean).map((line) => JSON.parse(line))
+  }} catch {{ return [] }}
+}}
+delete process.env.SUTRA_OPENCODE_SPOKEN_TEXT
+const defaultMessages = makeMessages()
+await hooks["experimental.chat.messages.transform"](
+  {{ sessionID: "s1" }}, {{ messages: defaultMessages }})
+const defaultRecords = readRecords()
+assert.equal(defaultRecords.length, 1)
+const defaultPayload = defaultRecords[0].payload
+assert.ok(!("spoken_texts" in defaultPayload))
+assert.ok(defaultPayload.messages.every((message) =>
+  message.items.filter((item) => item.type === "text")
+    .every((item) => !("index" in item))))
+assert.equal(defaultMessages[0].parts[0].text, assistantText)
+process.env.SUTRA_OPENCODE_SPOKEN_TEXT = "1"
+const enabledMessages = makeMessages()
+await hooks["experimental.chat.messages.transform"](
+  {{ sessionID: "s1" }}, {{ messages: enabledMessages }})
+const enabledRecords = readRecords()
+assert.equal(enabledRecords.length, 2)
+const enabledPayload = enabledRecords[1].payload
+assert.deepEqual(enabledPayload.spoken_texts, [assistantText])
+assert.equal(enabledMessages[0].parts[0].text, "spoken-short")
+assert.equal(enabledMessages[1].parts[0].state.output, bigTool)
+console.log("opencode spoken opt-in ok")
+""", encoding="utf-8")
+    env = dict(os.environ, SUTRA_RECORD=str(record))
+    env.pop("SUTRA_OPENCODE_SPOKEN_TEXT", None)
+    result = subprocess.run([node, str(script)], capture_output=True, text=True,
+                            encoding="utf-8", timeout=60, cwd=str(tmp_path),
+                            env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "opencode spoken opt-in ok" in result.stdout

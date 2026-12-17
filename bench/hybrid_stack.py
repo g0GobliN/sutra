@@ -105,7 +105,8 @@ def main(argv=None) -> int:
     config, hybrid, prompt, store_mod, recovery = (
         mods["config"], mods["hybrid"], mods["prompt"], mods["store"], mods["recovery"])
     request = build_request()
-    baseline_bytes = len(json.dumps(request, ensure_ascii=False).encode())
+    before_text = json.dumps(request, ensure_ascii=False, sort_keys=True)
+    baseline_bytes = len(before_text.encode("utf-8"))
     rows = []
     estimator = "unavailable"
     for mode in MODES:
@@ -117,8 +118,8 @@ def main(argv=None) -> int:
                 request, cfg=cfg, retain=retain, min_saving_percent=0)
             output = decision.request if decision.changed else request
             out_text = json.dumps(output, ensure_ascii=False, sort_keys=True)
-            before_tokens, estimator = _tokens(
-                json.dumps(request, ensure_ascii=False, sort_keys=True))
+            after_bytes = len(out_text.encode("utf-8"))
+            before_tokens, estimator = _tokens(before_text)
             after_tokens, _ = _tokens(out_text)
             import re
             ids = sorted(set(re.findall(r'id=\\"?(su_[0-9a-f]{32})\\"?', out_text)))
@@ -136,11 +137,10 @@ def main(argv=None) -> int:
             rows.append({
                 "mode": mode,
                 "changed": decision.changed,
-                "bytes_before": decision.bytes_before if decision.changed else baseline_bytes,
-                "bytes_after": decision.bytes_after if decision.changed else baseline_bytes,
+                "bytes_before": baseline_bytes,
+                "bytes_after": after_bytes,
                 "percent_saved": round(
-                    100.0 * (1 - (decision.bytes_after if decision.changed else baseline_bytes)
-                             / max(1, decision.bytes_before if decision.changed else baseline_bytes)), 3),
+                    100.0 * (1 - after_bytes / max(1, baseline_bytes)), 3),
                 "tokens_before": before_tokens,
                 "tokens_after": after_tokens,
                 "token_percent_saved": (round(100.0 * (1 - after_tokens / before_tokens), 3)

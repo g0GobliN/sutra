@@ -97,9 +97,9 @@ sutra setup
 | Mode | Bytes before -> after | `o200k_base` tokens before -> after | Token cut | Applied layers |
 |---|---:|---:|---:|---|
 | off | 73,653 -> 73,653 | 15,625 -> 15,625 | 0.0% | none |
-| balanced | 68,848 -> 18,276 | 15,625 -> 4,959 | 68.3% | assistant_history, instructions, memory |
-| aggressive | 68,848 -> 17,830 | 15,625 -> 4,806 | 69.2% | + tool_catalog |
-| beast | 68,848 -> 17,542 | 15,625 -> 4,750 | 69.6% | + tool_catalog |
+| balanced | 73,653 -> 21,717 | 15,625 -> 4,959 | 68.3% | assistant_history, instructions, memory |
+| aggressive | 73,653 -> 20,970 | 15,625 -> 4,806 | 69.2% | + tool_catalog |
+| beast | 73,653 -> 20,678 | 15,625 -> 4,750 | 69.6% | + tool_catalog |
 
 <p><sub>Reproduce with <code>python bench/hybrid_stack.py --json</code>. User task, tool schema and fenced code stayed intact; marker recovery verified. Live task correctness and billing remain unmeasured; see <a href="docs/research/hybrid-cost-optimizer.md">research paper</a> and <a href="docs/hybrid-optimizer-design.md">design</a>.</sub></p>
 

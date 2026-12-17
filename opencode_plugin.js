@@ -4,7 +4,9 @@
 //   1. `experimental.chat.messages.transform`: before a request is sent, the
 //      tool results already inside the conversation are handed to the Python
 //      core in one batch; each large string `part.state.output` is replaced by
-//      a recoverable shortened copy. Only that string is ever written.
+//      a recoverable shortened copy. Only that string is ever written by
+//      default; with `SUTRA_OPENCODE_SPOKEN_TEXT=1`, writable system/developer/
+//      assistant spoken text is included in the same store-backed contract.
 //   2. `tool.execute.after`: for a string tool result above SUTRA's threshold,
 //      compress it with the compiled napi binding when it is installed and
 //      compatible, falling back to the installed Python core in a short-lived
@@ -630,11 +632,15 @@ function collectRequestTargets(messages) {
   const targets = []
   const spokenTargets = []
   const descriptors = []
+  // Spoken-text writeback is opt-in; by default only tool-result strings are
+  // collected and the payload stays result-only.
+  const spokenEnabled = process.env.SUTRA_OPENCODE_SPOKEN_TEXT === "1"
   for (const message of messages) {
     const role = typeof message?.info?.role === "string" && message.info.role
       ? message.info.role
       : (typeof message?.role === "string" && message.role ? message.role : "assistant")
-    const writableSpoken = role === "system" || role === "developer" || role === "assistant"
+    const writableSpoken = spokenEnabled
+      && (role === "system" || role === "developer" || role === "assistant")
     const items = []
     const addSpoken = (text, get, set) => {
       if (!writableSpoken) {
@@ -709,15 +715,16 @@ function collectRequestTargets(messages) {
 
 async function shortenMessages(messages, sessionId) {
   if (!Array.isArray(messages)) return
+  const spokenEnabled = process.env.SUTRA_OPENCODE_SPOKEN_TEXT === "1"
   const { targets, spokenTargets, descriptors } = collectRequestTargets(messages)
-  if (targets.length === 0 && spokenTargets.length === 0) return
+  if (targets.length === 0 && (!spokenEnabled || spokenTargets.length === 0)) return
   try {
     const payload = {
       texts: targets.map((target) => target.get()),
       messages: descriptors,
       session_id: sessionId || "",
     }
-    if (spokenTargets.length > 0) {
+    if (spokenEnabled && spokenTargets.length > 0) {
       payload.spoken_texts = spokenTargets.map((target) => target.get())
     }
     const raw = await run(["shorten-results"], JSON.stringify(payload))
@@ -728,13 +735,15 @@ async function shortenMessages(messages, sessionId) {
       for (let index = 0; index < targets.length; index++) {
         const next = result.texts[index]
         if (typeof next === "string" && next !== targets[index].get()) {
-          // The contract: only the result string changes, and only when the
-          // core could store the original first.
+          // Result strings change only when the core stored the original
+          // first. Spoken text (when SUTRA_OPENCODE_SPOKEN_TEXT=1) follows the
+          // same store-backed contract below.
           targets[index].set(next)
         }
       }
     }
-    const spokenWritten = spokenTargets.length > 0
+    const spokenWritten = spokenEnabled
+      && spokenTargets.length > 0
       && Array.isArray(result.spoken_texts)
       && result.spoken_texts.length === spokenTargets.length
     if (spokenWritten) {

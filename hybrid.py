@@ -12,6 +12,7 @@ any error fails open to the original request.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import logging
 import math
@@ -171,7 +172,35 @@ def _request_text_bytes(request: dict) -> int:
         for item in items:
             if isinstance(item, dict):
                 total += sum(len(s.encode("utf-8")) for s in _strings_in(item))
+    for key in ("memory", "memories", "memory_entries"):
+        if key in request:
+            total += sum(len(s.encode("utf-8"))
+                         for s in _strings_in(request[key]))
     return total
+
+
+def _request_digest(request: object) -> str:
+    try:
+        encoded = json.dumps(request, ensure_ascii=False, sort_keys=True,
+                             separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
+    except Exception:
+        return ""
+
+
+def _replace_text(value: object, old: str, new: str) -> object:
+    if isinstance(value, str):
+        return value.replace(old, new) if old in value else value
+    if isinstance(value, list):
+        return [_replace_text(item, old, new) for item in value]
+    if isinstance(value, dict):
+        return {key: _replace_text(item, old, new)
+                for key, item in value.items()}
+    return value
+
+
+def _reserved_marker() -> str:
+    return prompt._host_marker("su_" + "0" * 32)
 
 
 def _compact_value(value: object, level: str, *, tool: bool = False
@@ -324,19 +353,34 @@ def _salient_middle(text: str, limit: int = 10) -> list[str]:
 
 
 def _layer_assistant_history(request: dict, cfg: config.Config, hp,
-                             retain) -> tuple[dict | None, dict]:
+                             retain, *, _message_groups: list[int] | None = None,
+                             _message_count: int | None = None
+                             ) -> tuple[dict | None, dict]:
     candidate = copy.deepcopy(request)
     changed_messages: list[int] = []
+    pending_retains: list[tuple[str, str]] = []
     total_saved = 0
     evaluated = 0
+
+    def _eligible_position(index: int, item_count: int) -> bool:
+        if _message_groups is not None:
+            if index >= len(_message_groups):
+                return False
+            count = (_message_count if _message_count is not None
+                     else item_count)
+            cutoff = max(0, count - max(0, cfg.prompt_keep_last))
+            return _message_groups[index] < cutoff
+        return index < max(0, item_count - max(0, cfg.prompt_keep_last))
+
     for key in ("messages", "input"):
         items = candidate.get(key)
         if not isinstance(items, list) or not items:
             continue
-        cutoff = max(0, len(items) - max(0, cfg.prompt_keep_last))
-        for index in range(cutoff):
+        for index in range(len(items)):
             if len(changed_messages) >= max(1, hp.max_history_messages):
                 break
+            if not _eligible_position(index, len(items)):
+                continue
             item = items[index]
             if not _is_assistant_item(key, item):
                 continue
@@ -348,6 +392,8 @@ def _layer_assistant_history(request: dict, cfg: config.Config, hp,
             original = holder[field]
             if len(original.encode("utf-8")) < hp.history_min_bytes:
                 continue
+            if "[sutra:" in original:
+                continue
             later = _later_text(items, index)
             if later:
                 ids = prompt._recovery_ids(original)
@@ -357,22 +403,22 @@ def _layer_assistant_history(request: dict, cfg: config.Config, hp,
                 if any(prompt._distinctive(tok) and tok in later for tok in toks):
                     continue
             new = prose.compact_text(original, level=cfg.mode)
-            elided = False
             if (isinstance(new, str) and len(new.encode("utf-8")) >= hp.history_min_bytes
                     and callable(retain) and "```" not in new and "~~~" not in new):
-                marker = retain(original)
-                if isinstance(marker, str) and 'id="' in marker:
-                    head = new[:max(0, hp.preview_head)]
-                    tail = new[-hp.preview_tail:] if hp.preview_tail > 0 else ""
-                    middle = new[len(head): len(new) - len(tail) if tail else len(new)]
-                    salient = _salient_middle(middle)
-                    parts = [head, *salient, marker]
-                    if tail:
-                        parts.append(tail)
-                    preview = "\n".join(part for part in parts if part)
-                    if len(preview.encode("utf-8")) < len(new.encode("utf-8")):
-                        new = preview
-                        elided = True
+                # Reserve the exact marker length now; the store write happens
+                # only after the greedy controller selects this candidate.
+                marker = _reserved_marker()
+                head = new[:max(0, hp.preview_head)]
+                tail = new[-hp.preview_tail:] if hp.preview_tail > 0 else ""
+                middle = new[len(head): len(new) - len(tail) if tail else len(new)]
+                salient = _salient_middle(middle)
+                parts = [head, *salient, marker]
+                if tail:
+                    parts.append(tail)
+                preview = "\n".join(part for part in parts if part)
+                if len(preview.encode("utf-8")) < len(new.encode("utf-8")):
+                    new = preview
+                    pending_retains.append((marker, original))
             if not isinstance(new, str) or new == original:
                 continue
             if len(new.encode("utf-8")) >= len(original.encode("utf-8")):
@@ -381,20 +427,22 @@ def _layer_assistant_history(request: dict, cfg: config.Config, hp,
             changed_messages.append(index)
             total_saved += len(original.encode("utf-8")) - len(new.encode("utf-8"))
             evaluated += len(original.encode("utf-8"))
-            if elided:
-                # marker already references the retained original; count once
-                pass
         if changed_messages:
             break
     if not changed_messages:
         return None, {"layer": "assistant_history", "name": "assistant_history",
                       "changed": False, "saved_bytes": 0,
                       "reason": "no eligible older assistant message"}
-    return candidate, {"layer": "assistant_history", "name": "assistant_history",
-                       "changed": True, "saved_bytes": total_saved,
-                       "evaluated_bytes": max(total_saved, evaluated),
-                       "reason": f"compacted {len(changed_messages)} older assistant message(s)",
-                       "messages": changed_messages}
+    info: dict[str, object] = {
+        "layer": "assistant_history", "name": "assistant_history",
+        "changed": True, "saved_bytes": total_saved,
+        "evaluated_bytes": max(total_saved, evaluated),
+        "reason": f"compacted {len(changed_messages)} older assistant message(s)",
+        "messages": changed_messages,
+    }
+    if pending_retains:
+        info["_pending_retains"] = pending_retains
+    return candidate, info
 
 
 def _layer_memory(request: dict, cfg: config.Config, hp, retain) -> tuple[dict | None, dict]:
@@ -507,16 +555,41 @@ def _layer_policy(request: dict, cfg: config.Config, hp) -> tuple[dict | None, d
                     elif isinstance(content, list):
                         content.append({"type": "text", "text": text})
                     else:
-                        item["content"] = text
+                        # Unmodeled content (for example a provider-native
+                        # structured block) is never overwritten.
+                        continue
                     return candidate, {"layer": "policy", "name": "policy",
                                        "changed": True, "saved_bytes": 0,
                                        "reason": "appended policy guidance"}
     if isinstance(candidate.get("messages"), list):
         candidate["messages"].insert(0, {"role": "system", "content": text})
-    elif isinstance(candidate.get("input"), list):
-        candidate.setdefault("instructions", text)
-    else:
+        return candidate, {"layer": "policy", "name": "policy",
+                           "changed": True, "saved_bytes": 0,
+                           "reason": "inserted policy guidance"}
+    if isinstance(candidate.get("input"), list):
+        existing = candidate.get("instructions")
+        if isinstance(existing, str):
+            candidate["instructions"] = existing.rstrip() + "\n\n" + text
+        elif existing is None:
+            candidate["instructions"] = text
+        elif isinstance(existing, list):
+            existing.append({"type": "text", "text": text})
+        else:
+            candidate["input"].insert(0, {"role": "system", "content": text})
+        return candidate, {"layer": "policy", "name": "policy",
+                           "changed": True, "saved_bytes": 0,
+                           "reason": "inserted policy guidance"}
+    existing = candidate.get("instructions")
+    if isinstance(existing, str):
+        candidate["instructions"] = existing.rstrip() + "\n\n" + text
+    elif existing is None:
         candidate["instructions"] = text
+    elif isinstance(existing, list):
+        existing.append({"type": "text", "text": text})
+    else:
+        return None, {"layer": "policy", "name": "policy", "changed": False,
+                      "saved_bytes": 0,
+                      "reason": "unmodeled instructions content; not replaced"}
     return candidate, {"layer": "policy", "name": "policy", "changed": True,
                        "saved_bytes": 0, "reason": "inserted policy guidance"}
 
@@ -540,7 +613,9 @@ def optimize_request(request: dict, *, cfg: config.Config | None = None,
         if not cfg.enabled or not cfg.prompt_enabled or cfg.mode == "off":
             return prompt.Decision(reason="the request stage is disabled")
         w = weights or CostWeights.from_env()
+        tokenizer_name = str(getattr(cfg, "tokenizer", "") or "") or "byte-estimate"
         baseline = copy.deepcopy(request)
+        baseline_digest = _request_digest(baseline)
         tool_decision = prompt.prepare(
             copy.deepcopy(baseline),
             keep_last=cfg.prompt_keep_last,
@@ -554,26 +629,35 @@ def optimize_request(request: dict, *, cfg: config.Config | None = None,
             _message_groups=_message_groups,
             _message_count=_message_count,
         )
-        current = tool_decision.request if tool_decision.changed and isinstance(tool_decision.request, dict) else baseline
+        current = (tool_decision.request
+                   if tool_decision.changed and isinstance(tool_decision.request, dict)
+                   else baseline)
         hp = cfg.mode_policy.hybrid
         layers = tuple(hp.layers) if hp.enabled else ()
         records: list[dict[str, object]] = []
         applied: set[str] = set()
         extra_messages: list[int] = []
+        selected_pending: list[tuple[str, str]] = []
         tool_applied = bool(tool_decision.changed)
+        total_output_benefit = 0.0
+        total_cache_penalty = 0.0
 
         if layers:
             layer_fns = {
                 "instructions": lambda req: _layer_instructions(req, cfg, hp),
                 "tool_catalog": lambda req: _layer_tool_catalog(req, cfg, hp),
-                "assistant_history": lambda req: _layer_assistant_history(req, cfg, hp, retain),
+                "assistant_history": lambda req: _layer_assistant_history(
+                    req, cfg, hp, retain,
+                    _message_groups=_message_groups,
+                    _message_count=_message_count),
                 "memory": lambda req: _layer_memory(req, cfg, hp, retain),
                 "policy": lambda req: _layer_policy(req, cfg, hp),
             }
             policy_allowed = bool(inject_policy or hp.policy_inject
-                                  or (expected_output_tokens > 0 and output_saving_fraction > 0))
-            for _round in range(max(len(layers), int(hp.max_rounds))):
-                candidates: list[tuple[float, int, str, dict, dict]] = []
+                                  or (expected_output_tokens > 0
+                                      and output_saving_fraction > 0))
+            for _round in range(max(1, int(hp.max_rounds))):
+                candidates: list[tuple] = []
                 for order, layer in enumerate(layers):
                     if layer in applied:
                         continue
@@ -584,12 +668,17 @@ def optimize_request(request: dict, *, cfg: config.Config | None = None,
                         continue
                     try:
                         cand, info = fn(current)
+                        pending_retains = []
+                        if isinstance(info, dict):
+                            pending_retains = list(
+                                info.pop("_pending_retains", []) or [])
                     except Exception as exc:
                         records.append({"layer": layer, "name": layer,
                                         "applied": False, "changed": False,
                                         "saved_bytes": 0, "saved_tokens": 0,
                                         "net_weighted_cost": 0.0,
                                         "cache_penalty": 0.0,
+                                        "output_benefit": 0.0,
                                         "reason": f"{type(exc).__name__}: {exc}"[:200]})
                         continue
                     if cand is None or not info.get("changed"):
@@ -600,12 +689,17 @@ def optimize_request(request: dict, *, cfg: config.Config | None = None,
                         rec["saved_tokens"] = 0
                         rec["net_weighted_cost"] = 0.0
                         rec["cache_penalty"] = 0.0
+                        rec["output_benefit"] = 0.0
                         records.append(rec)
                         continue
-                    before_tokens = request_tokens(current)
-                    after_tokens = request_tokens(cand)
-                    before_cost = weighted_cost(input_tokens=before_tokens, weights=w)
-                    after_cost = weighted_cost(input_tokens=after_tokens, weights=w)
+                    before_tokens = request_tokens(current, tokenizer=tokenizer_name)
+                    after_tokens = request_tokens(cand, tokenizer=tokenizer_name)
+                    before_cost = weighted_cost(
+                        input_tokens=before_tokens, restores=restores,
+                        retries=retries, weights=w)
+                    after_cost = weighted_cost(
+                        input_tokens=after_tokens, restores=restores,
+                        retries=retries, weights=w)
                     changed_now = cand != current
                     cache_penalty = 0.0
                     if changed_now and cached_prefix_tokens > 0 and hp.cache_guard:
@@ -630,6 +724,7 @@ def optimize_request(request: dict, *, cfg: config.Config | None = None,
                     rec["saved_tokens"] = max(0, before_tokens - after_tokens)
                     rec["net_weighted_cost"] = round(net, 6)
                     rec["cache_penalty"] = round(cache_penalty, 6)
+                    rec["output_benefit"] = round(output_benefit, 6)
                     records.append(rec)
                     ok = net > 0
                     if layer != "policy":
@@ -640,17 +735,26 @@ def optimize_request(request: dict, *, cfg: config.Config | None = None,
                     else:
                         ok = ok and changed_now
                     if ok:
-                        candidates.append((net, order, layer, cand, rec))
+                        candidates.append((net, order, layer, cand, rec,
+                                           cache_penalty, output_benefit,
+                                           pending_retains))
                 if not candidates:
                     break
                 candidates.sort(key=lambda item: (-item[0], item[1]))
-                _net, _order, best_layer, best_req, best_rec = candidates[0]
+                (_net, _order, best_layer, best_req, best_rec,
+                 best_cpen, best_ob, best_pending) = candidates[0]
                 best_rec["applied"] = True
                 current = best_req
                 applied.add(best_layer)
-                if best_layer == "assistant_history" and isinstance(best_rec.get("messages"), list):
+                total_cache_penalty += best_cpen
+                total_output_benefit += best_ob
+                if best_pending:
+                    selected_pending.extend(best_pending)
+                if (best_layer == "assistant_history"
+                        and isinstance(best_rec.get("messages"), list)):
                     extra_messages.extend(int(x) for x in best_rec["messages"]
                                           if isinstance(x, int))
+
         # Determine final change and byte accounting.
         changed = bool(tool_applied or applied)
         if not changed or current == baseline:
@@ -659,24 +763,55 @@ def optimize_request(request: dict, *, cfg: config.Config | None = None,
             reason = tool_decision.reason if tool_applied else (
                 reasons[0] if reasons else "no layer produced a net positive validated saving")
             return prompt.Decision(reason=reason)
-        if tool_applied and not applied:
-            bytes_before = tool_decision.bytes_before
-            bytes_after = tool_decision.bytes_after
-        else:
-            bytes_before = _request_text_bytes(baseline)
-            bytes_after = _request_text_bytes(current)
+        bytes_before = _request_text_bytes(baseline)
+        bytes_after = _request_text_bytes(current)
+        tokens_before = request_tokens(baseline, tokenizer=tokenizer_name)
+        tokens_after = request_tokens(current, tokenizer=tokenizer_name)
+        weighted_before = weighted_cost(
+            input_tokens=tokens_before, restores=restores,
+            retries=retries, weights=w)
+        weighted_after = weighted_cost(
+            input_tokens=tokens_after, restores=restores,
+            retries=retries, weights=w)
+        baseline_objective = weighted_before
+        final_objective = (weighted_after - total_output_benefit
+                           + total_cache_penalty)
+        if not final_objective < baseline_objective:
+            return prompt.Decision(
+                reason=("candidate does not lower weighted cost after output "
+                        "benefit and cache penalty"))
+        policy_only = not tool_applied and applied == {"policy"}
         floor = (min_saving_percent if min_saving_percent is not None
                  else cfg.prompt_min_saving_percent)
-        if floor and bytes_before > 0:
+        if floor and bytes_before > 0 and not policy_only:
             pct = 100.0 * (bytes_before - bytes_after) / bytes_before
             if pct < float(floor):
                 return prompt.Decision(
                     reason=(f"only {pct:.1f}% of this request could be removed, "
                             f"below the {floor}% floor"))
-        tokens_before = request_tokens(baseline)
-        tokens_after = request_tokens(current)
-        weighted_before = weighted_cost(input_tokens=tokens_before, weights=w)
-        weighted_after = weighted_cost(input_tokens=tokens_after, weights=w)
+        if selected_pending:
+            replacements: list[tuple[str, str]] = []
+            for placeholder, original in selected_pending:
+                marker = retain(original) if callable(retain) else None
+                if (not isinstance(marker, str)
+                        or 'id="' not in marker
+                        or len(marker.encode("utf-8"))
+                        > len(placeholder.encode("utf-8"))):
+                    return prompt.Decision(reason="retention unavailable")
+                replacements.append((placeholder, marker))
+            for placeholder, marker in replacements:
+                current = _replace_text(current, placeholder, marker)
+            bytes_after = _request_text_bytes(current)
+            tokens_after = request_tokens(current, tokenizer=tokenizer_name)
+            weighted_after = weighted_cost(
+                input_tokens=tokens_after, restores=restores,
+                retries=retries, weights=w)
+            final_objective = (weighted_after - total_output_benefit
+                               + total_cache_penalty)
+            if not final_objective < baseline_objective:
+                return prompt.Decision(
+                    reason=("candidate does not lower weighted cost after output "
+                            "benefit and cache penalty"))
         parts: list[str] = []
         if tool_applied and tool_decision.reason:
             parts.append(tool_decision.reason)
@@ -697,6 +832,13 @@ def optimize_request(request: dict, *, cfg: config.Config | None = None,
             weighted_before=round(weighted_before, 6),
             weighted_after=round(weighted_after, 6),
             layers=records,
+            tokenizer=tokenizer_name,
+            weights=w.as_dict(),
+            baseline_sha256=baseline_digest,
+            output_benefit=round(total_output_benefit, 6),
+            cache_penalty=round(total_cache_penalty, 6),
+            restores=restores,
+            retries=retries,
         )
     except Exception as exc:  # fail open: never break a request
         logger.debug("sutra: hybrid optimizer failed open", exc_info=True)

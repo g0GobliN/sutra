@@ -1354,13 +1354,30 @@ def _optimize_request_report(request: dict, decision) -> dict:
         tokens_before = getattr(decision, "tokens_before", 0) or 0
         tokens_after = getattr(decision, "tokens_after", 0) or 0
         saved_tokens = max(0, tokens_before - tokens_after)
+    weighted_before = getattr(decision, "weighted_before", None)
+    weighted_after = getattr(decision, "weighted_after", None)
+    output_benefit = getattr(decision, "output_benefit", 0.0) or 0.0
+    cache_penalty = getattr(decision, "cache_penalty", 0.0) or 0.0
+    net_weighted_saving = None
+    if (isinstance(weighted_before, (int, float))
+            and isinstance(weighted_after, (int, float))):
+        net_weighted_saving = (weighted_before - weighted_after
+                               + output_benefit - cache_penalty)
     return {
         "request": output,
         "changed": changed,
         "saved_bytes": saved_bytes,
         "saved_tokens": saved_tokens,
-        "weighted_before": getattr(decision, "weighted_before", None),
-        "weighted_after": getattr(decision, "weighted_after", None),
+        "weighted_before": weighted_before,
+        "weighted_after": weighted_after,
+        "output_benefit": output_benefit,
+        "cache_penalty": cache_penalty,
+        "net_weighted_saving": net_weighted_saving,
+        "tokenizer": getattr(decision, "tokenizer", "") or "",
+        "weights": getattr(decision, "weights", {}) or {},
+        "baseline_sha256": getattr(decision, "baseline_sha256", "") or "",
+        "restores": getattr(decision, "restores", 0) or 0,
+        "retries": getattr(decision, "retries", 0) or 0,
         "layers": getattr(decision, "layers", []) or [],
         "reason": getattr(decision, "reason", ""),
     }

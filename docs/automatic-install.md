@@ -215,8 +215,8 @@ beside the config so it is not discovered, restoring it for the on arm. The
 plugin runs the installed
 Python core as a short-lived subprocess for each string tool result above the
 threshold and mutates `output.output` in place. Its request-stage hook sends
-older tool results with message order, roles and spoken text to `sutra
-shorten-results`, which applies the same keep-last, byte-floor, savings-floor,
+older tool results with message order and roles to `sutra shorten-results`
+(spoken text is included only when `SUTRA_OPENCODE_SPOKEN_TEXT=1`), which applies the same keep-last, byte-floor, savings-floor,
 citation and duplicate policy as Hermes. The module exports a default definition
 with `id`, `server()` and `setup(ctx)`, plus the legacy named `Sutra` factory;
 helper functions stay internal so both the OpenCode 1.19.x loader and the V2

@@ -264,3 +264,219 @@ def test_prompt_decision_reports_tokens_and_weighted():
                         weighted_before=10.0, weighted_after=4.0)
     assert d.saved_tokens == 6
     assert d.saved_weighted == 6.0
+
+
+def _cfg_default_floor(monkeypatch, mode="balanced"):
+    monkeypatch.setenv("SUTRA_MODE", mode)
+    monkeypatch.setenv("SUTRA_ENABLED", "1")
+    monkeypatch.setenv("SUTRA_PROMPT", "1")
+    monkeypatch.setenv("SUTRA_PROMPT_MIN_REQUEST_BYTES", "0")
+    monkeypatch.setenv("SUTRA_PROMPT_MIN_MESSAGE_BYTES", "64")
+    monkeypatch.delenv("SUTRA_PROMPT_MIN_SAVING_PERCENT", raising=False)
+    return config.resolve()
+
+
+def test_max_rounds_bounds_greedy_applications(monkeypatch):
+    import dataclasses
+    cfg = _cfg(monkeypatch, "balanced")
+    for mode in ("balanced", "aggressive", "beast"):
+        profile = mode_policy.MODE_POLICIES[mode]
+        assert profile.hybrid.max_rounds >= len(profile.hybrid.layers)
+    hp = dataclasses.replace(cfg.mode_policy.hybrid, max_rounds=1)
+    profile = dataclasses.replace(cfg.mode_policy, hybrid=hp)
+
+    class Proxy:
+        def __getattr__(self, name):
+            if name == "mode_policy":
+                return profile
+            return getattr(cfg, name)
+
+    request = {
+        "model": "m",
+        "system": _verbose_block("instruction", 40),
+        "memory": [_verbose_block("memory", 40)],
+        "messages": [{"role": "user", "content": "task"}],
+    }
+    decision = hybrid.optimize_request(request, cfg=Proxy(),
+                                       min_saving_percent=0)
+    assert decision.changed
+    assert len([r for r in decision.layers if r.get("applied")]) == 1
+
+
+@pytest.mark.parametrize("mode", ["balanced", "aggressive", "beast"])
+def test_hybrid_is_idempotent_in_every_active_mode(tmp_path, monkeypatch, mode):
+    cfg = _cfg(monkeypatch, mode)
+    handle, retain = _store(tmp_path)
+    request = _request()
+    first = hybrid.optimize_request(request, cfg=cfg, retain=retain,
+                                    min_saving_percent=0)
+    assert first.changed and first.request is not None
+    second = hybrid.optimize_request(first.request, cfg=cfg, retain=retain,
+                                     min_saving_percent=0)
+    assert not second.changed, second.reason
+
+
+def test_policy_never_replaces_unmodeled_system_content(monkeypatch):
+    cfg = _cfg(monkeypatch, "balanced")
+    custom = {"type": "text", "text": "CUSTOM"}
+    request = {
+        "model": "m",
+        "messages": [
+            {"role": "system", "content": copy.deepcopy(custom)},
+            {"role": "user", "content": "do the thing"},
+        ],
+    }
+    decision = hybrid.optimize_request(
+        request, cfg=cfg, min_saving_percent=0, inject_policy=True,
+        expected_output_tokens=10_000, output_saving_fraction=0.2)
+    assert decision.changed and decision.request is not None
+    contents = [item.get("content") for item in decision.request["messages"]
+                if isinstance(item, dict) and item.get("role") == "system"]
+    assert custom in contents, "the original unmodeled content must stay intact"
+    assert any("SUTRA cost policy" in json.dumps(item)
+               for item in decision.request["messages"])
+    assert request["messages"][0]["content"] == custom
+
+
+def test_assistant_history_respects_protocol_message_groups(tmp_path, monkeypatch):
+    cfg = _cfg(monkeypatch, "aggressive", SUTRA_PROMPT_KEEP_LAST=1)
+    handle, retain = _store(tmp_path)
+    old = _verbose_block("oldhistory", 40)
+    recent_one = _verbose_block("recentone", 40).replace(
+        "guessing.", "reviewing.")
+    recent_two = _verbose_block("recenttwo", 40).replace(
+        "guessing.", "reviewing.")
+    request = {"model": "m", "messages": [
+        {"role": "assistant", "content": old},
+        {"role": "assistant", "content": recent_one},
+        {"role": "assistant", "content": recent_two},
+    ]}
+    decision = hybrid.optimize_request(
+        request, cfg=cfg, retain=retain, min_saving_percent=0,
+        _message_groups=[0, 2, 2], _message_count=3)
+    assert decision.changed and decision.request is not None
+    out = decision.request["messages"]
+    assert out[0]["content"] != old, "old eligible protocol message compacts"
+    assert out[1]["content"] == recent_one
+    assert out[2]["content"] == recent_two
+
+
+def test_policy_inject_without_output_inputs_does_not_apply(monkeypatch):
+    cfg = _cfg(monkeypatch, "balanced")
+    base = {"model": "m", "system": "You are a coding agent.",
+            "messages": [{"role": "user", "content": "do the thing"}]}
+    decision = hybrid.optimize_request(
+        base, cfg=cfg, min_saving_percent=0, inject_policy=True)
+    assert not decision.changed
+    assert "SUTRA cost policy" not in json.dumps(base)
+
+
+def test_policy_with_insufficient_output_benefit_refuses(monkeypatch):
+    cfg = _cfg(monkeypatch, "balanced")
+    base = {"model": "m", "system": "You are a coding agent.",
+            "messages": [{"role": "user", "content": "do the thing"}]}
+    decision = hybrid.optimize_request(
+        base, cfg=cfg, min_saving_percent=0, inject_policy=True,
+        expected_output_tokens=10, output_saving_fraction=0.01,
+        expected_output_confidence=1.0)
+    assert not decision.changed
+
+
+def test_policy_with_sufficient_output_benefit_records_it(monkeypatch):
+    cfg = _cfg(monkeypatch, "balanced")
+    base = {"model": "m", "system": "You are a coding agent.",
+            "messages": [{"role": "user", "content": "do the thing"}]}
+    decision = hybrid.optimize_request(
+        base, cfg=cfg, min_saving_percent=0, inject_policy=True,
+        expected_output_tokens=10_000, output_saving_fraction=0.2,
+        expected_output_confidence=0.5)
+    assert decision.changed
+    assert decision.output_benefit > 0
+    applied = [r for r in decision.layers if r.get("applied")]
+    assert applied and applied[0]["output_benefit"] > 0
+    assert decision.net_weighted_saving > 0
+    # Weighted input cost may rise while net savings stay positive; the
+    # report must not clamp a negative input-only delta to zero.
+    if decision.weighted_after > decision.weighted_before:
+        assert decision.saved_weighted < 0
+
+
+def test_policy_only_skips_default_balanced_floor_with_net_benefit(monkeypatch):
+    cfg = _cfg_default_floor(monkeypatch, "balanced")
+    assert cfg.prompt_min_saving_percent == 25
+    base = {"model": "m", "system": "You are a coding agent.",
+            "messages": [{"role": "user", "content": "do the thing"}]}
+    decision = hybrid.optimize_request(
+        base, cfg=cfg, inject_policy=True, expected_output_tokens=10_000,
+        output_saving_fraction=0.2, expected_output_confidence=1.0)
+    assert decision.changed
+    assert decision.output_benefit > 0
+
+
+def test_memory_only_compaction_uses_consistent_request_bytes(monkeypatch):
+    cfg = _cfg_default_floor(monkeypatch, "balanced")
+    memory_text = _verbose_block("memory", 60)
+    request = {"model": "m", "memory": [memory_text]}
+    decision = hybrid.optimize_request(request, cfg=cfg)
+    assert decision.changed and decision.request is not None
+    assert decision.bytes_before == len(memory_text.encode("utf-8"))
+    assert decision.bytes_after == len(
+        decision.request["memory"][0].encode("utf-8"))
+    refused = hybrid.optimize_request(request, cfg=cfg, min_saving_percent=50)
+    assert not refused.changed and "floor" in refused.reason
+
+
+def test_assistant_history_retains_only_after_selection(tmp_path, monkeypatch):
+    cfg = _cfg(monkeypatch, "beast")
+    handle, real_retain = _store(tmp_path)
+    calls = []
+
+    def retain(text):
+        calls.append(text)
+        return real_retain(text)
+
+    fenced = "```\n" + "value = 1\n" * 100 + "```"
+    request = {"model": "m", "messages": [
+        {"role": "assistant", "content": fenced},
+        *[{"role": "assistant", "content": f"ok {i}"} for i in range(6)],
+        {"role": "user", "content": "continue"},
+    ]}
+    unchanged = hybrid.optimize_request(request, cfg=cfg, retain=retain,
+                                         min_saving_percent=0)
+    assert calls == []
+    if unchanged.changed and unchanged.request is not None:
+        assert '[sutra:' not in unchanged.request["messages"][0]["content"]
+
+    old = _verbose_block("history", 160)
+    request = {"model": "m", "messages": [
+        {"role": "assistant", "content": old},
+        *[{"role": "assistant", "content": f"ok {i}"} for i in range(6)],
+        {"role": "user", "content": "continue"},
+    ]}
+    refused = hybrid.optimize_request(request, cfg=cfg, retain=retain,
+                                       min_saving_percent=99)
+    assert not refused.changed
+    assert calls == [], "a floor refusal must not create a retain entry"
+    accepted = hybrid.optimize_request(request, cfg=cfg, retain=retain,
+                                       min_saving_percent=0)
+    assert accepted.changed
+    assert len(calls) == 1
+    content = accepted.request["messages"][0]["content"]
+    assert 'id="su_' in content
+    marker_id = content.split('id="', 1)[1].split('"', 1)[0]
+    entry = handle.get(marker_id)
+    assert entry.status == "ok"
+    assert handle.read_bytes(entry.entry).decode("utf-8") == old
+
+
+def test_restores_and_retries_are_reported(monkeypatch):
+    cfg = _cfg(monkeypatch, "balanced")
+    request = {"model": "m", "system": _verbose_block("instruction", 40),
+               "messages": [{"role": "user", "content": "task"}]}
+    decision = hybrid.optimize_request(
+        request, cfg=cfg, min_saving_percent=0, restores=2, retries=1)
+    assert decision.changed
+    assert decision.restores == 2 and decision.retries == 1
+    assert decision.tokenizer == cfg.tokenizer
+    assert decision.weights == hybrid.CostWeights.from_env().as_dict()
+    assert len(decision.baseline_sha256) == 64

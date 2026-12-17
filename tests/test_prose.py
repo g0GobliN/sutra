@@ -85,3 +85,84 @@ def test_deterministic():
     assert prose.compact_text(text) == prose.compact_text(text)
     assert prose.terse_line("Note that x in order to y.") == (
         prose.terse_line("Note that x in order to y."))
+
+
+def test_fenced_code_indentation_and_content_stay_byte_identical():
+    fenced = (
+        "```python\n"
+        "def  compute( value ):\n"
+        "    return   value  + 1\n"
+        "```"
+    )
+    text = (
+        "Note that this line can shrink in order to confirm behavior.\n"
+        f"{fenced}\n"
+        "This trailing line can also shrink in order to confirm behavior."
+    )
+    out = prose.compact_text(text)
+    assert fenced in out
+    assert len(out) < len(text)
+
+
+def test_inline_code_multiple_spaces_stay_unchanged():
+    line = "Run `echo   a    b` and `git   status` verbatim."
+    assert prose.compact_text(line) == line
+
+
+def test_marker_line_double_space_stays_unchanged():
+    line = '[sutra: partial  ·  120 bytes elided  ·  id="old0001"]'
+    assert prose.compact_text(line) == line
+
+
+def test_quoted_code_line_stays_unchanged():
+    lines = [
+        '>     indented   code  in order to prove   spacing',
+        '    "quoted   code   in order to prove spacing"',
+    ]
+    for line in lines:
+        assert prose.compact_text(line) == line
+
+
+def test_consecutive_duplicate_protected_lines_are_preserved():
+    text = (
+        "```\n"
+        "    value = 1\n"
+        "    value = 1\n"
+        "```\n"
+        "[sutra: keep   this]\n"
+        "[sutra: keep   this]"
+    )
+    assert prose.compact_text(text) == text
+
+
+def test_consecutive_duplicate_unprotected_prose_lines_are_deduped():
+    line = "Note that this line can shrink in order to confirm behavior."
+    out = prose.compact_text("\n".join([line, line]))
+    assert len(out.splitlines()) == 1
+    separated = prose.compact_text("\n".join([line, line, "", line]))
+    assert len([item for item in separated.splitlines() if item.strip()]) == 2
+
+
+def test_hybrid_instructions_layer_preserves_fenced_system_whitespace(monkeypatch):
+    hybrid = plugin_module("hybrid")
+    config = plugin_module("config")
+    monkeypatch.setenv("SUTRA_MODE", "beast")
+    monkeypatch.setenv("SUTRA_ENABLED", "1")
+    monkeypatch.setenv("SUTRA_PROMPT", "1")
+    monkeypatch.setenv("SUTRA_PROMPT_MIN_REQUEST_BYTES", "0")
+    monkeypatch.setenv("SUTRA_PROMPT_MIN_MESSAGE_BYTES", "64")
+    monkeypatch.setenv("SUTRA_PROMPT_MIN_SAVING_PERCENT", "0")
+    fenced = "```\nkeep   this  spacing\n    indented   line\n```"
+    prose_lines = "\n".join(
+        f"Note that you should inspect component_{i} in order to confirm behavior "
+        f"at this point in time."
+        for i in range(30)
+    )
+    system = prose_lines + "\n" + fenced + "\n" + prose_lines
+    decision = hybrid.optimize_request(
+        {"model": "m", "system": system,
+         "messages": [{"role": "user", "content": "task"}]},
+        cfg=config.resolve(), min_saving_percent=0)
+    assert decision.changed
+    assert fenced in decision.request["system"]
+    assert decision.request["system"].split(fenced, 1)[0] != prose_lines

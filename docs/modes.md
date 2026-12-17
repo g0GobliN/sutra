@@ -299,13 +299,13 @@ which is the only way those numbers should be quoted.
 
 ## Request-wide hybrid optimizer
 
-Active modes also run the request-wide hybrid controller (`hybrid.py`) on outbound requests at the seams that expose them: Hermes `llm_request`, the HTTP proxy, the `sutra optimize-request` CLI command, and the OpenCode `spoken_texts` extension. It composes the existing recoverable tool-result trimming with deterministic, preserve-gated prose compaction of system/developer instructions, tool description strings (schemas unchanged), older assistant messages, memory entries and conditional policy guidance. `off` disables it and leaves requests byte-identical; legacy `SUTRA_SEARCH` installs keep it disabled.
+Active modes also run the request-wide hybrid controller (`hybrid.py`) on outbound requests at the seams that expose them: Hermes `llm_request`, the HTTP proxy, the `sutra optimize-request` CLI command, and the opt-in OpenCode `spoken_texts` extension (`SUTRA_OPENCODE_SPOKEN_TEXT=1`). It composes the existing recoverable tool-result trimming with deterministic, preserve-gated prose compaction of system/developer instructions, tool description strings (schemas unchanged), older assistant messages, memory entries and conditional policy guidance. `off` disables it and leaves requests byte-identical; legacy `SUTRA_SEARCH` installs keep it disabled.
 
-| Mode | Hybrid pressure | Min layer ratio | Min layer bytes | History min bytes | Preview head/tail | Cache guard | Policy injection |
-|---|---|---:|---:|---:|---|---|---|
-| `off` | disabled | — | — | — | — | — | — |
-| `balanced` | instructions, tool_catalog, assistant_history, memory, policy | 5% | 64 B | 4,096 B | 768 / 384 | yes | explicit benefit only |
-| `aggressive` | same layers | 2% | 32 B | 1,024 B | 512 / 256 | yes | explicit benefit only |
-| `beast` | same layers | 0% | 16 B | 512 B | 320 / 160 | yes | explicit benefit only |
+| Mode | Hybrid pressure | Min layer ratio | Min layer bytes | Max rounds | History min bytes | Preview head/tail | Cache guard | Policy injection |
+|---|---|---:|---:|---:|---:|---|---|---|
+| `off` | disabled | — | — | — | — | — | — | — |
+| `balanced` | instructions, tool_catalog, assistant_history, memory, policy | 5% | 64 B | 5 | 4,096 B | 768 / 384 | yes | explicit benefit only |
+| `aggressive` | same layers | 2% | 32 B | 5 | 1,024 B | 512 / 256 | yes | explicit benefit only |
+| `beast` | same layers | 0% | 16 B | 5 | 512 B | 320 / 160 | yes | explicit benefit only |
 
-The controller uses relative weighted token costs (not currency prices) over uncached input, cached input, cache writes, output, restores and retries, charges a cache-invalidation penalty to candidates that move a cached prefix, and reports combined savings as the actual baseline-to-final delta rather than adding isolated percentages. Every layer is preserve-gated or recoverable; user messages, patches, JSON shapes and tool schemas are immutable. See [hybrid-optimizer-design.md](hybrid-optimizer-design.md), [research/hybrid-cost-optimizer.md](research/hybrid-cost-optimizer.md) and [ADR 0003](adr/0003-hybrid-cost-optimizer.md).
+The controller uses relative weighted token costs (not currency prices) over uncached input, cached input, cache writes, output, restores and retries, charges a cache-invalidation penalty to candidates that move a cached prefix, and reports combined savings as the actual baseline-to-final delta rather than adding isolated percentages. Each active mode sets `max_rounds` to 5 so all five configured layers fit within the configured bound in one call, and each layer applies at most once so a second pass is idempotent. A final combined check refuses any candidate whose weighted objective (input cost plus cache penalty minus explicit output benefit) does not beat the baseline. Every layer is preserve-gated or recoverable; user messages, patches, JSON shapes and tool schemas are immutable. See [hybrid-optimizer-design.md](hybrid-optimizer-design.md), [research/hybrid-cost-optimizer.md](research/hybrid-cost-optimizer.md) and [ADR 0003](adr/0003-hybrid-cost-optimizer.md).

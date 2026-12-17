@@ -158,7 +158,7 @@ Three seams reach `prompt.prepare` or `prompt.prepare_structured`:
 
 ### 4.3 Policy path (Hermes-only; effect unmeasured)
 
-`policy.py` provides guidance only via Hermes `register_system_prompt_section`: 378 tokens balanced, 470 aggressive per turn (`docs/agent-policy.md`). Live behavioral effect is unmeasured; the cost report records prompt cost and credits no avoided output (`docs/phase2-hermes-cost-report.md`). `language.compress_tool_description` exists and is tested, but is unused in production.
+`policy.py` provides guidance only via Hermes `register_system_prompt_section`: 406 tokens balanced, 498 aggressive per turn (`docs/agent-policy.md`). Live behavioral effect is unmeasured; the cost report records prompt cost and credits no avoided output (`docs/phase2-hermes-cost-report.md`). `language.compress_tool_description` exists and is tested, but is unused in production.
 
 ### 4.4 Context, repository map, cache, replay, cost
 
@@ -207,11 +207,11 @@ Modes change pressure in `HybridPolicy`, never hard gates. This table governs th
 | Mode | Hybrid stage | Min history unit (B) | Keep-last | Min expected net saving | Cache guard | Max rounds | Policy level |
 |---|---|---:|---:|---:|---|---:|---|
 | `off` | Disabled; byte-identical request | — | — | — | — | 0 | off |
-| `balanced` | Layers a, b, e, f, g; c/d only if guard passes | 4,096 | 6 | 5% | Strict: reject cached-prefix rewrite without payback | 2 | balanced |
-| `aggressive` | All layers under gates | 1,024 | 5 | 2% | Explicit penalty; positive net only | 3 | aggressive |
-| `beast` | All layers; lowest thresholds | 512 | 4 | 0% | Penalty applied; positive net only | 4 | aggressive |
+| `balanced` | Layers a, b, e, f, g; c/d only if guard passes | 4,096 | 6 | 5% | Strict: reject cached-prefix rewrite without payback | 5 | balanced |
+| `aggressive` | All layers under gates | 1,024 | 5 | 2% | Explicit penalty; positive net only | 5 | aggressive |
+| `beast` | All layers; lowest thresholds | 512 | 4 | 0% | Penalty applied; positive net only | 5 | aggressive |
 
-Current request caps are 8,192/1,024/512, keep-last 6/5/4, floors 25/10/0% (`mode_policy.py`). The balanced hybrid row acts more readily on history because the explicit cache penalty replaces part of the blunt floor; safety is an evaluation question, not an assumption. No "greedy" mode exists.
+Current request caps are 8,192/1,024/512, keep-last 6/5/4, floors 25/10/0% (`mode_policy.py`). Each active mode sets `max_rounds` to 5 so all five configured layers can fit within the configured bound in one call; lowering `max_rounds` strictly bounds greedy applications, while the controller applies each layer at most once for idempotence. The balanced hybrid row acts more readily on history because the explicit cache penalty replaces part of the blunt floor; safety is an evaluation question, not an assumption. No "greedy" mode exists.
 
 ### 5.4 Weighted cost model and greedy selection
 
@@ -245,7 +245,7 @@ where \(\hat{O}\) expected output tokens, \(\hat{\rho}\) expected output-saving 
 
 - Layer b trims 3,000 uncached trailing tokens without touching the prefix: net \(3{,}000\) accepted; cost 10,000.
 - Layer c rewrites 2,000 cached prefix tokens into 700, invalidating the cached prefix: premium \(2{,}000(1.25-0.1)=2{,}300\), new 700 tokens written at 1.25 = 875 versus 200 read before; single-request saving is far smaller than the premium, so strict guards reject it. Over \(H\) future turns, savings ≈ \(1{,}300\times0.1\times H\) against a premium near \(1{,}700(1.25-0.1)\); payback needs roughly 15+ stable-prefix turns.
-- Layer g adds 470 cached tokens (cost 47) to cut expected output by 1,500 tokens at confidence 0.5: \(1{,}500(0.5)-47=703>0\). At \(q=0.1\): \(150-47=103>0\); at \(q=0.02\): \(30-47<0\), rejected. Policy becomes auditable rather than always-on.
+- Layer g adds 498 cached tokens (cost 49.8) to cut expected output by 1,500 tokens at confidence 0.5: \(1{,}500(0.5)-49.8=700.2>0\). At \(q=0.1\): \(150-49.8=100.2>0\); at \(q=0.02\): \(30-49.8<0\), rejected. Policy becomes auditable rather than always-on.
 - Marker/restore check: a preview removing 1,000 tokens with a 60-token marker and 0.2 expected restores at \(\omega_r=5\) nets \(1{,}000-60-0.2(5)=939\); a 0.6 restore probability lowers it accordingly.
 
 **Overlap:** compressing a result 40% (a) then trimming 20% of the remainder (b) yields 52% combined, not 60%; the controller reports the measured 52%.
@@ -309,7 +309,7 @@ Paired runs on the same task, model, provider settings, and seed where applicabl
 
 - No live provider saving is claimed for the proposed controller, instruction/catalog layers, assistant-history layer, memory layer, or policy layer.
 - Instruction compaction is not claimed to preserve model behavior; protected spans guard facts, not semantic sufficiency.
-- The existing Hermes policy's 378/470 tokens are not claimed to produce behavioral benefit; that is unmeasured.
+- The existing Hermes policy's 406/498 tokens are not claimed to produce behavioral benefit; that is unmeasured.
 - The 4.1% / 6.8% / 13.3% replay figures are byte shares on replayed histories, not live savings forecasts.
 
 ---
@@ -334,18 +334,18 @@ Paired runs on the same task, model, provider settings, and seed where applicabl
 
 ## 7.1 Implementation status and offline validation (2026-12-17)
 
-The hybrid controller is implemented in `hybrid.py` with `prose.py`, a frozen `HybridPolicy` in `mode_policy.py`, extended `prompt.Decision` report fields, and host integration in Hermes `llm_request`, the HTTP proxy, the explicit `sutra optimize-request` CLI command, and an additive OpenCode `spoken_texts` protocol extension. `prompt.prepare` defaults are unchanged. The policy text was compacted and extended with terse-output and minimal-code guidance; its measured prompt cost is 392 tokens (balanced) and 484 tokens (aggressive) per turn, and live behavioural effect remains unmeasured.
+The hybrid controller is implemented in `hybrid.py` with `prose.py`, a frozen `HybridPolicy` in `mode_policy.py`, extended `prompt.Decision` report fields, and host integration in Hermes `llm_request`, the HTTP proxy, the explicit `sutra optimize-request` CLI command, and an additive OpenCode `spoken_texts` protocol extension that is opt-in via `SUTRA_OPENCODE_SPOKEN_TEXT=1`. `prompt.prepare` defaults are unchanged. The policy text was compacted and extended with terse-output and minimal-code guidance; its measured prompt cost is 406 tokens (balanced) and 498 tokens (aggressive) per turn, and live behavioural effect remains unmeasured.
 
 `bench/hybrid_stack.py` runs one deterministic synthetic provider request (verbose unique instructions, a tool catalog with an unchanged JSON schema, older assistant messages including a fenced code block, a marked old tool result, memory entries, and a protected user task) through every mode with a fresh local store. Token counts use `o200k_base`; these are offline measurements, not provider bills or live task results.
 
 | Mode | Bytes before -> after | Byte cut | `o200k_base` tokens before -> after | Token cut | Applied layers | Marker recovery | Contracts |
 |---|---:|---:|---:|---:|---|---|---|
 | off | 73,653 -> 73,653 | 0.0% | 15,625 -> 15,625 | 0.0% | none | 0/0 | all unchanged |
-| balanced | 68,848 -> 18,276 | 73.5% | 15,625 -> 4,959 | 68.3% | assistant_history, instructions, memory | 1/1 exact | user task, schema and fence intact |
-| aggressive | 68,848 -> 17,830 | 74.1% | 15,625 -> 4,806 | 69.2% | assistant_history, instructions, memory, tool_catalog | 1/1 exact | user task, schema and fence intact |
-| beast | 68,848 -> 17,542 | 74.5% | 15,625 -> 4,750 | 69.6% | assistant_history, instructions, memory, tool_catalog | 1/1 exact | user task, schema and fence intact |
+| balanced | 73,653 -> 21,717 | 70.5% | 15,625 -> 4,959 | 68.3% | assistant_history, instructions, memory | 1/1 exact | user task, schema and fence intact |
+| aggressive | 73,653 -> 20,970 | 71.5% | 15,625 -> 4,806 | 69.2% | assistant_history, instructions, memory, tool_catalog | 1/1 exact | user task, schema and fence intact |
+| beast | 73,653 -> 20,678 | 71.9% | 15,625 -> 4,750 | 69.6% | assistant_history, instructions, memory, tool_catalog | 1/1 exact | user task, schema and fence intact |
 
-The combined saving is measured as the actual baseline-to-final delta, not the sum of isolated layer percentages; per-layer deltas are reported separately by the benchmark. These numbers are synthetic and offline: they show that implementing the request-wide layers can move total-prompt token savings well beyond the tool-result-only share on a prompt dominated by fixed instructions and history. They do not prove live task correctness, provider cache behaviour, or billing savings; those require the paired live protocol in Section 6.3. Implementation limits: memory entries are prose-compacted without recoverable elision, assistant-history recoverable elision is skipped when a code fence is present, and only hosts that expose a full request or the additive spoken-text extension can reach the relevant layers.
+The combined saving is measured as the actual baseline-to-final delta, not the sum of isolated layer percentages; per-layer deltas are reported separately by the benchmark. These numbers are synthetic and offline: they show that implementing the request-wide layers can move total-prompt token savings well beyond the tool-result-only share on a prompt dominated by fixed instructions and history. They do not prove live task correctness, provider cache behaviour, or billing savings; those require the paired live protocol in Section 6.3. Implementation limits: memory entries are prose-compacted without recoverable elision, assistant-history recoverable elision is skipped when a code fence is present, and only hosts that expose a full request or the opt-in spoken-text extension (`SUTRA_OPENCODE_SPOKEN_TEXT=1`) can reach the relevant layers.
 
 ---
 
@@ -359,7 +359,7 @@ All URLs accessed 2026-12-16 unless noted.
 - `docs/benchmark.md` — offline fixtures, session-replay figures, method.
 - `docs/optimization-model.md` — SPC/SROF/SEOF/SACE/SMESP model.
 - `docs/modes.md` — mode semantics.
-- `docs/agent-policy.md` — Hermes policy section, 378/470-token costs, effect caveat.
+- `docs/agent-policy.md` — Hermes policy section, 406/498-token costs, effect caveat.
 - `docs/phase2-hermes-cost-report.md` — policy prompt cost, live cost unavailable.
 - `docs/cache.md` — cache layers and invalidation.
 - `docs/recovery.md` — store, markers, fail-closed restoration.

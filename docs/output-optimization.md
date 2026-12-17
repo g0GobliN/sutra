@@ -29,8 +29,8 @@ answer.
 ## Optional, cost-gated behavioral guidance
 
 Active modes include bounded terse-output and minimal-code guidance in the
-agent policy (`policy.py`, Hermes frozen session section; measured 392 tokens
-balanced / 484 aggressive per turn). The request-wide hybrid controller can
+agent policy (`policy.py`, Hermes frozen session section; measured 406 tokens
+balanced / 498 aggressive per turn). The request-wide hybrid controller can
 also insert that policy only when the caller supplies an expected-output
 benefit or explicitly enables injection; the benefit is charged against the
 added input/cache cost and the layer is rejected when net-negative. `off`

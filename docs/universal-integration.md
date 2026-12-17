@@ -58,8 +58,8 @@ configuration; the binding answers only the balanced default and declines
 anything else to `sutra compress` in a short-lived Python subprocess. It
 registers `sutra_restore` using the host tool-context session, and also
 declares `experimental.chat.messages.transform`, which sends `part.state.output`
-strings together with message order, roles and spoken text to `sutra
-shorten-results`; that command applies the same keep-last, request-size,
+strings together with message order and roles to `sutra shorten-results`
+(spoken text is included only when `SUTRA_OPENCODE_SPOKEN_TEXT=1`); that command applies the same keep-last, request-size,
 savings-floor, citation/dependency and duplicate policy as Hermes (contract
 tested in `tests/test_opencode_request_stage.py`, including parity with
 `prompt.prepare`, not yet live-session verified). The generated module exports a

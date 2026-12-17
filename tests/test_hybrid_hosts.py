@@ -5,8 +5,6 @@ from __future__ import annotations
 import io
 import json
 
-import pytest
-
 from conftest import load_plugin, plugin_module
 
 load_plugin()
@@ -89,6 +87,10 @@ def test_cli_optimize_request_round_trip(tmp_path, monkeypatch, capsys):
     assert report["request"]["tools"][0]["function"]["parameters"] == \
         request["tools"][0]["function"]["parameters"]
     assert report["layers"]
+    assert report["tokenizer"]
+    assert report["weights"]
+    assert len(report["baseline_sha256"]) == 64
+    assert report["restores"] == 0 and report["retries"] == 0
 
     monkeypatch.setenv("SUTRA_MODE", "off")
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(request)))

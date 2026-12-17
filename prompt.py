@@ -109,6 +109,13 @@ class Decision:
     weighted_before: float = 0.0
     weighted_after: float = 0.0
     layers: list[dict[str, object]] = field(default_factory=list)
+    tokenizer: str = ""
+    weights: dict[str, float] = field(default_factory=dict)
+    baseline_sha256: str = ""
+    output_benefit: float = 0.0
+    cache_penalty: float = 0.0
+    restores: int = 0
+    retries: int = 0
 
     @property
     def changed(self) -> bool:
@@ -120,7 +127,12 @@ class Decision:
 
     @property
     def saved_weighted(self) -> float:
-        return max(0.0, self.weighted_before - self.weighted_after)
+        return self.weighted_before - self.weighted_after
+
+    @property
+    def net_weighted_saving(self) -> float:
+        return (self.weighted_before - self.weighted_after
+                + self.output_benefit - self.cache_penalty)
 
     @property
     def saved_bytes(self) -> int:

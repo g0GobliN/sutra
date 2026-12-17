@@ -117,7 +117,7 @@ unless the caller supplies `Pricing` and requests currency accounting through
   share of the layer's evaluated bytes/tokens (0.0 accepts any positive saving)
 - `min_layer_bytes: int = 64` — minimum absolute saving before a layer is worth
   a rewrite
-- `max_rounds: int = 2` — maximum greedy iterations per request
+- `max_rounds: int = 5` — maximum greedy iterations per request; each active mode sets 5 so all five layers fit within the bound and each layer still applies at most once for idempotence
 - `max_history_messages: int = 8` — maximum older assistant messages evaluated
   (also the item bound for memory entries)
 - `history_min_bytes: int = 4096` — assistant message size floor
@@ -131,9 +131,9 @@ unless the caller supplies `Pricing` and requests currency accounting through
 | Mode | Layers | Min ratio | Min bytes | Max rounds | Max history msgs | History min bytes | Preview head/tail | Cache guard | Policy inject |
 |---|---|---:|---:|---:|---:|---:|---|---|---|
 | `off` | disabled | n/a | n/a | 0 | 0 | n/a | n/a | n/a | n/a |
-| `balanced` | instructions, tool_catalog, assistant_history, memory, policy (plus tool_results through `prompt.prepare`) | 0.05 | 64 | 2 | 8 | 4096 | 768 / 384 | true | false |
-| `aggressive` | same | 0.02 | 32 | 3 | 24 | 1024 | 512 / 256 | true | false |
-| `beast` | same | 0.0 | 16 | 4 | 64 | 512 | 320 / 160 | true | false |
+| `balanced` | instructions, tool_catalog, assistant_history, memory, policy (plus tool_results through `prompt.prepare`) | 0.05 | 64 | 5 | 8 | 4096 | 768 / 384 | true | false |
+| `aggressive` | same | 0.02 | 32 | 5 | 24 | 1024 | 512 / 256 | true | false |
+| `beast` | same | 0.0 | 16 | 5 | 64 | 512 | 320 / 160 | true | false |
 
 `off` has `enabled=False` and an empty layer tuple. `legacy_policy()` also
 returns `HybridPolicy(enabled=False)` so existing `SUTRA_SEARCH` installations
@@ -216,7 +216,7 @@ retention leaves the entry byte-identical.
 ### 5.6 Policy guidance
 
 The existing `policy.py` section is Hermes-only, bounded to 4,000 characters,
-and measures 378 tokens in balanced and 470 in aggressive per turn; its live
+and measures 406 tokens in balanced and 498 in aggressive per turn; its live
 behavioral effect is unmeasured. The hybrid layer never duplicates a host-frozen
 section. Without one and with `policy_inject` true, it inserts terse-output and
 minimal-code (YAGNI) guidance only when expected output benefit exceeds added
@@ -302,8 +302,11 @@ A layer is accepted only when its net weighted saving is positive and its
 thresholds pass (`saved_bytes >= min_layer_bytes` and the layer's saving share
 meets `min_layer_ratio`). After the greedy rounds finish, the combined
 candidate must still satisfy the existing `min_saving_percent` floor semantics
-(the same request-level saving-percentage measure used by `prompt.prepare`) and
-must have lower weighted cost than the baseline. If the final candidate fails
+(the same request-level saving-percentage measure over request text bytes used
+by `prompt.prepare`; a policy-only injection justified by its explicit net
+output benefit skips this input-byte floor) and must have a lower final weighted
+objective than the baseline, where the objective is final input cost minus
+applied output benefit plus applied cache-invalidation penalties. If the final candidate fails
 the floor or offers no net weighted benefit, the controller returns the
 original request unchanged with a reason and leaves the decision report
 describing the refusal. When the caller supplies `cost.Pricing`, dollar figures
@@ -377,7 +380,7 @@ Key details:
 | Hermes request middleware (`__init__.py:request_middleware`) | Full request dict | All six layers | Calls `prompt.prepare` for tool results, then the controller over the whole request. Existing `policy.py` registration stays per-session and host-frozen; the controller detects it and does not duplicate guidance. |
 | HTTP proxy (`proxy.py:rewrite_body`) | Full JSON on `/v1/messages` and `/chat/completions` | All six layers | Re-serializes the whole body compactly today; the candidate must serialize smaller than the original bytes or the original body is forwarded. Credentials, paths and responses stay untouched; errors fail open. |
 | CLI request stage (`sutra optimize-request`) | Full request JSON on stdin, optional session id | All six layers | Operator entry point with the same policy, report JSON and dry-run option; uses `config.resolve()` and the same retainer/store rules. |
-| OpenCode plugin (`experimental.chat.messages.transform` -> `sutra shorten-results` -> `prompt.prepare_structured`) | Message list with tool-result strings writable; spoken text is descriptor-only | `tool_results` today; optional spoken-text extension for older assistant and accessible system text | `collectRequestTargets` writes back only tool-result strings. Top-level system prompt and tool catalog are absent from the `messages.transform` payload, so those layers need the Hermes or proxy boundary. Extensions must preserve the existing shape and tests. |
+| OpenCode plugin (`experimental.chat.messages.transform` -> `sutra shorten-results` -> `prompt.prepare_structured`) | Message list with tool-result strings writable; spoken text is descriptor-only | `tool_results` today; optional spoken-text extension for older assistant and accessible system text | `collectRequestTargets` writes back only tool-result strings by default; writable system/developer/assistant spoken text is opt-in with `SUTRA_OPENCODE_SPOKEN_TEXT=1`. Top-level system prompt and tool catalog are absent from the `messages.transform` payload, so those layers need the Hermes or proxy boundary. Extensions must preserve the existing shape and tests. |
 | OpenClaw, DSH, Claude Code, Codex, MCP | Post-call result or pre-execute call hooks | Tool-result stage only until a full-request seam exists | No request-wide frame today; no request-level claim is made for them. |
 
 ## 9. Delivery plan
@@ -403,7 +406,7 @@ fields to `prompt.Decision` without changing existing fields or defaults.
 Wire the controller into Hermes `request_middleware`, proxy `rewrite_body`, and
 the new `sutra optimize-request` CLI command. Add policy text compaction and
 conditional policy guidance. Add an optional OpenCode spoken-text protocol
-extension only where it preserves the existing shape and tests; document that
+extension (opt-in via `SUTRA_OPENCODE_SPOKEN_TEXT=1`) only where it preserves the existing shape and tests; document that
 top-level system prompt and tool catalog need the Hermes or proxy boundary.
 Keep all byte-identity contracts in `tests/test_prompt.py` and
 `tests/test_policy.py` passing.
@@ -446,7 +449,7 @@ adapter paths.
 
 ### Implementation notes (2026-12-17)
 
-The shipped controller returns the extended `prompt.Decision` contract, applies each allowed layer at most once per call (so a second pass is a no-op while still clearing every positive layer the mode permits), skips recoverable assistant-history elision when a code fence is present, performs prose-only compaction for memory entries, and gates policy insertion on `inject_policy` or explicit expected-output benefit inputs. Measured offline benchmark details are in the companion research paper §7.1 and `bench/hybrid_stack.py`. Live behavioural and billing effects remain unmeasured.
+The shipped controller returns the extended `prompt.Decision` contract, applies each allowed layer at most once per call (so a second pass is a no-op while still clearing every positive layer the mode permits), skips recoverable assistant-history elision when a code fence is present, performs prose-only compaction for memory entries, and gates policy insertion on `inject_policy` or explicit expected-output benefit inputs. Assistant-history retention is two-phase: evaluation uses a marker placeholder of the final marker length and the store write happens only after the candidate passes layer gates and the final savings floor, so unselected or floor-refused candidates create no store entries; a partial multi-message retention failure can leave only a bounded orphan entry in the store. Measured offline benchmark details are in the companion research paper §7.1 and `bench/hybrid_stack.py`. Live behavioural and billing effects remain unmeasured.
 
 ## 11. Risks, trade-offs and non-goals
 
@@ -458,7 +461,7 @@ The shipped controller returns the extended `prompt.Decision` contract, applies 
 - **Prose quality is not semantically proven.** Compaction is deterministic and
   span-checked, but live effect is unmeasured; protected spans and ambiguity
   favor the original.
-- **Policy guidance can be net-negative.** The measured 378/470-token per-turn
+- **Policy guidance can be net-negative.** The measured 406/498-token per-turn
   cost is charged against expected output benefit; injection is opt-in.
 - **Measurement complexity.** Whole-request serialization and tokenization per
   candidate add bounded overhead; round limits bound it and whole-request

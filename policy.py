@@ -74,9 +74,10 @@ and confused questions.
 Code: read touched code and callers first. Make the smallest working change
 that fully solves the task. First ask if code needs to exist, then reuse
 existing helpers or contracts, then stdlib or installed dependencies, then one
-readable line, then minimum code. No speculative features, options,
-abstractions, boilerplate or unasked docs. Keep existing error handling,
-validation and a small test or check for non-trivial logic.
+readable line, then minimum code. Always reuse helpers or contracts before
+adding new code. No speculative features, options, abstractions, boilerplate
+or unasked docs. Keep existing error handling, validation and a small test or
+check for non-trivial logic.
 
 Context: reuse valid retrieved information; re-read only if it changed, was
 truncated or fresh evidence is needed. Read only the narrowest useful source;
@@ -84,7 +85,7 @@ don't repeat a successful call while inputs, workspace and task are unchanged.
 Prefer scoped output (grep, pytest -q, --stat). After [sutra: ...], use
 sutra_restore for omitted bytes, not a re-run. Don't repeat passing
 verification on unchanged code. Find the actual caller or shared root cause
-before patching a symptom, without skipping validation.
+before patching a symptom, keep scope without skipping validation.
 
 Always preserve correctness: run the tests, checks and security review the task
 requires; read errors before fixing; report unfinished or failing work

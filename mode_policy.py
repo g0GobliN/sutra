@@ -74,7 +74,7 @@ class HybridPolicy:
     layers: tuple[str, ...] = ()
     min_layer_ratio: float = 0.05
     min_layer_bytes: int = 64
-    max_rounds: int = 2
+    max_rounds: int = 5
     max_history_messages: int = 8
     history_min_bytes: int = 4096
     preview_head: int = 768
@@ -177,19 +177,19 @@ _OFF_REQUEST = RequestStagePolicy(
 _HYBRID_BALANCED = HybridPolicy(
     enabled=True,
     layers=("instructions", "tool_catalog", "assistant_history", "memory", "policy"),
-    min_layer_ratio=0.05, min_layer_bytes=64, max_rounds=2,
+    min_layer_ratio=0.05, min_layer_bytes=64, max_rounds=5,
     max_history_messages=8, history_min_bytes=4096,
     preview_head=768, preview_tail=384, cache_guard=True, policy_inject=False)
 _HYBRID_AGGRESSIVE = HybridPolicy(
     enabled=True,
     layers=("instructions", "tool_catalog", "assistant_history", "memory", "policy"),
-    min_layer_ratio=0.02, min_layer_bytes=32, max_rounds=3,
+    min_layer_ratio=0.02, min_layer_bytes=32, max_rounds=5,
     max_history_messages=24, history_min_bytes=1024,
     preview_head=512, preview_tail=256, cache_guard=True, policy_inject=False)
 _HYBRID_BEAST = HybridPolicy(
     enabled=True,
     layers=("instructions", "tool_catalog", "assistant_history", "memory", "policy"),
-    min_layer_ratio=0.0, min_layer_bytes=16, max_rounds=4,
+    min_layer_ratio=0.0, min_layer_bytes=16, max_rounds=5,
     max_history_messages=64, history_min_bytes=512,
     preview_head=320, preview_tail=160, cache_guard=True, policy_inject=False)
 

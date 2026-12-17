@@ -34,9 +34,8 @@ _FILLERS = (
 
 
 def _squeeze(text: str) -> str:
-    text = re.sub(r"[ \t]{2,}", " ", text)
-    text = re.sub(r"\n{3,}", "\n\n", text)
-    return text
+    """Collapse horizontal whitespace in one unprotected prose line."""
+    return re.sub(r"[ \t]{2,}", " ", text)
 
 
 def _dedupe_sentences(text: str, *, min_len: int = _MIN_DUPLICATE_SENTENCE) -> str:
@@ -55,15 +54,23 @@ def _dedupe_sentences(text: str, *, min_len: int = _MIN_DUPLICATE_SENTENCE) -> s
     return " ".join(kept)
 
 
-def _dedupe_lines(lines: list[str]) -> list[str]:
+def _dedupe_prose_lines(lines: list[str], protected: list[bool]) -> list[str]:
+    """Drop only consecutive duplicate unprotected non-empty prose lines."""
     out: list[str] = []
     previous = None
-    for line in lines:
+    previous_prose = False
+    for line, is_protected in zip(lines, protected):
         key = line.strip()
-        if key and key == previous:
+        if is_protected or not key:
+            out.append(line)
+            previous = None
+            previous_prose = False
+            continue
+        if previous_prose and key == previous:
             continue
         out.append(line)
         previous = key
+        previous_prose = True
     return out
 
 
@@ -72,6 +79,8 @@ def _line_is_protected(line: str) -> bool:
     if not stripped:
         return True
     if stripped.startswith(_MARKER_PREFIX) or stripped[:3] in _FENCE:
+        return True
+    if stripped.startswith(">"):
         return True
     return any(hint in line for hint in _CODE_HINTS)
 
@@ -114,6 +123,7 @@ def compact_text(text: str, *, level: str = "balanced") -> str:
         return text
     try:
         lines: list[str] = []
+        protected: list[bool] = []
         fence: str | None = None
         for line in text.split("\n"):
             stripped = line.strip()
@@ -121,15 +131,21 @@ def compact_text(text: str, *, level: str = "balanced") -> str:
             if fence is None and marker in _FENCE:
                 fence = marker
                 lines.append(line)
+                protected.append(True)
                 continue
             if fence is not None:
                 lines.append(line)
+                protected.append(True)
                 if stripped.startswith(fence):
                     fence = None
                 continue
+            if _line_is_protected(line):
+                lines.append(line)
+                protected.append(True)
+                continue
             lines.append(terse_line(line, level=level))
-        candidate = "\n".join(_dedupe_lines(lines))
-        candidate = _squeeze(candidate)
+            protected.append(False)
+        candidate = "\n".join(_dedupe_prose_lines(lines, protected))
         if not candidate or candidate == text:
             return text
         if len(candidate.encode("utf-8")) >= len(text.encode("utf-8")):
@@ -152,6 +168,7 @@ def compact_tool_description(text: str, *, level: str = "balanced") -> str:
         return text
     try:
         lines: list[str] = []
+        protected: list[bool] = []
         fence: str | None = None
         for line in text.split("\n"):
             stripped = line.strip()
@@ -159,22 +176,28 @@ def compact_tool_description(text: str, *, level: str = "balanced") -> str:
             if fence is None and marker in _FENCE:
                 fence = marker
                 lines.append(line)
+                protected.append(True)
                 continue
             if fence is not None:
                 lines.append(line)
+                protected.append(True)
                 if stripped.startswith(fence):
                     fence = None
                 continue
-            if any(hint in line for hint in ("${", "{{", "}}")) or "`" in line:
+            if _line_is_protected(line):
                 lines.append(line)
+                protected.append(True)
                 continue
-            out = language.compress_tool_description(line, ) if hasattr(language, "compress_tool_description") else line
-            if "`" in line or any(hint in line for hint in ("${", "{{", "}}")):
-                lines.append(line)
+            out = (language.compress_tool_description(line)
+                   if hasattr(language, "compress_tool_description") else line)
+            if not isinstance(out, str) or not out:
+                out = line
+            if _line_is_protected(out):
+                lines.append(out)
             else:
-                lines.append(terse_line(out, level=level) if out else line)
-        candidate = "\n".join(_dedupe_lines(lines))
-        candidate = _squeeze(candidate)
+                lines.append(terse_line(out, level=level))
+            protected.append(False)
+        candidate = "\n".join(_dedupe_prose_lines(lines, protected))
         if not candidate or candidate == text:
             return text
         if len(candidate.encode("utf-8")) >= len(text.encode("utf-8")):
