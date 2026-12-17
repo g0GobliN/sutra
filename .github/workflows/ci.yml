@@ -36,19 +36,35 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          classifier="scripts/classify_changes.py"
-          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ]; then
-            if git cat-file -e "$BASE_SHA:scripts/classify_changes.py" 2>/dev/null; then
-              classifier="$RUNNER_TEMP/classify_changes.py"
-              git show "$BASE_SHA:scripts/classify_changes.py" > "$classifier"
-            fi
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "deps=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
-          python3 "$classifier" \
-            --event "$EVENT_NAME" \
-            --base "$BASE_SHA" \
-            --head "$HEAD_SHA" \
-            --root "$GITHUB_WORKSPACE" \
-            --github-output "$GITHUB_OUTPUT"
+          if [ -z "$BASE_SHA" ] || [ -z "$HEAD_SHA" ]; then
+            echo "warning: missing base or head commit; full run"
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "deps=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git cat-file -e "$BASE_SHA:scripts/classify_changes.py" 2>/dev/null; then
+            git show "$BASE_SHA:scripts/classify_changes.py" > "$RUNNER_TEMP/classify_changes.py"
+            python3 "$RUNNER_TEMP/classify_changes.py" \
+              --event "$EVENT_NAME" \
+              --base "$BASE_SHA" \
+              --head "$HEAD_SHA" \
+              --root "$GITHUB_WORKSPACE" \
+              --github-output "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "warning: base commit has no change classifier; classifying inline"
+          echo "code=true" >> "$GITHUB_OUTPUT"
+          if git diff --name-only --no-renames "$BASE_SHA...$HEAD_SHA" \
+              | grep -Eq '(^|/)(pyproject\.toml|uv\.lock|Cargo\.toml|Cargo\.lock|package\.json|package-lock\.json|requirements[^/]*\.txt)$'; then
+            echo "deps=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "deps=false" >> "$GITHUB_OUTPUT"
+          fi
 
   test:
     needs: changes
