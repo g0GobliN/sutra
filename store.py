@@ -201,17 +201,20 @@ class Store:
                          | getattr(os, "O_BINARY", 0))
         except FileNotFoundError:
             return None
-        except OSError:
-            logger.debug("sutra: host retainer key unavailable")
+        except OSError as exc:
+            logger.warning("sutra: host retainer key could not be opened (%s)", exc)
             return None
         try:
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                logger.warning(
+                    "sutra: host retainer key is not a private regular file")
                 return None
             with os.fdopen(fd, "rb") as fh:
                 fd = -1
                 data = fh.read(_HOST_KEY_BYTES + 1)
-        except OSError:
+        except OSError as exc:
+            logger.warning("sutra: host retainer key could not be read (%s)", exc)
             return None
         finally:
             if fd != -1:
@@ -220,6 +223,9 @@ class Store:
                 except OSError:
                     pass
         if len(data) != _HOST_KEY_BYTES:
+            logger.warning(
+                "sutra: host retainer key has an invalid length (%d)",
+                len(data))
             return None
         return data
 
@@ -242,8 +248,10 @@ class Store:
                     self._write_atomic(path, key)
                 digest = hmac.new(key, payload, hashlib.sha256).hexdigest()
                 return "su_" + digest[:32]
-        except (OSError, StoreUnavailable):
-            logger.debug("sutra: could not derive a host retainer id")
+        except (OSError, StoreUnavailable) as exc:
+            logger.warning(
+                "sutra: could not derive a host retainer id (%s: %s)",
+                type(exc).__name__, exc)
             return None
 
     def _ensure_dir(self) -> None:
