@@ -1655,3 +1655,57 @@ def test_instruction_preview_pending_retain_deferred_until_floor(tmp_path,
     entry = handle.get(marker_id)
     assert entry.status == "ok"
     assert handle.read_bytes(entry.entry).decode("utf-8") == request["system"]
+
+
+def test_history_preview_preserves_long_existing_marker_lines_outside_fences():
+    import dataclasses
+    hp = mode_policy.MODE_POLICIES["balanced"].hybrid
+    wide_hp = dataclasses.replace(hp, preview_head=500, preview_tail=500)
+    new_marker = hybrid._reserved_marker(0)
+    old_id = "su_deadbeef0123456789abcdef01234567"
+    old_line = (
+        '[sutra: partial · ' + "m" * 210
+        + f' · id="{old_id}" · retrieve sutra_restore]')
+    assert len(old_line.encode()) > hybrid._CITED_WINDOW_BYTES
+    filler = "\n".join(
+        f"line {index} of older output to be trimmed" for index in range(60))
+    for profile in (hp, wide_hp):
+        for prefix, suffix in ((filler + "\n", "\n" + filler),
+                               (filler + "\n", "")):
+            text = prefix + old_line + suffix
+            preview = hybrid._history_preview(
+                text, profile, new_marker, later=f"use {old_id} now")
+            assert preview is not None
+            assert old_line in preview
+            assert f'id="{old_id}"' in preview
+            assert old_id in prompt._recovery_ids(preview)
+            assert prompt._recovery_ids(preview) >= {
+                old_id, next(iter(prompt._recovery_ids(new_marker)))}
+            assert preview.count(old_line) == 1
+            assert len(preview.encode("utf-8")) < len(text.encode("utf-8"))
+            assert "[sutra: line cut]" not in preview.splitlines()[
+                next(i for i, line in enumerate(preview.splitlines())
+                     if "retrieve sutra_restore" in line)]
+
+
+def test_excerpt_legacy_preview_preserves_existing_marker_lines():
+    hp = mode_policy.MODE_POLICIES["balanced"].hybrid
+    new_marker = hybrid._reserved_marker(0)
+    old_id = "su_deadbeef0123456789abcdef01234567"
+    old_line = (
+        '[sutra: partial · ' + "m" * 210
+        + f' · id="{old_id}" · retrieve sutra_restore]')
+    embedded = "output start " + old_line + " trailing context"
+    plain_line = ("result " + "x" * 240
+                  + " at src/plain/module.py " + "y" * 40)
+    preview_text = "\n".join([
+        hybrid._PREVIEW_NOTICE, plain_line, embedded, "tail", new_marker,
+    ])
+    result = hybrid._excerpt_legacy_preview(
+        preview_text, hp, later=f"inspect src/plain/module.py and {old_id}")
+    assert result is not None
+    assert embedded in result
+    assert old_line in result
+    assert old_id in prompt._recovery_ids(result)
+    assert "…" not in embedded
+    assert len(result.encode("utf-8")) < len(preview_text.encode("utf-8"))

@@ -1339,6 +1339,7 @@ def _preview_add_cited(selected: set[int], lines: list[str],
             continue
         if line_index in selected:
             if (seg < 0 and allow_excerpts
+                    and "[sutra:" not in lines[line_index]
                     and (force_excerpts
                          or _utf8_size(lines[line_index])
                          > _CITED_WINDOW_BYTES)):
@@ -1375,11 +1376,18 @@ def _preview_add_cited(selected: set[int], lines: list[str],
             cited_used += sizes[seg]
             used += cost
             continue
+        line = lines[line_index]
+        if _is_marker_line(line) or "[sutra:" in line:
+            line_bytes = _utf8_size(line)
+            if used + line_bytes + 1 > max_body:
+                return False
+            selected.add(line_index)
+            used += line_bytes + 1
+            continue
         if cited_count >= cited_max_lines:
             if allow_excerpts:
                 _collect_overflow(line_index)
             continue
-        line = lines[line_index]
         line_bytes = _utf8_size(line)
         available = max(0, max_body - used)
         if allow_excerpts:
@@ -1610,6 +1618,7 @@ def _preview_candidate(
                 and 'id="' in preview and prompt.NOTICE_PREFIX in preview
                 and all(marker in preview for marker in markers)
                 and _preview_fences_ok(preview)
+                and _marker_lines_preserved(text, preview)
                 and _cited_tokens_preserved(text, preview, cited_tokens)):
             return preview
     return None
@@ -1637,6 +1646,7 @@ def _excerpt_legacy_preview(preview: str, hp, later: str,
     out: list[str] = []
     for index, line in enumerate(lines):
         if (index in cited and fence_of[index] < 0
+                and not _is_marker_line(line) and "[sutra:" not in line
                 and _utf8_size(line) > _CITED_WINDOW_BYTES):
             replacement = _cited_line_excerpt(
                 line, tokens,
@@ -1654,6 +1664,7 @@ def _excerpt_legacy_preview(preview: str, hp, later: str,
             and 'id="' in candidate and prompt.NOTICE_PREFIX in candidate
             and all(marker in candidate for marker in markers)
             and _preview_fences_ok(candidate)
+            and _marker_lines_preserved(preview, candidate)
             and _cited_tokens_preserved(preview, candidate, tokens)):
         return candidate
     return None
@@ -1727,6 +1738,7 @@ def _history_preview_markers(text: str, hp, markers: list[str], *,
                 or prompt.NOTICE_PREFIX not in candidate
                 or any(marker not in candidate for marker in markers)
                 or not _preview_fences_ok(candidate)
+                or not _marker_lines_preserved(text, candidate)
                 or not _cited_tokens_preserved(text, candidate, cited_tokens)):
             continue
         valid.append(candidate)
@@ -1755,6 +1767,23 @@ def _history_preview(text: str, hp, marker: str, *, later: str = "",
 
 
 _MARKER_ID = re.compile(r'\bid=["\']?[A-Za-z0-9_-]{4,}')
+
+
+def _is_marker_line(line: str) -> bool:
+    return (isinstance(line, str) and "[sutra:" in line
+            and bool(_MARKER_ID.search(line)))
+
+
+def _marker_lines_preserved(original: str, preview: str) -> bool:
+    if not isinstance(original, str) or not isinstance(preview, str):
+        return False
+    for line in original.splitlines():
+        if _is_marker_line(line) and line not in preview:
+            return False
+    original_ids = prompt._recovery_ids(original)
+    if original_ids and not original_ids <= prompt._recovery_ids(preview):
+        return False
+    return True
 
 
 def _is_preview_text(text: str) -> bool:

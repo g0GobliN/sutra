@@ -463,26 +463,26 @@ def test_hybrid_profiles_include_tool_history_and_mode_thresholds():
             beast.extra_tool_max_messages) == (64, 128, 256)
     assert (balanced.extra_tool_preview_head,
             aggressive.extra_tool_preview_head,
-            beast.extra_tool_preview_head) == (96, 64, 48)
+            beast.extra_tool_preview_head) == (80, 64, 48)
     assert (balanced.extra_tool_preview_tail,
             aggressive.extra_tool_preview_tail,
-            beast.extra_tool_preview_tail) == (48, 32, 24)
+            beast.extra_tool_preview_tail) == (40, 32, 24)
     assert (balanced.cited_max_lines, aggressive.cited_max_lines,
             beast.cited_max_lines) == (24, 24, 32)
     assert (balanced.fence_keep_bytes, aggressive.fence_keep_bytes,
             beast.fence_keep_bytes) == (1024, 768, 512)
     assert (balanced.instruction_preview_head,
             aggressive.instruction_preview_head,
-            beast.instruction_preview_head) == (512, 512, 256)
+            beast.instruction_preview_head) == (384, 384, 256)
     assert (balanced.instruction_preview_tail,
             aggressive.instruction_preview_tail,
-            beast.instruction_preview_tail) == (256, 256, 128)
+            beast.instruction_preview_tail) == (192, 192, 128)
     assert (balanced.instruction_preview_directives,
             aggressive.instruction_preview_directives,
             beast.instruction_preview_directives) == (True, True, False)
     assert (balanced.instruction_preview_directive_bytes,
             aggressive.instruction_preview_directive_bytes,
-            beast.instruction_preview_directive_bytes) == (512, 512, 0)
+            beast.instruction_preview_directive_bytes) == (256, 256, 0)
     assert (balanced.instruction_preview_fence_bytes,
             aggressive.instruction_preview_fence_bytes,
             beast.instruction_preview_fence_bytes) == (256, 256, 256)
