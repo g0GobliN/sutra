@@ -333,9 +333,11 @@ provider usage they observed. While that prefix remains warm within
 `SUTRA_CACHE_TTL_SECONDS` and the raw request extends the same prefix, SUTRA
 replays the already-sent system, instructions, tools and messages byte-for-byte
 and optimizes only newly appended messages, even as older messages leave
-`keep_last`; a cold miss, TTL expiry, new session/model/provider, config/mode
-change or raw-prefix mismatch allows one full optimization pass and freezes the
-new output. The default `keep_last` windows (6/5/4) still govern how much new
+`keep_last`; the savings floor gates that appended suffix only, while the warm
+frozen prefix is replayed as-is because it already passed the floor and its
+bytes are unchanged; a cold miss, TTL expiry, new session/model/provider,
+config/mode change or raw-prefix mismatch allows one full optimization pass and
+freezes the new output. The default `keep_last` windows (6/5/4) still govern how much new
 content is compressed on first send; lowering `SUTRA_PROMPT_KEEP_LAST` (for
 example to `0`) is an explicit opt-in trade-off and is not the default without
 quality evaluation. See [cache.md](cache.md#cache-aware-request-state-in-memory).

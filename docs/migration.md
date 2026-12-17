@@ -31,9 +31,11 @@ migrated lazily on read/first write or with `Store.migrate_legacy()`: each is
 re-encrypted with a fresh nonce under the local keyring, preserving id,
 created_at, sha256, original_bytes, tool, session_id, callers and ownership.
 Migration runs data first and metadata last; a crash between the two is
-completed on the next access. If the key or crypto support is unavailable,
-legacy plaintext remains readable read-only while migration waits, but no new
-plaintext is written.
+completed on the next access. Key rewrap follows the same data-then-metadata
+order; a crash window is repaired on next access after full authentication
+under the record's header key and metadata bindings. If the key or crypto
+support is unavailable, legacy plaintext remains readable read-only while
+migration waits, but no new plaintext is written.
 
 The keyring lives at `sutra-store.key` beside the store directory by default
 (or `SUTRA_STORE_KEY_FILE`). Back it up separately if you want to keep old

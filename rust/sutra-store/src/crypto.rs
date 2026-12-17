@@ -10,6 +10,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use zeroize::Zeroize;
 
 pub const RECORD_MAGIC: &[u8; 8] = b"SUTRAENC";
 pub const RECORD_FORMAT: u8 = 1;
@@ -41,6 +42,14 @@ impl fmt::Debug for Keyring {
             .field("active_key_id", &self.active_key_id)
             .field("keys", &ids)
             .finish()
+    }
+}
+
+impl Drop for Keyring {
+    fn drop(&mut self) {
+        for key in self.keys.values_mut() {
+            key.zeroize();
+        }
     }
 }
 
@@ -153,9 +162,10 @@ pub fn parse_keyring(raw: &[u8]) -> Option<Keyring> {
         if !is_lower_hex(id, 16) {
             return None;
         }
-        let decoded = decode_hex(value.as_str()?, KEY_BYTES)?;
+        let mut decoded = decode_hex(value.as_str()?, KEY_BYTES)?;
         let mut key = [0u8; KEY_BYTES];
         key.copy_from_slice(&decoded);
+        decoded.zeroize();
         keys.insert(id.clone(), key);
     }
     if !keys.contains_key(active) {
@@ -237,7 +247,17 @@ fn ensure_parent(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn write_private_file(path: &Path, data: &[u8], sync: bool) -> io::Result<()> {
+fn write_private_file_impl<W, S>(
+    path: &Path,
+    data: &[u8],
+    sync: bool,
+    mut write: W,
+    mut sync_file: S,
+) -> io::Result<()>
+where
+    W: FnMut(&mut fs::File, &[u8]) -> io::Result<()>,
+    S: FnMut(&mut fs::File) -> io::Result<()>,
+{
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -246,16 +266,33 @@ fn write_private_file(path: &Path, data: &[u8], sync: bool) -> io::Result<()> {
         options.mode(0o600);
     }
     let mut file = options.open(path)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    let result = (|| -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+        }
+        write(&mut file, data)?;
+        if sync {
+            sync_file(&mut file)?;
+        }
+        Ok(())
+    })();
+    drop(file);
+    if result.is_err() {
+        let _ = fs::remove_file(path);
     }
-    file.write_all(data)?;
-    if sync {
-        file.sync_all()?;
-    }
-    Ok(())
+    result
+}
+
+fn write_private_file(path: &Path, data: &[u8], sync: bool) -> io::Result<()> {
+    write_private_file_impl(
+        path,
+        data,
+        sync,
+        |file, bytes| file.write_all(bytes),
+        |file| file.sync_all(),
+    )
 }
 
 fn temp_path(parent: &Path) -> PathBuf {
@@ -272,20 +309,51 @@ fn temp_path(parent: &Path) -> PathBuf {
     ))
 }
 
-/// Create a key file atomically; an existing file is never replaced.
-pub fn create_keyring_file(path: &Path, keyring: &Keyring) -> io::Result<()> {
+fn create_keyring_file_impl<W, L>(
+    path: &Path,
+    keyring: &Keyring,
+    mut write_file: W,
+    mut link_file: L,
+) -> io::Result<()>
+where
+    W: FnMut(&Path, &[u8], bool) -> io::Result<()>,
+    L: FnMut(&Path, &Path) -> io::Result<()>,
+{
     ensure_parent(path)?;
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let tmp = temp_path(parent);
-    let data = keyring_to_bytes(keyring);
-    write_private_file(&tmp, &data, true)?;
-    let publish = match fs::hard_link(&tmp, path) {
-        Ok(()) => Ok(()),
-        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Err(err),
-        Err(_) => write_private_file(path, &data, true),
-    };
-    let _ = fs::remove_file(&tmp);
-    publish
+    let mut data = keyring_to_bytes(keyring);
+    let result = (|| -> io::Result<()> {
+        if let Err(err) = write_file(&tmp, &data, true) {
+            let _ = fs::remove_file(&tmp);
+            return Err(err);
+        }
+        let publish = match link_file(&tmp, path) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Err(err),
+            Err(_) => match write_file(path, &data, true) {
+                Ok(()) => Ok(()),
+                Err(err) => {
+                    let _ = fs::remove_file(path);
+                    Err(err)
+                }
+            },
+        };
+        let _ = fs::remove_file(&tmp);
+        publish
+    })();
+    data.zeroize();
+    result
+}
+
+/// Create a key file atomically; an existing file is never replaced.
+pub fn create_keyring_file(path: &Path, keyring: &Keyring) -> io::Result<()> {
+    create_keyring_file_impl(
+        path,
+        keyring,
+        |file_path, data, sync| write_private_file(file_path, data, sync),
+        |tmp, target| fs::hard_link(tmp, target),
+    )
 }
 
 /// Atomically replace an already validated keyring (rotation).
@@ -293,12 +361,16 @@ pub fn replace_keyring_file(path: &Path, keyring: &Keyring) -> io::Result<()> {
     ensure_parent(path)?;
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let tmp = temp_path(parent);
-    let data = keyring_to_bytes(keyring);
-    write_private_file(&tmp, &data, true)?;
-    let result = fs::rename(&tmp, path);
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
+    let mut data = keyring_to_bytes(keyring);
+    let result = (|| -> io::Result<()> {
+        write_private_file(&tmp, &data, true)?;
+        let result = fs::rename(&tmp, path);
+        if result.is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+        result
+    })();
+    data.zeroize();
     result
 }
 
@@ -354,7 +426,9 @@ pub fn parse_header(blob: &[u8]) -> io::Result<([u8; RECORD_HEADER_BYTES], Strin
     Ok((header, key_id, nonce))
 }
 
-pub fn seal_with_nonce(
+/// Test-only known-answer helper; production callers use `seal` so every
+/// record gets a fresh random nonce.
+fn seal_with_nonce(
     plaintext: &[u8],
     entry_id: &str,
     original_bytes: u64,
@@ -536,6 +610,108 @@ mod tests {
         // An existing key is never replaced.
         let err = create_keyring_file(&path, &new_keyring().unwrap()).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_key_file_write_and_sync_cleanup() {
+        let dir = std::env::temp_dir().join(format!(
+            "sutra-crypto-fail-{}-{}",
+            std::process::id(),
+            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&dir).unwrap();
+        let partial = dir.join("partial");
+        let err = write_private_file_impl(
+            &partial,
+            b"secret key bytes",
+            true,
+            |file, _| {
+                file.write_all(b"part")?;
+                Err(io::Error::new(io::ErrorKind::Other, "write failed"))
+            },
+            |_| Ok(()),
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Other);
+        assert!(!partial.exists());
+
+        let partial_sync = dir.join("partial-sync");
+        let err = write_private_file_impl(
+            &partial_sync,
+            b"secret key bytes",
+            true,
+            |file, bytes| file.write_all(bytes),
+            |_| Err(io::Error::new(io::ErrorKind::Other, "sync failed")),
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Other);
+        assert!(!partial_sync.exists());
+
+        let ring = new_keyring().unwrap();
+        let target = dir.join("store.key");
+        create_keyring_file_impl(
+            &target,
+            &ring,
+            |path, data, sync| {
+                write_private_file_impl(
+                    path,
+                    data,
+                    sync,
+                    |file, _| {
+                        file.write_all(b"partial key")?;
+                        Err(io::Error::new(io::ErrorKind::Other, "write failed"))
+                    },
+                    |file| file.sync_all(),
+                )
+            },
+            |tmp, final_path| fs::hard_link(tmp, final_path),
+        )
+        .unwrap_err();
+        assert!(!target.exists());
+        let leftovers: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(".tmp-key-"))
+            .collect();
+        assert!(leftovers.is_empty(), "leftover temp key files: {leftovers:?}");
+
+        // Hard-link fallback writes the final path; a failed write removes the
+        // partial final file and the temp file.
+        let final_path = target.clone();
+        create_keyring_file_impl(
+            &target,
+            &ring,
+            move |path, data, sync| {
+                if path == final_path.as_path() {
+                    let mut options = OpenOptions::new();
+                    options.write(true).create_new(true);
+                    let mut file = options.open(path)?;
+                    file.write_all(b"partial final")?;
+                    return Err(io::Error::new(
+                        io::ErrorKind::Other,
+                        "final write failed",
+                    ));
+                }
+                write_private_file(path, data, sync)
+            },
+            |_tmp, _final_path| {
+                Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "no hard links",
+                ))
+            },
+        )
+        .unwrap_err();
+        assert!(!target.exists());
+        let leftovers: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(".tmp-key-"))
+            .collect();
+        assert!(leftovers.is_empty(), "leftover temp key files: {leftovers:?}");
         let _ = fs::remove_dir_all(&dir);
     }
 }

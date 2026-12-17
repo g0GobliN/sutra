@@ -45,8 +45,8 @@ compression.
 
 **The store can contain secrets**, because tool output does. Payloads are
 encrypted at rest with AES-256-GCM under a random 32-byte key in a local
-keyring file (`sutra-store.key` beside the store directory, `0600`, override
-`SUTRA_STORE_KEY_FILE`). A copied store directory or backup without the key
+keyring file (`sutra-store.key` beside the store directory, `0600` on POSIX,
+override `SUTRA_STORE_KEY_FILE`). A copied store directory or backup without the key
 files cannot be decrypted, and tampering with the ciphertext, header or AAD
 fails authentication. The protection is limited: the key is a local file, so
 any process running as the same OS user can read it, and a full-home or disk
@@ -62,12 +62,18 @@ compression still works.
 
 ## Protections in place
 
-- **Directory** `0700`, created if missing; a pre-existing directory is
-  tightened to `0700`. One owned by another user, a symlink, or a non-directory
-  is refused rather than used.
-- **Files** `0600`, created with `O_CREAT|O_EXCL` and opened with `O_NOFOLLOW`
-  — data *and* metadata, so a symlink planted at either path is not followed.
-  Temp files use `O_EXCL` and a random suffix.
+- **Directory** On POSIX, `0700` when created; a pre-existing loose directory
+  owned by the current user is tightened to `0700` where chmod is supported (an
+  owned directory on a filesystem without chmod stays usable). One owned by
+  another user, a symlink, or a non-directory is refused rather than used. On
+  Windows, mode/owner checks are not available and access relies on the user
+  profile's ACLs for the store path.
+- **Files** On POSIX, `0600`, created with `O_CREAT|O_EXCL` and opened with
+  `O_NOFOLLOW` — data *and* metadata, so a symlink planted at either path is not
+  followed; the lock file is opened with `O_NOFOLLOW` and must be a single-link
+  regular file owned by the current user. On Windows, symlink refusal uses
+  `lstat` regular-file checks and ACLs govern access. Temp files use `O_EXCL`
+  and a random suffix.
 - **Encryption** AES-256-GCM (PyCA `cryptography` in Python, RustCrypto
   `aes-gcm` in the native store) with a fresh random 12-byte nonce per write.
   The 32-byte record header and AAD bind the entry id, plaintext length and
@@ -77,11 +83,16 @@ compression still works.
   result. Keys are generated lazily only when the key file is absent and no
   encrypted entries exist, so a lost key never orphans old entries under a new
   key.
-- **Keyring** `0600`, single-link regular file owned by the current user,
-  opened `O_NOFOLLOW`, strict JSON schema (version 1, 16-hex key id, 32-byte
-  keys, at most 16 keys and 64 KiB). It is created atomically without
-  overwriting; an invalid or loose key file is refused and never regenerated.
-  Rotation keeps old keys so existing entries stay readable until `rewrap`.
+- **Keyring** On POSIX, `0600`, single-link regular file owned by the current
+  user, opened `O_NOFOLLOW`; on Windows the regular-file/link check and ACLs
+  apply. Strict JSON schema (version 1, 16-hex key id, 32-byte keys, at most 16
+  keys and 64 KiB). It is created atomically without overwriting and removes
+  its temp file (or partial final file on a no-hard-link filesystem) on any
+  write, fsync, link or rename failure; an invalid or loose key file is refused
+  and never regenerated. Rotation keeps old keys so existing entries stay
+  readable until `rewrap`; a crash between `rewrap`'s data and metadata writes
+  is repaired on next access only after the record authenticates under its
+  header key and matches the metadata id, length and plaintext SHA-256.
 - **Stats log** is opened with `O_NOFOLLOW` and only rotated when the path is a
   regular file, so a symlink at `sutra-stats.jsonl` cannot redirect an append
   into another file.
@@ -95,10 +106,13 @@ compression still works.
   untrusted claims; integrity is verified at the store/recovery boundary, and
   restore checks recorded session ownership.
 - **Atomicity**: temp file + `os.replace`. A crash leaves an orphan that is
-  pruned; a reader never sees a half-written entry. A failed metadata write
-  removes the data file it belongs to, so a failed write leaves nothing behind.
-  A size mismatch between metadata and data is treated as corruption and the
-  entry is deleted.
+  pruned; a reader never sees a half-written entry. A failed new-entry metadata
+  write removes the data file it belongs to, so a failed write leaves nothing
+  behind. A size mismatch between metadata and data is treated as corruption
+  and the entry is deleted. A rewrap crash window (data written under a valid
+  new key, metadata still naming the old retained key) is repaired under the
+  store lock only after full header/AAD/tag/plaintext-SHA verification;
+  unknown keys or tampered records are rejected without repairing metadata.
 - **Bounds**: 32 MiB per entry, 128 MiB total, 2,000 entries, 7-day TTL, and a
   bounded response (8 KiB default, 64 KiB hard cap). The count and byte quotas
   are checked on every write against per-process totals; the oldest-first sweep
@@ -109,7 +123,13 @@ compression still works.
   characters and 20 matches. No regular expressions, no unbounded scans, no
   command execution.
 - **Per-profile isolation**: the store lives under the active `HERMES_HOME`, so
-  profiles do not read each other's retained output.
+  profiles do not read each other's retained output. The in-memory provider
+  cache ledger is keyed by host, profile, store, upstream (proxy), provider,
+  model and session, and the frozen prefix is still gated by the exact raw
+  prefix hash. On the loopback proxy, session headers are client-supplied: a
+  local client that reuses another session's header can at most pollute that
+  row's warm/cold bookkeeping (no content is returned or disclosed); auth
+  headers are never read.
 - **Host-persisted output (Claude Code)**: a large Bash/PowerShell result may
   arrive as a preview plus a `persistedOutputPath`. The hook reads that path only
   when the tool is Bash/PowerShell, the path is an absolute `.txt` file directly
@@ -164,6 +184,15 @@ bytes only, never parses it as instructions, and never runs it.
   hardlink to a file the attacker already owns. The boundary is the private
   directory: a store or cache directory writable by another user is out of
   scope.
+- **Windows access control.** Owner, mode and link checks and `O_NOFOLLOW` are
+  POSIX guarantees; on Windows the store relies on the user profile's ACLs and
+  `lstat` regular-file checks, so do not place `SUTRA_STORE_DIR` in a directory
+  writable by other users.
+- **Memory lifetime.** Python key and plaintext bytes are immutable and are not
+  zeroized. The Rust native store zeroizes key arrays on drop and temporary
+  keyring byte buffers, but copies held by crypto libraries, the allocator,
+  core dumps or swap are outside SUTRA's control. There is no memory-locking or
+  process-isolation claim.
 - **Timing side channels** on the store are not addressed; local access is
   assumed.
 - **No per-caller audit trail.** Restores are counted by outcome in

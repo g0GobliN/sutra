@@ -19,6 +19,12 @@ for any reason the original bytes are forwarded instead, once.
 The proxy is opt-in and local by default: ``127.0.0.1`` only, because a proxy
 that accepts unauthenticated traffic on a public interface would be a worse
 problem than the one it solves.
+
+Session headers are client-supplied and the cache ledger is process memory
+keyed by host, profile, store, upstream, provider, model and session. A local
+client that reuses another session's header can at most pollute that row's
+warm/cold bookkeeping (no content crosses); it cannot replay another session's
+bytes because the raw-prefix hash still has to match the current request.
 """
 
 from __future__ import annotations
@@ -48,6 +54,18 @@ REWRITE_SUFFIXES = ("/v1/messages", "/chat/completions")
 def _rewritable(path: str) -> bool:
     """Whether a request path carries a conversation this package can shorten."""
     return path.endswith(REWRITE_SUFFIXES)
+
+def _ledger_namespace(cfg: Any, upstream: str) -> str:
+    """Scope ledger rows to this proxy process, profile, store and upstream."""
+    try:
+        profile = _config.hermes_home()
+    except Exception:
+        profile = ""
+    return _cache_state.ledger_namespace(
+        host="proxy", profile=str(profile or ""),
+        store=str(getattr(cfg, "store_dir", "") or ""),
+        upstream=str(upstream or ""))
+
 
 #: Headers that describe one hop rather than the message. They are recomputed
 #: (or dropped) instead of being copied, so the upstream sees a valid request.
@@ -208,13 +226,14 @@ def _observe(content_type: str, body: bytes, *,
             cache_context.get("provider", ""),
             cache_context.get("model", ""),
             cache_context.get("session_id", ""),
-            usage)
+            usage,
+            namespace=cache_context.get("namespace", ""))
 
 
 def rewrite_body(body: bytes, cfg: Any, retain: Callable[[str], str | None],
                  prepare: Callable[..., Any] = _prompt.prepare, *,
                  session_id: str = "", provider: str = "",
-                 ledger: Any = None) -> tuple[bytes, str | None]:
+                 ledger: Any = None, namespace: str = "") -> tuple[bytes, str | None]:
     """Return the body to forward and, if it changed, the reason it did.
 
     Every failure — undecodable JSON, an unexpected top-level shape, a store
@@ -236,7 +255,7 @@ def rewrite_body(body: bytes, cfg: Any, retain: Callable[[str], str | None],
     if (ledger is not None and session_id and model
             and getattr(cfg, "cache_ttl_seconds", 0) > 0):
         state = ledger.request_state(provider, model, session_id, request,
-                                     scope=scope)
+                                     scope=scope, namespace=namespace)
     try:
         if prepare is _prompt.prepare:
             from . import hybrid as _hybrid
@@ -283,7 +302,8 @@ def rewrite_body(body: bytes, cfg: Any, retain: Callable[[str], str | None],
     if ledger is not None and session_id and model:
         ledger.record_sent(
             provider, model, session_id, request, sent_request,
-            replayed=bool(state and state.matched), scope=scope)
+            replayed=bool(state and state.matched), scope=scope,
+            namespace=namespace)
     return new_body, reason
 
 
@@ -403,6 +423,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._cache_context = None
         session_id = _cache_state.session_from_headers(self.headers) if observe else ""
         provider = "anthropic" if path.endswith("/v1/messages") else "openai"
+        namespace = _ledger_namespace(self.config, self.upstream) if observe else ""
         if rewrite and observe:
             if session_id and self.cache_ledger is not None:
                 try:
@@ -418,11 +439,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         "provider": provider,
                         "model": model,
                         "session_id": session_id,
+                        "namespace": namespace,
                     }
             new_body, reason = rewrite_body(
                 body, self.config, self.retain,
                 session_id=session_id, provider=provider,
-                ledger=self.cache_ledger)
+                ledger=self.cache_ledger, namespace=namespace)
             if reason is not None:
                 body, rewritten = new_body, True
         try:

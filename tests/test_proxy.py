@@ -557,8 +557,11 @@ def test_session_header_freezes_prefix_and_response_usage_warms_the_ledger(pair)
         assert Upstream.seen[-1]["headers"]["x-opencode-session"] == \
             "proxy-session-1"
         ledger = pair["server"].cache_ledger
+        namespace = proxy._ledger_namespace(
+            pair["cfg"], pair["server"].RequestHandlerClass.upstream)
         assert len(ledger) == 1
-        entry = ledger.get("anthropic", "claude-test", "proxy-session-1")
+        entry = ledger.get("anthropic", "claude-test", "proxy-session-1",
+                           namespace=namespace)
         assert entry is not None and entry.frozen is not None
 
         second = json.loads(json.dumps(first))
@@ -585,7 +588,8 @@ def test_session_header_freezes_prefix_and_response_usage_warms_the_ledger(pair)
         sent1 = json.loads(Upstream.seen[-1]["body"].decode("utf-8"))
         prefix = len(sent0["messages"])
         assert sent1["messages"][:prefix] == sent0["messages"]
-        entry = ledger.get("anthropic", "claude-test", "proxy-session-1")
+        entry = ledger.get("anthropic", "claude-test", "proxy-session-1",
+                           namespace=namespace)
         assert entry is not None and entry.warm is True
         assert entry.cached_tokens == 900
 
@@ -596,6 +600,37 @@ def test_session_header_freezes_prefix_and_response_usage_warms_the_ledger(pair)
         assert len(ledger) == 0
     finally:
         Upstream.answer_payload = b'{"id": "msg_1", "type": "message"}'
+
+
+def test_spoofed_session_header_cannot_replay_another_sessions_content(pair):
+    headers = {"x-opencode-session": "shared-session"}
+    first = conversation()
+    first["messages"][0]["content"] = "UNIQUE-ALPHA-OWNER system"
+    first["messages"][1]["content"] = "UNIQUE-ALPHA-QUESTION"
+    status, _, _ = send(pair["port"], "/v1/messages",
+                        json.dumps(first).encode("utf-8"), headers=headers)
+    assert status == 200
+    sent_first = json.loads(Upstream.seen[-1]["body"].decode("utf-8"))
+    assert "UNIQUE-ALPHA-OWNER" in json.dumps(sent_first)
+
+    ledger = pair["server"].cache_ledger
+    namespace = proxy._ledger_namespace(
+        pair["cfg"], pair["server"].RequestHandlerClass.upstream)
+    other = conversation()
+    other["messages"][0]["content"] = "BETA-OTHER system"
+    other["messages"][1]["content"] = "BETA-OTHER-QUESTION"
+    # Reusing the header value cannot match another prefix; the raw-prefix
+    # hash is the content gate.
+    state = ledger.request_state("anthropic", "claude-test", "shared-session",
+                                 other, namespace=namespace)
+    assert state.matched is False and state.frozen_prefix is None
+
+    status, _, _ = send(pair["port"], "/v1/messages",
+                        json.dumps(other).encode("utf-8"), headers=headers)
+    assert status == 200
+    sent_second = Upstream.seen[-1]["body"].decode("utf-8")
+    assert "BETA-OTHER" in sent_second
+    assert "UNIQUE-ALPHA" not in sent_second
 
 
 # --- targets and headers ----------------------------------------------------

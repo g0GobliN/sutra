@@ -299,9 +299,13 @@ host rather than by SUTRA version:
    summaries, input and output tokens, and the cache read and write tokens when
    the provider sends them — and exposes them under `provider` in
    `sutra.metrics_snapshot()`. The same normalized usage updates the in-memory
-   cache ledger when a session is known. That is observation: SUTRA never sets
-   a cache flag, moves a cache breakpoint or asks a provider to cache anything,
-   because a cache it cannot control would be a claim rather than a measurement.
+   cache ledger when a session is known. On the loopback proxy these session
+   headers are client-supplied; scoping rows by host/profile/store/upstream and
+   keeping the exact raw-prefix hash as the content gate means a spoofed header
+   can at most pollute that row's warm/cold state, never replay another
+   session's content. That is observation: SUTRA never sets a cache flag, moves
+   a cache breakpoint or asks a provider to cache anything, because a cache it
+   cannot control would be a claim rather than a measurement.
    `sutra cost --usage-file` still prices a payload the caller supplies, and
    cache buckets stay labelled unavailable where the payload does not carry
    them.

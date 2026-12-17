@@ -14,7 +14,7 @@ the process. Defaults are a disk and context commitment, not just tuning knobs.
 | `SUTRA_STATS_MAX_BYTES` | `5242880` | rotate the log at this size (one `.1` file is kept) |
 | `SUTRA_STORE` | `1` | `0` stops retaining originals; content-eliding rewrites are then returned unchanged |
 | `SUTRA_STORE_DIR` | `$HERMES_HOME/cache/sutra-store` | where originals are retained |
-| `SUTRA_STORE_KEY_FILE` | `<SUTRA_STORE_DIR>.key` | local keyring file for encryption at rest; expanduser/absolute, `0600`, sibling of the store by default |
+| `SUTRA_STORE_KEY_FILE` | `<SUTRA_STORE_DIR>.key` | local keyring file for encryption at rest; expanduser/absolute, POSIX `0600` (Windows user-profile ACLs), sibling of the store by default |
 | `SUTRA_STORE_TTL_HOURS` | `168` | age at which a retained original expires (7 days) |
 | `SUTRA_STORE_MAX_BYTES` | `134217728` | total size of the store (128 MiB) |
 | `SUTRA_STORE_MAX_ENTRY_BYTES` | `33554432` | largest single original retained (32 MiB) |
@@ -48,7 +48,7 @@ the process. Defaults are a disk and context commitment, not just tuning knobs.
 | `SUTRA_PROMPT_PREVIEW_HEAD` | by mode | bytes kept from the start of a trimmed result: `1536` in `balanced`, `512` in `aggressive`, `384` in `beast` |
 | `SUTRA_PROMPT_PREVIEW_TAIL` | by mode | bytes kept from the end of a trimmed result: `768` in `balanced`, `256` in `aggressive`, `192` in `beast` |
 | `SUTRA_CACHE_TTL_SECONDS` | `3600` | how long an in-memory frozen prefix snapshot stays eligible for replay; conservative because provider cache lifetimes are not guaranteed (Anthropic 5m/1h, DeepSeek "hours to days"); `0` disables freezing and replay |
-| `SUTRA_CACHE_MAX_ENTRIES` | `64` | most `(provider, model, session_id)` cache-ledger rows kept in memory; oldest are evicted |
+| `SUTRA_CACHE_MAX_ENTRIES` | `64` | most `(namespace, provider, model, session_id)` cache-ledger rows kept in memory; oldest are evicted. Namespace includes host, profile, store and proxy upstream |
 | `SUTRA_CACHE_MAX_BYTES` | `33554432` | cap on frozen prefix snapshot bytes held in memory (32 MiB) |
 | `SUTRA_LANGUAGE` | `0` | advanced legacy wording gate for `SUTRA_SEARCH`; modes enable wording themselves and never apply it to code, quotes or fenced blocks |
 | `SUTRA_MAX_TOKENS` | unset | advisory token ceiling per result; unset means no token budget |
@@ -66,8 +66,10 @@ resolves the `balanced` caps because the stage never runs in that mode, and
 --json` exposes the resolved `mode_features` profile beside the scalar fields.
 The `SUTRA_CACHE_*` variables size the in-memory provider-prefix ledger
 (`cache_state.py`); it never persists to disk and falls back to the plain
-request path when no session key is available. See
-[cache.md](cache.md#cache-aware-request-state-in-memory).
+request path when no session key is available. Rows are scoped by host,
+profile (`HERMES_HOME`), store directory, proxy upstream and provider/model/
+session, so profiles or upstreams sharing a process never share a ledger row.
+See [cache.md](cache.md#cache-aware-request-state-in-memory).
 
 The result stage follows the same ladder for test- and log-shaped text: in
 `aggressive` its effective cap is `2048` bytes and in `beast` `1024` bytes,
@@ -118,19 +120,23 @@ behavior. `SUTRA_LANGUAGE` still gates wording in the legacy
 ## Store behaviour
 
 Originals live under `$HERMES_HOME/cache/sutra-store/` by default, or under
-`SUTRA_STORE_DIR` when set. The directory is created `0700`; files are written
-atomically as `0600`; ids are validated against `^su_[0-9a-f]{32}$` before any
-path is built. Engine recovery ids are deterministic truncated SHA-256 content
-hashes; host-retainer ids are keyed with a per-store local secret
-(`.sutra-host-key`, `0600`, no-follow) as a truncated HMAC-SHA256 so they stay
-stable on this install without exposing a raw content fingerprint; a direct
-`Store.put()` without an explicit id uses random `secrets.token_hex(16)`. None
-of these are capability tokens; restore checks recorded session ownership and
-entry integrity. Retention is bounded by the entry, total-size, count and age
-limits above.
+`SUTRA_STORE_DIR` when set. On POSIX the directory is created `0700` (an
+existing loose directory owned by the current user is tightened where chmod is
+supported) and files are written atomically as `0600`; on Windows those mode
+bits are not enforced and the user-profile ACLs apply. Symlink/owner/`nlink`
+checks and `O_NOFOLLOW` are POSIX guarantees; Windows uses `lstat` regular-file
+checks. Ids are validated against `^su_[0-9a-f]{32}$` before any path is built.
+Engine recovery ids are deterministic truncated SHA-256 content hashes;
+host-retainer ids are keyed with a per-store local secret (`.sutra-host-key`,
+`0600`, no-follow on POSIX) as a truncated HMAC-SHA256 so they stay stable on
+this install without exposing a raw content fingerprint; a direct `Store.put()`
+without an explicit id uses random `secrets.token_hex(16)`. None of these are
+capability tokens; restore checks recorded session ownership and entry
+integrity. Retention is bounded by the entry, total-size, count and age limits
+above.
 
 Originals are encrypted at rest with AES-256-GCM using a random 32-byte key
-from `sutra-store.key` (`0600`) beside the store directory, or
+from `sutra-store.key` (`0600` on POSIX) beside the store directory, or
 `SUTRA_STORE_KEY_FILE` when set. A copied store without its key cannot be read,
 and metadata remains plaintext (sizes, SHA-256, tool and session labels). The
 same user's processes can read the key file, and a copy of the home directory
@@ -138,7 +144,9 @@ that includes both files can decrypt the store. New writes fail closed when the
 key or encryption support is unavailable; legacy v1 plaintext entries are
 readable and migrate lazily. Losing the key loses the cache entries; set
 `SUTRA_STORE=0` to disable retention entirely. Older version downgrade loses
-encrypted cache entries.
+encrypted cache entries. Python key/plaintext memory is not zeroized; the Rust
+native store zeroizes key arrays on drop, but allocator/core-dump/swap copies
+are outside SUTRA's control.
 
 ## Recovery bounds
 

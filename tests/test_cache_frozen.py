@@ -485,7 +485,9 @@ def test_hermes_middleware_and_usage_hook_drive_frozen_replay(
         ttl_seconds=cfg.cache_ttl_seconds,
         max_entries=cfg.cache_max_entries,
         max_bytes=cfg.cache_max_bytes)
-    entry = ledger.get(PROVIDER, MODEL, "sess-h")
+    namespace = cache_state.ledger_namespace(
+        host="hermes", profile=config.hermes_home(), store=cfg.store_dir)
+    entry = ledger.get(PROVIDER, MODEL, "sess-h", namespace=namespace)
     assert entry is not None and entry.warm is True and entry.cached_tokens == 120
 
     # No session id: current behaviour, no cache ledger row and no rewrite.
@@ -493,3 +495,92 @@ def test_hermes_middleware_and_usage_hook_drive_frozen_replay(
     plain = sutra.request_middleware(request=raw0)
     assert isinstance(plain, dict) or plain is None
     assert len(ledger) == 0
+
+
+def test_hermes_profile_namespace_isolates_same_session(tmp_path, monkeypatch):
+    sutra = plugin_module("__init__")
+    cache_state.reset_default_ledger()
+    raw0, raw1 = _raw_request(0), _raw_request(1)
+
+    p1 = tmp_path / "profile1"
+    monkeypatch.setenv("HERMES_HOME", str(p1 / "hermes"))
+    cfg1 = _configure(monkeypatch, p1)
+    ns1 = cache_state.ledger_namespace(
+        host="hermes", profile=config.hermes_home(), store=cfg1.store_dir)
+    first = sutra.request_middleware(request=copy.deepcopy(raw0),
+                                     session_id="same-session")
+    assert isinstance(first, dict) and first["request"] is not None
+    out0 = first["request"]
+
+    p2 = tmp_path / "profile2"
+    monkeypatch.setenv("HERMES_HOME", str(p2 / "hermes"))
+    cfg2 = _configure(monkeypatch, p2)
+    ns2 = cache_state.ledger_namespace(
+        host="hermes", profile=config.hermes_home(), store=cfg2.store_dir)
+    assert ns1 != ns2
+    second = sutra.request_middleware(request=copy.deepcopy(raw1),
+                                      session_id="same-session")
+    assert isinstance(second, dict) and second["request"] is not None
+
+    ledger = cache_state.default_ledger(
+        ttl_seconds=cfg2.cache_ttl_seconds,
+        max_entries=cfg2.cache_max_entries,
+        max_bytes=cfg2.cache_max_bytes)
+    entry1 = ledger.get(PROVIDER, MODEL, "same-session", namespace=ns1)
+    entry2 = ledger.get(PROVIDER, MODEL, "same-session", namespace=ns2)
+    assert entry1 is not None and entry2 is not None
+    assert entry1 is not entry2
+    # Profile 2 did not rewrite profile 1's frozen row.
+    assert entry1.last_raw_count == len(raw0["messages"])
+    assert entry2.last_raw_count == len(raw1["messages"])
+    assert ledger.get(PROVIDER, MODEL, "same-session", namespace="") is None
+    assert out0 is not None
+
+
+def test_frozen_replay_applies_floor_to_suffix_only(tmp_path, monkeypatch):
+    cfg = _configure(monkeypatch, tmp_path, "balanced")
+    handle = store_module.Store(store_module.StoreConfig(
+        directory=str(tmp_path / "store-floor")))
+    retain = prompt.host_retainer(store=handle, session_id="s-floor")
+    ledger = cache_state.CacheLedger(ttl_seconds=3_600)
+    raw0 = _raw_request(0)
+    base = hybrid.optimize_request(raw0, cfg=cfg, retain=retain)
+    assert base.changed and base.request is not None
+    out0 = base.request
+    ledger.record_sent(PROVIDER, MODEL, "s-floor", raw0, out0)
+
+    raw1 = copy.deepcopy(raw0)
+    suffix = _exchange("t-floor", 0)
+    for index in range(4):
+        suffix.extend([
+            {"role": "user", "content": f"continue {index}"},
+            {"role": "assistant", "content": "ok"},
+        ])
+    suffix.append({"role": "assistant", "content": "done"})
+    raw1["messages"] = copy.deepcopy(raw0["messages"]) + suffix
+    state = ledger.request_state(PROVIDER, MODEL, "s-floor", raw1)
+    assert state.matched is True and state.frozen_prefix is not None
+
+    # The 100% floor gates only the appended suffix; the warm frozen prefix is
+    # replayed unchanged and the request is still accepted.
+    strict = hybrid.optimize_request(
+        raw1, cfg=cfg, retain=retain, cache_state=state,
+        min_saving_percent=100)
+    assert strict.changed and strict.request is not None
+    assert any(layer.get("layer") == "frozen_prefix"
+               for layer in strict.layers)
+    assert strict.request["messages"][:len(out0["messages"])] == out0["messages"]
+    assert (strict.request["messages"][len(out0["messages"]):]
+            == raw1["messages"][len(raw0["messages"]):])
+    assert not [layer for layer in strict.layers
+                if layer.get("layer") != "frozen_prefix" and layer.get("applied")]
+
+    # With the floor lifted the suffix is optimized too.
+    open_floor = hybrid.optimize_request(
+        raw1, cfg=cfg, retain=retain, cache_state=state,
+        min_saving_percent=0)
+    assert open_floor.changed and open_floor.request is not None
+    assert (open_floor.request["messages"][:len(out0["messages"])]
+            == out0["messages"])
+    assert (open_floor.request["messages"][len(out0["messages"]):]
+            != raw1["messages"][len(raw0["messages"]):])

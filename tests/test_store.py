@@ -235,3 +235,18 @@ def test_reporting_snapshot_cannot_undo_concurrent_write(tmp_path, monkeypatch):
     assert store.put("third", now=3) is not None
     assert not os.path.exists(first.data_path)
     assert store.usage() == (2, 107)
+
+
+def test_existing_loose_store_directory_is_tightened(tmp_path):
+    if os.name != "posix":
+        pytest.skip("POSIX mode bits only")
+    directory = tmp_path / "store"
+    directory.mkdir()
+    if not stat.S_IMODE(directory.stat().st_mode) & 0o077:
+        pytest.skip("default umask did not create a loose directory")
+    store = Store(_config(directory))
+    entry = store.put("tighten me")
+    assert entry is not None
+    assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+    assert stat.S_IMODE((directory / (entry.id + ".txt")).stat().st_mode) == 0o600
+    assert stat.S_IMODE((directory / (entry.id + ".json")).stat().st_mode) == 0o600

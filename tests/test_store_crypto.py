@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -703,3 +704,179 @@ def test_config_exposes_default_and_override_key_file(tmp_path, monkeypatch):
     assert store_config.key_file == override.store_key_file
     resolved_store = Store(store_config)
     assert resolved_store.key_path() == override.store_key_file
+
+
+def test_rewrap_metadata_failure_recovers_and_preserves_metadata(tmp_path, monkeypatch):
+    directory = tmp_path / "store"
+    store = Store(_config(directory))
+    first_text = "rewrap crash first payload"
+    second_text = "rewrap crash second payload"
+    first_id = "su_" + "a" * 32
+    second_id = "su_" + "b" * 32
+    first = store.put(first_text, entry_id=first_id, tool_name="bash",
+                      session_id="s1", now=1000.0)
+    assert first is not None
+    store.put(first_text, entry_id=first_id, tool_name="read", session_id="s2")
+    second = store.put(second_text, entry_id=second_id, session_id="s3", now=1001.0)
+    assert second is not None
+    old_meta_first = json.loads(Path(first.meta_path).read_text())
+    old_meta_second = json.loads(Path(second.meta_path).read_text())
+    old_key_id = old_meta_first["encryption"]["key_id"]
+    new_id = store.rotate_key()
+    assert new_id and new_id != old_key_id
+
+    real_write = store._write_atomic
+
+    def fail_one_meta(path, data):
+        if path == first.meta_path:
+            raise OSError("simulated metadata failure")
+        return real_write(path, data)
+
+    monkeypatch.setattr(store, "_write_atomic", fail_one_meta)
+    store.rewrap()
+    monkeypatch.setattr(store, "_write_atomic", real_write)
+
+    # The target's data moved to the new key id while metadata still names old.
+    raw_first = Path(first.data_path).read_bytes()
+    assert raw_first[:8] == b"SUTRAENC"
+    assert raw_first[12:20] == bytes.fromhex(new_id)
+    assert json.loads(Path(first.meta_path).read_text())["encryption"]["key_id"] == old_key_id
+
+    # get() detects and repairs the crash window under the lock.
+    lookup = store.get(first_id)
+    assert lookup.status == "ok" and lookup.entry is not None
+    assert lookup.entry.key_id == new_id
+    assert store.read_bytes(lookup.entry) == first_text.encode()
+    fixed = json.loads(Path(first.meta_path).read_text())
+    assert fixed["encryption"]["key_id"] == new_id
+    assert fixed["id"] == first_id
+    assert fixed["created_at"] == old_meta_first["created_at"]
+    assert fixed["sha256"] == old_meta_first["sha256"]
+    assert fixed["original_bytes"] == old_meta_first["original_bytes"]
+    assert fixed["stored_bytes"] == old_meta_first["stored_bytes"]
+    assert fixed["tool"] == "bash" and fixed["session_id"] == "s1"
+    assert fixed["callers"] == old_meta_first["callers"]
+
+    # read_bytes() with the pre-crash Entry also recovers the exact bytes.
+    stale_lookup = store.get(second_id)
+    assert stale_lookup.status == "ok" and stale_lookup.entry is not None
+    # Simulate the same crash window on the second entry without get first.
+    keyring = store._require_keyring()
+    plain = store.read_bytes(stale_lookup.entry)
+    blob = crypto.seal(plain, second_id, len(plain),
+                       old_meta_second["sha256"], keyring)
+    Path(second.data_path).write_bytes(blob)
+    assert json.loads(Path(second.meta_path).read_text())["encryption"]["key_id"] == old_key_id
+    assert store.read_bytes(stale_lookup.entry) == second_text.encode()
+    repaired = json.loads(Path(second.meta_path).read_text())
+    assert repaired["encryption"]["key_id"] == keyring.active_key_id
+
+
+def test_rewrap_crash_window_rejects_unknown_key_and_tamper(tmp_path):
+    directory = tmp_path / "store"
+    store = Store(_config(directory))
+    text = "crash window tamper target"
+    entry_id = "su_" + "c" * 32
+    entry = store.put(text, entry_id=entry_id, session_id="s1")
+    assert entry is not None
+    digest = entry.sha256
+    old_key_id = json.loads(Path(entry.meta_path).read_text())["encryption"]["key_id"]
+    new_id = store.rotate_key()
+    assert new_id and new_id != old_key_id
+
+    # Unknown header key id: never repaired, get reports unavailable.
+    foreign = crypto.new_keyring()
+    blob = crypto.seal(text.encode(), entry_id, len(text.encode()), digest,
+                       foreign)
+    Path(entry.data_path).write_bytes(blob)
+    lookup = store.get(entry_id)
+    assert lookup.status == "unavailable" and lookup.reason == "key"
+    assert json.loads(Path(entry.meta_path).read_text())["encryption"]["key_id"] == old_key_id
+    with pytest.raises(OSError):
+        store.read_bytes(entry)
+    assert json.loads(Path(entry.meta_path).read_text())["encryption"]["key_id"] == old_key_id
+
+    # Tampered ciphertext under a valid header key: rejected without repair.
+    keyring = store._require_keyring()
+    blob = bytearray(crypto.seal(text.encode(), entry_id, len(text.encode()),
+                                 digest, keyring))
+    blob[-1] ^= 0x5A
+    Path(entry.data_path).write_bytes(bytes(blob))
+    with pytest.raises(OSError):
+        store.read_bytes(entry)
+    assert json.loads(Path(entry.meta_path).read_text())["encryption"]["key_id"] == old_key_id
+
+
+def test_keyring_creation_failure_cleans_temp_and_partial_files(tmp_path, monkeypatch):
+    ring = crypto.new_keyring()
+    path = tmp_path / "store.key"
+    real_write = os.write
+
+    def partial_then_fail(fd, data):
+        real_write(fd, bytes(data[:3]))
+        raise OSError("simulated write failure")
+
+    monkeypatch.setattr(crypto.os, "write", partial_then_fail)
+    with pytest.raises(OSError):
+        crypto.create_keyring_file(str(path), ring)
+    monkeypatch.setattr(crypto.os, "write", real_write)
+    assert not path.exists()
+    assert not [n for n in os.listdir(tmp_path) if n.startswith(".tmp-key-")]
+
+    real_fsync = os.fsync
+    calls = {"n": 0}
+
+    def fail_fsync(fd):
+        calls["n"] += 1
+        raise OSError("simulated fsync failure")
+
+    monkeypatch.setattr(crypto.os, "fsync", fail_fsync)
+    with pytest.raises(OSError):
+        crypto.create_keyring_file(str(path), ring)
+    monkeypatch.setattr(crypto.os, "fsync", real_fsync)
+    assert not path.exists()
+    assert not [n for n in os.listdir(tmp_path) if n.startswith(".tmp-key-")]
+
+    # No-hardlink fallback: the final path is created exclusively, then the
+    # fsync failure removes the partial final file and the temp file.
+    real_link = os.link
+
+    def no_link(src, dst):
+        raise OSError(errno.EPERM, "hard links unsupported")
+
+    fsync_calls = {"n": 0}
+
+    def fail_second_fsync(fd):
+        fsync_calls["n"] += 1
+        if fsync_calls["n"] == 2:
+            raise OSError("simulated final fsync failure")
+        return real_fsync(fd)
+
+    monkeypatch.setattr(crypto.os, "link", no_link)
+    monkeypatch.setattr(crypto.os, "fsync", fail_second_fsync)
+    with pytest.raises(OSError):
+        crypto.create_keyring_file(str(path), ring)
+    monkeypatch.setattr(crypto.os, "link", real_link)
+    monkeypatch.setattr(crypto.os, "fsync", real_fsync)
+    assert not path.exists()
+    assert not [n for n in os.listdir(tmp_path) if n.startswith(".tmp-key-")]
+
+    # replace_keyring_file cleans its temp on write/fsync/rename failure.
+    target = tmp_path / "replace.key"
+    crypto.create_keyring_file(str(target), ring)
+    before = target.read_bytes()
+
+    def fail_replace_fsync(fd):
+        raise OSError("simulated replace fsync failure")
+
+    monkeypatch.setattr(crypto.os, "fsync", fail_replace_fsync)
+    with pytest.raises(OSError):
+        crypto.replace_keyring_file(str(target), crypto.new_keyring())
+    monkeypatch.setattr(crypto.os, "fsync", real_fsync)
+    assert target.read_bytes() == before
+    assert not [n for n in os.listdir(tmp_path) if n.startswith(".tmp-key-")]
+
+
+def test_parse_keyring_rejects_deeply_nested_json():
+    deep = b"[" * 5000 + b"]" * 5000
+    assert crypto.parse_keyring(deep) is None
