@@ -1,0 +1,18 @@
+{
+  "fixture": "large/single_field_json.txt",
+  "provenance": "synthetic",
+  "source_tool": "benchmarks/large/generate.py",
+  "source_command": "python3 benchmarks/large/generate.py",
+  "description": "Large single-field JSON document (object root, one content field, no floats). Native's JSON planner models exactly one qualifying field and answers.",
+  "category": "large/single_field_json",
+  "expected_evidence": [
+    "\"content\"",
+    "log line",
+    "trace id"
+  ],
+  "critical_evidence": [
+    "\"content\""
+  ],
+  "toolchain_available": false,
+  "notes": "Synthetic JSON. Single large string field; native answers because the JSON planner models exactly one qualifying field. Size 196,568 bytes (192.0 KB)."
+}

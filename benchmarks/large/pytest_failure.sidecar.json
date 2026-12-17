@@ -1,0 +1,19 @@
+{
+  "fixture": "large/pytest_failure.txt",
+  "provenance": "synthetic",
+  "source_tool": "benchmarks/large/generate.py",
+  "source_command": "python3 benchmarks/large/generate.py",
+  "description": "Pytest failure output (200 tests) with one traceback in the middle and a second chained traceback.",
+  "category": "large/pytest_failure",
+  "expected_evidence": [
+    "FAIL:",
+    "Traceback",
+    "AssertionError",
+    "FeatureFlagError"
+  ],
+  "critical_evidence": [
+    "FAIL:"
+  ],
+  "toolchain_available": false,
+  "notes": "Synthetic pytest output. One traceback sits in the middle of a passing suite; no real test run or user data. Size 61,442 bytes (60.0 KB)."
+}

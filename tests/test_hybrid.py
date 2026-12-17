@@ -1,0 +1,266 @@
+"""Hybrid request-wide optimizer: cost model, layers, gates and recovery."""
+
+from __future__ import annotations
+
+import copy
+import json
+
+import pytest
+
+from conftest import load_plugin, plugin_module
+
+load_plugin()
+hybrid = plugin_module("hybrid")
+config = plugin_module("config")
+mode_policy = plugin_module("mode_policy")
+prompt = plugin_module("prompt")
+store_module = plugin_module("store")
+
+
+def _cfg(monkeypatch, mode="balanced", **env):
+    monkeypatch.setenv("SUTRA_MODE", mode)
+    monkeypatch.setenv("SUTRA_ENABLED", "1")
+    monkeypatch.setenv("SUTRA_PROMPT", "1")
+    monkeypatch.setenv("SUTRA_PROMPT_MIN_REQUEST_BYTES", "0")
+    monkeypatch.setenv("SUTRA_PROMPT_MIN_MESSAGE_BYTES", "64")
+    monkeypatch.setenv("SUTRA_PROMPT_MIN_SAVING_PERCENT",
+                       "0" if mode != "balanced" else "0")
+    for key, value in env.items():
+        monkeypatch.setenv(key, str(value))
+    return config.resolve()
+
+
+def _verbose_block(prefix: str, count: int = 40) -> str:
+    verbs = ["inspect", "verify", "update", "review", "measure", "document",
+             "compare", "collect", "validate", "render", "parse", "check",
+             "format", "summarize", "confirm", "report", "locate", "protect", "keep", "trace"]
+    lines = []
+    for i in range(count):
+        verb = verbs[i % len(verbs)]
+        lines.append(
+            f"Note that you should {verb} {prefix}_{i} in order to confirm behavior "
+            f"at this point in time without guessing."
+        )
+    return "\n".join(lines)
+
+
+def _request():
+    assistant_old = "\n".join(
+        f"Note that step {i} of the diagnosis was completed in order to confirm "
+        f"the state of component_{i} at this point in time."
+        for i in range(160)
+    )
+    tool_old = (
+        '[sutra: partial · 120 bytes elided · id="old0001"]\n'
+        + "line of output that the model has already read\n" * 600
+    )
+    messages = [
+        {"role": "assistant", "content": assistant_old},
+        {"role": "user", "content": "Fix the bug in /etc/hosts and never drop the command."},
+        {"role": "tool", "tool_call_id": "c1", "content": tool_old},
+    ]
+    for i in range(6):
+        messages.append({"role": "assistant", "content": f"step {i}"})
+        messages.append({"role": "user", "content": f"continue {i}"})
+    tools = [
+        {"type": "function", "function": {
+            "name": "read_file",
+            "description": (
+                "Note that this tool reads one file in order to inspect its contents. "
+                "It is worth noting that the path must be exact and never guessed. "
+                "Please return the parsed structure in a compact form for review."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {"path": {"type": "string", "enum": ["/etc/hosts"]}},
+                "required": ["path"],
+                "additionalProperties": False,
+            },
+        }},
+    ]
+    memory = [
+        f"Note that memory entry {i} records rule_{i} in order to preserve behavior."
+        for i in range(12)
+    ]
+    return {
+        "model": "m",
+        "system": _verbose_block("instruction"),
+        "tools": tools,
+        "messages": messages,
+        "memory": memory,
+    }
+
+
+def _store(tmp_path):
+    handle = store_module.Store(store_module.StoreConfig(directory=str(tmp_path / "store")))
+    return handle, prompt.host_retainer(store=handle, session_id="s1")
+
+
+def test_weighted_cost_formula_includes_every_bucket():
+    w = hybrid.CostWeights(uncached_input=1.0, cached_input=0.1,
+                           cache_write=1.25, output=5.0, restore=2.0, retry=3.0)
+    # input 100 = uncached 50 + cached 30 + write 20
+    cost = hybrid.weighted_cost(input_tokens=100, output_tokens=10,
+                                cached_input_tokens=30, cache_write_tokens=20,
+                                restores=2, retries=1, weights=w)
+    expected = 50 * 1.0 + 30 * 0.1 + 20 * 1.25 + 10 * 5.0 + 2 * 2.0 + 1 * 3.0
+    assert cost == pytest.approx(expected)
+    with pytest.raises(ValueError):
+        hybrid.weighted_cost(input_tokens=10, cached_input_tokens=8,
+                             cache_write_tokens=5)
+    with pytest.raises(ValueError):
+        hybrid.weighted_cost(input_tokens=-1)
+    with pytest.raises(ValueError):
+        hybrid.CostWeights(output=-1)
+
+
+def test_request_tokens_is_deterministic_and_falls_as_request_shrinks():
+    request = _request()
+    before = hybrid.request_tokens(request)
+    smaller = {"model": "m", "messages": [{"role": "user", "content": "hi"}]}
+    assert before == hybrid.request_tokens(request)
+    assert hybrid.request_tokens(smaller) < before
+
+
+def test_combined_request_compresses_layers_and_preserves_contracts(tmp_path, monkeypatch):
+    cfg = _cfg(monkeypatch, "aggressive")
+    handle, retain = _store(tmp_path)
+    request = _request()
+    original = copy.deepcopy(request)
+    decision = hybrid.optimize_request(request, cfg=cfg, retain=retain,
+                                       min_saving_percent=0)
+    assert decision.changed and decision.request is not None
+    assert request == original, "baseline must not be mutated"
+    out = decision.request
+    assert out["messages"][1] == original["messages"][1], "user task untouched"
+    assert out["tools"][0]["function"]["parameters"] == \
+        original["tools"][0]["function"]["parameters"]
+    assert out["tools"][0]["function"]["required"] if "required" in out["tools"][0]["function"] else True
+    assert out["tools"][0]["function"]["parameters"]["required"] == ["path"]
+    assert out["tools"][0]["function"]["parameters"]["properties"]["path"]["enum"] == ["/etc/hosts"]
+    applied = {item["layer"] for item in decision.layers if item.get("applied")}
+    assert {"instructions", "tool_catalog", "assistant_history"} <= applied
+    assert decision.bytes_before > decision.bytes_after
+    assert decision.tokens_before > decision.tokens_after
+    assert decision.saved_tokens == decision.tokens_before - decision.tokens_after
+    assert decision.weighted_before > decision.weighted_after
+    # assistant preview is recoverable byte-for-byte
+    assistant_text = out["messages"][0]["content"]
+    assert 'id="' in assistant_text
+    marker_id = assistant_text.split('id="', 1)[1].split('"', 1)[0]
+    entry = handle.get(marker_id)
+    assert entry.status == "ok"
+    assert handle.read_bytes(entry.entry).decode("utf-8") == \
+        original["messages"][0]["content"]
+    # idempotent second pass
+    again = hybrid.optimize_request(out, cfg=cfg, retain=retain,
+                                    min_saving_percent=0)
+    assert not again.changed
+
+
+def test_off_and_legacy_disable_hybrid(monkeypatch, tmp_path):
+    off = _cfg(monkeypatch, "off")
+    request = _request()
+    assert not hybrid.optimize_request(request, cfg=off).changed
+    assert mode_policy.MODE_POLICIES["off"].hybrid.enabled is False
+    assert mode_policy.legacy_policy(search_mode="balanced").hybrid.enabled is False
+    legacy = mode_policy.legacy_policy(search_mode="balanced")
+    assert legacy.hybrid.layers == ()
+
+
+def test_combined_floor_refuses_small_change(tmp_path, monkeypatch):
+    cfg = _cfg(monkeypatch, "beast")
+    handle, retain = _store(tmp_path)
+    decision = hybrid.optimize_request(_request(), cfg=cfg, retain=retain,
+                                       min_saving_percent=99)
+    assert not decision.changed
+    assert decision.request is None
+    assert "floor" in decision.reason
+
+
+def test_cache_guard_rejects_small_rewrite_on_cached_prefix(monkeypatch):
+    cfg = _cfg(monkeypatch, "balanced")
+    request = {
+        "model": "m",
+        "system": _verbose_block("instruction", 25),
+        "messages": [
+            {"role": "user", "content": "task"},
+            *[{"role": "assistant", "content": f"ok {i}"} for i in range(6)],
+        ],
+    }
+    cold = hybrid.optimize_request(request, cfg=cfg, min_saving_percent=0)
+    warm = hybrid.optimize_request(request, cfg=cfg, min_saving_percent=0,
+                                   cached_prefix_tokens=10_000_000)
+    assert cold.changed
+    assert not warm.changed
+
+
+def test_policy_layer_requires_explicit_output_benefit(monkeypatch):
+    cfg = _cfg(monkeypatch, "balanced")
+    base = {"model": "m", "system": "You are a coding agent.",
+            "messages": [{"role": "user", "content": "do the thing"}]}
+    skipped = hybrid.optimize_request(base, cfg=cfg, min_saving_percent=0)
+    assert not skipped.changed
+    applied = hybrid.optimize_request(
+        base, cfg=cfg, min_saving_percent=0, inject_policy=True,
+        expected_output_tokens=10_000, output_saving_fraction=0.2,
+        expected_output_confidence=0.5)
+    assert applied.changed
+    text = json.dumps(applied.request)
+    assert "SUTRA cost policy" in text
+    again = hybrid.optimize_request(
+        applied.request, cfg=cfg, min_saving_percent=0, inject_policy=True,
+        expected_output_tokens=10_000, output_saving_fraction=0.2,
+        expected_output_confidence=0.5)
+    assert not again.changed
+
+
+def test_cited_assistant_history_is_not_compacted(tmp_path, monkeypatch):
+    cfg = _cfg(monkeypatch, "beast")
+    handle, retain = _store(tmp_path)
+    old = "Note that " + "important component path src/core/engine.py " * 200
+    messages = [
+        {"role": "assistant", "content": old},
+        {"role": "user", "content": "use src/core/engine.py again"},
+    ] + [{"role": "assistant", "content": f"ok {i}"} for i in range(6)]
+    request = {"model": "m", "messages": messages}
+    decision = hybrid.optimize_request(request, cfg=cfg, retain=retain,
+                                       min_saving_percent=0)
+    # Cited assistant message stays byte-identical even if another layer could trim.
+    if decision.changed and decision.request is not None:
+        assert decision.request["messages"][0]["content"] == old
+    else:
+        assert not decision.changed
+
+
+def test_code_fence_in_old_assistant_message_is_not_split(tmp_path, monkeypatch):
+    cfg = _cfg(monkeypatch, "beast")
+    handle, retain = _store(tmp_path)
+    old = "Note that the following code is exact in order to reproduce it.\n```\n" + \
+        "value = 1\n" * 300 + "```\nPlease keep this structure."
+    messages = [{"role": "assistant", "content": old}]
+    messages += [{"role": "assistant", "content": f"ok {i}"} for i in range(6)]
+    messages.append({"role": "user", "content": "continue"})
+    decision = hybrid.optimize_request({"model": "m", "messages": messages},
+                                       cfg=cfg, retain=retain, min_saving_percent=0)
+    if decision.changed and decision.request is not None:
+        content = decision.request["messages"][0]["content"]
+        assert "```" in content and content.count("```") >= 2
+
+
+def test_fail_open_on_bad_input_and_layer_error(monkeypatch):
+    cfg = _cfg(monkeypatch, "balanced")
+    assert not hybrid.optimize_request("not a request", cfg=cfg).changed
+    monkeypatch.setattr(hybrid.prose, "compact_instructions", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    request = {"model": "m", "system": _verbose_block("instruction", 30),
+               "messages": [{"role": "user", "content": "task"}]}
+    decision = hybrid.optimize_request(request, cfg=cfg, min_saving_percent=0)
+    assert not decision.changed
+
+
+def test_prompt_decision_reports_tokens_and_weighted():
+    d = prompt.Decision(request={"messages": []}, bytes_before=10, bytes_after=4,
+                        tokens_before=10, tokens_after=4,
+                        weighted_before=10.0, weighted_after=4.0)
+    assert d.saved_tokens == 6
+    assert d.saved_weighted == 6.0

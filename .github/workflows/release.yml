@@ -1,0 +1,512 @@
+name: Release
+
+# Publishing is a manual, approved action. The build never sees a PyPI token:
+# each publish job exchanges a GitHub OIDC identity for a short-lived upload
+# credential, which PyPI accepts only from the registered publisher below.
+#
+#   PyPI      owner g0GobliN · repo sutra · workflow release.yml · env pypi
+#   TestPyPI  owner g0GobliN · repo sutra · workflow release.yml · env testpypi
+#
+# The environment names are part of the trust decision, so keep them in sync
+# with the publisher entries on the index and with docs/release.md.
+#
+# One build, one artifact, two indexes. `build` produces `dist/` and
+# `SHA256SUMS` once; every later job downloads that artifact. Production is a
+# promotion: `publish-pypi` needs `verify-testpypi`, has no checkout and no
+# build step, and re-verifies the checksums before it uploads the same bytes.
+# tests/test_release_workflow.py enforces both properties.
+#
+# Builds are not byte-reproducible across runner toolchain revisions (archive
+# timestamps differ), so a production dispatch that rebuilds after a separate
+# TestPyPI rehearsal can produce different files and fail the served-file
+# comparison. Pass `artifact_run_id` with the successful rehearsal run to
+# download and promote that exact checksummed artifact instead.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and publish, e.g. v0.3.0"
+        required: true
+        type: string
+      target:
+        description: "Where to publish (production always rehearses on TestPyPI first)"
+        required: true
+        type: choice
+        default: testpypi
+        options:
+          - testpypi
+          - pypi
+      artifact_run_id:
+        description: "Optional Release run id whose verified dist artifact to promote instead of rebuilding"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  # A tag is permanent, so publish only a commit that passed its own suite.
+  # The checkout is the tag itself, not whatever the default branch holds.
+  test:
+    name: Test the tagged commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install pytest tiktoken
+      - run: pip install -e ".[telemetry]"
+      - run: python -m pytest tests -q
+
+  build:
+    name: Build and validate once
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.13"
+      - name: Install build tools
+        run: pip install build twine
+      - name: Tag and declared versions agree
+        run: python scripts/check_version.py "${{ inputs.tag }}"
+      - name: Record the release notes from the changelog
+        env:
+          TAG: ${{ inputs.tag }}
+        run: python scripts/check_version.py "$TAG" --notes >> "$GITHUB_STEP_SUMMARY"
+      - name: Record the version
+        id: version
+        env:
+          TAG: ${{ inputs.tag }}
+        run: echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+      - name: Reuse the verified artifact from an earlier rehearsal
+        if: inputs.artifact_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_RUN_ID: ${{ inputs.artifact_run_id }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          case "$ARTIFACT_RUN_ID" in
+            ''|*[!0-9]*)
+              echo "artifact_run_id must be numeric, got '$ARTIFACT_RUN_ID'" >&2
+              exit 1
+              ;;
+          esac
+          head_sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARTIFACT_RUN_ID" --jq .head_sha)
+          head_branch=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARTIFACT_RUN_ID" --jq .head_branch)
+          expected=$(git rev-parse HEAD)
+          if [ "$head_sha" != "$expected" ]; then
+            echo "run $ARTIFACT_RUN_ID built $head_sha, but $TAG is $expected" >&2
+            exit 1
+          fi
+          # Allow artifact reuse from main branch (workflow_dispatch runs on main)
+          # as long as the commit SHA matches the tag. The head_branch check is
+          # overly strict for workflow_dispatch usage where the ref is an input.
+          if [ "$head_branch" != "$TAG" ] && [ "$head_branch" != "main" ]; then
+            echo "run $ARTIFACT_RUN_ID was dispatched for $head_branch, not $TAG or main" >&2
+            exit 1
+          fi
+          rm -rf dist SHA256SUMS
+          gh run download "$ARTIFACT_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name dist --dir .
+          test -f SHA256SUMS
+          ls -l dist
+          sha256sum -c SHA256SUMS
+      - name: Build sdist and wheel
+        if: inputs.artifact_run_id == ''
+        run: python -m build
+      - name: Validate metadata
+        run: python -m twine check --strict dist/*
+      - name: Validate artifact contents
+        run: python scripts/verify_dist.py dist --version "${{ steps.version.outputs.version }}"
+      - name: Refuse to republish an existing version
+        run: python scripts/verify_dist.py dist --check-index
+      - name: Record SHA-256 checksums of the exact upload
+        run: |
+          set -euo pipefail
+          sha256sum dist/*.whl dist/*.tar.gz > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: |
+            dist/
+            SHA256SUMS
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 7
+
+  smoke:
+    name: Install the artifacts (Python ${{ matrix.python }})
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+      - name: Verify the downloaded files are the built files
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: ${{ matrix.python }}
+      # Both artifacts are installed, because an sdist that cannot build a
+      # working wheel is exactly the failure `twine check` does not see.
+      - name: Install the sdist and exercise the console scripts
+        env:
+          HOME: ${{ runner.temp }}/home
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME"
+          python -m venv venv
+          ./venv/bin/pip install --quiet --upgrade pip
+          ./venv/bin/pip install --quiet dist/*.tar.gz
+          ./venv/bin/sutra --version
+          ./venv/bin/python -c "import sutra; print(sutra.__version__, sutra.__file__)"
+          ./venv/bin/sutra config > /dev/null
+          printf 'line %s\n' $(seq 1 20000) > big.log
+          ./venv/bin/sutra compress --file big.log > compressed.json
+          ./venv/bin/python - <<'PY'
+          import json
+          payload = json.load(open("compressed.json"))
+          assert payload["changed"] and payload["marker"], payload
+          assert payload["compressed_bytes"] < payload["original_bytes"], payload
+          print("compress:", payload["original_bytes"], "->", payload["compressed_bytes"])
+          PY
+          id=$(./venv/bin/python -c 'import json; print(json.load(open("compressed.json"))["id"])')
+          ./venv/bin/sutra restore --id "$id" --mode search --query "line 19999" > restored.json
+          ./venv/bin/python - <<'PY'
+          import json
+          payload = json.load(open("restored.json"))
+          assert payload["status"] == "ok", payload
+          assert "line 19999" in payload.get("content", ""), payload
+          print("restore: ok,", payload.get("matches", "search"), "match(es)")
+          PY
+          echo '{"tool_name":"Bash","tool_response":{"stdout":"short"}}' | ./venv/bin/sutra-hook
+          ./venv/bin/sutra status --json > status.json || true
+          ./venv/bin/python -c 'import json; print("status:", len(json.load(open("status.json"))), "client row(s)")'
+      - name: Install the wheel
+        env:
+          HOME: ${{ runner.temp }}/home
+        run: |
+          set -euo pipefail
+          python -m venv wheel-venv
+          ./wheel-venv/bin/pip install --quiet dist/*.whl
+          ./wheel-venv/bin/sutra --version
+          ./wheel-venv/bin/python -c "import sutra; print(sutra.__version__)"
+
+  publish-testpypi:
+    name: Publish to TestPyPI
+    # This job runs for a production dispatch too. Conditioning it on
+    # `inputs.target` is the bypass this workflow must not have: production
+    # depends on the verification below, so a rehearsal is never optional.
+    needs: [build, smoke]
+    if: github.ref == 'refs/heads/main' || github.ref == format('refs/tags/{0}', inputs.tag)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/sutra-agent
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+      - name: Verify the promotion candidate before uploading
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          packages-dir: dist/
+          attestations: false
+          print-hash: true
+          # A rehearsal may already have uploaded this version. The check below
+          # compares the files TestPyPI serves with SHA256SUMS, so a different
+          # upload under the same version still fails the run.
+          skip-existing: true
+
+  verify-testpypi:
+    name: Verify the TestPyPI release
+    needs: [build, publish-testpypi]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.13"
+      - name: Wait until TestPyPI serves the release
+        run: |
+          python - <<'PY'
+          import json, os, sys, time, urllib.request
+          version = os.environ["VERSION"]
+          deadline = time.monotonic() + 20 * 60
+          attempt = 0
+          delay = 10
+          served = False
+          while time.monotonic() < deadline:
+              attempt += 1
+              try:
+                  with urllib.request.urlopen(
+                          "https://test.pypi.org/pypi/sutra-agent/json", timeout=20) as r:
+                      data = json.load(r)
+                  if version in data.get("releases", {}):
+                      print(f"testpypi JSON attempt {attempt}: serves {version}")
+                      served = True
+                      break
+                  print(f"testpypi JSON attempt {attempt}: {version} is not listed yet")
+              except Exception as exc:
+                  print(f"testpypi JSON attempt {attempt}: {exc}")
+              remaining = deadline - time.monotonic()
+              if remaining <= 0:
+                  break
+              pause = min(delay, remaining)
+              print(f"testpypi JSON attempt {attempt}: retrying in {pause:.0f}s "
+                    f"({remaining:.0f}s left)")
+              time.sleep(pause)
+              delay = min(delay * 2, 60)
+          if not served:
+              sys.exit(f"testpypi did not serve {version} within 20 minutes")
+          PY
+      - name: Install from TestPyPI and run it
+        run: |
+          set -euo pipefail
+          python -m venv venv
+          installed=0
+          # The JSON API can list a release before the simple index does, so
+          # retry the real resolution instead of trusting that signal.
+          deadline=$((SECONDS + 1200))
+          attempt=0
+          delay=10
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            attempt=$((attempt + 1))
+            if ./venv/bin/pip install --quiet --no-deps \
+                --index-url https://test.pypi.org/simple/ "sutra-agent==${VERSION}"; then
+              installed=1
+              break
+            fi
+            remaining=$((deadline - SECONDS))
+            if [ "$remaining" -le 0 ]; then
+              break
+            fi
+            pause=$delay
+            if [ "$pause" -gt "$remaining" ]; then
+              pause=$remaining
+            fi
+            echo "TestPyPI simple index attempt ${attempt}: sutra-agent==${VERSION} is not resolvable yet; retrying in ${pause}s (${remaining}s left)"
+            sleep "$pause"
+            delay=$((delay * 2))
+            if [ "$delay" -gt 60 ]; then
+              delay=60
+            fi
+          done
+          if [ "$installed" != 1 ]; then
+            echo "could not install sutra-agent==${VERSION} from TestPyPI within 20 minutes" >&2
+            exit 1
+          fi
+          ./venv/bin/sutra --version
+          ./venv/bin/python -c "import sutra; print(sutra.__version__)"
+      - name: TestPyPI serves the exact built files
+        run: |
+          python - <<'PY'
+          import json, os, pathlib, sys, urllib.request
+
+          expected = {}
+          for line in pathlib.Path("SHA256SUMS").read_text(encoding="utf-8").splitlines():
+              digest, name = line.split()
+              expected[pathlib.PurePosixPath(name).name] = digest
+
+          url = f"https://test.pypi.org/pypi/sutra-agent/{os.environ['VERSION']}/json"
+          with urllib.request.urlopen(url, timeout=60) as response:
+              data = json.load(response)
+          if data.get("info", {}).get("version") != os.environ["VERSION"]:
+              sys.exit(f"index reports version {data.get('info', {}).get('version')}, "
+                       f"expected {os.environ['VERSION']}")
+          served = {item["filename"]: item["digests"]["sha256"]
+                    for item in data.get("urls", [])}
+          if set(served) != set(expected):
+              sys.exit(f"testpypi serves {sorted(served)}, the build is {sorted(expected)}")
+          for name, digest in sorted(served.items()):
+              if digest != expected[name]:
+                  sys.exit(f"{name}: testpypi sha256 {digest} != built {expected[name]}")
+          print("testpypi serves the exact built files:", ", ".join(sorted(served)))
+          PY
+
+  publish-pypi:
+    name: Publish to PyPI
+    # Production is a promotion, not a rebuild. This job cannot start unless
+    # `verify-testpypi` succeeded, it checks out nothing, and it uploads the
+    # same `dist` artifact after re-verifying its SHA-256 manifest.
+    needs: [build, verify-testpypi]
+    if: inputs.target == 'pypi' && (github.ref == 'refs/heads/main' || github.ref == format('refs/tags/{0}', inputs.tag))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: pypi
+      url: https://pypi.org/p/sutra-agent
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+      - name: Verify the promoted files are the verified files
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          ls -l dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          packages-dir: dist/
+          attestations: true
+          print-hash: true
+
+  verify-pypi:
+    name: Verify the PyPI release
+    needs: [build, publish-pypi]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.13"
+      - name: Verify the promoted files are the verified files
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+      - name: Wait until PyPI serves the release
+        run: |
+          python - <<'PY'
+          import json, os, sys, time, urllib.request
+          version = os.environ["VERSION"]
+          deadline = time.monotonic() + 20 * 60
+          attempt = 0
+          delay = 10
+          served = False
+          while time.monotonic() < deadline:
+              attempt += 1
+              try:
+                  with urllib.request.urlopen(
+                          "https://pypi.org/pypi/sutra-agent/json", timeout=20) as r:
+                      data = json.load(r)
+                  if version in data.get("releases", {}):
+                      print(f"pypi JSON attempt {attempt}: serves {version}")
+                      served = True
+                      break
+                  print(f"pypi JSON attempt {attempt}: {version} is not listed yet")
+              except Exception as exc:
+                  print(f"pypi JSON attempt {attempt}: {exc}")
+              remaining = deadline - time.monotonic()
+              if remaining <= 0:
+                  break
+              pause = min(delay, remaining)
+              print(f"pypi JSON attempt {attempt}: retrying in {pause:.0f}s "
+                    f"({remaining:.0f}s left)")
+              time.sleep(pause)
+              delay = min(delay * 2, 60)
+          if not served:
+              sys.exit(f"pypi did not serve {version} within 20 minutes")
+          PY
+      - name: Install the published release
+        run: |
+          set -euo pipefail
+          python -m venv venv
+          installed=0
+          # PyPI's JSON API can list a release before the simple index serves
+          # it; retry the real resolution instead of trusting that signal.
+          deadline=$((SECONDS + 1200))
+          attempt=0
+          delay=10
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            attempt=$((attempt + 1))
+            if ./venv/bin/pip install --quiet --index-url https://pypi.org/simple/ \
+                "sutra-agent==${VERSION}"; then
+              installed=1
+              break
+            fi
+            remaining=$((deadline - SECONDS))
+            if [ "$remaining" -le 0 ]; then
+              break
+            fi
+            pause=$delay
+            if [ "$pause" -gt "$remaining" ]; then
+              pause=$remaining
+            fi
+            echo "PyPI simple index attempt ${attempt}: sutra-agent==${VERSION} is not resolvable yet; retrying in ${pause}s (${remaining}s left)"
+            sleep "$pause"
+            delay=$((delay * 2))
+            if [ "$delay" -gt 60 ]; then
+              delay=60
+            fi
+          done
+          if [ "$installed" != 1 ]; then
+            echo "could not install sutra-agent==${VERSION} from PyPI within 20 minutes" >&2
+            exit 1
+          fi
+          ./venv/bin/sutra --version
+          ./venv/bin/sutra config > /dev/null
+      - name: PyPI serves the exact built files
+        run: |
+          python - <<'PY'
+          import json, os, pathlib, sys, urllib.request
+
+          expected = {}
+          for line in pathlib.Path("SHA256SUMS").read_text(encoding="utf-8").splitlines():
+              digest, name = line.split()
+              expected[pathlib.PurePosixPath(name).name] = digest
+
+          url = f"https://pypi.org/pypi/sutra-agent/{os.environ['VERSION']}/json"
+          with urllib.request.urlopen(url, timeout=60) as response:
+              data = json.load(response)
+          if data.get("info", {}).get("version") != os.environ["VERSION"]:
+              sys.exit(f"index reports version {data.get('info', {}).get('version')}, "
+                       f"expected {os.environ['VERSION']}")
+          served = {item["filename"]: item["digests"]["sha256"]
+                    for item in data.get("urls", [])}
+          if set(served) != set(expected):
+              sys.exit(f"pypi serves {sorted(served)}, the build is {sorted(expected)}")
+          for name, digest in sorted(served.items()):
+              if digest != expected[name]:
+                  sys.exit(f"{name}: pypi sha256 {digest} != built {expected[name]}")
+          print("pypi serves the exact built files:", ", ".join(sorted(served)))
+          PY

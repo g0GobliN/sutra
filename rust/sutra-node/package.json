@@ -1,0 +1,38 @@
+{
+  "name": "@sutra/core",
+  "version": "0.1.0",
+  "description": "SUTRA core text-processing primitives (detection, patch classification, wording passes) as a Node.js addon, built with napi-rs. Built from source by scripts/build_node_binding.sh; prebuilt binaries are attached to releases by the prebuild workflow and are not published to npm.",
+  "main": "index.js",
+  "files": [
+    "index.js",
+    "sutra_node.node",
+    "prebuilds/**"
+  ],
+  "napi": {
+    "binaryName": "sutra_node",
+    "triples": {
+      "defaults": [
+        "x86_64-unknown-linux-gnu"
+      ],
+      "additional": [
+        "x86_64-apple-darwin",
+        "aarch64-apple-darwin",
+        "x86_64-pc-windows-msvc",
+        "aarch64-unknown-linux-gnu"
+      ]
+    }
+  },
+  "optionalDependencies": {
+    "@sutra/core-linux-x64-gnu": "0.1.0",
+    "@sutra/core-darwin-x64": "0.1.0",
+    "@sutra/core-darwin-arm64": "0.1.0",
+    "@sutra/core-win32-x64-msvc": "0.1.0",
+    "@sutra/core-linux-arm64-gnu": "0.1.0"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

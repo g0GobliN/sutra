@@ -1,0 +1,18 @@
+{
+  "fixture": "large/multi_field_json.txt",
+  "provenance": "synthetic",
+  "source_tool": "benchmarks/large/generate.py",
+  "source_command": "python3 benchmarks/large/generate.py",
+  "description": "Large multi-field JSON document (60 top-level fields). Native declines: Python shares the per-field budget between fields, that shape stays on the seam.",
+  "category": "large/multi_field_json",
+  "expected_evidence": [
+    "\"field_",
+    "\"status\": \"ok\"",
+    "\"data\""
+  ],
+  "critical_evidence": [
+    "\"field_"
+  ],
+  "toolchain_available": false,
+  "notes": "Synthetic JSON. Multiple top-level fields; native declines because Python splits the budget between fields. Size 78,548 bytes (76.7 KB)."
+}

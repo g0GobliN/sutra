@@ -1,0 +1,19 @@
+{
+  "fixture": "large/git_diff_large.txt",
+  "provenance": "synthetic",
+  "source_tool": "benchmarks/large/generate.py",
+  "source_command": "python3 benchmarks/large/generate.py",
+  "description": "Real unified diff between two generated file trees: 40 modules, multi-thousand-line diff with diff --git headers and @@ hunks.",
+  "category": "large/git_diff_large",
+  "expected_evidence": [
+    "diff --git",
+    "@@ -",
+    "-    int field_",
+    "+    int field_"
+  ],
+  "critical_evidence": [
+    "diff --git"
+  ],
+  "toolchain_available": false,
+  "notes": "Synthetic git diff produced with difflib.unified_diff between two generated source trees. Looks like a patch to every path; native declines it (looks_like_patch), the Python seam answers. Size 94,248 bytes (92.0 KB)."
+}

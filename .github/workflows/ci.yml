@@ -1,0 +1,344 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A pull request that is pushed to twice runs the expensive matrix once:
+# the superseded run is cancelled. Pushes to main and tags are never
+# cancelled, so every commit that lands keeps its own result.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "20"
+      - run: pip install pytest tiktoken
+      - run: pip install -e ".[telemetry]"
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Test shared Rust core and recovery store
+        run: cargo test --locked --workspace --all-features --manifest-path rust/Cargo.toml
+      - name: Build the Rust extensions
+        run: ./scripts/build_rust_extensions.sh
+      - name: Build the Node bindings
+        if: runner.os != 'Windows'
+        run: ./scripts/build_node_binding.sh
+      - name: Product suite
+        run: python -m pytest tests -q
+
+  # Windows exercises the path, text-mode and subprocess branches that the
+  # POSIX jobs cannot. POSIX permission/symlink tests skip by design; the
+  # functional store, hooks and adapter contract still run.
+  windows:
+    name: test (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install pytest build tiktoken
+      - run: pip install -e ".[telemetry]"
+      - name: Product suite
+        run: python -m pytest tests -q
+      - name: Build and install the wheel
+        run: |
+          python -m build
+          python -m venv venv
+          $wheel = (Get-ChildItem dist\*.whl | Select-Object -First 1).FullName
+          .\venv\Scripts\python -m pip install --quiet $wheel
+          .\venv\Scripts\sutra --version
+          .\venv\Scripts\python -c "import sutra; print(sutra.__version__)"
+      - name: Installed CLI and four adapter dry runs
+        shell: pwsh
+        env:
+          CLI_HOME: ${{ runner.temp }}\windows-home
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path $env:CLI_HOME | Out-Null
+          $env:HOME = $env:CLI_HOME
+          $env:USERPROFILE = $env:CLI_HOME
+          $env:XDG_CONFIG_HOME = Join-Path $env:CLI_HOME ".config"
+          $env:CLAUDE_CONFIG_DIR = Join-Path $env:CLI_HOME ".claude"
+          $env:CODEX_HOME = Join-Path $env:CLI_HOME ".codex"
+          $env:HERMES_HOME = Join-Path $env:CLI_HOME ".hermes"
+          & .\venv\Scripts\sutra detect
+          & .\venv\Scripts\sutra doctor --json | Set-Content -Encoding utf8 doctor.json
+          if ($LASTEXITCODE -ne 0) { throw "doctor failed" }
+          .\venv\Scripts\python -c "import json; rows=json.load(open('doctor.json', encoding='utf-8-sig')); assert {r['client'] for r in rows} == {'hermes','claude','opencode','codex'}"
+          $Box = Join-Path $env:CLI_HOME "bin"
+          New-Item -ItemType Directory -Force -Path $Box | Out-Null
+          foreach ($client in @("claude","codex","hermes","opencode")) {
+            Set-Content -Path (Join-Path $Box "$client.cmd") -Value "@echo off`r`nexit /b 0`r`n"
+          }
+          $env:PATH = "$Box;$env:PATH"
+          foreach ($client in @("claude","codex","hermes","opencode")) {
+            & .\venv\Scripts\sutra install --client $client --dry-run
+            if ($LASTEXITCODE -ne 0) { throw "$client dry-run failed" }
+            & .\venv\Scripts\sutra uninstall --client $client --dry-run
+            if ($LASTEXITCODE -ne 0) { throw "$client uninstall dry-run failed" }
+          }
+          $plugin = Join-Path $env:XDG_CONFIG_HOME "opencode\plugins\sutra.js"
+          & .\venv\Scripts\sutra install --client opencode
+          if (-not (Test-Path $plugin)) { throw "OpenCode plugin was not installed" }
+          & .\venv\Scripts\sutra install --client opencode
+          & .\venv\Scripts\sutra uninstall --client opencode
+          if (Test-Path $plugin) { throw "OpenCode plugin was not removed" }
+
+  # Portability evidence for the POSIX path (permissions, symlinks, atomic
+  # replace) that the Linux job alone does not provide.
+  # Hosted macOS runners have not been assigned on this repository: two
+  # consecutive runs sat queued for 15 minutes and were cancelled with no
+  # runner name, so a PR check that can never start would block every pull
+  # request. Keep the coverage where it can run (pushes to main, manual runs)
+  # instead of hiding the job behind `continue-on-error`.
+  macos:
+    if: github.event_name != 'pull_request'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "20"
+      - run: pip install pytest tiktoken
+      - run: pip install -e ".[telemetry]"
+      - run: python -m pytest tests -q
+
+  # The wheel is what a user installs, so build it on every change: metadata
+  # can pass `twine check` while the archive is missing bundled files.
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install build twine
+      - name: Build sdist and wheel
+        run: python -m build
+      - name: Validate metadata
+        run: python -m twine check --strict dist/*
+      - name: Validate artifact contents
+        run: python scripts/verify_dist.py dist
+      - name: Install the wheel and run it
+        env:
+          HOME: ${{ runner.temp }}/home
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME"
+          python -m venv venv
+          ./venv/bin/pip install --quiet dist/*.whl
+          ./venv/bin/sutra --version
+          ./venv/bin/python -c "import sutra; print(sutra.__version__, sutra.__file__)"
+          ./venv/bin/sutra config > /dev/null
+      - name: Exercise the installed CLI across the supported adapters
+        env:
+          CLI_HOME: ${{ runner.temp }}/cli-home
+          CLI_OUT: ${{ runner.temp }}/cli-output
+        run: |
+          set -euo pipefail
+          rm -rf "$CLI_HOME" "$CLI_OUT"
+          mkdir -p "$CLI_HOME" "$CLI_OUT/bin"
+          export HOME="$CLI_HOME"
+          export XDG_CONFIG_HOME="$CLI_HOME/.config"
+          export CLAUDE_CONFIG_DIR="$CLI_HOME/.claude"
+          export CODEX_HOME="$CLI_HOME/.codex"
+          export HERMES_HOME="$CLI_HOME/.hermes"
+          # Keep host discovery deterministic on a runner that may have one of
+          # these CLIs preinstalled; the contract below only tests SUTRA.
+          export PATH="/usr/bin:/bin"
+          ./venv/bin/sutra detect > "$CLI_OUT/detect.txt"
+          for client in hermes claude opencode openclaw codex; do
+            grep -q "^$client " "$CLI_OUT/detect.txt"
+          done
+          ./venv/bin/sutra detect --client openclaw --json > "$CLI_OUT/openclaw-before.json"
+          ./venv/bin/python - "$CLI_OUT/openclaw-before.json" <<'PY'
+          import json, sys
+          row = json.load(open(sys.argv[1], encoding="utf-8"))["clients"][0]
+          assert row["client"] == "openclaw" and row["installed"] is False, row
+          PY
+          ./venv/bin/sutra doctor --json > "$CLI_OUT/doctor.json"
+          ./venv/bin/python - "$CLI_OUT/doctor.json" <<'PY'
+          import json, sys
+          rows = json.load(open(sys.argv[1], encoding="utf-8"))
+          expected = {"hermes", "claude", "opencode", "codex", "openclaw"}
+          assert {row["client"] for row in rows} == expected, rows
+          assert all(row["status"] == "not-installed" for row in rows), rows
+          assert all(row["automatic"] is False for row in rows), rows
+          PY
+
+          # Fake executables make status report every adapter without
+          # installing or invoking a real host. Dry runs must still write nothing.
+          for client in claude codex hermes opencode openclaw; do
+            printf '#!/bin/sh\nexit 0\n' > "$CLI_OUT/bin/$client"
+            chmod +x "$CLI_OUT/bin/$client"
+          done
+          export PATH="$CLI_OUT/bin:$PATH"
+          ./venv/bin/sutra status --json > "$CLI_OUT/status.json" || test $? -eq 1
+          ./venv/bin/python - "$CLI_OUT/status.json" <<'PY'
+          import json, sys
+          rows = json.load(open(sys.argv[1], encoding="utf-8"))
+          expected = {"hermes", "claude", "opencode", "codex", "openclaw"}
+          assert {row["client"] for row in rows} == expected, rows
+          assert all(row["automatic"] is False for row in rows), rows
+          PY
+          before=$(find "$CLI_HOME" -type f -print0 | sort -z | xargs -0 -r sha256sum)
+          for client in claude codex hermes opencode openclaw; do
+            ./venv/bin/sutra install --client "$client" --dry-run > "$CLI_OUT/install-$client.txt"
+            grep -q "dry-run summary: $client=" "$CLI_OUT/install-$client.txt"
+            ./venv/bin/sutra uninstall --client "$client" --dry-run > "$CLI_OUT/uninstall-$client.txt"
+          done
+          after=$(find "$CLI_HOME" -type f -print0 | sort -z | xargs -0 -r sha256sum)
+          test "$before" = "$after"
+
+          # OpenCode installs without a host process, so it also exercises a
+          # real install, idempotent reinstall and removal through the wheel.
+          plugin="$XDG_CONFIG_HOME/opencode/plugins/sutra.js"
+          ./venv/bin/sutra install --client opencode > "$CLI_OUT/opencode-install.txt"
+          test -f "$plugin"
+          ./venv/bin/sutra install --client opencode > "$CLI_OUT/opencode-reinstall.txt"
+          test -f "$plugin"
+          ./venv/bin/sutra uninstall --client opencode > "$CLI_OUT/opencode-uninstall.txt"
+          test ! -e "$plugin"
+          ./venv/bin/sutra install --client opencode > "$CLI_OUT/opencode-second-install.txt"
+          test -f "$plugin"
+          ./venv/bin/sutra uninstall --client opencode > /dev/null
+
+          # OpenClaw also installs before its host exists: prove plugin
+          # detection, idempotent reinstall and removal through the wheel.
+          # Drop the fake hosts so detection must see the plugin itself.
+          export PATH="/usr/bin:/bin"
+          openclaw_plugin="$CLI_HOME/.openclaw/plugins/sutra.js"
+          ./venv/bin/sutra install --client openclaw > "$CLI_OUT/openclaw-install.txt"
+          test -f "$openclaw_plugin"
+          grep -q "Generated by sutra install for OpenClaw" "$openclaw_plugin"
+          ./venv/bin/sutra install --client openclaw > "$CLI_OUT/openclaw-reinstall.txt"
+          grep -q "nothing to do" "$CLI_OUT/openclaw-reinstall.txt"
+          ./venv/bin/sutra detect --client openclaw --json > "$CLI_OUT/openclaw-installed.json"
+          ./venv/bin/python - "$CLI_OUT/openclaw-installed.json" <<'PY'
+          import json, sys
+          from pathlib import Path
+          row = json.load(open(sys.argv[1], encoding="utf-8"))["clients"][0]
+          assert row["installed"] is True and row["automatic"] is True, row
+          assert Path(row["config"]).parts[-2:] == ("plugins", "sutra.js"), row
+          PY
+          ./venv/bin/sutra uninstall --client openclaw > "$CLI_OUT/openclaw-uninstall.txt"
+          test ! -e "$openclaw_plugin"
+          ./venv/bin/sutra detect --client openclaw --json > "$CLI_OUT/openclaw-removed.json"
+          ./venv/bin/python - "$CLI_OUT/openclaw-removed.json" <<'PY'
+          import json, sys
+          row = json.load(open(sys.argv[1], encoding="utf-8"))["clients"][0]
+          assert row["installed"] is False, row
+          PY
+
+  # Guards the fix for pytest >= 9 importing the root package's __init__.py:
+  # the suite must pass in a checkout whose directory name is not a valid
+  # Python module name (GitHub tarballs and zip archives extract to
+  # "sutra-main").
+  hyphen-checkout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "20"
+      - name: Run the suite from a hyphen-named clone (tarball-style)
+        run: |
+          git clone . sutra-main
+          cd sutra-main
+          pip install pytest tiktoken
+          pip install -e ".[telemetry]"
+          python -m pytest tests -q
+
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Check out Hermes at the pinned revision
+        # Keep the checkout outside the plugin root: the security scan reads
+        # every file under the plugin and would flag Hermes' own sources.
+        run: |
+          git init "$RUNNER_TEMP/hermes-agent"
+          git -C "$RUNNER_TEMP/hermes-agent" remote add origin https://github.com/NousResearch/hermes-agent.git
+          git -C "$RUNNER_TEMP/hermes-agent" fetch --depth 1 origin 4d04303818b61bf3aa09278af48356315515965b
+          git -C "$RUNNER_TEMP/hermes-agent" checkout --detach FETCH_HEAD
+      - name: Install Hermes at the pinned revision
+        run: pip install -e "$RUNNER_TEMP/hermes-agent"
+      - run: hermes plugins validate .
+      - name: Install real host CLIs for the live adapter tests
+        run: npm install --global @anthropic-ai/claude-code@2.1.268 @openai/codex@0.166.0
+      - name: Run real-host adapter tests without authentication
+        run: |
+          pip install -e .
+          pip install pytest tiktoken
+          python -m pytest -q \
+            tests/test_claude_installer.py::test_live_claude_rolls_back_when_the_server_cannot_connect \
+            tests/test_codex_adapter.py::test_real_codex_round_trip_uses_an_isolated_home \
+            tests/test_hermes_adapter.py::test_real_hermes_plugin_round_trip_uses_an_isolated_home
+
+  version:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: python scripts/check_version.py "$GITHUB_REF_NAME"

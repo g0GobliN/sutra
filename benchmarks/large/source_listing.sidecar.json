@@ -1,0 +1,18 @@
+{
+  "fixture": "large/source_listing.txt",
+  "provenance": "synthetic",
+  "source_tool": "benchmarks/large/generate.py",
+  "source_command": "python3 benchmarks/large/generate.py",
+  "description": "Large source listing: 80 generated components with structs and impl blocks. Plain text over the eligibility line.",
+  "category": "large/source_listing",
+  "expected_evidence": [
+    "pub struct Component",
+    "impl Component",
+    "pub fn process"
+  ],
+  "critical_evidence": [
+    "pub struct Component"
+  ],
+  "toolchain_available": false,
+  "notes": "Synthetic source listing. No real repository or user data. Size 76,927 bytes (75.1 KB)."
+}

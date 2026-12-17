@@ -1,0 +1,1011 @@
+"""Generate docs/capability-matrix.md and docs/capability-matrix.json from one
+shared data structure, so the two renderings can never diverge.
+
+Run: python3 scripts/gen_capability_matrix.py   (from the repo root)
+"""
+
+from __future__ import annotations
+
+import json
+
+SURFACES = [
+    ("engine", "engine (core.process_result)"),
+    ("cli", "CLI (scripts/sutra-cli.py)"),
+    ("mcp", "MCP (scripts/sutra-mcp-server.py)"),
+    ("hermes", "Hermes (__init__.py)"),
+    ("claude_code", "Claude Code hook (scripts/sutra-claude-code-hook.py)"),
+    ("openclaw", "OpenClaw plugin (openclaw_plugin.js)"),
+    ("opencode", "OpenCode plugin (opencode_plugin.js)"),
+    ("codex", "Codex hook (scripts/sutra-codex-hook.py)"),
+    ("dsh", "DeepSeek Harness (dsh_host_index.js)"),
+    ("napi", "napi (rust/sutra-node)"),
+]
+SURFACE_KEYS = [k for k, _ in SURFACES]
+SURFACE_LABELS = {k: v for k, v in SURFACES}
+
+RUNTIME_ROUTES = [
+    "`partial` is a process-boundary distinction for the automatic host integrations, "
+    "not a reduced feature set. The six automatic hosts — Hermes, Claude Code, OpenCode, "
+    "OpenClaw, Codex CLI and DeepSeek Harness — all route tool results to the same "
+    "deterministic Python engine and receive the same engine answer and mode behavior.",
+    "",
+    "Hermes, Claude Code and Codex call the seam in their own Python process. OpenCode, "
+    "OpenClaw and DeepSeek Harness delegate through the CLI seam (`sutra compress`, "
+    "`python -m sutra process-result`, `python -m sutra pre-execute`), and their Node "
+    "adapters may try the optional native binding first. That binding answers "
+    "only the balanced default configuration byte-for-byte and declines anything it "
+    "cannot reproduce exactly (other modes, token budgets, parser-claimed payloads, "
+    "unsupported shapes), so the host falls back to the Python seam and gets the same "
+    "answer. Their `partial` cells therefore mean \"same engine, different process "
+    "boundary\", not missing compression or mode behavior.",
+    "",
+    "What differs by host is lifecycle-stage availability: pre-dispatch reuse, request-stage "
+    "trimming, post-call compression, message sending and recovery-tool registration "
+    "(`docs/integrations.md`). `missing` for a host capability means the host exposes no "
+    "boundary for it. The `napi` surface is the one case where `partial` also names a "
+    "genuine native subset: its fast path reproduces the balanced default and declines the "
+    "rest to Python; those cells show what the accelerator handles itself.",
+]
+
+# status: full | partial | missing | unverified
+CAPABILITIES = [
+    {
+        "id": "mode-off",
+        "name": "mode off",
+        "group": "Modes",
+        "what_full": "No optimization engine runs; base head/tail compression with recovery still works; exact-duplicate reuse off (explicit opt-out).",
+        "surfaces": {
+            "engine": ("full",
+                       "mode_policy.py:141 MODE_POLICIES[\"off\"].passes=0; engine.py:1289 compress -> _compress_impl:1339 skips the search when policy.passes<=0; config.py:544 resolve honors SUTRA_MODE=off",
+                       "off is an explicit mode source; legacy SUTRA_SEARCH=off also resolves to off (config.py:_resolve_mode)"),
+            "cli": ("full",
+                    "scripts/sutra-cli.py:108 cmd_compress -> sutra.core.process_text which resolves mode per call (config.py:544); off skips the search layer",
+                    "CLI has no mode flag of its own; it inherits the resolved config"),
+            "mcp": ("full",
+                    "scripts/sutra-mcp-server.py:93 sutra_compress -> sutra.core.process_text; mode resolved by the seam (config.py:544)",
+                    "same seam as CLI"),
+            "hermes": ("full",
+                       "__init__.py:188 tool_execution -> sutra.core.process_result; off mode (passes=0) skips search (mode_policy.py:141)",
+                       "SUTRA_MODE read per call via config.resolve()"),
+            "claude_code": ("full",
+                            "scripts/sutra-claude-code-hook.py:137 -> sutra.core.process_result; off skips search",
+                            "hook inherits resolved mode"),
+            "openclaw": ("partial",
+                         "openclaw_plugin.js:210 compressOnce tries the compatible native binding first (declines off to Python), then :364 compressArgs runs `sutra compress`, which resolves SUTRA_MODE in the seam; :547 after_tool_call",
+                         "same engine answer as every host; the plugin has no mode logic of its own because it delegates to the engine seam"),
+            "opencode": ("partial",
+                         "opencode_plugin.js:254 compressOnce tries the compatible native binding first (declines off to Python), then `sutra compress` runs; :471 tool.execute.after; seam resolves mode",
+                         "same engine answer as every host; the plugin has no mode logic of its own"),
+            "codex": ("full",
+                      "scripts/sutra-codex-hook.py:96 -> sutra.core.process_text; off skips search",
+                      "hook inherits resolved mode"),
+            "dsh": ("partial",
+                    "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338); off mode resolves to passes=0 and the seam keeps the original, so the host receives the engine's off-mode answer (engine.py:1289 compress -> _compress_impl:1339 skips search when passes=0)",
+                    "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"),
+            "napi": ("partial",
+                     "rust/sutra-node/src/lib.rs:77 process_result takes mode, policy_mode, search_mode, search_passes, search_budget_ms, search_overhead, json_items, reuse, max_tokens and quota settings; pipeline.rs configuration_is_reproducible accepts only the balanced default and declines any other mode or a max_tokens budget",
+                     "answers balanced mode exactly; declines off/aggressive/beast so the Python seam answers instead — mode behavior is preserved through the fallback"),
+        },
+    },
+    {
+        "id": "mode-balanced",
+        "name": "mode balanced",
+        "group": "Modes",
+        "what_full": "Formatting + wording, two passes, single candidates only; reuse limited to SAFE_TO_REUSE; default installed mode.",
+        "surfaces": {
+            "engine": ("full",
+                       "mode_policy.py:146 balanced passes=2 plans=(format,wording) reuse=safe; engine.py:1289 compress -> _compress_impl:1339 runs the search when policy.passes>0",
+                       "default mode when nothing is set (mode_policy.py:28 DEFAULT_MODE=balanced; config.py:105 re-exports it)"),
+            "cli": ("full", "same seam; mode resolved per call (config.py:544)", ""),
+            "mcp": ("full", "same seam (scripts/sutra-mcp-server.py:93)", ""),
+            "hermes": ("full", "__init__.py:188 tool_execution -> seam; balanced search runs for text payloads", ""),
+            "claude_code": ("full", "scripts/sutra-claude-code-hook.py:137 -> seam", ""),
+            "openclaw": ("partial", "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)", "no mode logic in the plugin"),
+            "opencode": ("partial", "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)", "no mode logic in the plugin"),
+            "codex": ("full", "scripts/sutra-codex-hook.py:96 -> seam", ""),
+            "dsh": ("partial",
+                    "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the host receives the engine's balanced-mode answer byte for byte",
+                    "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"),
+            "napi": ("partial",
+                     "rust/sutra-core/src/pipeline.rs process_text reproduces balanced-mode elision+formatting+wording byte for byte and declines any other mode or a max_tokens budget",
+                     "balanced with default settings answers byte-identically (tests/test_native_parity_modes.py::test_default_fast_path_answers_natively); any other setting declines to the seam"),
+        },
+    },
+    {
+        "id": "mode-aggressive",
+        "name": "mode aggressive",
+        "group": "Modes",
+        "what_full": "Formatting + wording, four passes, ordered pair combinations; reuse allows SAFE_TO_REUSE or REQUIRES_REVALIDATION.",
+        "surfaces": {
+            "engine": ("full",
+                       "mode_policy.py:151 aggressive passes=4 combine=True plans=(format,wording,format+wording) reuse=revalidate; engine.py:1289 compress -> _compress_impl:1339 runs search",
+                       ""),
+            "cli": ("full", "same seam (config.py:544)", ""),
+            "mcp": ("full", "same seam (scripts/sutra-mcp-server.py:93)", ""),
+            "hermes": ("full", "__init__.py:188 tool_execution -> seam", ""),
+            "claude_code": ("full", "scripts/sutra-claude-code-hook.py:137 -> seam", ""),
+            "openclaw": ("partial", "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)", "no mode logic in the plugin"),
+            "opencode": ("partial", "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)", "no mode logic in the plugin"),
+            "codex": ("full", "scripts/sutra-codex-hook.py:96 -> seam", ""),
+            "dsh": ("partial",
+                    "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338); the engine seam applies aggressive mode (mode_policy.py:151) via _compress_impl (engine.py:1035), so the host receives the engine's answer",
+                    "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"),
+            "napi": ("partial",
+                     "rust/sutra-core/src/pipeline.rs process_text reproduces balanced-mode elision+formatting+wording byte for byte and declines any other mode or a max_tokens budget",
+                     "answers balanced mode exactly; declines off/aggressive/beast so the Python seam answers instead"),
+        },
+    },
+    {
+        "id": "mode-beast",
+        "name": "mode beast",
+        "group": "Modes",
+        "what_full": "Eight passes, pair and triple combinations, whole deterministic candidate space within the size cap; reuse allows revalidate.",
+        "surfaces": {
+            "engine": ("full",
+                       "mode_policy.py:157 beast passes=8 combine=True triple=True plans=(format,wording,format+wording) reuse=revalidate; engine.py:1289 compress -> _compress_impl:1339 runs search",
+                       ""),
+            "cli": ("full", "same seam (config.py:544)", ""),
+            "mcp": ("full", "same seam (scripts/sutra-mcp-server.py:93)", ""),
+            "hermes": ("full", "__init__.py:188 tool_execution -> seam", ""),
+            "claude_code": ("full", "scripts/sutra-claude-code-hook.py:137 -> seam", ""),
+            "openclaw": ("partial", "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)", "no mode logic in the plugin"),
+            "opencode": ("partial", "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)", "no mode logic in the plugin"),
+            "codex": ("full", "scripts/sutra-codex-hook.py:96 -> seam", ""),
+            "dsh": ("partial",
+                    "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338); the engine seam applies beast mode (mode_policy.py:157), so the host receives the engine's answer",
+                    "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"),
+            "napi": ("partial",
+                     "rust/sutra-core/src/pipeline.rs process_text reproduces balanced-mode elision+formatting+wording byte for byte and declines any other mode or a max_tokens budget",
+                     "answers balanced mode exactly; declines off/aggressive/beast so the Python seam answers instead"),
+        },
+    },
+    {
+        "id": "wording",
+        "name": "wording (prose compression)",
+        "group": "Strategies / formulas",
+        "what_full": "Deterministic prose compression (verbose-phrase table, subordination compaction, line-opening reminder removal), SPC-validated, runs in balanced/aggressive/beast.",
+        "surfaces": {
+            "engine": ("full",
+                       "orchestrator.py:_wording_strategy wraps language.compress_text; engine.py:1225 _apply_search runs orchestrator.optimize_text which includes wording in balanced+; preserve.preservation_ok gates every candidate (preserve.py:268)",
+                       ""),
+            "cli": ("full", "same seam; wording runs when mode active and payload is prose (engine.py:1289 compress)", ""),
+            "mcp": ("full", "same seam (scripts/sutra-mcp-server.py:93)", ""),
+            "hermes": ("full", "__init__.py:188 tool_execution -> seam search", ""),
+            "claude_code": ("full", "scripts/sutra-claude-code-hook.py:137 -> seam", ""),
+            "openclaw": ("partial", "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce); wording only when mode active", "no wording logic in the plugin"),
+            "opencode": ("partial", "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)", "no wording logic in the plugin"),
+            "codex": ("full", "scripts/sutra-codex-hook.py:96 -> seam", ""),
+            "dsh": ("partial",
+                    "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), which runs the engine's full search including wording (orchestrator.py:235 _wording_strategy, registered at :218); the host receives the engine's wording answer",
+                    "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"),
+            "napi": ("partial",
+                     "rust/sutra-node/src/lib.rs:46 compress_text exposes port::compress_text (wording) as an napi function",
+                     "napi exposes the pass but does not mode-gate or combine it; called explicitly by the host"),
+        },
+    },
+    {
+        "id": "ponytail",
+        "name": "ponytail (pre-call reuse decision)",
+        "group": "Strategies / formulas",
+        "what_full": "Before a tool call executes, the host asks whether an identical call already produced a stored result; a deny quotes a recovery id the agent can restore instead of re-running. Requires a host pre-dispatch frame.",
+        "surfaces": {
+            "engine": ("missing",
+                       "core.py:353 process_text compresses results; it never skips a call. Ponytail is decided by orchestrator.py:619 decide_execution (redundancy.py:224 classify) and executed only where a host has a pre-dispatch frame.",
+                       "no pre-dispatch frame in the engine"),
+            "cli": ("missing", "scripts/sutra-cli.py is a subprocess filter; no pre-call hook exists", "a shell pipeline cannot see a call before it runs"),
+            "mcp": ("missing", "scripts/sutra-mcp-server.py exposes only sutra_compress/sutra_restore; no pre-call classification", "MCP servers see only requests addressed to them (integrations.md)"),
+            "hermes": ("full",
+                       "__init__.py:188 tool_execution calls replay.store.lookup BEFORE next_call (replay.py:259) and returns the stored value on a hit; orchestrator.py:619 decide_execution / redundancy.py:224 classify gate SAFE_TO_REUSE/REQUIRES_REVALIDATION",
+                       "Hermes tool_execution is the only shipped pre-dispatch frame (integrations.md)"),
+            "claude_code": ("missing",
+                            "PostToolUse is post-call only; integrations.md: \"a post-call stage cannot prevent anything\"",
+                            "Claude Code has no pre-call hook"),
+            "openclaw": ("partial",
+                         "openclaw_plugin.js:533 before_tool_call runs `pre-execute` and blockFor can deny an exact recorded read repeat (openclaw_plugin.js:533-545)",
+                         "only exact recorded read repeats are blocked; not the full redundancy classification, and OpenClaw 2026.11.6 invocation of the hook is unverified (integrations.md)"),
+            "opencode": ("missing",
+                         "opencode_plugin.js has tool.execute.after only (post-call); OpenCode pre-call hook not exercised (integrations.md)",
+                         "OpenCode exposes no pre-dispatch boundary SUTRA can use"),
+            "codex": ("missing", "Codex PostToolUse is post-call only; cannot skip a call that already ran", "no pre-call hook"),
+            "dsh": ("partial",
+                    "dsh_host_index.js tools/pre-execute runs `python -m sutra pre-execute` (cli.py:1306 _pre_execute) and returns {kind:\"deny\"} quoting the recovery id (dsh_host_index.js:258-280)",
+                    "host runs pre-execute waterfall in JS; delegates classification to `python -m sutra pre-execute`"),
+            "napi": ("missing", "rust/sutra-node exposes no pre-execute or classification napi function", "napi is per-text-block compression only"),
+        },
+    },
+    {
+        "id": "spc",
+        "name": "SPC — preservation constraint",
+        "group": "Strategies / formulas",
+        "what_full": "Every candidate is checked with preserve.preservation_ok against the start-of-run text; protected spans (code, URLs, paths, commands, negations, security, errors, identifiers; numbers by count) must survive.",
+        "surfaces": {
+            "engine": ("full",
+                       "preserve.py:268 preservation_ok called on every candidate (optimize.py:_evaluate, orchestrator.py:_decide); engine.py:1293 JSON re-parse guard keeps the format invariant",
+                       "SPC is the exact half of the constraint; confidence floor via scoring.seof quality (scoring.py:143)"),
+            "cli": ("full", "same seam; search candidates validated before applied (engine.py:1289)", ""),
+            "mcp": ("full", "same seam (scripts/sutra-mcp-server.py:93)", ""),
+            "hermes": ("full", "__init__.py:188 tool_execution -> seam; request_middleware preserves recovery ids (__init__.py:229)", ""),
+            "claude_code": ("full", "scripts/sutra-claude-code-hook.py:137 -> seam validation", ""),
+            "openclaw": ("partial", "delegates validation to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)", "plugin does not re-validate spans itself"),
+            "opencode": ("partial", "delegates validation to `sutra compress` seam (opencode_plugin.js:254 compressOnce)", "plugin does not re-validate spans itself"),
+            "codex": ("full", "scripts/sutra-codex-hook.py:96 -> seam validation", ""),
+            "dsh": ("partial",
+                    "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam runs preserve.preservation_ok (preserve.py:268) on every candidate and the host receives the SPC-checked answer",
+                    "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"),
+            "napi": ("partial",
+                     "rust/sutra-core/src/preserve.rs ports preserve.preservation_ok; pipeline.rs refine checks preserve::preserved(planned, candidate) == Some(true) for formatting and wording candidates; ambiguous Unicode returns None and the path declines to Python",
+                     "native candidate validation is SPC-checked; the remaining partial is accelerator coverage because unsupported/ambiguous inputs fall back to the Python seam"),
+        },
+    },
+    {
+        "id": "srof",
+        "name": "SROF — net benefit",
+        "group": "Strategies / formulas",
+        "what_full": "A plan is applied only when measured byte saving minus overhead is positive; overhead is nominal (fixed) or measured (share of budget), both dimensionless ratios.",
+        "surfaces": {
+            "engine": ("full",
+                       "scoring.py:138 net_benefit; orchestrator.py:459 search_overhead and :475 benefit = net_benefit(fraction, overhead); plan rejected when benefit<=0",
+                       ""),
+            "cli": ("full", "same seam (engine.py:1289)", ""),
+            "mcp": ("full", "same seam (scripts/sutra-mcp-server.py:93)", ""),
+            "hermes": ("full", "__init__.py:188 tool_execution -> seam", ""),
+            "claude_code": ("full", "scripts/sutra-claude-code-hook.py:137 -> seam", ""),
+            "openclaw": ("partial", "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)", "no SROF logic in the plugin"),
+            "opencode": ("partial", "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)", "no SROF logic in the plugin"),
+            "codex": ("full", "scripts/sutra-codex-hook.py:96 -> seam", ""),
+            "dsh": ("partial",
+                    "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam applies SROF (scoring.py:138) and rejects any plan without positive net benefit",
+                    "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"),
+            "napi": ("missing", "rust/sutra-core/src/pipeline.rs process_text has no SROF", "size-only decision"),
+        },
+    },
+    {
+        "id": "seof",
+        "name": "SEOF — efficiency score",
+        "group": "Strategies / formulas",
+        "what_full": "Candidates ranked by Q·ΔC/(1+O+R); used for candidate ranking in the search loop (fixed nominal overhead, so ranking is host-load independent).",
+        "surfaces": {
+            "engine": ("full",
+                       "scoring.py:143 seof; optimize.py:266 _seof ranks candidates; optimize.py:319 _search_chains picks best by -_seof then name",
+                       ""),
+            "cli": ("full", "same seam (engine.py:1289)", ""),
+            "mcp": ("full", "same seam (scripts/sutra-mcp-server.py:93)", ""),
+            "hermes": ("full", "__init__.py:188 tool_execution -> seam", ""),
+            "claude_code": ("full", "scripts/sutra-claude-code-hook.py:137 -> seam", ""),
+            "openclaw": ("partial", "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)", "no SEOF logic in the plugin"),
+            "opencode": ("partial", "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)", "no SEOF logic in the plugin"),
+            "codex": ("full", "scripts/sutra-codex-hook.py:96 -> seam", ""),
+            "dsh": ("partial",
+                    "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam applies SEOF (scoring.py:143)",
+                    "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"),
+            "napi": ("missing", "rust/sutra-core/src/pipeline.rs process_text has no SEOF", "size-only decision"),
+        },
+    },
+    {
+        "id": "sace",
+        "name": "SACE — strategy selection",
+        "group": "Strategies / formulas",
+        "what_full": "Cheapest admissible candidate selected under quality floor (min_quality=1.0) and risk ceiling (max_risk=0.0); ties break on name for determinism.",
+        "surfaces": {
+            "engine": ("full",
+                       "scoring.py:167 sace_select; orchestrator.py:475 _decide calls sace_select and records the chosen plan",
+                       ""),
+            "cli": ("full", "same seam (engine.py:1289)", ""),
+            "mcp": ("full", "same seam (scripts/sutra-mcp-server.py:93)", ""),
+            "hermes": ("full", "__init__.py:188 tool_execution -> seam", ""),
+            "claude_code": ("full", "scripts/sutra-claude-code-hook.py:137 -> seam", ""),
+            "openclaw": ("partial", "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)", "no SACE logic in the plugin"),
+            "opencode": ("partial", "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)", "no SACE logic in the plugin"),
+            "codex": ("full", "scripts/sutra-codex-hook.py:96 -> seam", ""),
+            "dsh": ("partial",
+                    "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam applies SACE (scoring.py:167) to pick the cheapest admissible candidate",
+                    "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"),
+            "napi": ("missing", "rust/sutra-core/src/pipeline.rs process_text has no SACE", "size-only decision"),
+        },
+    },
+    {
+        "id": "smESP",
+        "name": "SMESP — maximum-effort search ordering",
+        "group": "Strategies / formulas",
+        "what_full": "Plans are ordered by priority = applicable·expected savings·reuse value / (1+search overhead) before evaluation; budget (passes), not probability, stops the loop.",
+        "surfaces": {
+            "engine": ("full",
+                       "scoring.py:157 priority; orchestrator.py:378 _ordered_plans sorts by priority with deterministic name tie-break",
+                       ""),
+            "cli": ("full", "same seam (engine.py:1289)", ""),
+            "mcp": ("full", "same seam (scripts/sutra-mcp-server.py:93)", ""),
+            "hermes": ("full", "__init__.py:188 tool_execution -> seam", ""),
+            "claude_code": ("full", "scripts/sutra-claude-code-hook.py:137 -> seam", ""),
+            "openclaw": ("partial", "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)", "no SMESP logic in the plugin"),
+            "opencode": ("partial", "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)", "no SMESP logic in the plugin"),
+            "codex": ("full", "scripts/sutra-codex-hook.py:96 -> seam", ""),
+            "dsh": ("partial",
+                    "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam applies SMESP (scoring.py:157) to order plans",
+                    "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"),
+            "napi": ("missing", "rust/sutra-core/src/pipeline.rs process_text has no SMESP", "size-only decision"),
+        },
+    },
+    {
+        "id": "combined-search",
+        "name": "combined strategy search (pairs / triples)",
+        "group": "Strategies / formulas",
+        "what_full": "When no single strategy is accepted, ordered pairs are tried (beast also tries triples), capped by payload size not clock (PAIR_MAX_BYTES 256 KiB, TRIPLE_MAX_BYTES 64 KiB).",
+        "surfaces": {
+            "engine": ("full",
+                       "optimize.py:319 _search_chains enumerates pairs/triples; optimize.py:37 PAIR_MAX_BYTES=256KiB, :39 TRIPLE_MAX_BYTES=64KiB; mode_policy.py:141-163 MODE_POLICIES sets combine/triple by mode",
+                       ""),
+            "cli": ("full", "same seam (engine.py:1289)", ""),
+            "mcp": ("full", "same seam (scripts/sutra-mcp-server.py:93)", ""),
+            "hermes": ("full", "__init__.py:188 tool_execution -> seam", ""),
+            "claude_code": ("full", "scripts/sutra-claude-code-hook.py:137 -> seam", ""),
+            "openclaw": ("partial", "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)", "no combination logic in the plugin"),
+            "opencode": ("partial", "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)", "no combination logic in the plugin"),
+            "codex": ("full", "scripts/sutra-codex-hook.py:96 -> seam", ""),
+            "dsh": ("partial",
+                    "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam runs combined pair/triple search (optimize.py:602 _search_chains)",
+                    "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"),
+            "napi": ("missing", "rust/sutra-core/src/pipeline.rs process_text applies one formatting pass and one wording pass; no pairs/triples", "no combination search in napi"),
+        },
+    },
+    {
+        "id": "classification",
+        "name": "payload classification (empty / patch / json / traceback / text)",
+        "group": "Detection / classification",
+        "what_full": "classify() names the payload kind conservatively (unknown text is \"text\"); kind routes the correct compression rule (diff-kept, json-kept, traceback elision, head/tail).",
+        "surfaces": {
+            "engine": ("full",
+                       "engine.py:400 classify; engine.py:39-42 KIND_EMPTY/KIND_PATCH/KIND_JSON/KIND_TRACEBACK/KIND_TEXT; engine.py:1071 _compress_impl branches on cls.kind",
+                       ""),
+            "cli": ("full", "same seam (engine.py:1289)", ""),
+            "mcp": ("full", "same seam (scripts/sutra-mcp-server.py:93)", ""),
+            "hermes": ("full", "__init__.py:188 tool_execution -> seam", ""),
+            "claude_code": ("full", "scripts/sutra-claude-code-hook.py:137 -> seam", ""),
+            "openclaw": ("partial", "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)", "plugin does not classify"),
+            "opencode": ("partial", "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)", "plugin does not classify"),
+            "codex": ("full", "scripts/sutra-codex-hook.py:96 -> seam", ""),
+            "dsh": ("partial",
+                    "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam classifies (engine.py:404 classify) and routes each kind to its rule",
+                    "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"),
+            "napi": ("partial", "rust/sutra-node/src/lib.rs:10 find and :21 parser_order expose parser detection; lib.rs:40 looks_like_patch exposes patch detection", "no full empty/json/traceback/text classification napi function"),
+        },
+    },
+    {
+        "id": "parsers",
+        "name": "parser detection (30 parsers)",
+        "group": "Detection / classification",
+        "what_full": "PARSER_REGISTRY detects 30 structured parsers (Ansible, Helm, ArgoCD, Flux, Talosctl, Cilium, Istioctl, Velero, Kubebuilder, OperatorSdk, tsc, jest, vitest, pytest, cargo-test, go-test, mypy, cargo-check, go-compiler, Python traceback, Node stack trace, ESLint, npm, pnpm, yarn, docker-build, JUnit XML, pytest JSON, Jest JSON, tabular CSV/TSV/Markdown/SQL rows); parser output is compressed structure-aware, and the four newer parsers are active-mode only so off stays byte-identical.",
+        "surfaces": {
+            "engine": ("full",
+                       "parsers.py PARSER_REGISTRY (30 registered, verified); engine.py _compress_impl calls PARSER_REGISTRY.find(text, mode_active=...) for TEXT payloads and find_json_report(text) before JSON handling; parser.compress",
+                       "parser registry frozen after registration; off mode skips the four active-mode-only parsers"),
+            "cli": ("full", "same seam (engine.py:1289)", ""),
+            "mcp": ("full", "same seam (scripts/sutra-mcp-server.py:93)", ""),
+            "hermes": ("full", "__init__.py:188 tool_execution -> seam", ""),
+            "claude_code": ("full", "scripts/sutra-claude-code-hook.py:137 -> seam", ""),
+            "openclaw": ("partial", "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)", "plugin does not detect parsers"),
+            "opencode": ("partial", "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)", "plugin does not detect parsers"),
+            "codex": ("full", "scripts/sutra-codex-hook.py:96 -> seam", ""),
+            "dsh": ("partial",
+                    "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam runs the 30 parsers (parsers.py PARSER_REGISTRY, engine.py Parser.compress)",
+                    "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"),
+            "napi": ("partial", "rust/sutra-node/src/lib.rs:10 find and :21 parser_order wrap the Rust scanner (parsers-rs) and are exposed as napi functions", "detection exposed, but process_text bails parser-matched payloads to Python rather than compressing them natively"),
+        },
+    },
+    {
+        "id": "ansi",
+        "name": "ANSI cleanup",
+        "group": "Detection / classification",
+        "what_full": "ANSI escape sequences stripped before classification/elision (engine.strip_ansi); applied to kept head and tail in _elide_middle.",
+        "surfaces": {
+            "engine": ("full",
+                       "engine.py:199 strip_ansi; engine.py:1071 work = strip_ansi(text) in _compress_impl; engine.py:817 clean_head_text/clean_tail stripped in _elide_middle_python",
+                       ""),
+            "cli": ("full", "same seam (engine.py:1289)", ""),
+            "mcp": ("full", "same seam (scripts/sutra-mcp-server.py:93)", ""),
+            "hermes": ("full", "__init__.py:188 tool_execution -> seam", ""),
+            "claude_code": ("full", "scripts/sutra-claude-code-hook.py:137 -> seam", ""),
+            "openclaw": ("partial", "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)", "plugin does not strip ANSI itself"),
+            "opencode": ("partial", "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)", "plugin does not strip ANSI itself"),
+            "codex": ("full", "scripts/sutra-codex-hook.py:96 -> seam", ""),
+            "dsh": ("partial",
+                    "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam strips ANSI (engine.py:200 strip_ansi) before classification/elision; the host receives the engine's ANSI-cleaned answer",
+                    "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"),
+            "napi": ("full",
+                     "tests/test_node_binding.py::test_native_answers_ansi_byte_identically: an ANSI payload over budget is stripped, deduped and head/tail elided natively, byte-identical to the Python seam's output, with the same recovery id and retained original",
+                     "native answers ANSI exactly: escapes stripped before elision, byte-identical to the seam"),
+        },
+    },
+    {
+        "id": "dedupe",
+        "name": "repetition collapse (dedupe)",
+        "group": "Detection / classification",
+        "what_full": "Runs of identical consecutive lines collapsed (keeping 2), with a recoverable marker quoting the omitted line range (engine.collapse_repeats).",
+        "surfaces": {
+            "engine": ("full",
+                       "engine.py:578 collapse_repeats; engine.py:817/827 collapse_repeats applied to kept head and tail in _elide_middle_python; rules \"dedupe\" and \"head-tail+dedupe\" (engine.py:1160-1165)",
+                       ""),
+            "cli": ("full", "same seam (engine.py:1289)", ""),
+            "mcp": ("full", "same seam (scripts/sutra-mcp-server.py:93)", ""),
+            "hermes": ("full", "__init__.py:188 tool_execution -> seam", ""),
+            "claude_code": ("full", "scripts/sutra-claude-code-hook.py:137 -> seam", ""),
+            "openclaw": ("partial", "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)", "plugin does not dedupe itself"),
+            "opencode": ("partial", "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)", "plugin does not dedupe itself"),
+            "codex": ("full", "scripts/sutra-codex-hook.py:96 -> seam", ""),
+            "dsh": ("partial",
+                    "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam collapses repeats (engine.py:582 collapse_repeats) with a recoverable marker; the host receives the engine's deduped answer",
+                    "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"),
+            "napi": ("full",
+                     "tests/test_node_binding.py::test_native_answers_dedupe_byte_identically: many exactly repeated lines over budget are collapsed natively (keeping 2, with a line-range marker), byte-identical to the Python seam's output, with the same recovery id and retained original",
+                     "native answers dedupe exactly: repeats collapsed with a recoverable marker, byte-identical to the seam"),
+        },
+    },
+    {
+        "id": "head-tail",
+        "name": "head/tail elision",
+        "group": "Detection / classification",
+        "what_full": "Oversized results kept as head + marker + tail, marker quotes a recovery id; head/tail clamped to fit max_bytes including the marker; salient failure lines quoted from the elided middle for tracebacks.",
+        "surfaces": {
+            "engine": ("full",
+                       "engine.py _compress_impl uses the shared Rust plan when eligible, with _limits, _traceback_limits, _elide_middle and _marker_line as fallback",
+                       ""),
+            "cli": ("full", "same seam (engine.py:1289)", ""),
+            "mcp": ("full", "same seam (scripts/sutra-mcp-server.py:93)", ""),
+            "hermes": ("full", "__init__.py:188 tool_execution -> seam; markers quoted so Hermes Tool Search can restore", ""),
+            "claude_code": ("full", "scripts/sutra-claude-code-hook.py:137 -> seam", ""),
+            "openclaw": ("partial", "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)", "plugin does not elide itself"),
+            "opencode": ("partial", "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)", "plugin does not elide itself"),
+            "codex": ("full", "scripts/sutra-codex-hook.py:96 -> seam", ""),
+            "dsh": ("partial",
+                    "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam performs head/tail elision (engine.py:1035 _compress_impl) and quotes a recovery id; the host receives the engine's answer",
+                    "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"),
+            "napi": ("partial",
+                     "rust/sutra-core/src/pipeline.rs process_text runs compress_plain which performs head/tail elision and retains the original under a content-addressed id (pipeline.rs recovery_id, sutra_store::retain)",
+                     "unsupported documents, traces and parser payloads use Python"),
+        },
+    },
+    {
+        "id": "json",
+        "name": "JSON (json-kept / json-fields / json-compact)",
+        "group": "Detection / classification",
+        "what_full": "JSON documents are compressed structure-aware: json-fields compresses large string fields with a quoted field pointer; json-compact drops pretty-print whitespace; json-kept keeps the document byte-identical when no safe rewrite fits; output always re-parses.",
+        "surfaces": {
+            "engine": ("full",
+                       "engine.py:1084-1129 JSON branch in _compress_impl: json-fields (rule set at engine.py:1106), json-compact (_compact_json at engine.py:830), json-kept (engine.py:1127); final guard engine.py:1293 reverts if output no longer parses",
+                       ""),
+            "cli": ("full", "same seam (engine.py:1289)", ""),
+            "mcp": ("full", "same seam (scripts/sutra-mcp-server.py:93)", ""),
+            "hermes": ("full", "__init__.py:188 tool_execution -> seam", ""),
+            "claude_code": ("full", "scripts/sutra-claude-code-hook.py:137 -> seam", ""),
+            "openclaw": ("partial", "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)", "plugin does not handle JSON itself"),
+            "opencode": ("partial", "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)", "plugin does not handle JSON itself"),
+            "codex": ("full", "scripts/sutra-codex-hook.py:96 -> seam", ""),
+            "dsh": ("partial",
+                    "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam handles JSON (engine.py:1084-1129); the host receives the engine's JSON answer",
+                    "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"),
+            "napi": ("partial",
+                     "rust/sutra-core/src/json_fields.rs compress_json_document parses a JSON object with exactly one qualifying large string field and no floats, scopes the marker to that field and re-checks that the output parses",
+                     "other JSON shapes (list roots, multiple fields, floats, compaction) decline to the Python seam; no document is byte-sliced"),
+        },
+    },
+    {
+        "id": "traceback",
+        "name": "traceback handling",
+        "group": "Detection / classification",
+        "what_full": "Tracebacks detected and elided head/tail with a minimum 1 KiB error tail kept; salient differing lines from the elided middle quoted; recovery by byte range or line range.",
+        "surfaces": {
+            "engine": ("full",
+                       "engine.py _compress_impl selects core_rs.compress_traceback with _traceback_limits and _TRACEBACK_LINE_RE as fallback",
+                       ""),
+            "cli": ("full", "same seam (engine.py:1289)", ""),
+            "mcp": ("full", "same seam (scripts/sutra-mcp-server.py:93)", ""),
+            "hermes": ("full", "__init__.py:188 tool_execution -> seam", ""),
+            "claude_code": ("full", "scripts/sutra-claude-code-hook.py:137 -> seam", ""),
+            "openclaw": ("partial", "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)", "plugin does not special-case tracebacks"),
+            "opencode": ("partial", "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)", "plugin does not special-case tracebacks"),
+            "codex": ("full", "scripts/sutra-codex-hook.py:96 -> seam", ""),
+            "dsh": ("partial",
+                    "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam handles tracebacks (engine.py:1035 _compress_impl); the host receives the engine's traceback answer",
+                    "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"),
+            "napi": ("partial", "rust/sutra-core/src/plain.rs compress_traceback keeps the exception tail and quotes unique frames", "declines ANSI, unsupported line breaks and further search rewrites"),
+        },
+    },
+    {
+        "id": "diff-protection",
+        "name": "diff protection",
+        "group": "Safety / recovery",
+        "what_full": "Patch/diff payloads are returned byte-identical (rule diff-kept); line-number-prefixed Hermes diffs still protected; the optimizer never touches patches.",
+        "surfaces": {
+            "engine": ("full",
+                       "engine.py:409 classify returns KIND_PATCH; engine.py:1074-1075 diff-kept; engine.py:252 _looks_like_patch plus Rust engine-rs patch detector (engine.py:233 _load_rust_patch_detector)",
+                       ""),
+            "cli": ("full", "same seam (engine.py:1289)", ""),
+            "mcp": ("full", "same seam (scripts/sutra-mcp-server.py:93)", ""),
+            "hermes": ("full", "__init__.py:188 tool_execution -> seam; Hermes read_file N| prefixes handled by _LINE_NUMBER_PREFIX_RE (engine.py:264)", ""),
+            "claude_code": ("full", "scripts/sutra-claude-code-hook.py:137 -> seam", ""),
+            "openclaw": ("partial", "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)", "plugin does not detect diffs itself"),
+            "opencode": ("partial", "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)", "plugin does not detect diffs itself"),
+            "codex": ("full", "scripts/sutra-codex-hook.py:96 -> seam", ""),
+            "dsh": ("partial",
+                    "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam protects diffs (engine.py:1081-1082 diff-kept); the host receives the diff byte-identical",
+                    "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"),
+            "napi": ("full", "rust/sutra-core/src/pipeline.rs:417 process_text returns None for any patch at :419, before the JSON path, the parser scan and elision; rust/sutra-node/src/lib.rs:40 exposes looks_like_patch", "tests/test_node_binding.py::test_native_declines_a_git_diff_keeps_it_byte_identical proves a git diff is declined natively and kept byte-identical by the Python seam (rule diff-kept); this is the processResult → process_text path, unlike the dsh row, which covers the Python-bound compress_plain export (rust/core-rs/src/lib.rs) with no such guard and is not what napi calls"),
+        },
+    },
+    {
+        "id": "patch-detect",
+        "name": "patch detection",
+        "group": "Safety / recovery",
+        "what_full": "_looks_like_patch detects git/unified/plain diffs (diff --git, --- / +++, @@ hunks, change commands with < and > rows); the Rust engine-rs detector is used when built, Python reference otherwise.",
+        "surfaces": {
+            "engine": ("full",
+                       "engine.py:252 _looks_like_patch; engine.py:233 _load_rust_patch_detector loads rust/engine-rs; engine.py:264 _looks_like_patch_python reference",
+                       ""),
+            "cli": ("full", "same seam (engine.py:1289)", ""),
+            "mcp": ("full", "same seam (scripts/sutra-mcp-server.py:93)", ""),
+            "hermes": ("full", "__init__.py:188 tool_execution -> seam", ""),
+            "claude_code": ("full", "scripts/sutra-claude-code-hook.py:137 -> seam", ""),
+            "openclaw": ("partial", "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)", "plugin does not detect patches itself"),
+            "opencode": ("partial", "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)", "plugin does not detect patches itself"),
+            "codex": ("full", "scripts/sutra-codex-hook.py:96 -> seam", ""),
+            "dsh": ("partial",
+                    "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam runs `_looks_like_patch` (engine.py:256 _looks_like_patch) and protects detected patches",
+                    "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"),
+            "napi": ("full", "rust/sutra-node/src/lib.rs:40 looks_like_patch napi function wraps sutra-core patch.rs; used by pipeline.rs search_layer", "detection function exposed and used"),
+        },
+    },
+    {
+        "id": "preservation",
+        "name": "protected-content preservation (preserve.preservation_ok)",
+        "group": "Safety / recovery",
+        "what_full": "protected_spans/counts extract code fences, inline code, URLs, paths, commands, negations, security terms, errors, identifiers; candidate must preserve all strict spans and not reduce number count (preserve.py).",
+        "surfaces": {
+            "engine": ("full",
+                       "preserve.py:268 preservation_ok; preserve.py:23 STRICT_KINDS / PROTECTED_KINDS; preserve.py:41 _analyse; called per candidate (optimize.py:_evaluate)",
+                       ""),
+            "cli": ("full", "same seam (engine.py:1289 -> orchestrator search)", ""),
+            "mcp": ("full", "same seam (scripts/sutra-mcp-server.py:93)", ""),
+            "hermes": ("full", "__init__.py:188 tool_execution -> seam", ""),
+            "claude_code": ("full", "scripts/sutra-claude-code-hook.py:137 -> seam", ""),
+            "openclaw": ("partial", "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)", "plugin does not run preservation_ok itself"),
+            "opencode": ("partial", "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)", "plugin does not run preservation_ok itself"),
+            "codex": ("full", "scripts/sutra-codex-hook.py:96 -> seam", ""),
+            "dsh": ("partial",
+                    "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam runs preserve.preservation_ok (preserve.py:268) on every candidate; the host receives the SPC-checked answer",
+                    "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"),
+            "napi": ("missing", "rust/sutra-core/src/pipeline.rs process_text has no preservation_ok port; only marker/id/size guards", "no protected-span validation in napi"),
+        },
+    },
+    {
+        "id": "validation",
+        "name": "validation (format invariant + fail-open)",
+        "group": "Safety / recovery",
+        "what_full": "A JSON input must remain JSON after any rewrite (engine.py final guard); every engine failure returns the original (fail-open); never raises into the host.",
+        "surfaces": {
+            "engine": ("full",
+                       "engine.py:1293 final JSON re-parse guard reverts to original; engine.py:1289 compress try/except returns original on failure; core.py:353 process_text try/except fail-open",
+                       ""),
+            "cli": ("full", "scripts/sutra-cli.py:108 process_text fail-open; exit 1 only on internal failure/unreadable input (scripts/sutra-cli.py:81 _read_input)", ""),
+            "mcp": ("full", "scripts/sutra-mcp-server.py:93 process_text inside handle; JSON-RPC errors returned as envelopes, never crashes (scripts/sutra-mcp-server.py:98-133)", ""),
+            "hermes": ("full", "__init__.py:188 tool_execution try/except fail-open; request_middleware try/except returns None (__init__.py:229)", ""),
+            "claude_code": ("full", "scripts/sutra-claude-code-hook.py:137 process_result wrapped in try/except; _noop returns {} on any failure (scripts/sutra-claude-code-hook.py:137-160)", ""),
+            "openclaw": ("partial", "openclaw_plugin.js:210/547/575 try/catch fail open; validation delegated to the native/CLI seam",
+                         "plugin catches errors and leaves the original; engine validation runs in the seam"),
+            "opencode": ("partial", "opencode_plugin.js:254/433/471 try/catch fail open; validation delegated to the native/CLI seam",
+                         "plugin catches errors and leaves the original; engine validation runs in the seam"),
+            "codex": ("full", "scripts/sutra-codex-hook.py:96 process_text inside try/except in main (scripts/sutra-codex-hook.py:73-110)", ""),
+            "dsh": ("partial",
+                    "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam validates (engine.py:1289 compress; JSON re-parse guard at :1326-1329)",
+                    "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"),
+            "napi": ("partial",
+                     "rust/sutra-core/src/pipeline.rs process_text returns None (keep original) on any decline or failure; refine validates candidate edits with preserve::preserved; json_fields re-parses the rewritten document; native falls back to the Python seam",
+                     "native fails closed by declining; unsupported shapes and ambiguous input are validated by the Python seam"),
+        },
+    },
+    {
+        "id": "recovery",
+        "name": "recovery (sutra_restore; TTL / size limits)",
+        "group": "Safety / recovery",
+        "what_full": "sutra_restore protocol with statuses ok/not_found/expired/too_large/unavailable/denied/error; modes bytes/lines/search/full/field; response capped (default 8 KiB, hard 64 KiB); max 5 matches (hard 20); TTL 168 h default; store entry cap 32 MiB. Restore is session-bound: the caller's host-supplied session must match an owner (writer session_id or callers[] session on reuse); mismatches are denied before scope bytes are read, with explicit --unscoped / SUTRA_RESTORE_UNSCOPED=1 local escape for owned entries with no caller session.",
+        "surfaces": {
+            "engine": ("full",
+                       "core.py:193 _compress_and_store retains under content-addressed id; core.py:259 store_max_entry_bytes refusal; engine.py:103 Ref.ttl_hours; store.py:609 get enforces TTL and derives Entry.owners from session_id + callers[] (store.py:893 _owners); recovery.py:180 _authorization_error denies cross-session before scope bytes; recovery.py:216 restore implements all statuses/modes",
+                       ""),
+            "cli": ("full", "scripts/sutra-cli.py:116 cmd_restore passes --session-id / --unscoped to sutra.core.restore; explicit statuses are results not failures; recovery.py:104 _lookup_error maps statuses",
+                       ""),
+            "mcp": ("full", "scripts/sutra-mcp-server.py:142 sutra_restore -> sutra.core.restore (:150) without reading session args; operator env SUTRA_RESTORE_UNSCOPED opts local stdio into unscoped recovery", ""),
+            "hermes": ("full", "__init__.py:308 register registers sutra_restore with TOOL_SCHEMA (recovery.py:40) -> recovery.handle_tool_call (recovery.py:578), which reads the host session_id kwarg", ""),
+            "claude_code": ("partial",
+                            "hook stores entries with the payload session_id (scripts/sutra-claude-code-hook.py:137); recovery is via the separately installed MCP server whose installer sets SUTRA_RESTORE_UNSCOPED=1 for local stdio (claude_code.py:265-270)",
+                            "the hook does not expose sutra_restore"),
+            "openclaw": ("full",
+                         "openclaw_plugin.js:607 registerTool sutra_restore passes the host tool-context session to `restore` CLI -> core.restore (openclaw_plugin.js:657-670)",
+                         ""),
+            "opencode": ("full",
+                         "opencode_plugin.js:393 sutra_restore tool backed by `restore` CLI; :405-409 passes host tool-context session -> core.restore",
+                         ""),
+            "codex": ("partial",
+                      "Codex recovery goes through the MCP server installed by codex.py with SUTRA_RESTORE_UNSCOPED=1 (codex.py:332-336); the hook itself does not expose restore",
+                      "hook compresses only; restore via MCP"),
+            "dsh": ("partial",
+                    "dsh_host_index.js:342 mcpManager.register sutra_restore backed by `python -m sutra.mcp` with SUTRA_RESTORE_UNSCOPED=1 for the local stdio boundary",
+                    "host registers `sutra_restore` in-process; the restore call goes to `python -m sutra.mcp`"),
+            "napi": ("partial",
+                     "sutra_store::retain verifies original bytes and TTL on reuse. Restore uses Python CLI/MCP",
+                     "napi retains originals but cannot restore them"),
+        },
+    },
+    {
+        "id": "retention",
+        "name": "retention / store",
+        "group": "Safety / recovery",
+        "what_full": "Bounded original-output store: TTL (default 168 h), max entry 32 MiB, total quota 128 MiB, max 2000 entries, 0700 dir / 0600 files, atomic writes, SHA-256 verification, sweep oldest-first on quota.",
+        "surfaces": {
+            "engine": ("full",
+                       "core.py:281 _compress_and_store -> store.put; store.py:257 put enforces max_entry_bytes/TTL/quota; store.py:502 get enforces TTL; store.py:prune quota sweep oldest-first",
+                       ""),
+            "cli": ("full", "same seam; store dir from config.resolve() store_dir (config.py:544)", ""),
+            "mcp": ("full", "same seam (scripts/sutra-mcp-server.py:93)", ""),
+            "hermes": ("full", "__init__.py:188 tool_execution -> seam; store under $HERMES_HOME/cache/sutra-store (config.py:hermes_home/cache_dir)", ""),
+            "claude_code": ("full", "same seam via hook (scripts/sutra-claude-code-hook.py:137); store shared with MCP via SUTRA_STORE_DIR (integrations.md Claude Code)", ""),
+            "openclaw": ("partial", "delegates to seam store via `sutra compress` subprocess (openclaw_plugin.js:210 compressOnce)", "plugin does not manage the store itself"),
+            "opencode": ("partial", "delegates to seam store via `sutra compress` subprocess (opencode_plugin.js:254 compressOnce)", "plugin does not manage the store itself"),
+            "codex": ("full", "same seam via hook (scripts/sutra-codex-hook.py:96)", ""),
+            "dsh": ("partial",
+                    "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam stores under core.py:188 _compress_and_store with TTL, entry cap, quota and atomic SHA-256-verified writes (store.py:325 put)",
+                    "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"),
+            "napi": ("partial",
+                     "rust/sutra-store/src/lib.rs validates the content ID, writes data before metadata and checks TTL on reuse",
+                     "native storage lacks quota and pruning"),
+        },
+    },
+    {
+        "id": "reuse-cache",
+        "name": "reuse cache (exact-duplicate within a session)",
+        "group": "Safety / recovery",
+        "what_full": "Exact-repeat results within one session replaced by a small marker quoting the earlier recovery id; hit verified against store (existence, size, hash, TTL); bounded 64 sessions x 128 digests, in-memory only.",
+        "surfaces": {
+            "engine": ("full",
+                       "core.py:219 reuse.lookup before compression; core.py:406 remember after storing; reuse.py:124 lookup / :84 remember; reuse.py:47 REUSABLE_RULES (head-tail, dedupe, ansi only)",
+                       ""),
+            "cli": ("full", "same seam (core.py:353 process_text)", ""),
+            "mcp": ("full", "same seam (scripts/sutra-mcp-server.py:93)", ""),
+            "hermes": ("full", "__init__.py:188 tool_execution -> seam; replay store is separate Ponytail (see ponytail row)",
+                       "exact-duplicate reuse cache runs in the seam"),
+            "claude_code": ("full", "scripts/sutra-claude-code-hook.py:137 -> seam", ""),
+            "openclaw": ("partial", "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)", "no reuse cache in the plugin"),
+            "opencode": ("partial", "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)", "no reuse cache in the plugin"),
+            "codex": ("full", "scripts/sutra-codex-hook.py:96 -> seam", ""),
+            "dsh": ("partial",
+                    "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam runs the reuse cache (reuse.py:124 lookup, :84 remember); the host receives the answer the reuse-checked seam produces",
+                    "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"),
+            "napi": ("missing", "rust/sutra-core/src/pipeline.rs process_text has no reuse cache", "no reuse cache in napi"),
+        },
+    },
+    {
+        "id": "redundancy",
+        "name": "redundancy checks (call classification)",
+        "group": "Safety / recovery",
+        "what_full": "redundancy.classify classifies a repeated call as SAFE_TO_REUSE / REQUIRES_REVALIDATION / MUST_EXECUTE / UNKNOWN from dependency snapshots; mandatory commands (tests, lint, type checks, security scans) never skipped.",
+        "surfaces": {
+            "engine": ("full",
+                       "redundancy.py:224 Ledger.classify; redundancy.py:59-62 SAFE_TO_REUSE/REQUIRES_REVALIDATION/MUST_EXECUTE/UNKNOWN; orchestrator.py:619 decide_execution consumes it",
+                       ""),
+            "cli": ("partial",
+                    "scripts/sutra-cli.py:1153 _process_result / cli.py:1306 _pre_execute uses calls.lookup and core.py:411 _calls.remember records call identity; cli pre-execute command exists",
+                    "CLI records call identity but classification is exercised by the Hermes/DSH pre-dispatch seam"),
+            "mcp": ("missing", "scripts/sutra-mcp-server.py exposes only compress/restore; no call classification", "MCP has no pre-call boundary"),
+            "hermes": ("full", "__init__.py:188 tool_execution uses replay.store.lookup before next_call; decide_execution/classify gate the deny (orchestrator.py:619)", ""),
+            "claude_code": ("missing", "PostToolUse is post-call only; no redundancy classification in the hook", "no pre-call boundary in Claude Code"),
+            "openclaw": ("partial",
+                         "openclaw_plugin.js:533 before_tool_call runs `pre-execute` and blocks exact recorded read repeats (blockFor)",
+                         "only exact recorded read repeats, not full redundancy classification"),
+            "opencode": ("missing", "opencode_plugin.js has no pre-call hook; OpenCode pre-call unverified (integrations.md)", "no pre-call boundary"),
+            "codex": ("missing", "Codex PostToolUse is post-call only; no redundancy classification", "no pre-call boundary"),
+            "dsh": ("partial",
+                    "dsh_host_index.js tools/pre-execute runs `python -m sutra pre-execute` (cli.py:1306) and denies on a recorded repeat",
+                    "spawns `python -m sutra pre-execute`; the surface does not implement redundancy in its own process"),
+            "napi": ("missing", "rust/sutra-node exposes no classification or pre-execute napi function", "napi is per-text-block compression only"),
+        },
+    },
+    {
+        "id": "telemetry",
+        "name": "telemetry / stats",
+        "group": "Telemetry / config",
+        "what_full": "Compression ratio, tokens saved, latency, recovery counts, strategy selection emitted via OpenTelemetry (opt-in); metrics.snapshot aggregates compression/restores/cleanup/store usage.",
+        "surfaces": {
+            "engine": ("full",
+                       "telemetry.py record_compression/record_strategy/record_recovery; engine.py:1333 telemetry.record_compression and :1340 record_strategy on every compress",
+                       "telemetry off by default (config.py:165 DEFAULT_TELEMETRY_ENABLED=False)"),
+            "cli": ("full", "scripts/sutra-cli.py:127 cmd_config prints resolved config; metrics.snapshot (metrics.py:536) aggregates store usage", ""),
+            "mcp": ("full", "same seam; core.py:_record_compression -> metrics.record_compression (core.py:74)", ""),
+            "hermes": ("full", "__init__.py:155 metrics_snapshot; api_usage (__init__.py:286) record_provider_usage; record_request_rewrite (metrics.py:127)", ""),
+            "claude_code": ("partial", "telemetry via seam; doctor reports compressed/restored bytes", "no host-level telemetry in the hook itself"),
+            "openclaw": ("partial", "telemetry via seam subprocess; doctor CLI roundtrip reports compressed bytes", "no host-level telemetry in the plugin"),
+            "opencode": ("partial", "telemetry via seam subprocess; doctor probe reports compressed bytes", "no host-level telemetry in the plugin"),
+            "codex": ("partial", "telemetry via seam; doctor reports hook result", "no host-level telemetry in the hook itself"),
+            "dsh": ("partial",
+                    "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam records telemetry on every compress (engine.py:1362 record_compression) and dsh.py:last_saves reads the seam stats log",
+                    "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"),
+            "napi": ("missing", "rust/sutra-core/src/pipeline.rs process_text has no telemetry", "no telemetry in napi"),
+        },
+    },
+    {
+        "id": "config",
+        "name": "config resolution & precedence",
+        "group": "Telemetry / config",
+        "what_full": "Single resolve() feeds engine limits, store, recovery, adapters; precedence SUTRA_MODE > mode file > SUTRA_SEARCH > balanced; invalid values warn and fall back; per-call re-resolution.",
+        "surfaces": {
+            "engine": ("full",
+                       "config.py:544 resolve() returns one Config; config.py:_resolve_mode precedence (SUTRA_MODE env > mode file > SUTRA_SEARCH > balanced); per-call re-resolution (config.py docstring)",
+                       ""),
+            "cli": ("full", "scripts/sutra-cli.py:108 process_text(cfg=config.resolve())", ""),
+            "mcp": ("full", "scripts/sutra-mcp-server.py:93 -> core.process_text resolves config", ""),
+            "hermes": ("full", "__init__.py:142 configuration() -> config.resolve(); per call", ""),
+            "claude_code": ("full", "scripts/sutra-claude-code-hook.py:137 -> seam resolves config", ""),
+            "openclaw": ("partial", "openclaw_plugin.js:92 readSeamLimits asks `sutra config --json` once per process for the native path and forwards SUTRA_MODE/SUTRA_STORE_DIR env to the CLI subprocess; seam resolves config",
+                         "plugin forwards/reads resolved config, does not implement precedence itself"),
+            "opencode": ("partial", "opencode_plugin.js:164 readSeamLimits resolves the live configuration through `python -m sutra config --json` once per process and passes it to the native binding; :254 falls back to `sutra compress`, which resolves config per call",
+                         "plugin asks the CLI for the live configuration and uses the install-time snapshot only when that probe is unavailable"),
+            "codex": ("full", "scripts/sutra-codex-hook.py:96 -> seam resolves config", ""),
+            "dsh": ("partial",
+                    "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), which resolves config per call (config.py:544); the generated config bakes no mode, so mode resolves from SUTRA_MODE, the mode file or the default unless an explicit bundle mode overrides it (dsh_host_index.js:47-54), and SUTRA_STORE_DIR is forwarded in the seam env (dsh_host_index.js:56)",
+                    "same engine answer via the CLI seam; the surface does not implement config precedence in its own process"),
+            "napi": ("partial",
+                     "rust/sutra-node/src/lib.rs:77 process_result takes resolved settings (byte budgets, store path, TTL, mode/policy/search settings, reuse, token budget and quota); pipeline.rs configuration_is_reproducible accepts only balanced defaults; napi does not resolve env or config precedence itself",
+                     "host plugins resolve config through `config --json` and pass values explicitly; unsupported settings decline to the Python seam"),
+        },
+    },
+    {
+        "id": "request-side",
+        "name": "request-side optimisation (llm_request / shorten-results)",
+        "group": "Request side",
+        "what_full": "Older tool results in the outbound request are shortened to head/tail+marker against a recovery id; newest messages never touched; stored conversation not modified; mode-enabled in balanced/aggressive/beast (25%/10%/0% savings floors), disabled in off; explicit SUTRA_PROMPT=0 override; legacy SUTRA_SEARCH path keeps opt-in SUTRA_PROMPT=1; mode-gated caps.",
+        "surfaces": {
+            "engine": ("partial",
+                       "engine provides retention + restore (core.restore) the request stage relies on; prompt.py:889 prepare performs the actual trimming (orchestrator.optimize_context for selection)",
+                       "request-stage decision lives in prompt.py/orchestrator, not engine.compress"),
+            "cli": ("missing", "scripts/sutra-cli.py is a subprocess filter; no outbound request", "not applicable"),
+            "mcp": ("missing", "scripts/sutra-mcp-server.py has no request stage", "not applicable"),
+            "hermes": ("full",
+                       "__init__.py:229 request_middleware (llm_request frame) -> prompt.py:889 prepare; mode-enabled request profile from ModePolicy.request (mode_policy.py), balanced 25% savings floor, off disables it; SUTRA_PROMPT=0 advanced override (config.py:544 resolve); preview caps PROMPT_CAPS_BY_MODE",
+                       "verified by tests/test_mode_policy.py and tests/test_hermes_dispatch.py (mode defaults and explicit overrides)"),
+            "claude_code": ("missing", "Claude Code has no boundary that receives the assembled provider request (integrations.md)", "not available"),
+            "openclaw": ("missing", "openclaw_plugin.js has no request-stage hook", "not available"),
+            "opencode": ("partial",
+                         "opencode_plugin.js:433 experimental.chat.messages.transform collects large part.state.output and runs `sutra shorten-results` (cli.py:1251)",
+                         "plugin-contract tested (tests/test_opencode_request_stage.py); live-session verification of the request stage is still pending"),
+            "codex": ("missing", "Codex has no request-stage hook (integrations.md)", "not available"),
+            "dsh": ("missing", "dsh.py: no request stage; harness exposes agent/request as a model route, not the outbound array (dsh.py docstring)", "deliberately absent"),
+            "napi": ("missing", "rust/sutra-node exposes no request-stage napi function", "not available"),
+        },
+    },
+    {
+        "id": "ledger",
+        "name": "adaptive / ledger failure path",
+        "group": "Adaptive / concurrency",
+        "what_full": "failure.Ledger counts hard failures per (strategy, shape); after 3 consecutive failures a strategy is skipped for that shape only; a success resets; durable JSONL sink optional.",
+        "surfaces": {
+            "engine": ("full",
+                       "failure.py:98 Ledger; failure.py:284 record_attempts feeds evaluations; orchestrator.py:_run_plan passes ledger to optimize; failure.py:41 shape()",
+                       "DISABLE_AFTER=3 (failure.py:14)"),
+            "cli": ("full", "same seam (engine.py:1289 compress uses ledger)", ""),
+            "mcp": ("full", "same seam (scripts/sutra-mcp-server.py:93)", ""),
+            "hermes": ("full", "__init__.py:188 tool_execution -> seam search with ledger", ""),
+            "claude_code": ("full", "scripts/sutra-claude-code-hook.py:137 -> seam", ""),
+            "openclaw": ("partial", "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)", "no ledger in the plugin"),
+            "opencode": ("partial", "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)", "no ledger in the plugin"),
+            "codex": ("full", "scripts/sutra-codex-hook.py:96 -> seam", ""),
+            "dsh": ("partial",
+                    "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam applies the failure ledger (failure.py:98); pre-execute also consults it via `python -m sutra pre-execute` (dsh_host_index.js:225)",
+                    "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"),
+            "napi": ("missing", "rust/sutra-core/src/pipeline.rs process_text has no ledger", "no failure tracking in napi"),
+        },
+    },
+    {
+        "id": "concurrency",
+        "name": "concurrency behaviour",
+        "group": "Adaptive / concurrency",
+        "what_full": "Store writes serialized (per-instance RLock) with in-process accounting; reuse index locked per process; fence cache locked; temp files unique per pid+counter; no fsync (lost entry reported missing).",
+        "surfaces": {
+            "engine": ("full",
+                       "store.py:172 _write_lock (RLock) and :85 _ACCOUNTING_LOCK; reuse.py:49 _LOCK; optimize.py:198 _FENCE_LOCK; host temp uniqueness rust/sutra-store/src/lib.rs:10 TEMP_COUNTER atomic",
+                       ""),
+            "cli": ("full", "one process per invocation; store locks serialize (store.py:172 _write_lock, used at :250)", ""),
+            "mcp": ("full", "one server process per profile; store locks serialize (store.py:172 _write_lock, used at :250)", ""),
+            "hermes": ("full", "store locks per plugin instance (store.py:172 _write_lock, used at :250); reuse index locked (reuse.py:49)", ""),
+            "claude_code": ("partial", "hook is a per-call process; store locks serialize access", "per-call process limits concurrency but store is shared"),
+            "openclaw": ("partial", "one subprocess per oversized result (15 s timeout) with native binding fast path first when available; store locks serialize", "subprocess per result or in-process native binding"),
+            "opencode": ("partial", "one subprocess per oversized result (15 s timeout) with native binding fast path first when available; store locks serialize", "subprocess per result or in-process native binding"),
+            "codex": ("partial", "hook is a per-call process; store locks serialize", "per-call process"),
+            "dsh": ("partial",
+                    "one process per oversized result (4 s timeout) and store locks serialize (store.py:172 _write_lock, used at :250); the seam's concurrency behaviour is what dsh runs",
+                    "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"),
+            "napi": ("partial", "sutra_store::retain creates unique temp files and keeps concurrent writes recoverable", "store retention not locked in napi"),
+        },
+    },
+]
+
+TOTAL = len(CAPABILITIES)
+N_SURFACES = len(SURFACE_KEYS)
+
+
+def count(status):
+    return sum(1 for c in CAPABILITIES for s in SURFACE_KEYS if c["surfaces"][s][0] == status)
+
+
+counts = {st: count(st) for st in ("full", "partial", "missing", "unverified")}
+total_cells = TOTAL * N_SURFACES
+
+json_doc = {
+    "schema": "sutra-capability-matrix-1",
+    "generated_by": "scripts/gen_capability_matrix.py",
+    "repository": "https://github.com/g0GobliN/sutra",
+    "capability_count": TOTAL,
+    "surface_count": N_SURFACES,
+    "cells": total_cells,
+    "counts": counts,
+    "runtime_routes": {
+        "automatic_hosts": ["hermes", "claude_code", "opencode", "openclaw", "codex", "dsh"],
+        "note": "\n".join(RUNTIME_ROUTES),
+    },
+    "surfaces": SURFACE_LABELS,
+    "capabilities": [
+        {
+            "id": c["id"],
+            "name": c["name"],
+            "group": c["group"],
+            "what_full": c["what_full"],
+            "surfaces": {
+                s: {"status": st, "evidence": ev, "note": note}
+                for s, (st, ev, note) in c["surfaces"].items()
+            },
+        }
+        for c in CAPABILITIES
+    ],
+}
+
+# ---- markdown ----
+def status_cell(st, ev, note):
+    tag = {"full": "**full**", "partial": "**partial**", "missing": "**missing**",
+           "unverified": "*unverified*"}[st]
+    parts = [f"{tag} — {ev}"]
+    if note:
+        parts.append(f"_Note:_ {note}")
+    return " ".join(parts)
+
+lines = []
+lines.append("# SUTRA capability matrix")
+lines.append("")
+lines.append("Every engine capability x every integration surface. Each cell is `full`, "
+             "`partial`, `missing`, or `unverified` with a `file:line` evidence reference. "
+             "`full` means the capability is implemented and reachable on that surface with "
+             "code evidence; `partial` means it is delegated to another surface, an optional "
+             "accelerator handles only part of it, or only a subset is present; `missing` means "
+             "it is not present on that surface; `unverified` means no direct evidence was "
+             "traced. `full` requires the engine's code to run in the surface's own process — "
+             "it imports the package or links the Rust core. A per-call hook script that imports "
+             "the engine is `full`: it is the SUTRA process itself, not a spawn of another "
+             "surface. `partial` means the surface shells out to another surface's entry point "
+             "(`sutra compress`, `python -m sutra …`), an optional in-process accelerator "
+             "handles only part of the configuration, or only a subset is implemented.\n")
+lines.append("")
+lines.append("## Runtime routes and parity")
+lines.append("")
+lines.extend(RUNTIME_ROUTES)
+lines.append("")
+lines.append("## Counts")
+lines.append("")
+lines.append(f"- Capabilities: {TOTAL}")
+lines.append(f"- Surfaces: {N_SURFACES}")
+lines.append(f"- Cells: {total_cells}")
+lines.append(f"- full: {counts['full']}, partial: {counts['partial']}, "
+             f"missing: {counts['missing']}, unverified: {counts['unverified']}")
+lines.append("")
+lines.append("## Surfaces")
+for k, label in SURFACES:
+    lines.append(f"- **{k}** — {label}")
+lines.append("")
+lines.append("## Capability groups")
+lines.append("")
+lines.append("Modes: mode off, mode balanced, mode aggressive, mode beast.  ")
+lines.append("Strategies / formulas: wording, ponytail, SPC, SROF, SEOF, SACE, SMESP, combined strategy search.  ")
+lines.append("Detection / classification: payload classification, parser detection (30 parsers), ANSI cleanup, repetition collapse, head/tail elision, JSON, traceback handling, diff protection, patch detection.  ")
+lines.append("Safety / recovery: protected-content preservation, validation, recovery (sutra_restore; TTL/size limits), retention / store, reuse cache, redundancy checks.  ")
+lines.append("Telemetry / config: telemetry / stats, config resolution & precedence.  ")
+lines.append("Request side: request-side optimisation.  ")
+lines.append("Adaptive / concurrency: adaptive / ledger failure path, concurrency behaviour.  ")
+lines.append("")
+lines.append("## Matrix")
+lines.append("")
+lines.append("| Capability | " + " | ".join(lbl for _, lbl in SURFACES) + " |")
+lines.append("|" + "".join(" --- |" for _ in range(1 + N_SURFACES)))
+for c in CAPABILITIES:
+    cells = [status_cell(*c["surfaces"][s]) for s in SURFACE_KEYS]
+    lines.append(f"| **{c['name']}** ({c['id']}) | " + " | ".join(cells) + " |")
+lines.append("")
+lines.append("## Per-capability detail")
+for c in CAPABILITIES:
+    lines.append(f"### {c['name']} (`{c['id']}`) — {c['group']}")
+    lines.append("")
+    lines.append(f"Full means: {c['what_full']}")
+    lines.append("")
+    for s in SURFACE_KEYS:
+        st, ev, note = c["surfaces"][s]
+        lines.append(f"- **{SURFACE_LABELS[s]}**: {status_cell(st, ev, note)}")
+    lines.append("")
+lines.append("## Gap list")
+lines.append("")
+lines.append("Selected `partial` / `missing` / `unverified` gaps, especially where a status could be "
+             "misread as reduced behavior: what the user loses, whether the host makes it impossible "
+             "(citing `docs/universal-integration.md` / `docs/integrations.md`) or SUTRA has simply not "
+             "wired it, and the smallest change that would close it.")
+lines.append("")
+gap_rows = [
+    ("napi x modes (off/balanced/aggressive/beast)", "napi",
+     "The native accelerator answers only the balanced default; a host using napi for off/aggressive/beast or a token budget declines to the Python seam, so it still receives the right answer but loses the in-process speedup for those modes.",
+     "Accelerator coverage, not behavior loss: napi.process_result already accepts mode/policy/search/reuse/max_tokens settings and configuration_is_reproducible declines anything it cannot reproduce exactly. Smallest change: extend the native path for more mode settings or keep the Python fallback as the correctness path."),
+    ("napi x JSON (json-kept/json-fields/json-compact)", "napi",
+     "The native JSON fast path answers only an object with exactly one qualifying large string field and no floats; list roots, multi-field documents, floats and compaction decline to the Python seam, so only the accelerator is unavailable for those shapes.",
+     "Accelerator coverage, not data loss: compress_json_document parses the object before rewriting, re-serialises JSON and declines on ambiguity. Smallest change: extend native JSON handling to shared-budget fields/compaction with parity fixtures, or rely on the Python fallback."),
+    ("napi x protected-content preservation (SPC)", "napi",
+     "Native candidate edits are checked by preserve::preserved, which mirrors preservation_ok and returns None for ambiguous Unicode; those ambiguous inputs decline to Python. The accelerator therefore does not cover every input, but no unvalidated native rewrite is emitted.",
+     "Accelerator coverage: tests/test_node_binding.py::test_native_refinement_preserves_inline_code covers the SPC rejection; smallest change is broader native preservation coverage or keeping the Python fallback for ambiguous input."),
+    ("Hermes x request-stage deployment", "hermes",
+     "The llm_request stage is implemented and repository-verified (tests/test_hermes_dispatch.py), but a gateway whose installed plugin copy predates it runs only the stages its plugin.yaml declares; `sutra doctor` reports copy=stale.",
+     "Deployment state, not a capability gap. Smallest change: `sutra install --client hermes` and restart the gateway so the current plugin.yaml declares llm_request/post_api_request (hermes.py deployment)."),
+    ("OpenClaw x automatic trim on 2026.11.6", "openclaw",
+     "The plugin loads and is enabled on OpenClaw 2026.11.6, but end-to-end trim (a marked result reaching the model) is unverified on that version; the earlier OpenClaw 0.1.0 result remains the recorded scripted-provider proof.",
+     "Host state, not a code gap. Smallest change: rerun the OpenClaw 2026.11.6 session to confirm after_tool_call and message_sending fire (integrations.md OpenClaw row; the hook argument order was corrected and the post-call handler follows the documented (event, ctx) contract)."),
+    ("OpenCode x request-side optimisation", "opencode",
+     "experimental.chat.messages.transform + shorten-results is implemented and plugin-contract tested, but not driven by a live OpenCode session; the live OpenCode evidence covers the tool stage and does not yet prove the request hook runs.",
+     "Host verification state. Smallest change: run the OpenCode request-hook loop (scripts/ab/mock_provider.py against the installed plugin) and record the model-facing request bytes."),
+    ("OpenCode / Codex / Claude Code x ponytail (pre-call skip)", "opencode/codex/claude_code",
+     "The shipped adapters for these hosts have no pre-call stage (OpenCode's documented `tool.execute.before` is not wired or exercised), so they cannot skip a call that already ran; they compress results instead.",
+     "Host limit for the shipped adapters (integrations.md pre-call-hook table). Cannot be closed by SUTRA without a wired, verified host pre-call boundary."),
+    ("MCP clients x automatic interception", "mcp",
+     "MCP servers see only requests addressed to themselves; no server-side hook for another server's result, so no automatic compression/recovery on the MCP surface alone.",
+     "Host limit (integrations.md). Smallest change: none within SUTRA; the user must call sutra_compress or use a client-side hook/proxy."),
+    ("Cursor x any automatic integration", "—",
+     "No SUTRA adapter; Cursor's postToolUse only replaces MCP tool output, not built-in tool output.",
+     "Host limit / no adapter. Smallest change: write a Cursor adapter (out of scope for this matrix)."),
+]
+lines.append("| Gap | Surface | What is lost | Why | Smallest change |")
+lines.append("|---|---|---|---|---|")
+for g in gap_rows:
+    lines.append("| " + " | ".join(g) + " |")
+lines.append("")
+lines.append("Top five remaining gaps (one line each):")
+lines.append("1. napi answers only the balanced default and declines off/aggressive/beast or a `max_tokens` budget to the Python seam; the host gets the same answer, but the native accelerator is not used for those settings.")
+lines.append("2. napi JSON handles one qualifying field in an object and declines list/multi-field/float/compaction shapes to Python; no payload loses safety, but native speedup does not cover those shapes.")
+lines.append("3. napi SPC validates native candidate edits with preserve::preserved and declines ambiguous Unicode to Python; residual gap is accelerator coverage, not a missing safety check.")
+lines.append("4. Hermes request-stage is implemented but not deployed on gateways whose plugin copy predates it (copy=stale).")
+lines.append("5. OpenClaw 2026.11.6 end-to-end trim and the OpenCode request-stage hook remain unverified live; OpenClaw 0.1.0 and OpenCode tool-stage evidence are recorded separately.")
+lines.append("")
+lines.append("## Evidence samples")
+lines.append("")
+lines.append("The key gap cells (napi modes, napi JSON, napi SPC, OpenClaw automatic trim, "
+             "Hermes request stage) cite their `file:line` evidence directly in the matrix above.")
+lines.append("")
+lines.append("## Method")
+lines.append("")
+lines.append("Every cell cites a traced `file:line` in this checkout; "
+             "no cell is inferred from a binary on PATH or from documentation alone. `ruff check .` and "
+             "`python3 scripts/check_github_config.py` run clean.")
+lines.append("")
+lines.append("## Provenance")
+lines.append("")
+lines.append("This document and `docs/capability-matrix.json` are generated by "
+             "`scripts/gen_capability_matrix.py` from one shared data structure. Edit the generator and "
+             "re-run it rather than editing either output by hand.")
+
+md = "\n".join(lines) + "\n"
+
+with open("docs/capability-matrix.md", "w", encoding="utf-8") as f:
+    f.write(md)
+with open("docs/capability-matrix.json", "w", encoding="utf-8") as f:
+    json.dump(json_doc, f, indent=2)
+    f.write("\n")
+
+print("Wrote docs/capability-matrix.md and docs/capability-matrix.json")
+print(f"Capabilities: {TOTAL}, Surfaces: {N_SURFACES}, Cells: {total_cells}")
+print(f"Counts: full={counts['full']} partial={counts['partial']} missing={counts['missing']} unverified={counts['unverified']}")

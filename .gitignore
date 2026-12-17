@@ -1,0 +1,55 @@
+# Local environments, caches and build output
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# A cargo invocation at the rust/ workspace root leaves its artifacts here. The
+# per-crate .gitignore files all say `target/`, and a relative pattern only
+# matches inside the directory that declares it, so a build run from rust/
+# produces a tree that `git add -A` would stage.
+rust/target/
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+.pypirc
+
+# Editor and OS noise
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+*.bak
+*.orig
+*.rej
+
+# Logs and temp files
+*.log
+*.tmp
+
+# Runtime artifacts produced by local runs of the tools
+compressed.json
+detect.txt
+doctor.json
+restored.json
+
+# rust-anything appends gate results per run
+rust/audit.jsonl

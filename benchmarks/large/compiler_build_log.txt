@@ -1,0 +1,882 @@
+make: Entering directory '/tmp/build/tooltrim-0.6.3'
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/main.c -o build/main.o
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/engine.c -o build/engine.o
+
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_000.c -o build/module_000.o
+src/module_000.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_000.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_000.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_000.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_000.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_000.c:127: note: each warning above repeats for every compilation unit
+
+cc1: note: this block repeats to simulate a noisy, warning-heavy build log
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_001.c -o build/module_001.o
+src/module_001.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_001.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_001.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_001.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_001.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_001.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_002.c -o build/module_002.o
+src/module_002.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_002.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_002.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_002.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_002.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_002.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_003.c -o build/module_003.o
+src/module_003.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_003.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_003.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_003.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_003.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_003.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_004.c -o build/module_004.o
+src/module_004.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_004.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_004.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_004.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_004.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_004.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_005.c -o build/module_005.o
+src/module_005.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_005.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_005.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_005.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_005.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_005.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_006.c -o build/module_006.o
+src/module_006.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_006.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_006.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_006.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_006.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_006.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_007.c -o build/module_007.o
+src/module_007.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_007.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_007.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_007.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_007.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_007.c:127: note: each warning above repeats for every compilation unit
+
+cc1: note: this block repeats to simulate a noisy, warning-heavy build log
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_008.c -o build/module_008.o
+src/module_008.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_008.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_008.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_008.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_008.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_008.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_009.c -o build/module_009.o
+src/module_009.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_009.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_009.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_009.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_009.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_009.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_010.c -o build/module_010.o
+src/module_010.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_010.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_010.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_010.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_010.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_010.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_011.c -o build/module_011.o
+src/module_011.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_011.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_011.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_011.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_011.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_011.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_012.c -o build/module_012.o
+src/module_012.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_012.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_012.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_012.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_012.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_012.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_013.c -o build/module_013.o
+src/module_013.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_013.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_013.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_013.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_013.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_013.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_014.c -o build/module_014.o
+src/module_014.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_014.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_014.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_014.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_014.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_014.c:127: note: each warning above repeats for every compilation unit
+
+cc1: note: this block repeats to simulate a noisy, warning-heavy build log
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_015.c -o build/module_015.o
+src/module_015.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_015.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_015.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_015.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_015.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_015.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_016.c -o build/module_016.o
+src/module_016.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_016.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_016.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_016.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_016.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_016.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_017.c -o build/module_017.o
+src/module_017.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_017.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_017.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_017.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_017.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_017.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_018.c -o build/module_018.o
+src/module_018.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_018.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_018.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_018.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_018.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_018.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_019.c -o build/module_019.o
+src/module_019.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_019.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_019.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_019.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_019.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_019.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_020.c -o build/module_020.o
+src/module_020.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_020.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_020.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_020.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_020.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_020.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_021.c -o build/module_021.o
+src/module_021.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_021.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_021.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_021.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_021.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_021.c:127: note: each warning above repeats for every compilation unit
+
+cc1: note: this block repeats to simulate a noisy, warning-heavy build log
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_022.c -o build/module_022.o
+src/module_022.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_022.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_022.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_022.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_022.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_022.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_023.c -o build/module_023.o
+src/module_023.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_023.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_023.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_023.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_023.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_023.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_024.c -o build/module_024.o
+src/module_024.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_024.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_024.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_024.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_024.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_024.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_025.c -o build/module_025.o
+src/module_025.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_025.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_025.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_025.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_025.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_025.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_026.c -o build/module_026.o
+src/module_026.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_026.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_026.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_026.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_026.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_026.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_027.c -o build/module_027.o
+src/module_027.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_027.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_027.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_027.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_027.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_027.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_028.c -o build/module_028.o
+src/module_028.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_028.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_028.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_028.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_028.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_028.c:127: note: each warning above repeats for every compilation unit
+
+cc1: note: this block repeats to simulate a noisy, warning-heavy build log
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_029.c -o build/module_029.o
+src/module_029.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_029.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_029.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_029.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_029.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_029.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_030.c -o build/module_030.o
+src/module_030.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_030.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_030.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_030.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_030.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_030.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_031.c -o build/module_031.o
+src/module_031.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_031.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_031.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_031.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_031.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_031.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_032.c -o build/module_032.o
+src/module_032.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_032.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_032.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_032.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_032.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_032.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_033.c -o build/module_033.o
+src/module_033.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_033.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_033.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_033.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_033.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_033.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_034.c -o build/module_034.o
+src/module_034.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_034.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_034.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_034.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_034.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_034.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_035.c -o build/module_035.o
+src/module_035.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_035.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_035.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_035.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_035.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_035.c:127: note: each warning above repeats for every compilation unit
+
+cc1: note: this block repeats to simulate a noisy, warning-heavy build log
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_036.c -o build/module_036.o
+src/module_036.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_036.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_036.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_036.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_036.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_036.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_037.c -o build/module_037.o
+src/module_037.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_037.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_037.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_037.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_037.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_037.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_038.c -o build/module_038.o
+src/module_038.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_038.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_038.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_038.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_038.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_038.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_039.c -o build/module_039.o
+src/module_039.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_039.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_039.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_039.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_039.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_039.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_040.c -o build/module_040.o
+src/module_040.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_040.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_040.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_040.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_040.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_040.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_041.c -o build/module_041.o
+src/module_041.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_041.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_041.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_041.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_041.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_041.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_042.c -o build/module_042.o
+src/module_042.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_042.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_042.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_042.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_042.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_042.c:127: note: each warning above repeats for every compilation unit
+
+cc1: note: this block repeats to simulate a noisy, warning-heavy build log
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_043.c -o build/module_043.o
+src/module_043.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_043.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_043.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_043.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_043.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_043.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_044.c -o build/module_044.o
+src/module_044.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_044.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_044.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_044.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_044.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_044.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_045.c -o build/module_045.o
+src/module_045.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_045.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_045.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_045.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_045.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_045.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_046.c -o build/module_046.o
+src/module_046.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_046.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_046.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_046.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_046.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_046.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_047.c -o build/module_047.o
+src/module_047.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_047.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_047.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_047.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_047.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_047.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_048.c -o build/module_048.o
+src/module_048.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_048.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_048.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_048.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_048.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_048.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_049.c -o build/module_049.o
+src/module_049.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_049.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_049.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_049.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_049.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_049.c:127: note: each warning above repeats for every compilation unit
+
+cc1: note: this block repeats to simulate a noisy, warning-heavy build log
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_050.c -o build/module_050.o
+src/module_050.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_050.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_050.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_050.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_050.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_050.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_051.c -o build/module_051.o
+src/module_051.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_051.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_051.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_051.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_051.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_051.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_052.c -o build/module_052.o
+src/module_052.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_052.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_052.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_052.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_052.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_052.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_053.c -o build/module_053.o
+src/module_053.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_053.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_053.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_053.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_053.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_053.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_054.c -o build/module_054.o
+src/module_054.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_054.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_054.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_054.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_054.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_054.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_055.c -o build/module_055.o
+src/module_055.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_055.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_055.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_055.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_055.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_055.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_056.c -o build/module_056.o
+src/module_056.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_056.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_056.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_056.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_056.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_056.c:127: note: each warning above repeats for every compilation unit
+
+cc1: note: this block repeats to simulate a noisy, warning-heavy build log
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_057.c -o build/module_057.o
+src/module_057.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_057.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_057.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_057.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_057.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_057.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_058.c -o build/module_058.o
+src/module_058.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_058.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_058.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_058.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_058.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_058.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_059.c -o build/module_059.o
+src/module_059.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_059.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_059.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_059.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_059.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_059.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_060.c -o build/module_060.o
+src/module_060.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_060.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_060.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_060.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_060.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_060.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_061.c -o build/module_061.o
+src/module_061.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_061.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_061.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_061.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_061.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_061.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_062.c -o build/module_062.o
+src/module_062.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_062.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_062.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_062.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_062.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_062.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_063.c -o build/module_063.o
+src/module_063.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_063.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_063.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_063.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_063.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_063.c:127: note: each warning above repeats for every compilation unit
+
+cc1: note: this block repeats to simulate a noisy, warning-heavy build log
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_064.c -o build/module_064.o
+src/module_064.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_064.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_064.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_064.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_064.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_064.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_065.c -o build/module_065.o
+src/module_065.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_065.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_065.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_065.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_065.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_065.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_066.c -o build/module_066.o
+src/module_066.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_066.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_066.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_066.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_066.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_066.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_067.c -o build/module_067.o
+src/module_067.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_067.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_067.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_067.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_067.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_067.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_068.c -o build/module_068.o
+src/module_068.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_068.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_068.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_068.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_068.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_068.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_069.c -o build/module_069.o
+src/module_069.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_069.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_069.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_069.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_069.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_069.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_070.c -o build/module_070.o
+src/module_070.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_070.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_070.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_070.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_070.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_070.c:127: note: each warning above repeats for every compilation unit
+
+cc1: note: this block repeats to simulate a noisy, warning-heavy build log
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_071.c -o build/module_071.o
+src/module_071.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_071.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_071.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_071.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_071.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_071.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_072.c -o build/module_072.o
+src/module_072.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_072.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_072.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_072.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_072.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_072.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_073.c -o build/module_073.o
+src/module_073.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_073.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_073.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_073.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_073.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_073.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_074.c -o build/module_074.o
+src/module_074.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_074.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_074.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_074.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_074.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_074.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_075.c -o build/module_075.o
+src/module_075.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_075.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_075.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_075.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_075.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_075.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_076.c -o build/module_076.o
+src/module_076.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_076.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_076.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_076.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_076.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_076.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_077.c -o build/module_077.o
+src/module_077.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_077.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_077.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_077.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_077.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_077.c:127: note: each warning above repeats for every compilation unit
+
+cc1: note: this block repeats to simulate a noisy, warning-heavy build log
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_078.c -o build/module_078.o
+src/module_078.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_078.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_078.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_078.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_078.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_078.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_079.c -o build/module_079.o
+src/module_079.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_079.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_079.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_079.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_079.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_079.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_080.c -o build/module_080.o
+src/module_080.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_080.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_080.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_080.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_080.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_080.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_081.c -o build/module_081.o
+src/module_081.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_081.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_081.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_081.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_081.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_081.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_082.c -o build/module_082.o
+src/module_082.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_082.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_082.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_082.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_082.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_082.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_083.c -o build/module_083.o
+src/module_083.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_083.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_083.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_083.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_083.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_083.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_084.c -o build/module_084.o
+src/module_084.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_084.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_084.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_084.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_084.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_084.c:127: note: each warning above repeats for every compilation unit
+
+cc1: note: this block repeats to simulate a noisy, warning-heavy build log
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_085.c -o build/module_085.o
+src/module_085.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_085.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_085.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_085.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_085.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_085.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_086.c -o build/module_086.o
+src/module_086.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_086.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_086.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_086.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_086.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_086.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_087.c -o build/module_087.o
+src/module_087.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_087.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_087.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_087.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_087.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_087.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_088.c -o build/module_088.o
+src/module_088.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_088.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_088.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_088.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_088.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_088.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_089.c -o build/module_089.o
+src/module_089.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_089.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_089.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_089.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_089.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_089.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_090.c -o build/module_090.o
+src/module_090.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_090.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_090.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_090.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_090.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_090.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_091.c -o build/module_091.o
+src/module_091.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_091.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_091.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_091.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_091.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_091.c:127: note: each warning above repeats for every compilation unit
+
+cc1: note: this block repeats to simulate a noisy, warning-heavy build log
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_092.c -o build/module_092.o
+src/module_092.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_092.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_092.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_092.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_092.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_092.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_093.c -o build/module_093.o
+src/module_093.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_093.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_093.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_093.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_093.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_093.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_094.c -o build/module_094.o
+src/module_094.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_094.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_094.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_094.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_094.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_094.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_095.c -o build/module_095.o
+src/module_095.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_095.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_095.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_095.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_095.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_095.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_096.c -o build/module_096.o
+src/module_096.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_096.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_096.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_096.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_096.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_096.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_097.c -o build/module_097.o
+src/module_097.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_097.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_097.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_097.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_097.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_097.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_098.c -o build/module_098.o
+src/module_098.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_098.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_098.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_098.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_098.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_098.c:127: note: each warning above repeats for every compilation unit
+
+cc1: note: this block repeats to simulate a noisy, warning-heavy build log
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_099.c -o build/module_099.o
+src/module_099.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_099.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_099.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_099.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_099.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_099.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_100.c -o build/module_100.o
+src/module_100.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_100.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_100.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_100.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_100.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_100.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_101.c -o build/module_101.o
+src/module_101.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_101.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_101.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_101.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_101.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_101.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_102.c -o build/module_102.o
+src/module_102.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_102.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_102.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_102.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_102.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_102.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_103.c -o build/module_103.o
+src/module_103.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_103.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_103.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_103.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_103.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_103.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_104.c -o build/module_104.o
+src/module_104.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_104.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_104.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_104.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_104.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_104.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_105.c -o build/module_105.o
+src/module_105.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_105.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_105.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_105.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_105.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_105.c:127: note: each warning above repeats for every compilation unit
+
+cc1: note: this block repeats to simulate a noisy, warning-heavy build log
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_106.c -o build/module_106.o
+src/module_106.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_106.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_106.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_106.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_106.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_106.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_107.c -o build/module_107.o
+src/module_107.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_107.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_107.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_107.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_107.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_107.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_108.c -o build/module_108.o
+src/module_108.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_108.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_108.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_108.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_108.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_108.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_109.c -o build/module_109.o
+src/module_109.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_109.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_109.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_109.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_109.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_109.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_110.c -o build/module_110.o
+src/module_110.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_110.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_110.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_110.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_110.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_110.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_111.c -o build/module_111.o
+src/module_111.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_111.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_111.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_111.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_111.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_111.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_112.c -o build/module_112.o
+src/module_112.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_112.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_112.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_112.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_112.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_112.c:127: note: each warning above repeats for every compilation unit
+
+cc1: note: this block repeats to simulate a noisy, warning-heavy build log
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_113.c -o build/module_113.o
+src/module_113.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_113.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_113.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_113.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_113.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_113.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_114.c -o build/module_114.o
+src/module_114.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_114.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_114.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_114.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_114.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_114.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_115.c -o build/module_115.o
+src/module_115.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_115.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_115.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_115.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_115.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_115.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_116.c -o build/module_116.o
+src/module_116.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_116.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_116.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_116.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_116.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_116.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_117.c -o build/module_117.o
+src/module_117.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_117.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_117.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_117.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_117.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_117.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_118.c -o build/module_118.o
+src/module_118.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_118.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_118.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_118.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_118.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_118.c:127: note: each warning above repeats for every compilation unit
+gcc -O2 -Wall -Wextra -Iinclude -Isrc -c src/module_119.c -o build/module_119.o
+src/module_119.c:42: cc1: warning: 'struct Point' declared inside parameter list
+src/module_119.c:42: cc1: warning: its scope is only this definition or declaration
+src/module_119.c:42: cc1: warning: unused parameter 'fd' [-Wunused-parameter]
+src/module_119.c:42: cc1: warning: comparison between signed and unsigned integer
+src/module_119.c:42: ld: warning: object file built for newer macOS version than being linked
+src/module_119.c:127: note: each warning above repeats for every compilation unit
+
+cc1: note: this block repeats to simulate a noisy, warning-heavy build log
+gcc -shared -o build/libtooltrim.so build/*.o
+make: Leaving directory '/tmp/build/tooltrim-0.6.3'

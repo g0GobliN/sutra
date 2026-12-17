@@ -1,0 +1,19 @@
+{
+  "fixture": "large/repetition_log.txt",
+  "provenance": "synthetic",
+  "source_tool": "benchmarks/large/generate.py",
+  "source_command": "python3 benchmarks/large/generate.py",
+  "description": "Plain text log with heavy repetition: 4000 near-identical request lines plus periodic warnings (the dedupe shape).",
+  "category": "large/repetition_log",
+  "expected_evidence": [
+    "GET /api/v1/items",
+    "200",
+    "upstream latency spike",
+    "job finished"
+  ],
+  "critical_evidence": [
+    "GET /api/v1/items"
+  ],
+  "toolchain_available": false,
+  "notes": "Synthetic access log. Repeated lines exercise the dedupe path; no real requests or user data. Size 398,702 bytes (389.4 KB)."
+}

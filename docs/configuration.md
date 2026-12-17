@@ -1,0 +1,255 @@
+# Configuration
+
+Every setting is read on each call, so a change takes effect without restarting
+the process. Defaults are a disk and context commitment, not just tuning knobs.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SUTRA_ENABLED` | `1` | `0` disables compression entirely, and retention with it |
+| `SUTRA_MAX_BYTES` | `24576` | results at or below this are untouched; larger results are rewritten to fit. In `aggressive`/`beast`, test- and log-shaped text uses the mode's lower adaptive cap (`2048`/`1024`) described below |
+| `SUTRA_PROMPT_MAX_BYTES` | unset | optional pre-filter in the OpenCode transform; when unset, every non-empty tool result is sent to the request stage and the Python policy's `SUTRA_PROMPT_MIN_MESSAGE_BYTES` decides eligibility, so the prompt stage never inherits the tool-stage `SUTRA_MAX_BYTES` floor |
+| `SUTRA_HEAD_BYTES` | `12288` | bytes kept from the start |
+| `SUTRA_TAIL_BYTES` | `6144` | bytes kept from the end (scaled down proportionally if head and tail exceed the cap) |
+| `SUTRA_STATS_FILE` | `$HERMES_HOME/cache/sutra-stats.jsonl` | where savings are recorded |
+| `SUTRA_STATS_MAX_BYTES` | `5242880` | rotate the log at this size (one `.1` file is kept) |
+| `SUTRA_STORE` | `1` | `0` stops retaining originals; content-eliding rewrites are then returned unchanged |
+| `SUTRA_STORE_DIR` | `$HERMES_HOME/cache/sutra-store` | where originals are retained |
+| `SUTRA_STORE_TTL_HOURS` | `168` | age at which a retained original expires (7 days) |
+| `SUTRA_STORE_MAX_BYTES` | `134217728` | total size of the store (128 MiB) |
+| `SUTRA_STORE_MAX_ENTRY_BYTES` | `33554432` | largest single original retained (32 MiB) |
+| `SUTRA_STORE_MAX_ENTRIES` | `2000` | most originals retained |
+| `SUTRA_RECOVERY_MAX_BYTES` | `8192` | default response cap for `sutra_restore` (64 KiB hard maximum) |
+| `SUTRA_RECOVERY_MAX_MATCHES` | `5` | default matching lines per search (20 hard maximum) |
+| `SUTRA_RESTORE_UNSCOPED` | unset | explicit local-operator escape: `1` allows restoring a session-owned entry when no caller session context is supplied; never bypasses a mismatched supplied session. Off by default (deny) |
+| `SUTRA_POLICY` | by mode | advanced explicit override for agent guidance: `off`, `balanced` or `aggressive`; unset derives from `SUTRA_MODE` (`off`→`off`, `balanced`→`balanced`, `aggressive`/`beast`→`aggressive`) |
+| `SUTRA_REUSE` | `1` | replace an exact repeat with a marker quoting the earlier id |
+| `SUTRA_REUSE_MIN_BYTES` | `4096` | smallest output eligible for exact-duplicate reuse |
+| `SUTRA_MODE` | `balanced` | the only required optimization setting: `off`, `balanced`, `aggressive` or `beast`; also selects the agent policy level (`off`, `balanced`, `aggressive`, `aggressive`); see [modes.md](modes.md) |
+| `SUTRA_MODE_FILE` | `~/.sutra/mode` | file written by `sutra mode`; read when `SUTRA_MODE` is unset |
+| `SUTRA_SEARCH` | `off` | legacy effort switch, still honored when `SUTRA_MODE` is unset: `off`, `safe`, `balanced` or `aggressive` |
+| `SUTRA_SEARCH_PASSES` | `4` | advanced legacy pass cap for `SUTRA_SEARCH=aggressive` (1-16); modes derive their own pass count |
+| `SUTRA_SEARCH_BUDGET_MS` | `50` | retained for compatibility and validated (1-5000 ms), but no longer a stop condition: the pass cap is the deterministic bound (see below) |
+| `SUTRA_LEDGER_FILE` | unset | optional JSONL path for scoped failure records; unset keeps the ledger in memory only |
+| `SUTRA_SEARCH_OVERHEAD` | `nominal` | how SROF prices a plan's own cost: `nominal` keeps ranking host-independent, `measured` charges the share of the mode's budget the plan used. See [optimization-model.md](optimization-model.md#srof--the-resource-objective) |
+| `SUTRA_REPLAY` | `1` | reuse a read-only tool result before the call runs, where the host asks first; off in `off` mode. See [redundancy.md](redundancy.md) |
+| `SUTRA_REPLAY_FILE` | `$HERMES_HOME/cache/sutra-replay.json` | where the bounded reuse store lives; one file per user, never shared |
+| `SUTRA_REPLAY_TTL_SECONDS` | `600` | how long a recorded read stays reusable |
+| `SUTRA_REPLAY_MAX_ENTRIES` | `64` | most recorded reads kept; the oldest are evicted |
+| `SUTRA_REPLAY_MAX_RESULT_BYTES` | `262144` | largest result worth storing (256 KiB) |
+| `SUTRA_PROMPT` | by mode | trim older recoverable tool results out of the outbound request (Hermes `llm_request` stage and the OpenCode `shorten-results` seam): on in `balanced`/`aggressive`/`beast`, off in `off` mode and in the legacy `SUTRA_SEARCH` path; `0` explicitly disables it in an active mode. See [integrations.md](integrations.md) |
+| `SUTRA_PROMPT_KEEP_LAST` | by mode | how many of the newest messages are never touched: `6` in `balanced`, `5` in `aggressive`, `4` in `beast` |
+| `SUTRA_PROMPT_MIN_MESSAGE_BYTES` | by mode | a tool result smaller than this is not worth trimming: `8192` in `balanced`, `1024` in `aggressive`, `512` in `beast` |
+| `SUTRA_PROMPT_MIN_REQUEST_BYTES` | by mode | a request smaller than this is left alone entirely: `65536` in `balanced`, `8192` in `aggressive`, `4096` in `beast` |
+| `SUTRA_PROMPT_MIN_SAVING_PERCENT` | by mode | refuse a rewrite that would remove less than this share of the request: `25` in `balanced`, `10` in `aggressive`, `0` in `beast` (and `0` on the legacy opt-in path), because a small trim still moves the cached prefix. Explicit values override the mode. See [ab-benchmark.md](ab-benchmark.md#the-cost-of-the-request-stage) |
+| `SUTRA_PROMPT_MAX_MESSAGES` | by mode | most tool results trimmed from one request: `8` in `balanced`, `32` in `aggressive`, `64` in `beast` |
+| `SUTRA_PROMPT_STORE_HOST` | `1` | keep a copy of a host-produced tool result before shortening it, so the trimmed bytes stay restorable; when the store refuses (disabled, full, too large) that result goes out byte-identical |
+| `SUTRA_PROMPT_PREVIEW` | `1` | keep a head and a tail of a trimmed result beside its marker, so the model keeps the shape it already read |
+| `SUTRA_PROMPT_PREVIEW_HEAD` | by mode | bytes kept from the start of a trimmed result: `1536` in `balanced`, `512` in `aggressive`, `384` in `beast` |
+| `SUTRA_PROMPT_PREVIEW_TAIL` | by mode | bytes kept from the end of a trimmed result: `768` in `balanced`, `256` in `aggressive`, `192` in `beast` |
+| `SUTRA_LANGUAGE` | `0` | advanced legacy wording gate for `SUTRA_SEARCH`; modes enable wording themselves and never apply it to code, quotes or fenced blocks |
+| `SUTRA_MAX_TOKENS` | unset | advisory token ceiling per result; unset means no token budget |
+| `SUTRA_TOKENIZER` | `byte-estimate` | `byte-estimate` or `tiktoken` (falls back when unavailable) |
+| `SUTRA_TELEMETRY` | `0` | enable OpenTelemetry export; see [telemetry.md](telemetry.md) |
+| `SUTRA_TELEMETRY_ENDPOINT` | `http://localhost:4318/v1/metrics` | OTLP HTTP metrics endpoint |
+| `SUTRA_TELEMETRY_SAMPLE_RATE` | `1.0` | trace sampling ratio from `0.0` to `1.0`; metrics are not downsampled, and `0.0` disables both metric recording and spans |
+| `SUTRA_JSON_ITEMS` | retired | ignored; a warning is logged if set |
+
+A `by mode` default is a starting point, not a fixed value: setting any
+`SUTRA_PROMPT_*` variable overrides the default for the mode in force, so an
+installation can deepen one cap without adopting the rest of that mode. `off`
+resolves the `balanced` caps because the stage never runs in that mode, and
+`SUTRA_PROMPT=0` disables an otherwise mode-enabled stage. `sutra config
+--json` exposes the resolved `mode_features` profile beside the scalar fields.
+
+The result stage follows the same ladder for test- and log-shaped text: in
+`aggressive` its effective cap is `2048` bytes and in `beast` `1024` bytes,
+while `off` and `balanced` keep `SUTRA_MAX_BYTES` unchanged. JSON documents,
+patches and tracebacks never take this path. Every trim still carries the
+head/tail preview and recovery marker, so omitted bytes restore by id; an
+explicit `SUTRA_MAX_BYTES` below the adaptive cap still wins.
+
+## Optimization modes
+
+`SUTRA_MODE` is the normal switch: `balanced` (default), `off`, `aggressive` or
+`beast`. A normal installation needs no other optimization variable; the plans,
+passes, combination order, reuse policy, search bound, request-stage trimming,
+adaptive result cap, agent-policy level and enhanced-parser gate are all
+derived from the mode through the single `ModePolicy` table in
+`mode_policy.py`. It selects which deterministic plans run, how many passes they
+get and which repeated calls Ponytail may reuse. The base head/tail compression
+and its recovery path run in every mode, including `off`.
+
+Set it in the environment for one process:
+
+```bash
+SUTRA_MODE=balanced sutra compress --file result.log
+```
+
+or persistently, without editing a shell profile:
+
+```bash
+sutra mode balanced
+sutra mode            # show the resolved mode and policy
+sutra mode off --clear
+```
+
+`sutra mode` writes `~/.sutra/mode`, or `SUTRA_MODE_FILE` when set. The file is
+re-read on every call and an unknown stored value falls through to the next
+source with a warning. Precedence is `SUTRA_MODE`, then the mode file, then
+legacy `SUTRA_SEARCH`, then `balanced`.
+
+`SUTRA_SEARCH` remains supported for existing installations and maps to the
+legacy one-plan policies described in [modes.md](modes.md#migration-from-sutra_search).
+It preserves the historical opt-in request stage and zero savings floor; an
+explicit `SUTRA_MODE`, the mode file, or the default `balanced` mode enables the
+default-on request trimming and mode savings floor. Setting `SUTRA_MODE` does
+not delete the legacy variable; remove it if you want the mode alone to define
+behavior. `SUTRA_LANGUAGE` still gates wording in the legacy
+`balanced`/`aggressive` paths but not in the four-mode policies.
+
+## Store behaviour
+
+Originals live under `$HERMES_HOME/cache/sutra-store/` by default, or under
+`SUTRA_STORE_DIR` when set. The directory is created `0700`; files are written
+atomically as `0600`; ids are validated against `^su_[0-9a-f]{32}$` before any
+path is built. Engine recovery ids are deterministic truncated SHA-256 content
+hashes, not secrets; a direct `Store.put()` without a content-addressed id uses
+random `secrets.token_hex(16)`. Retention is bounded by the entry, total-size,
+count and age limits above.
+
+The store is **not encrypted**. Tool output can contain secrets, and any process
+running as the same user can read the store. Set `SUTRA_STORE=0` if that is not
+acceptable: compression keeps working, but markers say the original was not
+retained and quote no id.
+
+## Recovery bounds
+
+`sutra_restore` returns at most `SUTRA_RECOVERY_MAX_BYTES` per response (8 KiB by
+default, 64 KiB hard maximum) and at most `SUTRA_RECOVERY_MAX_MATCHES` matching
+lines per search (5 by default, 20 hard maximum). `mode="full"` refuses above the
+response cap; explicit `bytes` and `lines` pages remain available. A single line
+longer than the cap is returned clipped.
+
+A restore is also bound to the entry's recorded session owners: a supplied
+caller session must match an owner, a session-owned entry with no caller session
+is denied by default, and an unowned entry cannot be claimed by a supplied
+session. `sutra restore --unscoped` or `SUTRA_RESTORE_UNSCOPED=1` is the explicit
+local escape for an owned entry when no session context is available; it never
+overrides a mismatched supplied session. The raw MCP stdio server has no
+per-call session context and ignores session arguments from the model.
+
+## Agent policy
+
+Agent policy guidance follows the unified optimization mode and is delivered as
+a bounded prompt section that Hermes freezes into each new session through its
+documented `register_system_prompt_section` API. `balanced` (the installed
+default) enables the standard guidance; `aggressive` and `beast` enable the
+stronger guidance; `off` resolves the policy to off and returns an empty
+section, which the host skips, so the prompt stays byte-identical.
+
+`SUTRA_POLICY` remains an advanced explicit override for developers (`off`,
+`balanced` or `aggressive`) in active modes; unset, it derives from
+`SUTRA_MODE` (`off`→`off`, `balanced`→`balanced`, `aggressive`/`beast`→`aggressive`).
+An explicit `SUTRA_MODE=off` always keeps the policy empty, and
+`SUTRA_ENABLED=0` disables compression, retention and the policy together.
+See [agent-policy.md](agent-policy.md) for the API evidence and safeguards.
+
+Policy text is SUTRA-authored and static. It never writes `config.yaml` or any
+host prompt template, and a build without the section API simply gets
+compression and recovery.
+
+## Exact-duplicate reuse
+
+A legacy `SUTRA_SEARCH` value enables a bounded second stage that tries cheap
+formatting strategies (line endings, unicode spaces, trailing spaces, blank
+runs, deep indentation) on text the engine already compressed. Every candidate
+must pass the protected-span check (paths, URLs, numbers, identifiers,
+commands, negations, error and security terms all survive) and must be
+strictly smaller; at most `SUTRA_SEARCH_PASSES` passes run. The pass count is
+the bound, not a clock: `SUTRA_SEARCH_BUDGET_MS` is still parsed and range
+checked but no longer stops the loop, because a wall-clock stop made two
+identical inputs produce different outputs when the host was busy. `off` is the
+default and changes nothing.
+The modes differ in how much they are allowed to try, not in what they accept:
+
+| Mode | Passes | Strategies | Combination search |
+|---|---|---|---|
+| `off` | none | none | no |
+| `safe` | 1 | formatting only; never the language pass | no |
+| `balanced` (also `on`) | 1 | formatting, plus language when `SUTRA_LANGUAGE=1` | no |
+| `aggressive` (also `maximum`) | `SUTRA_SEARCH_PASSES` | formatting, plus language when `SUTRA_LANGUAGE=1` | yes, only after no single strategy is accepted |
+
+Every mode applies a candidate only when it is strictly smaller and passes the
+protected-span check against the text at the start of the run. The combination
+search tries an ordered pair of strategies under the same validator and the
+same time budget; a pair is accepted only if it saves at least
+`min_saved_bytes` (one byte by default) and is the best-ranked pair.
+
+`SUTRA_LANGUAGE=1` adds one more strategy, only while a search mode is active:
+a fixed table of verbose phrases and politeness fillers is removed from prose
+lines outside fenced blocks, quoted strings and marker lines. It is
+deterministic, never paraphrases, and every candidate still passes the same
+protected-span check, so negations, numbers, identifiers, commands, paths,
+URLs, error and security terms survive or the candidate is rejected.
+
+With `SUTRA_REUSE=1` (default), a result that exactly matches an earlier
+compressed result in the same process session is replaced by a marker quoting
+the earlier id. Only plain text rewritten by the `head-tail`, `dedupe` or `ansi`
+rules is remembered; diffs, JSON documents and tracebacks are never replaced by
+a reference. Before a marker is emitted, the store entry is checked for
+existence, size, hash and TTL. The in-process index holds hashes and ids only
+(not content), is bounded to 64 sessions × 128 digests, and resets on restart.
+A hit is reported as rule `reuse` in the statistics log.
+
+## Provider-side isolation
+
+The store follows `HERMES_HOME` / `SUTRA_STORE_DIR` per profile. A Claude Code
+hook and its MCP server must use the same store, or a marker written by one is
+`not_found` in the other. Set `SUTRA_STORE_DIR` (or `HERMES_HOME`) in both
+environments when you configure them separately.
+
+The API form is `sutra.configuration()`, which returns every resolved value as a
+frozen, inspectable object, including `policy_mode`, `reuse` and
+`reuse_min_bytes`.
+
+## Conceptual configuration, and the one resolver
+
+Configuration is grouped by concern. SUTRA does not read a configuration file
+and has no second configuration system: `config.py` is the single resolver, and
+environment variables are its only input. The grouping below shows how the
+settings relate, without implying a file exists:
+
+```yaml
+mode: balanced            # SUTRA_MODE=off|balanced|aggressive|beast
+optimization:
+  compression: true       # SUTRA_ENABLED
+  reuse: true             # SUTRA_REUSE, SUTRA_REUSE_MIN_BYTES
+  language: false         # SUTRA_LANGUAGE (legacy paths only)
+  search:
+    maximum_effort: true  # legacy SUTRA_SEARCH=aggressive
+    passes: 4             # SUTRA_SEARCH_PASSES (legacy paths only)
+    budget_ms: 250        # SUTRA_SEARCH_BUDGET_MS (recorded, not a stop)
+safety:
+  protected_spans: true   # always on; preserve.py has no off switch
+  mandatory_context: true # context items marked mandatory are never dropped
+  probability_cutoff: 0   # no probabilistic exclusion at any setting
+cache:
+  local_result: true      # SUTRA_STORE_ENABLED and the SUTRA_STORE_* bounds
+  tool_result: explicit   # redundancy.py; a host must ask
+  provider_prompt: unobservable
+accounting:
+  prices: caller-supplied # sutra cost flags; no price table ships
+benchmarks:
+  tokenizer: o200k_base   # bench/maximum.py; labelled estimated without tiktoken
+```
+
+Two rows deserve their own sentence. `probability_cutoff: 0` is not a default
+that can be raised: no rule in this project drops content because it is
+probably unimportant. And `protected_spans` is not a toggle — every candidate
+must pass the protected-span check or it is not applied; there is no setting
+that turns safety off.
+
+
+## Hybrid optimizer weights
+
+The request-wide hybrid controller is enabled by `SUTRA_MODE` (active modes) and needs no separate switch; `off` disables it. Its relative cost weights can be overridden with `SUTRA_COST_WEIGHT_UNCACHED_INPUT`, `SUTRA_COST_WEIGHT_CACHED_INPUT`, `SUTRA_COST_WEIGHT_CACHE_WRITE`, `SUTRA_COST_WEIGHT_OUTPUT`, `SUTRA_COST_WEIGHT_RESTORE` and `SUTRA_COST_WEIGHT_RETRY`. Defaults are `1.0`, `0.1`, `1.25`, `5.0`, `1.0` and `1.0`; invalid values warn once and fall back. These are relative token weights, not provider prices; currency accounting still requires explicit `cost.Pricing`. Policy insertion is not always-on: it requires `--inject-policy` or explicit expected-output benefit inputs, and is never present in `off` mode.

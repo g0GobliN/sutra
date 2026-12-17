@@ -1,0 +1,19 @@
+{
+  "fixture": "large/compiler_build_log.txt",
+  "provenance": "synthetic",
+  "source_tool": "benchmarks/large/generate.py",
+  "source_command": "python3 benchmarks/large/generate.py",
+  "description": "Compiler/build log with warnings and repeated lines (120 modules, 5 warnings each). Plain text over the eligibility line.",
+  "category": "large/compiler_build_log",
+  "expected_evidence": [
+    "make: Entering",
+    "cc1: warning",
+    "unused parameter",
+    "module_"
+  ],
+  "critical_evidence": [
+    "make: Entering"
+  ],
+  "toolchain_available": false,
+  "notes": "Synthetic build log. Repeated warning lines simulate a noisy compiler output; no real project or user data. Size 71,380 bytes (69.7 KB)."
+}

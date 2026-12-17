@@ -1,0 +1,19 @@
+{
+  "fixture": "large/ansi_coloured_output.txt",
+  "provenance": "synthetic",
+  "source_tool": "benchmarks/large/generate.py",
+  "source_command": "python3 benchmarks/large/generate.py",
+  "description": "Mixed ANSI-coloured test output (red/green/yellow pass/fail lines).",
+  "category": "large/ansi_coloured_output",
+  "expected_evidence": [
+    "PASS",
+    "FAIL",
+    "Summary:",
+    "\u001b[31m"
+  ],
+  "critical_evidence": [
+    "PASS"
+  ],
+  "toolchain_available": false,
+  "notes": "Synthetic coloured terminal output. ANSI escapes are real content, no real test run or user data. Size 102,270 bytes (99.9 KB)."
+}
