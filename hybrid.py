@@ -501,6 +501,23 @@ def _is_assistant_item(key: str, item: object) -> bool:
     return item.get("role") == "assistant" and item.get("type", "message") == "message"
 
 
+def _history_cutoff(item_count: int, cfg: config.Config,
+                    message_groups: list[int] | None,
+                    message_count: int | None) -> int:
+    """First position of the protected tail, respecting protocol groups."""
+    keep_last = max(0, cfg.prompt_keep_last)
+    if message_groups is None:
+        return max(0, item_count - keep_last)
+    count = message_count if message_count is not None else item_count
+    cutoff = count - keep_last
+    if cutoff <= 0:
+        return 0
+    for position, group in enumerate(message_groups):
+        if group >= cutoff:
+            return position
+    return item_count
+
+
 def _later_text(items: list, index: int) -> str:
     parts: list[str] = []
     for item in items[index + 1:]:
@@ -586,6 +603,173 @@ def _preview_fences(lines: list[str]) -> list[tuple[int, int, bool]]:
     return blocks
 
 
+def _preview_fence_map(lines: list[str]) -> tuple[
+        list[tuple[int, int, bool]], list[int], dict[int, int], dict[int, bool]]:
+    fences = _preview_fences(lines)
+    fence_of = [-1] * len(lines)
+    fence_bytes: dict[int, int] = {}
+    fence_closed: dict[int, bool] = {}
+    for seg, (start, end, closed) in enumerate(fences):
+        fence_bytes[seg] = len(
+            "\n".join(lines[start:end + 1]).encode("utf-8"))
+        fence_closed[seg] = closed
+        for line_index in range(start, end + 1):
+            fence_of[line_index] = seg
+    return fences, fence_of, fence_bytes, fence_closed
+
+
+def _preview_cited_indices(lines: list[str], later: str) -> list[int]:
+    tokens = {token for token in prompt._identifiers(later)
+              if prompt._distinctive(token)} if later else set()
+    cores = {token.rstrip(".,;:!?") for token in tokens}
+    cores = {token for token in cores if token and prompt._distinctive(token)}
+    return [i for i, line in enumerate(lines)
+            if cores and any(token in line for token in cores)]
+
+
+def _fence_allowed(seg: int, fences: list[tuple[int, int, bool]],
+                   closed: dict[int, bool], sizes: dict[int, int],
+                   budget: int) -> bool:
+    return (0 <= seg < len(fences) and closed.get(seg, False)
+            and sizes.get(seg, 0) <= budget)
+
+
+def _add_fence(fences: list[tuple[int, int, bool]], selected: set[int],
+               seg: int) -> None:
+    start, end, _closed = fences[seg]
+    selected.update(range(start, end + 1))
+
+
+def _preview_edges(lines: list[str], fences: list[tuple[int, int, bool]],
+                   fence_of: list[int], sizes: dict[int, int],
+                   closed: dict[int, bool], budget: int, head_n: int,
+                   tail_n: int) -> set[int]:
+    selected: set[int] = set()
+    remaining = head_n
+    index = 0
+    while index < len(lines) and remaining > 0:
+        seg = fence_of[index]
+        if seg >= 0:
+            start, end, _closed = fences[seg]
+            if (_fence_allowed(seg, fences, closed, sizes, budget)
+                    and sizes[seg] + 1 <= remaining):
+                _add_fence(fences, selected, seg)
+                remaining -= sizes[seg] + 1
+            index = end + 1
+            continue
+        cost = len(lines[index].encode("utf-8")) + 1
+        if cost > remaining:
+            break
+        selected.add(index)
+        remaining -= cost
+        index += 1
+    remaining = tail_n
+    index = len(lines) - 1
+    while index >= 0 and remaining > 0:
+        if index in selected:
+            break
+        seg = fence_of[index]
+        if seg >= 0:
+            start, end, _closed = fences[seg]
+            if (_fence_allowed(seg, fences, closed, sizes, budget)
+                    and sizes[seg] + 1 <= remaining):
+                _add_fence(fences, selected, seg)
+                remaining -= sizes[seg] + 1
+            index = start - 1
+            continue
+        cost = len(lines[index].encode("utf-8")) + 1
+        if cost > remaining:
+            break
+        selected.add(index)
+        remaining -= cost
+        index -= 1
+    return selected
+
+
+def _preview_additions(selected: set[int], lines: list[str],
+                       fences: list[tuple[int, int, bool]], fence_of: list[int],
+                       sizes: dict[int, int], closed: dict[int, bool],
+                       budget: int, cited_indices: list[int],
+                       marker_indices: list[int]) -> tuple[set[int], list[str]] | None:
+    fence_used = 0
+    for start, end, fence_closed in fences:
+        seg = fence_of[start]
+        if not fence_closed or not _fence_allowed(
+                seg, fences, closed, sizes, budget):
+            continue
+        if all(i in selected for i in range(start, end + 1)):
+            fence_used += sizes[seg] + 1
+            continue
+        cost = sizes[seg] + 1
+        if fence_used + cost <= budget:
+            _add_fence(fences, selected, seg)
+            fence_used += cost
+
+    cited_count = 0
+    cited_used = 0
+    for line_index in cited_indices:
+        if line_index in selected:
+            continue
+        seg = fence_of[line_index]
+        if seg >= 0:
+            if not _fence_allowed(seg, fences, closed, sizes, budget):
+                return None
+            if cited_count >= _CITED_MAX_LINES:
+                continue
+            _add_fence(fences, selected, seg)
+            cited_count += 1
+            cited_used += sizes[seg]
+            continue
+        line_bytes = len(lines[line_index].encode("utf-8"))
+        if (cited_count >= _CITED_MAX_LINES
+                or cited_used + line_bytes > _CITED_MAX_BYTES):
+            continue
+        selected.add(line_index)
+        cited_count += 1
+        cited_used += line_bytes
+
+    marker_count = 0
+    marker_used = 0
+    for line_index in marker_indices:
+        if line_index in selected:
+            continue
+        seg = fence_of[line_index]
+        if seg >= 0:
+            if _fence_allowed(seg, fences, closed, sizes, budget):
+                _add_fence(fences, selected, seg)
+            continue
+        line_bytes = len(lines[line_index].encode("utf-8"))
+        if (marker_count >= _MARKER_MAX_LINES
+                or marker_used + line_bytes > _MARKER_MAX_BYTES):
+            continue
+        selected.add(line_index)
+        marker_count += 1
+        marker_used += line_bytes
+
+    salient_extra: list[str] = []
+    salient_used = 0
+    for salient in _salient_middle("\n".join(lines)):
+        match_index = None
+        for line_index, line in enumerate(lines):
+            if line_index in selected or fence_of[line_index] >= 0:
+                continue
+            stripped = line.strip()
+            if stripped[:200] == salient or salient in stripped:
+                match_index = line_index
+                break
+        if match_index is not None:
+            line_bytes = len(lines[match_index].encode("utf-8"))
+            if salient_used + line_bytes > _SALIENT_MAX_BYTES:
+                continue
+            selected.add(match_index)
+            salient_used += line_bytes
+        elif (salient_used + len(salient.encode("utf-8"))
+              <= _SALIENT_MAX_BYTES):
+            salient_extra.append(salient)
+            salient_used += len(salient.encode("utf-8")) + 1
+    return selected, salient_extra
+
+
 def _history_preview(text: str, hp, marker: str, *, later: str = "",
                      head: int | None = None,
                      tail: int | None = None) -> str | None:
@@ -607,25 +791,9 @@ def _history_preview(text: str, hp, marker: str, *, later: str = "",
     lines = text.splitlines()
     if not lines:
         return None
-    fences = _preview_fences(lines)
-    fence_of = [-1] * len(lines)
-    fence_bytes: dict[int, int] = {}
-    fence_closed: dict[int, bool] = {}
-    for seg, (start, end, closed) in enumerate(fences):
-        size = len("\n".join(lines[start:end + 1]).encode("utf-8"))
-        fence_bytes[seg] = size
-        fence_closed[seg] = closed
-        for line_index in range(start, end + 1):
-            fence_of[line_index] = seg
-
-    tokens = {token for token in prompt._identifiers(later)
-              if prompt._distinctive(token)} if later else set()
-    cores = {token.rstrip(".,;:!?") for token in tokens}
-    cores = {token for token in cores if token and prompt._distinctive(token)}
-    cited_indices = [i for i, line in enumerate(lines)
-                     if cores and any(token in line for token in cores)]
+    fences, fence_of, sizes, closed = _preview_fence_map(lines)
+    cited_indices = _preview_cited_indices(lines, later)
     marker_indices = [i for i, line in enumerate(lines) if "[sutra:" in line]
-
     base_head = max(0, int(head if head is not None else hp.preview_head))
     base_tail = max(0, int(tail if tail is not None else hp.preview_tail))
     fence_budget = max(128, base_head + base_tail)
@@ -634,143 +802,20 @@ def _history_preview(text: str, hp, marker: str, *, later: str = "",
     # be kept. Refuse the preview rather than hide the line or split the fence.
     for line_index in cited_indices:
         seg = fence_of[line_index]
-        if seg >= 0 and (not fence_closed.get(seg, False)
-                         or fence_bytes.get(seg, 0) > fence_budget):
+        if seg >= 0 and not _fence_allowed(
+                seg, fences, closed, sizes, fence_budget):
             return None
 
-    def _fence_allowed(seg: int) -> bool:
-        return (0 <= seg < len(fences)
-                and fence_closed.get(seg, False)
-                and fence_bytes.get(seg, 0) <= fence_budget)
-
     for scale in (1.0, 0.75, 0.5, 0.25, 0.0):
-        head_n = int(base_head * scale)
-        tail_n = int(base_tail * scale)
-        selected: set[int] = set()
-
-        def _add_fence(seg: int) -> None:
-            start, end, _closed = fences[seg]
-            for line_index in range(start, end + 1):
-                selected.add(line_index)
-
-        # Head: whole lines up to the mode's head budget.
-        remaining = head_n
-        index = 0
-        while index < len(lines) and remaining > 0:
-            seg = fence_of[index]
-            if seg >= 0:
-                start, end, _closed = fences[seg]
-                if _fence_allowed(seg) and fence_bytes[seg] + 1 <= remaining:
-                    _add_fence(seg)
-                    remaining -= fence_bytes[seg] + 1
-                index = end + 1
-                continue
-            cost = len(lines[index].encode("utf-8")) + 1
-            if cost > remaining:
-                break
-            selected.add(index)
-            remaining -= cost
-            index += 1
-
-        # Tail: whole lines up to the mode's tail budget.
-        remaining = tail_n
-        index = len(lines) - 1
-        while index >= 0 and remaining > 0:
-            if index in selected:
-                break
-            seg = fence_of[index]
-            if seg >= 0:
-                start, end, _closed = fences[seg]
-                if _fence_allowed(seg) and fence_bytes[seg] + 1 <= remaining:
-                    _add_fence(seg)
-                    remaining -= fence_bytes[seg] + 1
-                index = start - 1
-                continue
-            cost = len(lines[index].encode("utf-8")) + 1
-            if cost > remaining:
-                break
-            selected.add(index)
-            remaining -= cost
-            index -= 1
-
-        # Include complete code fences that fit the preview fence budget.
-        fence_used = 0
-        for start, end, closed in fences:
-            if not closed or not _fence_allowed(fence_of[start]):
-                continue
-            if all(i in selected for i in range(start, end + 1)):
-                fence_used += fence_bytes[fence_of[start]] + 1
-                continue
-            cost = fence_bytes[fence_of[start]] + 1
-            if fence_used + cost <= fence_budget:
-                _add_fence(fence_of[start])
-                fence_used += cost
-
-        # Cited distinctive lines, bounded to keep savings guaranteed.
-        cited_count = 0
-        cited_used = 0
-        for line_index in cited_indices:
-            if line_index in selected:
-                continue
-            seg = fence_of[line_index]
-            if seg >= 0:
-                if not _fence_allowed(seg):
-                    return None
-                if cited_count >= _CITED_MAX_LINES:
-                    continue
-                _add_fence(seg)
-                cited_count += 1
-                cited_used += fence_bytes[seg]
-                continue
-            line_bytes = len(lines[line_index].encode("utf-8"))
-            if (cited_count >= _CITED_MAX_LINES
-                    or cited_used + line_bytes > _CITED_MAX_BYTES):
-                continue
-            selected.add(line_index)
-            cited_count += 1
-            cited_used += line_bytes
-
-        # Existing marker lines stay visible, bounded like cited lines.
-        marker_count = 0
-        marker_used = 0
-        for line_index in marker_indices:
-            if line_index in selected:
-                continue
-            seg = fence_of[line_index]
-            if seg >= 0:
-                if _fence_allowed(seg):
-                    _add_fence(seg)
-                continue
-            line_bytes = len(lines[line_index].encode("utf-8"))
-            if (marker_count >= _MARKER_MAX_LINES
-                    or marker_used + line_bytes > _MARKER_MAX_BYTES):
-                continue
-            selected.add(line_index)
-            marker_count += 1
-            marker_used += line_bytes
-
-        # Salient failure lines from the omitted middle.
-        salient_extra: list[str] = []
-        salient_used = 0
-        for salient in _salient_middle("\n".join(lines)):
-            match_index = None
-            for line_index, line in enumerate(lines):
-                if line_index in selected or fence_of[line_index] >= 0:
-                    continue
-                stripped = line.strip()
-                if stripped[:200] == salient or salient in stripped:
-                    match_index = line_index
-                    break
-            if match_index is not None:
-                line_bytes = len(lines[match_index].encode("utf-8"))
-                if salient_used + line_bytes > _SALIENT_MAX_BYTES:
-                    continue
-                selected.add(match_index)
-                salient_used += line_bytes
-            elif salient_used + len(salient.encode("utf-8")) <= _SALIENT_MAX_BYTES:
-                salient_extra.append(salient)
-                salient_used += len(salient.encode("utf-8")) + 1
-
+        selected = _preview_edges(
+            lines, fences, fence_of, sizes, closed, fence_budget,
+            int(base_head * scale), int(base_tail * scale))
+        added = _preview_additions(
+            selected, lines, fences, fence_of, sizes, closed, fence_budget,
+            cited_indices, marker_indices)
+        if added is None:
+            return None
+        selected, salient_extra = added
         ordered = [lines[i] for i in sorted(selected)]
         ordered.extend(salient_extra)
         parts = [_PREVIEW_NOTICE, *ordered, marker]
@@ -792,14 +837,8 @@ def _layer_assistant_history(request: dict, cfg: config.Config, hp,
     evaluated = 0
 
     def _eligible_position(index: int, item_count: int) -> bool:
-        if _message_groups is not None:
-            if index >= len(_message_groups):
-                return False
-            count = (_message_count if _message_count is not None
-                     else item_count)
-            cutoff = max(0, count - max(0, cfg.prompt_keep_last))
-            return _message_groups[index] < cutoff
-        return index < max(0, item_count - max(0, cfg.prompt_keep_last))
+        return index < _history_cutoff(
+            item_count, cfg, _message_groups, _message_count)
 
     for key in ("messages", "input"):
         items = candidate.get(key)
@@ -1027,26 +1066,23 @@ def _layer_tool_history(request: dict, cfg: config.Config, hp, retain, *,
     tail = max(0, int(getattr(hp, "extra_tool_preview_tail", 0) or 0))
     second_changed: list[int] = []
     pending_retains: list[tuple[str, str]] = []
+    first_pass_changed = (set(int(x) for x in prepared.messages
+                              if isinstance(x, int))
+                          if prepared.changed else set())
     try:
         conversation = prompt._conversation(candidate)
         if conversation is not None:
             shape, items = conversation
+            cutoff = _history_cutoff(
+                len(items), cfg, _message_groups, _message_count)
             for index, item in enumerate(items):
                 if len(second_changed) >= max(1, max_messages):
                     break
+                if index >= cutoff or index in first_pass_changed:
+                    continue
                 if not isinstance(item, dict):
                     continue
                 if not prompt._is_result(shape, item):
-                    continue
-                if _message_groups is not None:
-                    if index >= len(_message_groups):
-                        continue
-                    count = (_message_count if _message_count is not None
-                             else len(items))
-                    cutoff = max(0, count - max(0, cfg.prompt_keep_last))
-                    if _message_groups[index] >= cutoff:
-                        continue
-                elif index >= max(0, len(items) - max(0, cfg.prompt_keep_last)):
                     continue
                 payload = prompt._payload(shape, item)
                 texts = _preview_payload_texts(payload)

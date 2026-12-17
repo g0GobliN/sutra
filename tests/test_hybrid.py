@@ -1059,6 +1059,33 @@ def test_schema_annotation_removal_saves_bytes_without_changing_contract(
     assert record["applied"] and record["saved_bytes"] >= 100
 
 
+def test_tool_history_protocol_group_boundary_is_a_prefix(tmp_path, monkeypatch):
+    cfg = _cfg(monkeypatch, "beast", SUTRA_PROMPT_KEEP_LAST=1)
+    _handle, retain = _store(tmp_path)
+    filler = "\n".join(f"old line {i} that was already read" for i in range(100))
+    first = ('[sutra: partial · 10 bytes elided · id="old0001"]\n'
+             + filler + "\nkeep src/grouped.py visible")
+    second = "later result\n" + filler
+    third = "newest result\n" + filler
+    messages = [
+        {"role": "tool", "tool_call_id": "c0", "content": first},
+        {"role": "user", "content": "use old0001 and src/grouped.py"},
+        {"role": "tool", "tool_call_id": "c2", "content": second},
+        {"role": "tool", "tool_call_id": "c3", "content": third},
+    ]
+    request = {"model": "m", "messages": messages}
+    decision = hybrid.optimize_request(
+        request, cfg=cfg, retain=retain, min_saving_percent=0,
+        _message_groups=[0, 2, 0, 2], _message_count=3)
+    assert decision.changed and decision.request is not None
+    out = decision.request["messages"]
+    assert out[0]["content"] != first
+    assert "src/grouped.py" in out[0]["content"]
+    assert out[1] == messages[1]
+    assert out[2] == messages[2], "items after the first kept group stay intact"
+    assert out[3] == messages[3]
+
+
 def test_tool_history_respects_cache_guard(tmp_path, monkeypatch):
     cfg = _cfg(monkeypatch, "balanced", SUTRA_PROMPT_KEEP_LAST=2,
                SUTRA_PROMPT_MIN_MESSAGE_BYTES=8192)
