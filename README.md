@@ -203,7 +203,7 @@ The system and catalog columns are from one measured run; opaque keyed marker id
 | `off` | No plans, no request trimming, no enhanced parsers, no hybrid controller, no agent guidance; base compression and recovery remain active | off | disabled; requests stay byte-identical |
 | `balanced` | Default. Formatting and wording plans, safe exact reuse, enhanced parsers, balanced agent guidance | 25% floor; configured `SUTRA_MAX_BYTES` | full six-layer pressure; balanced previews and caps |
 | `aggressive` | Formatting + wording + pair combinations, reuse requiring revalidation, deeper request trimming, stronger guidance | 10% floor; 2048 B adaptive cap | tighter history/tool previews, smaller description caps, more history/tool reach |
-| `beast` | Largest bounded search including triple combinations, deepest request trimming, aggressive guidance | 0% floor; 1024 B adaptive cap | tightest previews/caps, deepest budgets, no directive retention in instruction preview |
+| `beast` | Largest bounded search including triple combinations, deepest request trimming, aggressive guidance | 0% floor; 2048 B adaptive cap | tightest previews/caps, deepest budgets, no directive retention in instruction preview |
 
 <p>Hybrid profile values from <code>mode_policy.py</code> (<code>sutra mode --json</code> and <code>sutra config --json</code> expose them under <code>mode_features</code>):</p>
 

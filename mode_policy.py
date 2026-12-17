@@ -281,7 +281,7 @@ MODE_POLICIES: dict[str, ModePolicy] = {
         mode="beast", passes=8, combine=True, triple=True, language=True,
         plans=("format", "wording", "format+wording"), budget_ms=400.0,
         reuse="revalidate", request=_BEAST_REQUEST,
-        adaptive_result_cap=1_024, policy_level="aggressive",
+        adaptive_result_cap=2_048, policy_level="aggressive",
         enhanced_parsers=True, hybrid=_HYBRID_BEAST),
 }
 

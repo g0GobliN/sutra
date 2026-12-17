@@ -86,6 +86,10 @@
   could because it keeps the original tool result.
 
 ### Fixed
+- `beast` mode's adaptive result cap for test- and log-shaped text is now 2,048
+  bytes, matching `aggressive`. At 1,024 bytes a long deploy log with two
+  distinct failure lines could keep only the first; both now stay in the visible
+  preview and restore byte-for-byte through the recovery marker.
 - `sutra status` and `sutra doctor` now withhold credentials from what they print. A provider
   config value, a probe error or an MCP entry that carried a key, a token, a password, a
   bearer value, or a URL with a token in its userinfo or its query, reached the terminal

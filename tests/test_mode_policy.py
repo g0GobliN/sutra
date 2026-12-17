@@ -303,7 +303,7 @@ def test_mode_policy_table_is_complete_immutable_and_monotonic():
     assert balanced.reuse == "safe"
     assert aggressive.reuse == beast.reuse == "revalidate"
     assert balanced.adaptive_result_cap is None
-    assert aggressive.adaptive_result_cap > beast.adaptive_result_cap > 0
+    assert aggressive.adaptive_result_cap == beast.adaptive_result_cap == 2_048
     assert balanced.policy_level == "balanced"
     assert aggressive.policy_level == beast.policy_level == "aggressive"
     assert balanced.enhanced_parsers is aggressive.enhanced_parsers is \
@@ -333,7 +333,7 @@ def test_balanced_default_enables_the_complete_engine(monkeypatch):
     ("off", "off", None, False),
     ("balanced", "balanced", None, True),
     ("aggressive", "aggressive", 2_048, True),
-    ("beast", "aggressive", 1_024, True),
+    ("beast", "aggressive", 2_048, True),
 ])
 def test_config_derives_policy_adaptive_and_parsers_from_mode(
         monkeypatch, mode, policy_level, adaptive, parsers):
