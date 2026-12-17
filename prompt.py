@@ -83,6 +83,8 @@ NOTICE_PREFIX = "[sutra: request copy ·"
 # A marker is the bracketed line the engine appends when it retains an original.
 _MARKER = re.compile(r"\[sutra:[^\]\n]{0,600}\]")
 _ID = re.compile(r"\bid=[\"']?([A-Za-z0-9_-]{4,})")
+_HOST_MARKER = re.compile(
+    r'^\[sutra: elided id="([A-Za-z0-9_-]{4,})" sutra_restore\]$')
 
 # Process-wide memo: (store directory, sha256 of the payload) -> entry id. It
 # is keyed by directory so a test or an operator who points SUTRA at another
@@ -185,6 +187,22 @@ def _markers(text: str) -> list[str]:
 def _host_marker(entry_id: str) -> str:
     """The marker that makes a host-produced original recoverable by id."""
     return f'[sutra: elided id="{entry_id}" sutra_restore]'
+
+
+def _combined_preview_marker(marker: str, *, instructions: bool = False
+                             ) -> str | None:
+    """Fold a fresh host marker into the preview notice line.
+
+    Keeps the notice prefix, id grammar and ``sutra_restore`` pointer in one
+    line so a preview does not pay for a separate notice and marker.
+    """
+    if not isinstance(marker, str):
+        return None
+    match = _HOST_MARKER.match(marker.strip())
+    if not match:
+        return None
+    label = "instructions; " if instructions else ""
+    return f'{NOTICE_PREFIX} {label}id="{match.group(1)}" sutra_restore]'
 
 
 def _duplicate_marker(entry_id: str, size: int) -> str:
@@ -397,6 +415,7 @@ def _shorten(
     if original <= head + tail + 128:
         return None
     markers = _markers(text)
+    fresh_marker = None
     if not markers:
         if retain is None:
             return None
@@ -404,6 +423,7 @@ def _shorten(
         if not marker:
             return None
         markers = [marker]
+        fresh_marker = marker
     if original <= head + tail + sum(_size(m) for m in markers) + 128:
         return None
     head_part = text[:head]
@@ -422,10 +442,22 @@ def _shorten(
             f"{NOTICE_PREFIX} {removed:,} bytes of repeated lines collapsed; "
             "restore id below]"
         )
-        parts = [collapsed_notice, head_part, collapsed_middle]
+        combined = (_combined_preview_marker(fresh_marker)
+                    if fresh_marker else None)
+        ids = _recovery_ids(fresh_marker) if combined is not None else set()
+        if combined is not None and ids:
+            collapsed = (
+                f"{NOTICE_PREFIX} {removed:,} bytes of repeated lines "
+                f'collapsed; id="{sorted(ids)[0]}" sutra_restore]'
+            )
+            parts = [collapsed, head_part, collapsed_middle]
+        else:
+            combined = None
+            parts = [collapsed_notice, head_part, collapsed_middle]
         if tail_part:
             parts.append(tail_part)
-        parts.extend(markers)
+        if combined is None:
+            parts.extend(markers)
         flattened = "\n".join(parts)
         return flattened if _size(flattened) < original else None
     middle = text[len(head_part):len(text) - len(tail_part) if tail_part else len(text)]
@@ -437,12 +469,18 @@ def _shorten(
         head_part = text[:max(0, head - len(salient) - 1)]
     kept = sum(_size(part) for part in (head_part, salient, *markers, tail_part))
     trimmed = max(0, original - kept)
-    notice = (
-        f"{NOTICE_PREFIX} {trimmed:,} bytes removed; restore id below]"
-    )
-    parts = [notice, *(part for part in (salient,) if part), head_part, *markers]
-    if tail_part:
-        parts.append(tail_part)
+    combined = _combined_preview_marker(fresh_marker) if fresh_marker else None
+    if combined is not None:
+        parts = [combined, *(part for part in (salient,) if part), head_part]
+        if tail_part:
+            parts.append(tail_part)
+    else:
+        notice = (
+            f"{NOTICE_PREFIX} {trimmed:,} bytes removed; restore id below]"
+        )
+        parts = [notice, *(part for part in (salient,) if part), head_part, *markers]
+        if tail_part:
+            parts.append(tail_part)
     candidate = "\n".join(parts)
     if _size(candidate) >= original:
         return None
@@ -812,6 +850,8 @@ def _duplicates(
             continue
         texts = _texts(payload)
         if not texts or any(NOTICE_PREFIX in text for text in texts):
+            continue
+        if any("[sutra: repeated result " in text for text in texts):
             continue
         digest = hashlib.sha256(
             "\x00".join(texts).encode("utf-8", "surrogatepass")

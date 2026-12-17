@@ -567,10 +567,11 @@ that differs survives, and the preview still elides 24 KB of 26 KB.
 
 A bounded preview cannot guarantee a needle that only exists in the removed
 middle, and the old notice did not say that a middle had been removed at all.
-The notice now reads
-`[sutra: request copy · N bytes removed; restore id below]`, so a model that
-suspects a gap has an explicit way to close it through the restore id below the
-preview. The older longer notice text is still recognised on re-preview.
+The preview header now carries the restore id directly,
+`[sutra: request copy · id="su_…" sutra_restore]`, so a model that suspects a
+gap has an explicit way to close it through the restore id. Older separate
+notice text such as `[sutra: request copy · N bytes removed; restore id below]`
+is still recognised on re-preview.
 
 ## Provider-token check across the four modes
 

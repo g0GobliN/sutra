@@ -538,9 +538,11 @@ def _instruction_preview(text: str, hp, marker: str) -> str | None:
     if any(not is_closed for _start, _end, is_closed
            in _preview_fences(ordered)):
         return None
-    preview = "\n".join([_INSTRUCTION_PREVIEW_NOTICE, *ordered, marker])
+    preview = _compose_preview(
+        _INSTRUCTION_PREVIEW_NOTICE, ordered, [marker], merge_marker=True)
     if (len(preview.encode("utf-8")) >= text_bytes
-            or 'id="' not in preview or prompt.NOTICE_PREFIX not in preview):
+            or 'id="' not in preview or prompt.NOTICE_PREFIX not in preview
+            or not _marker_present(marker, preview)):
         return None
     return preview
 
@@ -890,6 +892,58 @@ _PREVIEW_NOTICE = f"{prompt.NOTICE_PREFIX} restore id below]"
 _INSTRUCTION_PREVIEW_NOTICE = (
     f"{prompt.NOTICE_PREFIX} instructions; restore id below]"
 )
+
+
+def _combined_marker(marker: str, *, instructions: bool = False) -> str | None:
+    return prompt._combined_preview_marker(marker, instructions=instructions)
+
+
+def _compose_preview(notice: str, ordered: list[str], markers: list[str],
+                     *, merge_marker: bool = False) -> str:
+    if len(markers) == 1:
+        marker = markers[0]
+        if marker.startswith(prompt.NOTICE_PREFIX):
+            return "\n".join([marker, *ordered])
+        if merge_marker:
+            combined = _combined_marker(
+                marker, instructions=(notice == _INSTRUCTION_PREVIEW_NOTICE))
+            if combined is not None:
+                return "\n".join([combined, *ordered])
+    return "\n".join([notice, *ordered, *markers])
+
+
+def _preview_header(notice: str, markers: list[str],
+                    *, merge_marker: bool = False) -> list[str]:
+    if len(markers) == 1:
+        marker = markers[0]
+        if marker.startswith(prompt.NOTICE_PREFIX):
+            return [marker]
+        if merge_marker:
+            combined = _combined_marker(
+                marker, instructions=(notice == _INSTRUCTION_PREVIEW_NOTICE))
+            if combined is not None:
+                return [combined]
+    return [notice, *markers]
+
+
+def _preview_overhead(notice: str, markers: list[str],
+                      *, merge_marker: bool = False) -> int:
+    header = _preview_header(notice, markers, merge_marker=merge_marker)
+    if len(header) == 1 and header[0] != notice:
+        return _utf8_size(header[0])
+    if len(markers) == 1 and markers[0].startswith(prompt.NOTICE_PREFIX):
+        return _utf8_size(markers[0])
+    return (_utf8_size(notice)
+            + sum(_utf8_size(marker) for marker in markers) + len(markers))
+
+
+def _marker_present(marker: str, preview: str) -> bool:
+    if marker in preview:
+        return True
+    ids = prompt._recovery_ids(marker)
+    return bool(ids) and ids <= prompt._recovery_ids(preview)
+
+
 _CITED_MAX_LINES = 12
 _CITED_MAX_BYTES = 4_096
 _CITED_WINDOW_BYTES = 160
@@ -1594,15 +1648,12 @@ def _preview_candidate(
         cited_tokens: set[str], *, base_head: int, base_tail: int,
         allow_excerpts: bool, force_excerpts: bool = False,
         limit_bytes: int | None = None, scale_fallback: bool = True,
-        notice: str = _PREVIEW_NOTICE
+        notice: str = _PREVIEW_NOTICE, merge_marker: bool = False
 ) -> str | None:
     text_bytes = (_utf8_size(text)
                   if limit_bytes is None else int(limit_bytes))
-    base_overhead = (
-        _utf8_size(notice)
-        + sum(_utf8_size(marker) for marker in markers)
-        + len(markers)
-    )
+    base_overhead = _preview_overhead(
+        notice, markers, merge_marker=merge_marker)
     content_budget = max(0, text_bytes - base_overhead)
     legacy_budget = max(128, base_head + base_tail)
     fence_cap = int(getattr(hp, "fence_keep_bytes", 0) or 0)
@@ -1671,10 +1722,11 @@ def _preview_candidate(
             lines, selected, salient_extra, fence_excerpts,
             line_replacements, fences, fence_of)
         ordered.extend(overflow_lines)
-        preview = "\n".join([notice, *ordered, *markers])
+        preview = _compose_preview(
+            notice, ordered, markers, merge_marker=merge_marker)
         if (_utf8_size(preview) < text_bytes
                 and 'id="' in preview and prompt.NOTICE_PREFIX in preview
-                and all(marker in preview for marker in markers)
+                and all(_marker_present(marker, preview) for marker in markers)
                 and _preview_fences_ok(preview)
                 and _marker_lines_preserved(text, preview)
                 and _cited_tokens_preserved(text, preview, cited_tokens)):
@@ -1683,7 +1735,8 @@ def _preview_candidate(
 
 
 def _excerpt_legacy_preview(preview: str, hp, later: str,
-                            notice: str = _PREVIEW_NOTICE) -> str | None:
+                            notice: str = _PREVIEW_NOTICE,
+                            merge_marker: bool = False) -> str | None:
     """Shrink a legacy whole-line preview's long cited lines in place.
 
     Fence delimiter and body lines are left whole so a fence cannot be broken.
@@ -1717,10 +1770,11 @@ def _excerpt_legacy_preview(preview: str, hp, later: str,
         out.append(line)
     if not changed:
         return None
-    candidate = "\n".join([notice, *out, *markers])
+    candidate = _compose_preview(
+        notice, out, markers, merge_marker=merge_marker)
     if (_utf8_size(candidate) < _utf8_size(preview)
             and 'id="' in candidate and prompt.NOTICE_PREFIX in candidate
-            and all(marker in candidate for marker in markers)
+            and all(_marker_present(marker, candidate) for marker in markers)
             and _preview_fences_ok(candidate)
             and _marker_lines_preserved(preview, candidate)
             and _cited_tokens_preserved(preview, candidate, tokens)):
@@ -1733,7 +1787,8 @@ def _history_preview_markers(text: str, hp, markers: list[str], *,
                              tail: int | None = None,
                              limit_bytes: int | None = None,
                              scale_fallback: bool = True,
-                             allow_forced_excerpts: bool = True) -> str | None:
+                             allow_forced_excerpts: bool = True,
+                             merge_marker: bool = False) -> str | None:
     """Compare every applicable preview strategy and return the smallest.
 
     Legacy whole-line selection, modern excerpt selection and legacy-excerpt
@@ -1764,10 +1819,12 @@ def _history_preview_markers(text: str, hp, markers: list[str], *,
         cited_indices, marker_indices, cited_tokens,
         base_head=base_head, base_tail=base_tail,
         allow_excerpts=False, limit_bytes=limit_bytes,
-        scale_fallback=scale_fallback, notice=notice)
+        scale_fallback=scale_fallback, notice=notice,
+        merge_marker=merge_marker)
     if legacy is not None:
         candidates.append(legacy)
-        excerpted = _excerpt_legacy_preview(legacy, hp, later, notice=notice)
+        excerpted = _excerpt_legacy_preview(
+            legacy, hp, later, notice=notice, merge_marker=merge_marker)
         if excerpted is not None:
             candidates.append(excerpted)
     modern = _preview_candidate(
@@ -1775,7 +1832,8 @@ def _history_preview_markers(text: str, hp, markers: list[str], *,
         cited_indices, marker_indices, cited_tokens,
         base_head=base_head, base_tail=base_tail,
         allow_excerpts=True, limit_bytes=limit_bytes,
-        scale_fallback=scale_fallback, notice=notice)
+        scale_fallback=scale_fallback, notice=notice,
+        merge_marker=merge_marker)
     if modern is not None:
         candidates.append(modern)
     elif (allow_forced_excerpts
@@ -1786,7 +1844,7 @@ def _history_preview_markers(text: str, hp, markers: list[str], *,
             base_head=base_head, base_tail=base_tail,
             allow_excerpts=True, force_excerpts=True,
             limit_bytes=limit_bytes, scale_fallback=scale_fallback,
-            notice=notice)
+            notice=notice, merge_marker=merge_marker)
         if forced is not None:
             candidates.append(forced)
     reference_bytes = (_utf8_size(text) if limit_bytes is None
@@ -1796,7 +1854,8 @@ def _history_preview_markers(text: str, hp, markers: list[str], *,
         if (_utf8_size(candidate) >= reference_bytes
                 or 'id="' not in candidate
                 or prompt.NOTICE_PREFIX not in candidate
-                or any(marker not in candidate for marker in markers)
+                or any(not _marker_present(marker, candidate)
+                       for marker in markers)
                 or not _preview_fences_ok(candidate)
                 or not _marker_lines_preserved(text, candidate)
                 or not _cited_tokens_preserved(text, candidate, cited_tokens)):
@@ -1852,7 +1911,8 @@ def _history_preview(text: str, hp, marker: str, *, later: str = "",
     if not isinstance(marker, str) or 'id="' not in marker or "\n" in marker:
         return None
     preview = _history_preview_markers(
-        text, hp, [marker], later=later, head=head, tail=tail)
+        text, hp, [marker], later=later, head=head, tail=tail,
+        merge_marker=True)
     if preview is None:
         return None
     return _stabilize_preview(
@@ -1893,11 +1953,11 @@ def _extract_preview_parts(text: str) -> tuple[str, list[str]] | None:
     marker_lines: list[str] = []
     for line in lines:
         stripped = line.strip()
-        if stripped.startswith(prompt.NOTICE_PREFIX):
-            continue
         if ("[sutra:" in line and _MARKER_ID.search(line)
                 and stripped.endswith("]")):
             marker_lines.append(line)
+            continue
+        if stripped.startswith(prompt.NOTICE_PREFIX):
             continue
         body.append(line)
     if not marker_lines:
@@ -2756,8 +2816,15 @@ def _optimize_request_core(request: dict, *, cfg: config.Config,
                     return prompt.Decision(
                         reason="retained id collides with placeholder")
                 replacements.append((placeholder, marker))
-            for placeholder, marker in replacements:
-                current = _replace_text(current, placeholder, marker)
+                for instructions in (False, True):
+                    old_merged = _combined_marker(
+                        placeholder, instructions=instructions)
+                    new_merged = _combined_marker(
+                        marker, instructions=instructions)
+                    if old_merged and new_merged:
+                        replacements.append((old_merged, new_merged))
+            for old_text, new_text in replacements:
+                current = _replace_text(current, old_text, new_text)
             bytes_after = _request_text_bytes(current)
             tokens_after = request_tokens(current, tokenizer=tokenizer_name)
             weighted_after = weighted_cost(

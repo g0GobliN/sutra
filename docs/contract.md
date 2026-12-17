@@ -53,10 +53,11 @@ with `omitted_bytes == 0` — changes the text without a marker because there is
 no omitted content to recover. The request-wide hybrid prose layers are
 governed separately in §10. Engine-generated request-stage markers and hybrid
 preview notices use compact forms such as
-`[sutra: elided id="su_…" sutra_restore]` and
-`[sutra: request copy · restore id below]`; legacy forms remain recognised,
-and the `[sutra: request copy ·` prefix, `su_` plus 32 lowercase hex id grammar
-and `sutra_restore` pointer are unchanged.
+`[sutra: elided id="su_…" sutra_restore]` and the combined preview header
+`[sutra: request copy · id="su_…" sutra_restore]`; legacy separate notice and
+marker forms (such as `[sutra: request copy · restore id below]`) remain
+recognised, and the `[sutra: request copy ·` prefix, `su_` plus 32 lowercase hex
+id grammar and `sutra_restore` pointer are unchanged.
 
 | Guarantee | Enforced by |
 |---|---|
@@ -163,8 +164,8 @@ prose layers and recoverable history previews; `off` and legacy
   log lines that differ only in a frame number or a byte offset are one shape:
   the first is shown, the other nineteen are a count, and the numbers they
   carried are not in the visible copy. The notice only says the repeated lines
-  were collapsed and points to the restore id below; the visible copy also keeps
-  a shaped-omission line, so a reader is sent to `sutra_restore` rather than
+  were collapsed and points to the restore id in the preview header; the visible
+  copy also keeps a shaped-omission line, so a reader is sent to `sutra_restore` rather than
   told the run's content survived. A kept line longer than the preview's
   per-line bound ends in `[sutra: line cut]` instead of stopping silently.
   `test_a_same_shape_run_does_not_claim_its_numbers_survived` and
@@ -228,7 +229,7 @@ prose layers and recoverable history previews; `off` and legacy
 - **A collapsed run is a run of lines with the same shape, not the same text.**
   When the middle of a large result repeats itself, the run is collapsed in
   place, and the notice says the repeated lines were collapsed and points to
-  the restore id below rather than claiming every differing line survived.
+  the restore id in the preview header rather than claiming every differing line survived.
   Shape matching blanks numbers before it compares, so twenty log lines that
   differ only in their frame number or byte offset count as one shape: the first
   is shown and the other nineteen are replaced by a count. A kept line longer
