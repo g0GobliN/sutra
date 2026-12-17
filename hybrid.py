@@ -17,6 +17,7 @@ import json
 import logging
 import math
 import os
+import re
 from dataclasses import dataclass
 
 from . import config, policy, prompt, prose
@@ -256,7 +257,63 @@ def _compact_value(value: object, level: str, *, tool: bool = False
     return value, 0, 0
 
 
-def _compact_descriptions(value: object, level: str
+def _cap_description(text: str, cap: int) -> str:
+    """Cap text at a sentence boundary else word boundary, deterministic."""
+    if not isinstance(text, str) or cap <= 0:
+        return text
+    if len(text.encode("utf-8")) <= cap:
+        return text
+    raw = text.encode("utf-8")[:cap]
+    prefix = raw.decode("utf-8", "ignore")
+    if not prefix:
+        return text
+    for index in range(len(prefix) - 1, -1, -1):
+        if prefix[index] in ".!?" and (
+                index + 1 == len(prefix) or prefix[index + 1].isspace()):
+            candidate = prefix[:index + 1].rstrip()
+            if candidate:
+                return candidate
+    space = prefix.rfind(" ")
+    candidate = prefix[:space].rstrip() if space > 0 else prefix.rstrip()
+    if not candidate:
+        return text
+    return candidate if len(candidate.encode("utf-8")) < len(
+        text.encode("utf-8")) else text
+
+
+def _strip_schema_annotations(value: object) -> tuple[object, int]:
+    """Remove only ``$schema`` keys recursively from a schema value."""
+    if isinstance(value, list):
+        out_list: list[object] = []
+        changed = 0
+        for item in value:
+            new_item, count = _strip_schema_annotations(item)
+            out_list.append(new_item)
+            changed += count
+        return out_list, changed
+    if isinstance(value, dict):
+        out: dict[object, object] = {}
+        changed = 0
+        for key, item in value.items():
+            if key == "$schema":
+                changed += 1
+                continue
+            new_item, count = _strip_schema_annotations(item)
+            out[key] = new_item
+            changed += count
+        return (out, changed) if changed else (value, 0)
+    return value, 0
+
+
+def _schema_json_bytes(value: object) -> int:
+    try:
+        return len(json.dumps(value, ensure_ascii=False, sort_keys=True,
+                              separators=(",", ":")).encode("utf-8"))
+    except Exception:
+        return 0
+
+
+def _compact_descriptions(value: object, level: str, *, cap: int = 0
                           ) -> tuple[object, int, int, int]:
     """Compact only string values under a ``description`` key, recursively.
 
@@ -267,7 +324,8 @@ def _compact_descriptions(value: object, level: str
         out_list: list[object] = []
         changed = saved = evaluated = 0
         for item in value:
-            new_item, count, delta, seen = _compact_descriptions(item, level)
+            new_item, count, delta, seen = _compact_descriptions(
+                item, level, cap=cap)
             out_list.append(new_item)
             changed += count
             saved += delta
@@ -279,6 +337,8 @@ def _compact_descriptions(value: object, level: str
         for key, item in value.items():
             if key == "description" and isinstance(item, str) and item:
                 new = prose.compact_tool_description(item, level=level)
+                if cap > 0:
+                    new = _cap_description(new, cap)
                 if (isinstance(new, str) and new != item
                         and len(new.encode("utf-8")) < len(item.encode("utf-8"))):
                     if out_dict is None:
@@ -289,7 +349,8 @@ def _compact_descriptions(value: object, level: str
                     evaluated += len(item.encode("utf-8"))
                 continue
             if isinstance(item, (dict, list)):
-                new_item, count, delta, seen = _compact_descriptions(item, level)
+                new_item, count, delta, seen = _compact_descriptions(
+                    item, level, cap=cap)
                 if count:
                     if out_dict is None:
                         out_dict = dict(value)
@@ -353,6 +414,9 @@ def _layer_tool_catalog(request: dict, cfg: config.Config, hp) -> tuple[dict | N
     saved = 0
     evaluated = 0
     names: list[str] = []
+    top_cap = max(0, int(getattr(hp, "top_description_cap", 0) or 0))
+    nested_cap = max(0, int(getattr(hp, "nested_description_cap", 0) or 0))
+    strip_schema = bool(getattr(hp, "strip_schema_annotations", True))
     for tool in candidate.get("tools", []):
         if not isinstance(tool, dict):
             continue
@@ -362,6 +426,8 @@ def _layer_tool_catalog(request: dict, cfg: config.Config, hp) -> tuple[dict | N
         desc = holder.get("description")
         if isinstance(desc, str) and desc:
             new = prose.compact_tool_description(desc, level=cfg.mode)
+            if top_cap > 0:
+                new = _cap_description(new, top_cap)
             if (isinstance(new, str) and new != desc
                     and len(new.encode()) < len(desc.encode())):
                 holder["description"] = new
@@ -383,8 +449,18 @@ def _layer_tool_catalog(request: dict, cfg: config.Config, hp) -> tuple[dict | N
                 if marker in seen_schemas:
                     continue
                 seen_schemas.add(marker)
+                if strip_schema:
+                    before_bytes = _schema_json_bytes(schema)
+                    stripped, removed = _strip_schema_annotations(schema)
+                    if removed:
+                        after_bytes = _schema_json_bytes(stripped)
+                        schema = stripped
+                        owner[schema_field] = schema
+                        changed += removed
+                        saved += max(0, before_bytes - after_bytes)
+                        evaluated += before_bytes
                 new_schema, count, delta, seen = _compact_descriptions(
-                    schema, cfg.mode)
+                    schema, cfg.mode, cap=nested_cap)
                 if count:
                     owner[schema_field] = new_schema
                     changed += count
@@ -395,6 +471,9 @@ def _layer_tool_catalog(request: dict, cfg: config.Config, hp) -> tuple[dict | N
     if not changed:
         return None, {"layer": "tool_catalog", "name": "tool_catalog",
                       "changed": False, "saved_bytes": 0, "reason": "no description saving"}
+    # Schema description text and $schema annotations are compacted without a
+    # recovery marker: the schema contract (names, types, enums, required,
+    # defaults and order) is unchanged, and only prose/annotations are capped.
     return candidate, {"layer": "tool_catalog", "name": "tool_catalog",
                        "changed": True, "saved_bytes": saved,
                        "evaluated_bytes": max(saved, evaluated),
@@ -465,36 +544,239 @@ def _salient_middle(text: str, limit: int = 10) -> list[str]:
     return out
 
 
-def _history_preview(text: str, hp, marker: str) -> str | None:
-    """Return a strictly smaller head/tail/salient preview, or ``None``.
+_FENCE_OPEN = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+_FENCE_CLOSE = re.compile(r"^\s*(`{3,}|~{3,})\s*$")
+_PREVIEW_NOTICE = (
+    f"{prompt.NOTICE_PREFIX} preview; call sutra_restore with the id below "
+    "to read the original]"
+)
+_CITED_MAX_LINES = 12
+_CITED_MAX_BYTES = 2_048
+_MARKER_MAX_LINES = 4
+_MARKER_MAX_BYTES = 1_024
+_SALIENT_MAX_BYTES = 2_048
 
-    Configured preview sizes are tried first, then reduced through halves to
-    a marker-only preview; only a preview smaller than ``text`` is accepted.
-    Fenced text is never previewed so a cut cannot split a code block.
+
+def _preview_fences(lines: list[str]) -> list[tuple[int, int, bool]]:
+    """Return (start, end, closed) line ranges for fenced blocks."""
+    blocks: list[tuple[int, int, bool]] = []
+    index = 0
+    count = len(lines)
+    while index < count:
+        match = _FENCE_OPEN.match(lines[index])
+        if not match:
+            index += 1
+            continue
+        marker = match.group(1)
+        char = marker[0]
+        end = index + 1
+        closed = False
+        while end < count:
+            close = _FENCE_CLOSE.match(lines[end])
+            if (close and close.group(1)[0] == char
+                    and len(close.group(1)) >= len(marker)):
+                closed = True
+                break
+            end += 1
+        if not closed:
+            blocks.append((index, count - 1, False))
+            break
+        blocks.append((index, end, True))
+        index = end + 1
+    return blocks
+
+
+def _history_preview(text: str, hp, marker: str, *, later: str = "",
+                     head: int | None = None,
+                     tail: int | None = None) -> str | None:
+    """Return a strictly smaller citation-preserving preview, or ``None``.
+
+    Whole lines are selected from the head and tail, the cited distinctive
+    lines of later text, existing ``[sutra:`` marker lines and salient lines.
+    Complete code fences are kept as a unit; an oversized or unclosed fence is
+    omitted so a preview can never split one. The notice and retainer marker
+    are always present and only a preview smaller than ``text`` is accepted.
     """
     if not isinstance(text, str) or not text:
         return None
-    if "```" in text or "~~~" in text:
+    if prompt.NOTICE_PREFIX in text or "[sutra: elided for this request" in text:
+        return None
+    if not isinstance(marker, str) or 'id="' not in marker or "\n" in marker:
         return None
     text_bytes = len(text.encode("utf-8"))
-    if len(marker.encode("utf-8")) >= text_bytes:
+    lines = text.splitlines()
+    if not lines:
         return None
-    base_head = max(0, int(hp.preview_head))
-    base_tail = max(0, int(hp.preview_tail))
+    fences = _preview_fences(lines)
+    fence_of = [-1] * len(lines)
+    fence_bytes: dict[int, int] = {}
+    fence_closed: dict[int, bool] = {}
+    for seg, (start, end, closed) in enumerate(fences):
+        size = len("\n".join(lines[start:end + 1]).encode("utf-8"))
+        fence_bytes[seg] = size
+        fence_closed[seg] = closed
+        for line_index in range(start, end + 1):
+            fence_of[line_index] = seg
+
+    tokens = {token for token in prompt._identifiers(later)
+              if prompt._distinctive(token)} if later else set()
+    cores = {token.rstrip(".,;:!?") for token in tokens}
+    cores = {token for token in cores if token and prompt._distinctive(token)}
+    cited_indices = [i for i, line in enumerate(lines)
+                     if cores and any(token in line for token in cores)]
+    marker_indices = [i for i, line in enumerate(lines) if "[sutra:" in line]
+
+    base_head = max(0, int(head if head is not None else hp.preview_head))
+    base_tail = max(0, int(tail if tail is not None else hp.preview_tail))
+    fence_budget = max(128, base_head + base_tail)
+
+    # A cited line inside a fence can only stay visible if the whole fence can
+    # be kept. Refuse the preview rather than hide the line or split the fence.
+    for line_index in cited_indices:
+        seg = fence_of[line_index]
+        if seg >= 0 and (not fence_closed.get(seg, False)
+                         or fence_bytes.get(seg, 0) > fence_budget):
+            return None
+
+    def _fence_allowed(seg: int) -> bool:
+        return (0 <= seg < len(fences)
+                and fence_closed.get(seg, False)
+                and fence_bytes.get(seg, 0) <= fence_budget)
+
     for scale in (1.0, 0.75, 0.5, 0.25, 0.0):
         head_n = int(base_head * scale)
         tail_n = int(base_tail * scale)
-        if scale > 0 and head_n + tail_n >= len(text):
-            continue
-        head = text[:head_n] if head_n > 0 else ""
-        tail = text[-tail_n:] if tail_n > 0 else ""
-        middle = text[len(head): len(text) - len(tail) if tail else len(text)]
-        salient = _salient_middle(middle)
-        parts = [head, *salient, marker]
-        if tail:
-            parts.append(tail)
-        preview = "\n".join(part for part in parts if part)
-        if len(preview.encode("utf-8")) < text_bytes:
+        selected: set[int] = set()
+
+        def _add_fence(seg: int) -> None:
+            start, end, _closed = fences[seg]
+            for line_index in range(start, end + 1):
+                selected.add(line_index)
+
+        # Head: whole lines up to the mode's head budget.
+        remaining = head_n
+        index = 0
+        while index < len(lines) and remaining > 0:
+            seg = fence_of[index]
+            if seg >= 0:
+                start, end, _closed = fences[seg]
+                if _fence_allowed(seg) and fence_bytes[seg] + 1 <= remaining:
+                    _add_fence(seg)
+                    remaining -= fence_bytes[seg] + 1
+                index = end + 1
+                continue
+            cost = len(lines[index].encode("utf-8")) + 1
+            if cost > remaining:
+                break
+            selected.add(index)
+            remaining -= cost
+            index += 1
+
+        # Tail: whole lines up to the mode's tail budget.
+        remaining = tail_n
+        index = len(lines) - 1
+        while index >= 0 and remaining > 0:
+            if index in selected:
+                break
+            seg = fence_of[index]
+            if seg >= 0:
+                start, end, _closed = fences[seg]
+                if _fence_allowed(seg) and fence_bytes[seg] + 1 <= remaining:
+                    _add_fence(seg)
+                    remaining -= fence_bytes[seg] + 1
+                index = start - 1
+                continue
+            cost = len(lines[index].encode("utf-8")) + 1
+            if cost > remaining:
+                break
+            selected.add(index)
+            remaining -= cost
+            index -= 1
+
+        # Include complete code fences that fit the preview fence budget.
+        fence_used = 0
+        for start, end, closed in fences:
+            if not closed or not _fence_allowed(fence_of[start]):
+                continue
+            if all(i in selected for i in range(start, end + 1)):
+                fence_used += fence_bytes[fence_of[start]] + 1
+                continue
+            cost = fence_bytes[fence_of[start]] + 1
+            if fence_used + cost <= fence_budget:
+                _add_fence(fence_of[start])
+                fence_used += cost
+
+        # Cited distinctive lines, bounded to keep savings guaranteed.
+        cited_count = 0
+        cited_used = 0
+        for line_index in cited_indices:
+            if line_index in selected:
+                continue
+            seg = fence_of[line_index]
+            if seg >= 0:
+                if not _fence_allowed(seg):
+                    return None
+                if cited_count >= _CITED_MAX_LINES:
+                    continue
+                _add_fence(seg)
+                cited_count += 1
+                cited_used += fence_bytes[seg]
+                continue
+            line_bytes = len(lines[line_index].encode("utf-8"))
+            if (cited_count >= _CITED_MAX_LINES
+                    or cited_used + line_bytes > _CITED_MAX_BYTES):
+                continue
+            selected.add(line_index)
+            cited_count += 1
+            cited_used += line_bytes
+
+        # Existing marker lines stay visible, bounded like cited lines.
+        marker_count = 0
+        marker_used = 0
+        for line_index in marker_indices:
+            if line_index in selected:
+                continue
+            seg = fence_of[line_index]
+            if seg >= 0:
+                if _fence_allowed(seg):
+                    _add_fence(seg)
+                continue
+            line_bytes = len(lines[line_index].encode("utf-8"))
+            if (marker_count >= _MARKER_MAX_LINES
+                    or marker_used + line_bytes > _MARKER_MAX_BYTES):
+                continue
+            selected.add(line_index)
+            marker_count += 1
+            marker_used += line_bytes
+
+        # Salient failure lines from the omitted middle.
+        salient_extra: list[str] = []
+        salient_used = 0
+        for salient in _salient_middle("\n".join(lines)):
+            match_index = None
+            for line_index, line in enumerate(lines):
+                if line_index in selected or fence_of[line_index] >= 0:
+                    continue
+                stripped = line.strip()
+                if stripped[:200] == salient or salient in stripped:
+                    match_index = line_index
+                    break
+            if match_index is not None:
+                line_bytes = len(lines[match_index].encode("utf-8"))
+                if salient_used + line_bytes > _SALIENT_MAX_BYTES:
+                    continue
+                selected.add(match_index)
+                salient_used += line_bytes
+            elif salient_used + len(salient.encode("utf-8")) <= _SALIENT_MAX_BYTES:
+                salient_extra.append(salient)
+                salient_used += len(salient.encode("utf-8")) + 1
+
+        ordered = [lines[i] for i in sorted(selected)]
+        ordered.extend(salient_extra)
+        parts = [_PREVIEW_NOTICE, *ordered, marker]
+        preview = "\n".join(parts)
+        if (len(preview.encode("utf-8")) < text_bytes
+                and 'id="' in preview and prompt.NOTICE_PREFIX in preview):
             return preview
     return None
 
@@ -539,26 +821,45 @@ def _layer_assistant_history(request: dict, cfg: config.Config, hp,
             original = holder[field]
             if len(original.encode("utf-8")) < hp.history_min_bytes:
                 continue
-            if "[sutra:" in original:
+            if (prompt.NOTICE_PREFIX in original
+                    or "[sutra: elided for this request" in original):
                 continue
             later = _later_text(items, index)
-            if _referenced_by_later(original, later):
-                continue
+            cited = _referenced_by_later(original, later)
             new = prose.compact_text(original, level=cfg.mode)
             preview_marker: str | None = None
-            if (isinstance(new, str) and callable(retain)
-                    and "```" not in original and "~~~" not in original
-                    and "```" not in new and "~~~" not in new):
+            if cited:
+                # Cited messages stay recoverable and keep cited lines visible.
+                if callable(retain):
+                    marker = _reserved_marker(len(pending_retains))
+                    preview = _history_preview(
+                        original, hp, marker, later=later)
+                    if (preview is not None
+                            and len(preview.encode("utf-8"))
+                            < len(original.encode("utf-8"))):
+                        new = preview
+                        preview_marker = marker
+                if preview_marker is None:
+                    continue
+            elif isinstance(new, str) and callable(retain):
                 # Reserve a unique marker of the final marker length now; the
                 # store write happens only after the greedy controller selects
                 # this candidate and the final floor accepts it.
                 marker = _reserved_marker(len(pending_retains))
-                preview = _history_preview(new, hp, marker)
+                preview = _history_preview(new, hp, marker, later=later)
                 if (preview is not None
                         and len(preview.encode("utf-8"))
                         < len(new.encode("utf-8"))):
                     new = preview
                     preview_marker = marker
+                else:
+                    fallback = _history_preview(
+                        original, hp, marker, later=later)
+                    if (fallback is not None
+                            and len(fallback.encode("utf-8"))
+                            < len(original.encode("utf-8"))):
+                        new = fallback
+                        preview_marker = marker
             if not isinstance(new, str) or new == original:
                 continue
             if len(new.encode("utf-8")) >= len(original.encode("utf-8")):
@@ -587,17 +888,106 @@ def _layer_assistant_history(request: dict, cfg: config.Config, hp,
     return candidate, info
 
 
+def _preview_payload_texts(payload: object) -> list[str]:
+    if isinstance(payload, str):
+        return [payload]
+    if not isinstance(payload, list):
+        return []
+    texts: list[str] = []
+    for part in payload:
+        if isinstance(part, str):
+            texts.append(part)
+        elif isinstance(part, dict):
+            if isinstance(part.get("text"), str):
+                texts.append(part["text"])
+            elif part.get("type") == "tool_result":
+                texts.extend(_preview_payload_texts(part.get("content")))
+    return texts
+
+
+def _preview_rewrite_payload(payload: object, rewrite) -> tuple[object, int]:
+    """Rewrite text payload segments while preserving the container shape."""
+    if isinstance(payload, str):
+        new = rewrite(payload)
+        if new is None:
+            return payload, 0
+        return new, len(payload.encode("utf-8")) - len(new.encode("utf-8"))
+    if not isinstance(payload, list):
+        return payload, 0
+    changed = False
+    saved = 0
+    parts: list[object] = []
+    for part in payload:
+        if isinstance(part, str):
+            new = rewrite(part)
+            if new is not None:
+                parts.append(new)
+                changed = True
+                saved += len(part.encode("utf-8")) - len(new.encode("utf-8"))
+            else:
+                parts.append(part)
+            continue
+        if isinstance(part, dict) and isinstance(part.get("text"), str):
+            new = rewrite(part["text"])
+            if new is not None:
+                parts.append({**part, "text": new})
+                changed = True
+                saved += (len(part["text"].encode("utf-8"))
+                          - len(new.encode("utf-8")))
+            else:
+                parts.append(part)
+            continue
+        parts.append(part)
+    return (parts, saved) if changed else (payload, 0)
+
+
+def _preview_rewrite_result_item(shape: str, item: dict, rewrite
+                                 ) -> tuple[dict, int]:
+    """Rewrite one tool-result item, keeping roles, ids, keys and blocks."""
+    if shape == "messages":
+        if item.get("role") == "tool":
+            payload = item.get("content")
+            new_payload, saved = _preview_rewrite_payload(payload, rewrite)
+            if saved <= 0:
+                return item, 0
+            return {**item, "content": new_payload}, saved
+        content = item.get("content")
+        if not isinstance(content, list):
+            return item, 0
+        changed = False
+        saved = 0
+        blocks: list[object] = []
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "tool_result":
+                new_payload, delta = _preview_rewrite_payload(
+                    block.get("content"), rewrite)
+                if delta > 0:
+                    blocks.append({**block, "content": new_payload})
+                    changed = True
+                    saved += delta
+                    continue
+            blocks.append(block)
+        return ({**item, "content": blocks}, saved) if changed else (item, 0)
+    payload = item.get("output")
+    new_payload, saved = _preview_rewrite_payload(payload, rewrite)
+    if saved <= 0:
+        return item, 0
+    return {**item, "output": new_payload}, saved
+
+
 def _layer_tool_history(request: dict, cfg: config.Config, hp, retain, *,
                         _message_groups: list[int] | None = None,
                         _message_count: int | None = None
                         ) -> tuple[dict | None, dict]:
     """Trim older tool results the mode's request caps left untouched.
 
-    This reuses ``prompt.prepare`` unchanged, with the profile's smaller
-    byte floor, larger message budget and smaller previews. It is a no-op
-    unless a retainer is available: without retention there is no way to make
-    an untouched host result recoverable, and existing caps-only behavior must
-    stay intact.
+    The first pass reuses ``prompt.prepare`` unchanged, with the profile's
+    smaller byte floor, larger message budget and smaller previews. A second
+    pass compacts older tool results that prompt stage left unchanged because
+    they were cited, dependency-protected or beyond its caps, using the
+    citation-preserving preview. It is a no-op unless a retainer is available:
+    without retention there is no way to make an untouched host result
+    recoverable, and existing caps-only behavior must stay intact.
     """
     layer = "tool_history"
     if not callable(retain):
@@ -629,11 +1019,78 @@ def _layer_tool_history(request: dict, cfg: config.Config, hp, retain, *,
         return None, {"layer": layer, "name": layer, "changed": False,
                       "saved_bytes": 0,
                       "reason": f"{type(exc).__name__}: {exc}"[:200]}
-    if not prepared.changed or not isinstance(prepared.request, dict):
+    candidate = (prepared.request
+                 if prepared.changed and isinstance(prepared.request, dict)
+                 else copy.deepcopy(request))
+    min_bytes = max(0, int(getattr(hp, "extra_tool_min_bytes", 0) or 0))
+    head = max(0, int(getattr(hp, "extra_tool_preview_head", 0) or 0))
+    tail = max(0, int(getattr(hp, "extra_tool_preview_tail", 0) or 0))
+    second_changed: list[int] = []
+    pending_retains: list[tuple[str, str]] = []
+    try:
+        conversation = prompt._conversation(candidate)
+        if conversation is not None:
+            shape, items = conversation
+            for index, item in enumerate(items):
+                if len(second_changed) >= max(1, max_messages):
+                    break
+                if not isinstance(item, dict):
+                    continue
+                if not prompt._is_result(shape, item):
+                    continue
+                if _message_groups is not None:
+                    if index >= len(_message_groups):
+                        continue
+                    count = (_message_count if _message_count is not None
+                             else len(items))
+                    cutoff = max(0, count - max(0, cfg.prompt_keep_last))
+                    if _message_groups[index] >= cutoff:
+                        continue
+                elif index >= max(0, len(items) - max(0, cfg.prompt_keep_last)):
+                    continue
+                payload = prompt._payload(shape, item)
+                texts = _preview_payload_texts(payload)
+                if not texts:
+                    continue
+                if sum(len(text.encode("utf-8")) for text in texts) < min_bytes:
+                    continue
+                if any(prompt.NOTICE_PREFIX in text
+                       or "[sutra: elided for this request" in text
+                       for text in texts):
+                    continue
+                later = _later_text(items, index)
+
+                def _rewrite(text: str) -> str | None:
+                    if not isinstance(text, str) or not text:
+                        return None
+                    if (prompt.NOTICE_PREFIX in text
+                            or "[sutra: elided for this request" in text):
+                        return None
+                    marker = _reserved_marker(len(pending_retains))
+                    preview = _history_preview(
+                        text, hp, marker, later=later,
+                        head=head if head > 0 else None,
+                        tail=tail if tail > 0 else None)
+                    if (preview is None
+                            or len(preview.encode("utf-8"))
+                            >= len(text.encode("utf-8"))):
+                        return None
+                    pending_retains.append((marker, text))
+                    return preview
+
+                new_item, saved_item = _preview_rewrite_result_item(
+                    shape, item, _rewrite)
+                if saved_item > 0 and new_item is not item:
+                    items[index] = new_item
+                    second_changed.append(index)
+    except Exception as exc:
+        return None, {"layer": layer, "name": layer, "changed": False,
+                      "saved_bytes": 0,
+                      "reason": f"{type(exc).__name__}: {exc}"[:200]}
+    if not prepared.changed and not second_changed:
         return None, {"layer": layer, "name": layer, "changed": False,
                       "saved_bytes": 0,
                       "reason": prepared.reason or "no older tool result left"}
-    candidate = prepared.request
     bytes_before = _request_text_bytes(request)
     bytes_after = _request_text_bytes(candidate)
     saved = bytes_before - bytes_after
@@ -641,7 +1098,8 @@ def _layer_tool_history(request: dict, cfg: config.Config, hp, retain, *,
         return None, {"layer": layer, "name": layer, "changed": False,
                       "saved_bytes": 0,
                       "reason": "no strictly smaller tool-history candidate"}
-    changed_indexes = list(prepared.messages)
+    changed_indexes = sorted(set(
+        list(prepared.messages if prepared.changed else []) + second_changed))
     evaluated = 0
     for key in ("messages", "input"):
         before_items = request.get(key)
@@ -659,16 +1117,21 @@ def _layer_tool_history(request: dict, cfg: config.Config, hp, retain, *,
                 continue
             evaluated += sum(
                 len(text.encode("utf-8")) for text in _strings_in(before_item))
-    return candidate, {
+    info: dict[str, object] = {
         "layer": layer, "name": layer, "changed": True,
         "saved_bytes": saved,
         "saved_tokens": max(0, request_tokens(request) - request_tokens(candidate)),
         "evaluated_bytes": max(saved, evaluated),
-        "reason": (f"trimmed {prepared.elided} additional older tool "
-                   f"result(s) with tool_history"),
+        "reason": (f"trimmed {prepared.elided if prepared.changed else 0} "
+                   f"additional older tool result(s) with tool_history and "
+                   f"previewed {len(second_changed)} cited/protected result(s)"),
         "messages": changed_indexes,
-        "elided": prepared.elided,
+        "elided": ((prepared.elided if prepared.changed else 0)
+                   + len(second_changed)),
     }
+    if pending_retains:
+        info["_pending_retains"] = pending_retains
+    return candidate, info
 
 
 def _layer_memory(request: dict, cfg: config.Config, hp, retain) -> tuple[dict | None, dict]:

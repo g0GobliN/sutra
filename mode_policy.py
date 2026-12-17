@@ -83,6 +83,9 @@ class HybridPolicy:
     extra_tool_max_messages: int = 0
     extra_tool_preview_head: int = 0
     extra_tool_preview_tail: int = 0
+    strip_schema_annotations: bool = True
+    top_description_cap: int = 0
+    nested_description_cap: int = 0
     cache_guard: bool = True
     policy_inject: bool = False
 
@@ -101,6 +104,9 @@ class HybridPolicy:
             "extra_tool_max_messages": self.extra_tool_max_messages,
             "extra_tool_preview_head": self.extra_tool_preview_head,
             "extra_tool_preview_tail": self.extra_tool_preview_tail,
+            "strip_schema_annotations": self.strip_schema_annotations,
+            "top_description_cap": self.top_description_cap,
+            "nested_description_cap": self.nested_description_cap,
             "cache_guard": self.cache_guard,
             "policy_inject": self.policy_inject,
         }
@@ -194,6 +200,8 @@ _HYBRID_BALANCED = HybridPolicy(
     preview_head=384, preview_tail=192,
     extra_tool_min_bytes=512, extra_tool_max_messages=64,
     extra_tool_preview_head=384, extra_tool_preview_tail=192,
+    strip_schema_annotations=True, top_description_cap=160,
+    nested_description_cap=100,
     cache_guard=True, policy_inject=False)
 _HYBRID_AGGRESSIVE = HybridPolicy(
     enabled=True,
@@ -203,6 +211,8 @@ _HYBRID_AGGRESSIVE = HybridPolicy(
     preview_head=256, preview_tail=128,
     extra_tool_min_bytes=256, extra_tool_max_messages=128,
     extra_tool_preview_head=256, extra_tool_preview_tail=128,
+    strip_schema_annotations=True, top_description_cap=120,
+    nested_description_cap=80,
     cache_guard=True, policy_inject=False)
 _HYBRID_BEAST = HybridPolicy(
     enabled=True,
@@ -212,6 +222,8 @@ _HYBRID_BEAST = HybridPolicy(
     preview_head=192, preview_tail=96,
     extra_tool_min_bytes=128, extra_tool_max_messages=256,
     extra_tool_preview_head=192, extra_tool_preview_tail=96,
+    strip_schema_annotations=True, top_description_cap=80,
+    nested_description_cap=60,
     cache_guard=True, policy_inject=False)
 
 MODE_POLICIES: dict[str, ModePolicy] = {
@@ -219,7 +231,9 @@ MODE_POLICIES: dict[str, ModePolicy] = {
         mode="off", passes=0, combine=False, triple=False, language=False,
         plans=(), budget_ms=0.0, reuse="off", request=_OFF_REQUEST,
         adaptive_result_cap=None, policy_level="off", enhanced_parsers=False,
-        hybrid=HybridPolicy()),
+        hybrid=HybridPolicy(strip_schema_annotations=False,
+                            top_description_cap=0,
+                            nested_description_cap=0)),
     "balanced": ModePolicy(
         mode="balanced", passes=2, combine=False, triple=False, language=True,
         plans=("format", "wording"), budget_ms=50.0, reuse="safe",

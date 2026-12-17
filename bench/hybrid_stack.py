@@ -45,12 +45,26 @@ def _verbose(tag: str, count: int, verbs=("inspect", "verify", "update", "review
 
 def build_request() -> dict:
     assistant_old = _verbose("history", 180)
-    assistant_fenced = ("Note that this snippet is exact in order to preserve it.\n"
-                        "```\n" + "result = compute(41)\n" * 220 + "```")
+    assistant_fenced = (
+        "Note that this snippet is exact in order to preserve it.\n"
+        + _verbose("fencecontext", 10)
+        + "\n```python\nresult = compute_cached(41)\nprint(result)\n```\n"
+        + _verbose("fencetail", 10))
+    assistant_cited = (
+        _verbose("citedcontext", 50)
+        + "\nThe decisive failure is in src/engine/core.py at resolve_cache.\n"
+        + _verbose("citedtail", 50))
     assistant_short = _verbose("shortnote", 4)
     assistant_medium = _verbose("brief", 14)
     tool_old = ('[sutra: partial · 120 bytes elided · id="old0001"]\n'
                 + "line of output that the model has already read\n" * 650)
+    filler = "\n".join(
+        f"line {i} of output that the model has already read" for i in range(160))
+    tool_cited = (
+        '[sutra: partial · 120 bytes elided · id="cited0001"]\n'
+        + filler
+        + "\nConfiguration key lives in config/runtime.yaml at max_workers.\n"
+        + filler)
     messages = [
         {"role": "assistant", "content": assistant_old},
         {"role": "assistant", "content": assistant_fenced},
@@ -58,6 +72,11 @@ def build_request() -> dict:
         {"role": "tool", "tool_call_id": "c1", "content": tool_old},
         {"role": "assistant", "content": assistant_short},
         {"role": "assistant", "content": assistant_medium},
+        {"role": "assistant", "content": assistant_cited},
+        {"role": "tool", "tool_call_id": "cited1", "content": tool_cited},
+        {"role": "user", "content":
+         "Check config/runtime.yaml and old0001, inspect src/engine/core.py "
+         "and compute_cached and resolve_cache."},
     ]
     for i in range(10):
         messages.append({
@@ -72,32 +91,40 @@ def build_request() -> dict:
     for i in range(6):
         messages.append({"role": "assistant", "content": f"step {i}"})
         messages.append({"role": "user", "content": f"continue {i}"})
+    top_description = (
+        "Note that this tool reads one file in order to inspect its contents. "
+        "It is worth noting that the path must be exact and never guessed. "
+        "Please return the parsed structure in a compact form for review. "
+        "Simply put, keep the schema stable for callers. "
+        "Use it when a previous edit changed several files in order to verify "
+        "the exact state at this point in time without guessing. "
+        "Never pass a directory or a wildcard when a single path is requested. "
+        "Prefer the returned structure over printing the whole file again.")
+    nested_description = (
+        "Note that this field identifies one value in order to inspect its "
+        "contents exactly without guessing. It is worth noting that the value "
+        "must be exact and never guessed. Simply put, keep behavior stable for "
+        "callers and avoid reformatting values at this point in time.")
     return {
         "model": "benchmark",
         "system": _verbose("instruction", 120),
         "tools": [{"type": "function", "function": {
             "name": "read_file",
-            "description": (
-                "Note that this tool reads one file in order to inspect its contents. "
-                "It is worth noting that the path must be exact and never guessed. "
-                "Please return the parsed structure in a compact form for review. "
-                "Simply put, keep the schema stable for callers."),
+            "description": top_description,
             "parameters": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
                 "type": "object",
                 "properties": {
                     "path": {
+                        "$schema": "https://json-schema.org/draft/2020-12/schema",
                         "type": "string",
                         "enum": ["/etc/hosts"],
-                        "description": (
-                            "Note that this path identifies one file in order to "
-                            "inspect its contents exactly without guessing."),
+                        "description": nested_description,
                     },
                     "limit": {
                         "type": "integer",
                         "default": 200,
-                        "description": (
-                            "It is worth noting that the limit bounds the number of "
-                            "lines simply put in order to avoid excessive output."),
+                        "description": nested_description,
                     },
                     "options": {
                         "type": "object",
@@ -105,15 +132,11 @@ def build_request() -> dict:
                             "follow": {
                                 "type": "boolean",
                                 "default": False,
-                                "description": (
-                                    "Note that this option decides in order to "
-                                    "continue reading at this point in time without guessing."),
+                                "description": nested_description,
                             },
                         },
                         "required": ["follow"],
-                        "description": (
-                            "Simply put, these options tune one read operation in "
-                            "order to keep behavior stable for callers."),
+                        "description": nested_description,
                     },
                     "filters": {
                         "type": "array",
@@ -122,9 +145,7 @@ def build_request() -> dict:
                             "properties": {
                                 "pattern": {
                                     "type": "string",
-                                    "description": (
-                                        "Note that this pattern selects matching "
-                                        "lines in order to reduce noise for review."),
+                                    "description": nested_description,
                                 },
                             },
                         },
@@ -141,15 +162,24 @@ def build_request() -> dict:
 
 
 def _schema_structure(value):
-    """Schema shape with every string description replaced by a sentinel."""
+    """Schema shape with descriptions sentinel and $schema annotations ignored."""
     if isinstance(value, dict):
         return {key: ("<description>"
                       if key == "description" and isinstance(item, str)
                       else _schema_structure(item))
-                for key, item in value.items()}
+                for key, item in value.items() if key != "$schema"}
     if isinstance(value, list):
         return [_schema_structure(item) for item in value]
     return value
+
+
+def _message_index(messages, role, needle):
+    for index, item in enumerate(messages):
+        if not isinstance(item, dict) or item.get("role") != role:
+            continue
+        if needle in str(item.get("content", "")):
+            return index
+    return None
 
 
 def _changed_descriptions(before, after, prefix=""):
@@ -231,6 +261,10 @@ def main(argv=None) -> int:
                         "saved_tokens": r.get("saved_tokens", 0),
                         "net_weighted_cost": r.get("net_weighted_cost", 0)}
                        for r in decision.layers if r.get("applied")]
+            cited_assistant = _message_index(
+                request["messages"], "assistant", "src/engine/core.py")
+            cited_tool = _message_index(
+                request["messages"], "tool", "config/runtime.yaml")
             rows.append({
                 "mode": mode,
                 "changed": decision.changed,
@@ -254,6 +288,9 @@ def main(argv=None) -> int:
                     not decision.changed
                     or _schema_structure(output["tools"][0]["function"]["parameters"])
                     == _schema_structure(request["tools"][0]["function"]["parameters"])),
+                "schema_annotations_removed": (
+                    not decision.changed
+                    or "$schema" not in json.dumps(output["tools"])),
                 "nested_descriptions_compacted": (
                     0 if not decision.changed else len(_changed_descriptions(
                         request["tools"][0]["function"]["parameters"],
@@ -261,6 +298,12 @@ def main(argv=None) -> int:
                 "fenced_code_intact": (
                     not decision.changed
                     or (output["messages"][1]["content"].count("```") >= 2)),
+                "cited_assistant_line_visible": (
+                    not decision.changed or cited_assistant is None
+                    or "src/engine/core.py" in output["messages"][cited_assistant]["content"]),
+                "cited_tool_line_visible": (
+                    not decision.changed or cited_tool is None
+                    or "config/runtime.yaml" in output["messages"][cited_tool]["content"]),
             })
     report = {
         "method": "deterministic offline request-level measurement; no provider call or billing claim",
