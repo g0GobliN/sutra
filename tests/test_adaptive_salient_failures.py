@@ -121,16 +121,7 @@ def test_long_log_keeps_every_distinct_failure_line_and_restores_exact(
     assert handle.read_bytes(entry) == payload.encode("utf-8")
 
 
-@pytest.mark.parametrize("mode", MODES)
-def test_pipeline_keeps_cited_failure_facts_and_frozen_prefix(
-        mode, tmp_path, monkeypatch):
-    cfg = _configure(monkeypatch, tmp_path, mode)
-    expected_keep_last = {"balanced": 6, "aggressive": 5, "beast": 4}[mode]
-    assert cfg.prompt_keep_last == expected_keep_last
-    session_id = f"pipeline-{mode}"
-    handle = store_module.Store(store_module.StoreConfig.from_config(cfg))
-    retain = prompt.host_retainer(store=handle, session_id=session_id)
-
+def _run_tool_stage(cfg, session_id):
     raw_outputs = {
         "deploy": _deploy_log(),
         "f1": _filler_log("worker"),
@@ -148,7 +139,10 @@ def test_pipeline_keeps_cited_failure_facts_and_frozen_prefix(
         compressed[tag] = outcome.output
     assert DEPLOY_ERROR in compressed["deploy"]
     assert DEPLOY_CRITICAL in compressed["deploy"]
+    return raw_outputs, tool_ids, compressed
 
+
+def _pipeline_request(compressed):
     messages = [
         {"role": "tool", "tool_call_id": "call_f1", "content": compressed["f1"]},
         {"role": "tool", "tool_call_id": "call_f2", "content": compressed["f2"]},
@@ -166,18 +160,57 @@ def test_pipeline_keeps_cited_failure_facts_and_frozen_prefix(
         {"role": "user", "content": "Continue with the next check."},
         {"role": "assistant", "content": "Ready."},
     ]
-    raw1 = {"model": MODEL, "system": _verbose_system(), "messages": messages}
+    return {"model": MODEL, "system": _verbose_system(), "messages": messages}
+
+
+def _optimize_turn(ledger, scope, cfg, retain, session_id, raw):
+    state = ledger.request_state(
+        PROVIDER, MODEL, session_id, raw, scope=scope)
+    decision = hybrid.optimize_request(
+        raw, cfg=cfg, retain=retain,
+        min_saving_percent=cfg.prompt_min_saving_percent,
+        cached_prefix_tokens=state.cached_prefix_tokens if state else 0,
+        cache_state=state)
+    assert decision.changed and decision.request is not None
+    return state, decision
+
+
+def _assert_markers_recoverable(handle, outbound, session_id, tool_ids,
+                                raw_outputs):
+    text = json.dumps(outbound)
+    assert DEPLOY_ERROR in text
+    assert DEPLOY_CRITICAL in text
+    for marker_id in tool_ids.values():
+        assert marker_id in text
+    ids = set(MARKER_ID.findall(text))
+    assert set(tool_ids.values()) <= ids
+    for marker_id in sorted(ids):
+        entry = handle.get(marker_id)
+        assert entry.status == "ok"
+        restored = _restore(handle, marker_id, session_id)
+        assert restored["status"] == "ok"
+        assert restored["content"] == \
+            handle.read_bytes(entry.entry).decode("utf-8", "replace")
+    for tag, marker_id in tool_ids.items():
+        restored = _restore(handle, marker_id, session_id)
+        assert restored["content"] == raw_outputs[tag]
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_pipeline_keeps_cited_failure_facts_and_frozen_prefix(
+        mode, tmp_path, monkeypatch):
+    cfg = _configure(monkeypatch, tmp_path, mode)
+    assert cfg.prompt_keep_last == {"balanced": 6, "aggressive": 5, "beast": 4}[mode]
+    session_id = f"pipeline-{mode}"
+    handle = store_module.Store(store_module.StoreConfig.from_config(cfg))
+    retain = prompt.host_retainer(store=handle, session_id=session_id)
+    raw_outputs, tool_ids, compressed = _run_tool_stage(cfg, session_id)
+    raw1 = _pipeline_request(compressed)
     ledger = cache_state.CacheLedger(ttl_seconds=3_600)
     scope = cache_state.config_signature(cfg)
 
-    state1 = ledger.request_state(
-        PROVIDER, MODEL, session_id, raw1, scope=scope)
-    decision1 = hybrid.optimize_request(
-        raw1, cfg=cfg, retain=retain,
-        min_saving_percent=cfg.prompt_min_saving_percent,
-        cached_prefix_tokens=state1.cached_prefix_tokens if state1 else 0,
-        cache_state=state1)
-    assert decision1.changed and decision1.request is not None
+    state1, decision1 = _optimize_turn(
+        ledger, scope, cfg, retain, session_id, raw1)
     outbound1 = decision1.request
     assert len(json.dumps(outbound1).encode()) < len(json.dumps(raw1).encode())
     ledger.record_sent(
@@ -194,15 +227,9 @@ def test_pipeline_keeps_cited_failure_facts_and_frozen_prefix(
          "content": "Reconfirm the token and port from the deployment evidence."},
         {"role": "assistant", "content": "Pending."},
     ])
-    state2 = ledger.request_state(
-        PROVIDER, MODEL, session_id, raw2, scope=scope)
+    state2, decision2 = _optimize_turn(
+        ledger, scope, cfg, retain, session_id, raw2)
     assert state2.matched is True
-    decision2 = hybrid.optimize_request(
-        raw2, cfg=cfg, retain=retain,
-        min_saving_percent=cfg.prompt_min_saving_percent,
-        cached_prefix_tokens=state2.cached_prefix_tokens,
-        cache_state=state2)
-    assert decision2.changed and decision2.request is not None
     outbound2 = decision2.request
     assert any(item.get("layer") == "frozen_prefix" and item.get("applied")
                for item in decision2.layers)
@@ -211,20 +238,5 @@ def test_pipeline_keeps_cited_failure_facts_and_frozen_prefix(
         outbound1["messages"]
 
     for outbound in (outbound1, outbound2):
-        text = json.dumps(outbound)
-        assert DEPLOY_ERROR in text
-        assert DEPLOY_CRITICAL in text
-        for marker_id in tool_ids.values():
-            assert marker_id in text
-        ids = set(MARKER_ID.findall(text))
-        assert set(tool_ids.values()) <= ids
-        for marker_id in sorted(ids):
-            entry = handle.get(marker_id)
-            assert entry.status == "ok"
-            restored = _restore(handle, marker_id, session_id)
-            assert restored["status"] == "ok"
-            assert restored["content"] == \
-                handle.read_bytes(entry.entry).decode("utf-8", "replace")
-        for tag, marker_id in tool_ids.items():
-            restored = _restore(handle, marker_id, session_id)
-            assert restored["content"] == raw_outputs[tag]
+        _assert_markers_recoverable(
+            handle, outbound, session_id, tool_ids, raw_outputs)
