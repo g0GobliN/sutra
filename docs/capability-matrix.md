@@ -595,7 +595,7 @@ Full means: Deterministic preserve-gated prose compaction (prose.py) of system/d
 
 ### tool catalog schema annotation stripping and description caps (`hybrid-tool-catalog`) — Request side
 
-Full means: Active modes strip `$schema` keys recursively from tool parameters/input_schema and compact/cap top-level and nested description strings (balanced 160/100, aggressive 120/80, beast 80/60 bytes); names, title, $id, $schema_extra, schema structure, required, enum, default, types and key order stay unchanged; no recovery marker or id.
+Full means: Active modes strip `$schema` keys recursively from tool parameters/input_schema and compact/cap top-level and nested description strings (16/8 bytes in balanced, aggressive and beast); names, title, $id, $schema_extra, schema structure, required, enum, default, types and key order stay unchanged; no recovery marker or id.
 
 - **engine (core.process_result)**: **partial** — hybrid.py:423 _layer_tool_catalog; hybrid.py:300 _strip_schema_annotations; hybrid.py:332 _compact_descriptions; mode_policy.py:86-88 schema fields and :203-226 mode caps; not in core.process_result _Note:_ tool-catalog layer runs in hybrid.py, not engine.compress
 - **CLI (scripts/sutra-cli.py)**: **full** — cli.py:1386 _optimize_request runs hybrid.optimize_request over a full request including tools _Note:_ tests/test_hybrid.py::test_tool_catalog_strips_only_schema_annotation_and_caps_descriptions and ::test_schema_annotation_removal_saves_bytes_without_changing_contract
