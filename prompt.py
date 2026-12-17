@@ -184,18 +184,14 @@ def _markers(text: str) -> list[str]:
 
 def _host_marker(entry_id: str) -> str:
     """The marker that makes a host-produced original recoverable by id."""
-    return (
-        f'[sutra: elided for this request · original retained · id="{entry_id}" · '
-        f'call sutra_restore with this id to read it]'
-    )
+    return f'[sutra: elided id="{entry_id}" sutra_restore]'
 
 
 def _duplicate_marker(entry_id: str, size: int) -> str:
     """The pointer left where the same result appeared again in one request."""
     return (
-        f'[sutra: repeated result · {size:,} bytes identical to an earlier '
-        f'result in this request · id="{entry_id}" · call sutra_restore with '
-        f'this id to read it]'
+        f'[sutra: repeated result {size:,} bytes · id="{entry_id}" · '
+        f'sutra_restore]'
     )
 
 
@@ -423,11 +419,8 @@ def _shorten(
         # of promising that every line which differed survived.
         removed = len(middle) - _size(collapsed_middle)
         collapsed_notice = (
-            f"{NOTICE_PREFIX} {removed:,} bytes of repeated lines were collapsed "
-            "in place; a run was matched by shape, not by text, so the lines a "
-            "count stands for are not shown, and a line ending in"
-            f"{CUT_MARK} stops there. sutra_restore with the id below returns "
-            "the original]"
+            f"{NOTICE_PREFIX} {removed:,} bytes of repeated lines collapsed; "
+            "restore id below]"
         )
         parts = [collapsed_notice, head_part, collapsed_middle]
         if tail_part:
@@ -445,9 +438,7 @@ def _shorten(
     kept = sum(_size(part) for part in (head_part, salient, *markers, tail_part))
     trimmed = max(0, original - kept)
     notice = (
-        f"{NOTICE_PREFIX} {trimmed:,} bytes were removed from the middle of "
-        "this older tool result; if the part you need may be the removed one, "
-        "call sutra_restore with the id below]"
+        f"{NOTICE_PREFIX} {trimmed:,} bytes removed; restore id below]"
     )
     parts = [notice, *(part for part in (salient,) if part), head_part, *markers]
     if tail_part:

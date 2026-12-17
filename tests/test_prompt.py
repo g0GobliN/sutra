@@ -707,6 +707,24 @@ def test_identical_payloads_are_stored_once(tmp_path):
     assert handle.usage()[0] == 1, "one digest, one entry"
 
 
+def test_short_marker_reaches_legacy_id_grammar_and_is_recognised():
+    """The compact host marker keeps the id/restore contract and old markers parse."""
+    entry_id = "su_" + "a" * 32
+    marker = prompt._host_marker(entry_id)
+    legacy = (
+        f'[sutra: elided for this request · original retained · id="{entry_id}" · '
+        "call sutra_restore with this id to read it]"
+    )
+    assert marker.startswith("[sutra:")
+    assert f'id="{entry_id}"' in marker and "sutra_restore" in marker
+    assert len(marker.encode("utf-8")) <= 80
+    assert prompt._recovery_ids(marker) == {entry_id}
+    assert prompt._recovery_ids(legacy) == {entry_id}
+    duplicate = prompt._duplicate_marker(entry_id, 1234)
+    assert prompt._recovery_ids(duplicate) == {entry_id}
+    assert "sutra_restore" in duplicate
+
+
 def test_the_collapse_is_idempotent(tmp_path):
     handle = store_at(tmp_path)
     first = prepare(repeated_conversation(host_body()),
@@ -1172,7 +1190,7 @@ def test_a_repeated_body_is_collapsed_in_place(tmp_path):
 
     assert decision.request is not None, decision.reason
     trimmed = decision.request["messages"][3]["content"]
-    assert "collapsed in place" in trimmed, trimmed[:200]
+    assert "repeated lines collapsed" in trimmed, trimmed[:200]
     assert 'File "/app/m0.py"' in trimmed
     assert 'File "/app/planted.py"' in trimmed
     assert "shaped the same omitted in place" in trimmed
@@ -1228,9 +1246,9 @@ def test_a_same_shape_run_does_not_claim_its_numbers_survived(tmp_path):
 
     assert trimmed is not None
     notice = trimmed.splitlines()[0]
-    assert "a run was matched by shape, not by text" in notice
-    assert "the lines a count stands for are not shown" in notice
-    assert "sutra_restore" in notice
+    assert "repeated lines collapsed" in notice
+    assert "restore id below" in notice
+    assert "sutra_restore" in trimmed
     assert "every line that differs" not in trimmed
     assert "worker 1: processed batch 1" in trimmed
     assert "shaped the same omitted in place" in trimmed
