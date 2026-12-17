@@ -30,7 +30,7 @@ NAME = "sutra-agent"
 IMPORT_NAME = "sutra"
 
 RUNTIME_MODULES = frozenset({
-    "__init__", "__main__", "_native_bindings", "cache", "calls", "claude_code", "cli", "codex", "config", "context",
+    "__init__", "__main__", "_native_bindings", "cache", "cache_state", "calls", "claude_code", "cli", "codex", "config", "context",
     "core", "cost", "discovery", "dsh", "engine", "failure", "hermes", "hook",
     "mode_policy", "hybrid", "prose",
     "impact", "installer", "jsonc", "language", "mcp", "metrics", "opencode", "openclaw",

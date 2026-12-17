@@ -21,6 +21,7 @@ import re
 import secrets
 from dataclasses import dataclass
 
+from . import cache_state as _cache_state
 from . import config, policy, prompt, prose
 
 logger = logging.getLogger(__name__)
@@ -2468,24 +2469,22 @@ def _layer_policy(request: dict, cfg: config.Config, hp) -> tuple[dict | None, d
                        "saved_bytes": 0, "reason": "inserted policy guidance"}
 
 
-def optimize_request(request: dict, *, cfg: config.Config | None = None,
-                     retain=None, weights: CostWeights | None = None,
-                     cached_prefix_tokens: int = 0,
-                     expected_output_tokens: int = 0,
-                     output_saving_fraction: float = 0.0,
-                     expected_output_confidence: float = 1.0,
-                     restores: int = 0, retries: int = 0,
-                     min_saving_percent: int | None = None,
-                     inject_policy: bool = False,
-                     _message_groups: list[int] | None = None,
-                     _message_count: int | None = None) -> prompt.Decision:
-    """Run the configured hybrid optimization over one request; fail open."""
+def _optimize_request_core(request: dict, *, cfg: config.Config,
+                           retain=None, weights: CostWeights | None = None,
+                           cached_prefix_tokens: int = 0,
+                           expected_output_tokens: int = 0,
+                           output_saving_fraction: float = 0.0,
+                           expected_output_confidence: float = 1.0,
+                           restores: int = 0, retries: int = 0,
+                           min_saving_percent: int | None = None,
+                           inject_policy: bool = False,
+                           _message_groups: list[int] | None = None,
+                           _message_count: int | None = None,
+                           _disable_policy: bool = False) -> prompt.Decision:
+    """Run the greedy optimizer over one request; fail open."""
     try:
         if not isinstance(request, dict):
             return prompt.Decision(reason="the request is not a mapping")
-        cfg = cfg or config.resolve()
-        if not cfg.enabled or not cfg.prompt_enabled or cfg.mode == "off":
-            return prompt.Decision(reason="the request stage is disabled")
         w = weights or CostWeights.from_env()
         tokenizer_name = str(getattr(cfg, "tokenizer", "") or "") or "byte-estimate"
         baseline = copy.deepcopy(request)
@@ -2514,7 +2513,6 @@ def optimize_request(request: dict, *, cfg: config.Config | None = None,
         selected_pending: list[tuple[str, str]] = []
         tool_applied = bool(tool_decision.changed)
         total_output_benefit = 0.0
-        total_cache_penalty = 0.0
 
         if layers:
             reserved_ids = (_request_recovery_ids(baseline)
@@ -2548,9 +2546,10 @@ def optimize_request(request: dict, *, cfg: config.Config | None = None,
                 "memory": lambda req: _layer_memory(req, cfg, hp, retain),
                 "policy": lambda req: _layer_policy(req, cfg, hp),
             }
-            policy_allowed = bool(inject_policy or hp.policy_inject
-                                  or (expected_output_tokens > 0
-                                      and output_saving_fraction > 0))
+            policy_allowed = (not _disable_policy) and bool(
+                inject_policy or hp.policy_inject
+                or (expected_output_tokens > 0
+                    and output_saving_fraction > 0))
             for _round in range(max(1, int(hp.max_rounds))):
                 candidates: list[tuple] = []
                 for order, layer in enumerate(layers):
@@ -2596,17 +2595,16 @@ def optimize_request(request: dict, *, cfg: config.Config | None = None,
                         input_tokens=after_tokens, restores=restores,
                         retries=retries, weights=w)
                     changed_now = cand != current
+                    # Cache invalidation is charged once on the final combined
+                    # candidate below, never per layer.
                     cache_penalty = 0.0
-                    if changed_now and cached_prefix_tokens > 0 and hp.cache_guard:
-                        cache_penalty = float(cached_prefix_tokens) * max(
-                            0.0, w.cache_write - w.cached_input)
                     output_benefit = 0.0
                     if layer == "policy":
                         output_benefit = (max(0, expected_output_tokens)
                                           * max(0.0, output_saving_fraction)
                                           * max(0.0, min(1.0, expected_output_confidence))
                                           * w.output)
-                    net = before_cost - (after_cost + cache_penalty - output_benefit)
+                    net = before_cost - (after_cost - output_benefit)
                     saved_bytes = int(info.get("saved_bytes") or 0)
                     before_bytes = _request_text_bytes(current)
                     evaluated_bytes = int(info.get("evaluated_bytes") or before_bytes or 0)
@@ -2651,7 +2649,6 @@ def optimize_request(request: dict, *, cfg: config.Config | None = None,
                 best_rec["applied"] = True
                 current = best_req
                 applied.add(best_layer)
-                total_cache_penalty += best_cpen
                 total_output_benefit += best_ob
                 if best_pending:
                     selected_pending.extend(best_pending)
@@ -2679,18 +2676,58 @@ def optimize_request(request: dict, *, cfg: config.Config | None = None,
             input_tokens=tokens_after, restores=restores,
             retries=retries, weights=w)
         baseline_objective = weighted_before
+        warm_guard = bool(cached_prefix_tokens > 0 and hp.cache_guard)
+        single_cache_penalty = (
+            float(cached_prefix_tokens)
+            * max(0.0, w.cache_write - w.cached_input)
+            if warm_guard else 0.0)
+        charged_penalty = (single_cache_penalty
+                           if current != baseline else 0.0)
         final_objective = (weighted_after - total_output_benefit
-                           + total_cache_penalty)
+                           + charged_penalty)
         if not final_objective < baseline_objective:
-            return prompt.Decision(
-                reason=("candidate does not lower weighted cost after output "
-                        "benefit and cache penalty"))
+            reason = ("candidate does not lower weighted cost after output "
+                      "benefit and cache penalty")
+            if warm_guard:
+                _attribute_cache_penalty(records, charged_penalty)
+                return prompt.Decision(
+                    reason=reason,
+                    bytes_before=bytes_before,
+                    bytes_after=bytes_after,
+                    tokens_before=tokens_before,
+                    tokens_after=tokens_after,
+                    weighted_before=round(weighted_before, 6),
+                    weighted_after=round(weighted_after, 6),
+                    layers=records,
+                    tokenizer=tokenizer_name,
+                    weights=w.as_dict(),
+                    baseline_sha256=baseline_digest,
+                    output_benefit=round(total_output_benefit, 6),
+                    cache_penalty=round(charged_penalty, 6),
+                    restores=restores,
+                    retries=retries,
+                )
+            return prompt.Decision(reason=reason)
         policy_only = not tool_applied and applied == {"policy"}
         floor = (min_saving_percent if min_saving_percent is not None
                  else cfg.prompt_min_saving_percent)
         if floor and bytes_before > 0 and not policy_only:
             pct = 100.0 * (bytes_before - bytes_after) / bytes_before
             if pct < float(floor):
+                if warm_guard:
+                    _attribute_cache_penalty(records, charged_penalty)
+                    return prompt.Decision(
+                        reason=(f"only {pct:.1f}% of this request could be removed, "
+                                f"below the {floor}% floor"),
+                        bytes_before=bytes_before, bytes_after=bytes_after,
+                        tokens_before=tokens_before, tokens_after=tokens_after,
+                        weighted_before=round(weighted_before, 6),
+                        weighted_after=round(weighted_after, 6),
+                        layers=records, tokenizer=tokenizer_name,
+                        weights=w.as_dict(), baseline_sha256=baseline_digest,
+                        output_benefit=round(total_output_benefit, 6),
+                        cache_penalty=round(charged_penalty, 6),
+                        restores=restores, retries=retries)
                 return prompt.Decision(
                     reason=(f"only {pct:.1f}% of this request could be removed, "
                             f"below the {floor}% floor"))
@@ -2726,12 +2763,27 @@ def optimize_request(request: dict, *, cfg: config.Config | None = None,
             weighted_after = weighted_cost(
                 input_tokens=tokens_after, restores=restores,
                 retries=retries, weights=w)
+            charged_penalty = (single_cache_penalty
+                               if current != baseline else 0.0)
             final_objective = (weighted_after - total_output_benefit
-                               + total_cache_penalty)
+                               + charged_penalty)
             if not final_objective < baseline_objective:
-                return prompt.Decision(
-                    reason=("candidate does not lower weighted cost after output "
-                            "benefit and cache penalty"))
+                reason = ("candidate does not lower weighted cost after output "
+                          "benefit and cache penalty")
+                if warm_guard:
+                    _attribute_cache_penalty(records, charged_penalty)
+                    return prompt.Decision(
+                        reason=reason,
+                        bytes_before=bytes_before, bytes_after=bytes_after,
+                        tokens_before=tokens_before, tokens_after=tokens_after,
+                        weighted_before=round(weighted_before, 6),
+                        weighted_after=round(weighted_after, 6),
+                        layers=records, tokenizer=tokenizer_name,
+                        weights=w.as_dict(), baseline_sha256=baseline_digest,
+                        output_benefit=round(total_output_benefit, 6),
+                        cache_penalty=round(charged_penalty, 6),
+                        restores=restores, retries=retries)
+                return prompt.Decision(reason=reason)
         parts: list[str] = []
         if tool_applied and tool_decision.reason:
             parts.append(tool_decision.reason)
@@ -2740,6 +2792,8 @@ def optimize_request(request: dict, *, cfg: config.Config | None = None,
         messages = list(tool_decision.messages) if tool_applied else []
         messages = sorted(set(messages + extra_messages))
         elided = (tool_decision.elided if tool_applied else 0) + len(extra_messages)
+        if warm_guard:
+            _attribute_cache_penalty(records, charged_penalty)
         return prompt.Decision(
             request=current,
             elided=elided,
@@ -2756,9 +2810,200 @@ def optimize_request(request: dict, *, cfg: config.Config | None = None,
             weights=w.as_dict(),
             baseline_sha256=baseline_digest,
             output_benefit=round(total_output_benefit, 6),
-            cache_penalty=round(total_cache_penalty, 6),
+            cache_penalty=round(charged_penalty, 6),
             restores=restores,
             retries=retries,
+        )
+    except Exception as exc:  # fail open: never break a request
+        logger.debug("sutra: hybrid optimizer failed open", exc_info=True)
+        return prompt.Decision(reason=f"optimizer error: {type(exc).__name__}")
+
+
+def _attribute_cache_penalty(records: list[dict[str, object]],
+                             penalty: float) -> None:
+    """Put the single charged penalty on the first applied record once."""
+    if penalty <= 0:
+        return
+    for rec in records:
+        if rec.get("applied"):
+            rec["cache_penalty"] = round(penalty, 6)
+            try:
+                rec["net_weighted_cost"] = round(
+                    float(rec.get("net_weighted_cost") or 0.0) - penalty, 6)
+            except (TypeError, ValueError):
+                pass
+            return
+
+
+def _optimize_with_frozen(request: dict, *, cfg: config.Config, retain,
+                          weights: CostWeights, state: _cache_state.RequestCacheState,
+                          tokenizer_name: str, restores: int,
+                          retries: int) -> prompt.Decision | None:
+    """Replay the frozen sent prefix and optimize only appended messages."""
+    frozen = state.frozen_prefix
+    if not isinstance(frozen, _cache_state.FrozenPrefix):
+        return None
+    if not _cache_state.frozen_matches_request(request, state):
+        return None
+    shape = frozen.shape
+    raw_items = request.get(shape)
+    if not isinstance(raw_items, list):
+        return None
+    consumed = frozen.raw_message_count
+    if consumed < 0 or consumed > len(raw_items):
+        return None
+    baseline = copy.deepcopy(request)
+    baseline_digest = _request_digest(baseline)
+    new_raw = copy.deepcopy(raw_items[consumed:])
+    suffix_items = new_raw
+    suffix_layers: list[dict[str, object]] = []
+    suffix_elided = 0
+    suffix_messages: list[int] = []
+    suffix_reason = ""
+    if new_raw:
+        suffix_request: dict[str, object] = {shape: copy.deepcopy(new_raw)}
+        if "model" in request:
+            suffix_request["model"] = request.get("model")
+        try:
+            suffix_decision = _optimize_request_core(
+                suffix_request, cfg=cfg, retain=retain, weights=weights,
+                cached_prefix_tokens=0, expected_output_tokens=0,
+                output_saving_fraction=0.0, expected_output_confidence=1.0,
+                restores=0, retries=0, min_saving_percent=0,
+                inject_policy=False, _message_groups=None, _message_count=None,
+                _disable_policy=True)
+        except Exception:
+            suffix_decision = None
+        if (suffix_decision is not None and suffix_decision.changed
+                and isinstance(suffix_decision.request, dict)
+                and isinstance(suffix_decision.request.get(shape), list)):
+            suffix_items = copy.deepcopy(suffix_decision.request[shape])
+            suffix_layers = list(suffix_decision.layers)
+            suffix_elided = suffix_decision.elided
+            suffix_messages = list(suffix_decision.messages)
+            suffix_reason = suffix_decision.reason
+    outbound = copy.deepcopy(request)
+    for key, value in frozen.prefix_fields.items():
+        if key in _cache_state.FROZEN_FIELD_KEYS:
+            outbound[key] = copy.deepcopy(value)
+    prefix_msgs = copy.deepcopy(frozen.message_prefix)
+    outbound[shape] = prefix_msgs + copy.deepcopy(suffix_items)
+    if outbound == baseline:
+        return prompt.Decision(reason="frozen prefix already matches the request")
+    bytes_before = _request_text_bytes(baseline)
+    bytes_after = _request_text_bytes(outbound)
+    tokens_before = request_tokens(baseline, tokenizer=tokenizer_name)
+    tokens_after = request_tokens(outbound, tokenizer=tokenizer_name)
+    weighted_before = weighted_cost(
+        input_tokens=tokens_before, restores=restores, retries=retries,
+        weights=weights)
+    weighted_after = weighted_cost(
+        input_tokens=tokens_after, restores=restores, retries=retries,
+        weights=weights)
+    records: list[dict[str, object]] = [{
+        "layer": "frozen_prefix",
+        "name": "frozen_prefix",
+        "applied": True,
+        "changed": True,
+        "saved_bytes": max(0, bytes_before - bytes_after),
+        "saved_tokens": max(0, tokens_before - tokens_after),
+        "net_weighted_cost": round(weighted_before - weighted_after, 6),
+        "cache_penalty": 0.0,
+        "output_benefit": 0.0,
+        "reason": f"replayed frozen prefix of {consumed} raw message(s)",
+    }]
+    records.extend(suffix_layers)
+    if not weighted_after < weighted_before:
+        return prompt.Decision(
+            reason=("candidate does not lower weighted cost after output "
+                    "benefit and cache penalty"),
+            bytes_before=bytes_before, bytes_after=bytes_after,
+            tokens_before=tokens_before, tokens_after=tokens_after,
+            weighted_before=round(weighted_before, 6),
+            weighted_after=round(weighted_after, 6),
+            layers=records, tokenizer=tokenizer_name, weights=weights.as_dict(),
+            baseline_sha256=baseline_digest, output_benefit=0.0,
+            cache_penalty=0.0, restores=restores, retries=retries)
+    parts = [f"replayed frozen prefix of {consumed} raw message(s)"]
+    if suffix_reason:
+        parts.append(suffix_reason)
+    offset = consumed
+    return prompt.Decision(
+        request=outbound,
+        elided=suffix_elided,
+        bytes_before=bytes_before,
+        bytes_after=bytes_after,
+        reason="; ".join(parts) + "; originals still in the session and in the store",
+        messages=sorted(set(offset + int(i) for i in suffix_messages
+                            if isinstance(i, int))),
+        tokens_before=tokens_before,
+        tokens_after=tokens_after,
+        weighted_before=round(weighted_before, 6),
+        weighted_after=round(weighted_after, 6),
+        layers=records,
+        tokenizer=tokenizer_name,
+        weights=weights.as_dict(),
+        baseline_sha256=baseline_digest,
+        output_benefit=0.0,
+        cache_penalty=0.0,
+        restores=restores,
+        retries=retries,
+    )
+
+
+def optimize_request(request: dict, *, cfg: config.Config | None = None,
+                     retain=None, weights: CostWeights | None = None,
+                     cached_prefix_tokens: int = 0,
+                     expected_output_tokens: int = 0,
+                     output_saving_fraction: float = 0.0,
+                     expected_output_confidence: float = 1.0,
+                     restores: int = 0, retries: int = 0,
+                     min_saving_percent: int | None = None,
+                     inject_policy: bool = False,
+                     cache_state: object = None,
+                     frozen_state: object = None,
+                     _message_groups: list[int] | None = None,
+                     _message_count: int | None = None) -> prompt.Decision:
+    """Run the configured hybrid optimization over one request; fail open."""
+    try:
+        if not isinstance(request, dict):
+            return prompt.Decision(reason="the request is not a mapping")
+        cfg = cfg or config.resolve()
+        if not cfg.enabled or not cfg.prompt_enabled or cfg.mode == "off":
+            return prompt.Decision(reason="the request stage is disabled")
+        w = weights or CostWeights.from_env()
+        tokenizer_name = str(getattr(cfg, "tokenizer", "") or "") or "byte-estimate"
+        state = _cache_state.coerce_request_state(
+            cache_state if cache_state is not None else frozen_state)
+        effective_cached = 0
+        try:
+            effective_cached = max(0, int(cached_prefix_tokens or 0))
+        except (TypeError, ValueError):
+            effective_cached = 0
+        if state is not None:
+            effective_cached = max(effective_cached,
+                                   max(0, int(state.cached_prefix_tokens)))
+            if _cache_state.frozen_matches_request(request, state):
+                try:
+                    frozen_decision = _optimize_with_frozen(
+                        request, cfg=cfg, retain=retain, weights=w,
+                        state=state, tokenizer_name=tokenizer_name,
+                        restores=restores, retries=retries)
+                except Exception:
+                    frozen_decision = None
+                if frozen_decision is not None:
+                    return frozen_decision
+        return _optimize_request_core(
+            request, cfg=cfg, retain=retain, weights=w,
+            cached_prefix_tokens=effective_cached,
+            expected_output_tokens=expected_output_tokens,
+            output_saving_fraction=output_saving_fraction,
+            expected_output_confidence=expected_output_confidence,
+            restores=restores, retries=retries,
+            min_saving_percent=min_saving_percent,
+            inject_policy=inject_policy,
+            _message_groups=_message_groups,
+            _message_count=_message_count,
         )
     except Exception as exc:  # fail open: never break a request
         logger.debug("sutra: hybrid optimizer failed open", exc_info=True)

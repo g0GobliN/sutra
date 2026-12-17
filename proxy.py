@@ -32,6 +32,7 @@ import sys
 import urllib.parse
 from typing import Any, Callable
 
+from . import cache_state as _cache_state
 from . import config as _config
 from . import metrics, prompt as _prompt
 
@@ -188,7 +189,8 @@ def _normalize_usage(usage: dict[str, Any]) -> dict[str, Any]:
     return normalized
 
 
-def _observe(content_type: str, body: bytes) -> None:
+def _observe(content_type: str, body: bytes, *,
+             cache_context: dict[str, Any] | None = None) -> None:
     """Record the usage a provider reported, without touching the answer.
 
     A provider that does not report usage — or reports it in a shape this
@@ -201,10 +203,21 @@ def _observe(content_type: str, body: bytes) -> None:
     elif body:
         usage = _usage_from_json(body)
     metrics.record_provider_usage(_normalize_usage(usage) if usage else None)
+    if usage and cache_context:
+        try:
+            cache_context["ledger"].observe_usage(
+                cache_context.get("provider", ""),
+                cache_context.get("model", ""),
+                cache_context.get("session_id", ""),
+                usage)
+        except Exception:
+            pass
 
 
 def rewrite_body(body: bytes, cfg: Any, retain: Callable[[str], str | None],
-                 prepare: Callable[..., Any] = _prompt.prepare) -> tuple[bytes, str | None]:
+                 prepare: Callable[..., Any] = _prompt.prepare, *,
+                 session_id: str = "", provider: str = "",
+                 ledger: Any = None) -> tuple[bytes, str | None]:
     """Return the body to forward and, if it changed, the reason it did.
 
     Every failure — undecodable JSON, an unexpected top-level shape, a store
@@ -220,6 +233,13 @@ def rewrite_body(body: bytes, cfg: Any, retain: Callable[[str], str | None],
         return body, None
     if not isinstance(request, dict):
         return body, None
+    model = request.get("model") if isinstance(request.get("model"), str) else ""
+    state = None
+    scope = _cache_state.config_signature(cfg)
+    if (ledger is not None and session_id and model
+            and getattr(cfg, "cache_ttl_seconds", 0) > 0):
+        state = ledger.request_state(provider, model, session_id, request,
+                                     scope=scope)
     try:
         if prepare is _prompt.prepare:
             from . import hybrid as _hybrid
@@ -229,6 +249,8 @@ def rewrite_body(body: bytes, cfg: Any, retain: Callable[[str], str | None],
                 cfg=cfg,
                 retain=retain,
                 min_saving_percent=cfg.prompt_min_saving_percent,
+                cached_prefix_tokens=state.cached_prefix_tokens if state else 0,
+                cache_state=state,
             )
         else:
             decision = prepare(
@@ -248,16 +270,27 @@ def rewrite_body(body: bytes, cfg: Any, retain: Callable[[str], str | None],
         metrics.record_request_rewrite(decision, mode=cfg.mode)
     except Exception:
         pass
-    if not decision.changed or decision.request is None:
-        return body, None
-    try:
-        encoded = json.dumps(decision.request, ensure_ascii=False,
-                             separators=(",", ":")).encode("utf-8")
-    except (TypeError, ValueError):
-        return body, None
-    if len(encoded) >= len(body):
-        return body, None
-    return encoded, decision.reason
+    sent_request = request
+    new_body = body
+    reason = None
+    if decision.changed and decision.request is not None:
+        try:
+            encoded = json.dumps(decision.request, ensure_ascii=False,
+                                 separators=(",", ":")).encode("utf-8")
+        except (TypeError, ValueError):
+            encoded = None
+        if encoded is not None and len(encoded) < len(body):
+            sent_request = decision.request
+            new_body = encoded
+            reason = decision.reason
+    if ledger is not None and session_id and model:
+        try:
+            ledger.record_sent(
+                provider, model, session_id, request, sent_request,
+                replayed=bool(state and state.matched), scope=scope)
+        except Exception:
+            pass
+    return new_body, reason
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -272,6 +305,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     config: Any = None
     upstream: str = DEFAULT_UPSTREAM
     retain: Callable[[str], str | None] = staticmethod(lambda text: None)
+    cache_ledger: Any = None
     timeout: float = DEFAULT_TIMEOUT
 
     def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003 - stdlib name
@@ -359,7 +393,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             return
         if observe:
-            _observe(response.getheader("Content-Type") or "", bytes(seen))
+            _observe(response.getheader("Content-Type") or "", bytes(seen),
+                     cache_context=getattr(self, "_cache_context", None))
 
     def _serve(self, *, rewrite: bool = False, read_body: bool = False) -> None:
         """Forward one request, rewriting the body only on a modelled path."""
@@ -369,9 +404,31 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         body = self._read_body() if read_body else b""
         rewritten = False
-        observe = _rewritable(urllib.parse.urlsplit(target).path)
+        path = urllib.parse.urlsplit(target).path
+        observe = _rewritable(path)
+        self._cache_context = None
+        session_id = _cache_state.session_from_headers(self.headers) if observe else ""
+        provider = "anthropic" if path.endswith("/v1/messages") else "openai"
         if rewrite and observe:
-            new_body, reason = rewrite_body(body, self.config, self.retain)
+            if session_id and self.cache_ledger is not None:
+                try:
+                    parsed = json.loads(body)
+                    model = (parsed.get("model")
+                             if isinstance(parsed, dict)
+                             and isinstance(parsed.get("model"), str) else "")
+                except Exception:
+                    model = ""
+                if model:
+                    self._cache_context = {
+                        "ledger": self.cache_ledger,
+                        "provider": provider,
+                        "model": model,
+                        "session_id": session_id,
+                    }
+            new_body, reason = rewrite_body(
+                body, self.config, self.retain,
+                session_id=session_id, provider=provider,
+                ledger=self.cache_ledger)
             if reason is not None:
                 body, rewritten = new_body, True
         try:
@@ -429,18 +486,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 def make_server(*, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT,
                 upstream: str = DEFAULT_UPSTREAM, verbose: bool = False,
-                cfg: Any = None, retain: Callable[[str], str | None] | None = None
+                cfg: Any = None, retain: Callable[[str], str | None] | None = None,
+                ledger: Any = None
                 ) -> http.server.HTTPServer:
     """Build the server without starting it, so a caller can choose the thread."""
     resolved = cfg or _config.resolve()
+    cache_ledger = ledger
+    if cache_ledger is None:
+        cache_ledger = _cache_state.CacheLedger(
+            ttl_seconds=getattr(resolved, "cache_ttl_seconds", 3_600),
+            max_entries=getattr(resolved, "cache_max_entries", 64),
+            max_bytes=getattr(resolved, "cache_max_bytes", 32 * 1024 * 1024))
     handler = type("SutraProxyHandler", (Handler,), {
         "config": resolved,
         "upstream": upstream,
         "retain": staticmethod(retain) if retain is not None
                   else staticmethod(_prompt.host_retainer()),
+        "cache_ledger": cache_ledger,
     })
     server = http.server.ThreadingHTTPServer((host, port), handler)
     server.verbose = verbose  # type: ignore[attr-defined]
+    server.cache_ledger = cache_ledger  # type: ignore[attr-defined]
     return server
 
 

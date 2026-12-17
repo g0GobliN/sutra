@@ -373,10 +373,16 @@ serialized request payload including markers, not isolated field strings. The
 report names the estimator (`byte-estimate`, `cl100k_base` via tiktoken, or
 `o200k_base` in benchmarks). Baseline and final actual request counts are
 compared; per-layer records are diagnostics, never summed. The cache penalty is
-charged on any prefix-changing rewrite when the caller supplies observed or
-projected `cached_prefix_tokens` and `cache_guard` is true. With cache state,
-all active modes accept only a positive net saving after penalty; without cache
-state SUTRA invents nothing and the combined savings floor remains the guard.
+charged once for the whole final candidate relative to the baseline/warm prefix
+when the caller supplies observed or projected `cached_prefix_tokens`, the
+initial `prompt.prepare`/tool-result changes are included, and `cache_guard` is
+true. Individual layer candidates are evaluated on their savings and explicit
+output benefit without subtracting the full invalidation penalty, so a combined
+saving is not rejected merely because each layer alone was smaller than the
+penalty; the single penalty is attributed once on the final decision (and to
+one applied layer record when records are inspected). With cache state, all
+active modes accept only a positive net saving after penalty; without cache
+state SUTRA invents nothing and the cold/no-cache path stays byte-identical.
 Restore and retry weights apply when those counts are supplied or projected.
 
 A non-policy layer is accepted only when its net weighted saving is positive,
@@ -388,14 +394,30 @@ satisfy the existing `min_saving_percent` floor semantics over request text
 bytes (a policy-only injection justified by its explicit net output benefit
 skips this input-byte floor) and must have a lower final weighted objective than
 the baseline, where the objective is final input cost minus applied output
-benefit plus applied cache-invalidation penalties. If the final candidate fails
+benefit plus the single cache-invalidation penalty. If the final candidate fails
 the floor or offers no net weighted benefit, the controller returns the original
 request unchanged with a reason and leaves the decision report describing the
-refusal. When the caller supplies `cost.Pricing`, dollar figures and their basis
-are produced by `cost.savings_report`; otherwise currency stays `None` with
+refusal, including the charged penalty when cache state applied. When the
+caller supplies `cost.Pricing`, dollar figures and their basis are produced by
+`cost.savings_report`; otherwise currency stays `None` with
 `basis: "unavailable: no pricing supplied"`. `cost.py` never invents prices, and
 cache-write token pricing returns `None` when no explicit cache-write rate is
 supplied.
+
+### Frozen prefix replay
+
+When `optimize_request` receives a `cache_state` (from the in-memory
+`cache_state.py` ledger) whose frozen snapshot matches the current raw prefix,
+it replays the previously sent `system`/`instructions`/`tools`/memory fields and
+message prefix byte-for-byte, disables policy injection for the frozen segment,
+and runs the normal core optimizer only on newly appended messages. The frozen
+prefix keeps its markers and recovery ids; a later citation cannot mutate an
+already-sent preview. The decision records a `frozen_prefix` layer and charges
+no prefix-invalidation penalty because the cached prefix is unchanged. A
+malformed snapshot, mismatched raw prefix, expired TTL, changed session/model/
+provider or changed optimization configuration falls back to one full pass and
+freezes the new output. The ledger is bounded, in-memory only, and never reads
+credentials.
 
 ## 7. Greedy controller algorithm
 
@@ -492,6 +514,7 @@ Key details:
 The implementation is covered by:
 
 - `tests/test_hybrid.py` — weighted-cost validation and formula, cache guard,
+  one-time combined penalty, tool-decision charging,
   combined floor refusal, layer thresholds, baseline immutability, idempotence,
   fail-open, policy benefit gating, assistant/tool history recovery, tool-catalog
   `$schema` stripping and description caps, schema-contract preservation,

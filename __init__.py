@@ -113,6 +113,7 @@ _LAZY: dict[str, tuple[str, str | None]] = {
     "replay": ("replay", None),
     "recovery": ("recovery", None),
     "cost": ("cost", None),
+    "cache_state": ("cache_state", None),
     "optimize": ("optimize", None),
     "orchestrator": ("orchestrator", None),
     "mode_policy": ("mode_policy", None),
@@ -260,17 +261,40 @@ def request_middleware(*, request: Any = None, session_id: str | None = None,
         cfg = _config.resolve()
         if not cfg.prompt_enabled or cfg.mode == "off":
             return None
+        from . import cache_state as cache_module
         from . import hybrid as hybrid_module
         from . import prompt as prompt_module
 
         retain = (prompt_module.host_retainer(session_id=session_id)
                   if cfg.prompt_store_host else None)
+        model = request.get("model") if isinstance(request.get("model"), str) else ""
+        provider = _context.get("provider")
+        provider = provider if isinstance(provider, str) else ""
+        ledger = None
+        state = None
+        scope = cache_module.config_signature(cfg)
+        if isinstance(session_id, str) and session_id.strip() and model:
+            ledger = cache_module.default_ledger(
+                ttl_seconds=cfg.cache_ttl_seconds,
+                max_entries=cfg.cache_max_entries,
+                max_bytes=cfg.cache_max_bytes)
+            if cfg.cache_ttl_seconds > 0:
+                state = ledger.request_state(provider, model, session_id,
+                                             request, scope=scope)
         decision = hybrid_module.optimize_request(
             request,
             cfg=cfg,
             retain=retain,
             min_saving_percent=cfg.prompt_min_saving_percent,
+            cached_prefix_tokens=state.cached_prefix_tokens if state else 0,
+            cache_state=state,
         )
+        if ledger is not None:
+            outbound = (decision.request if decision.changed
+                        and isinstance(decision.request, dict) else request)
+            ledger.record_sent(
+                provider, model, session_id, request, outbound,
+                replayed=bool(state and state.matched), scope=scope)
     except Exception:  # fail open: a request rewrite is never worth a broken call
         return None
     metrics.record_request_rewrite(
@@ -297,7 +321,25 @@ def api_usage(**payload: Any) -> None:
     must not disturb a completed call.
     """
     try:
-        metrics.record_provider_usage(payload.get("usage"))
+        usage = payload.get("usage")
+        metrics.record_provider_usage(usage)
+        if isinstance(usage, dict):
+            session_id = payload.get("session_id")
+            model = payload.get("model") or payload.get("response_model") or ""
+            provider = payload.get("provider") or ""
+            if isinstance(session_id, str) and session_id.strip():
+                cfg = _config.resolve()
+                if cfg.cache_ttl_seconds > 0:
+                    from . import cache_state as cache_module
+
+                    ledger = cache_module.default_ledger(
+                        ttl_seconds=cfg.cache_ttl_seconds,
+                        max_entries=cfg.cache_max_entries,
+                        max_bytes=cfg.cache_max_bytes)
+                    ledger.observe_usage(
+                        provider if isinstance(provider, str) else "",
+                        model if isinstance(model, str) else "",
+                        session_id, usage)
     except Exception:  # observation must never break the turn
         logger.debug("sutra: provider usage observation failed", exc_info=True)
     return None

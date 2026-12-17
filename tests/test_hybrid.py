@@ -195,6 +195,164 @@ def test_cache_guard_rejects_small_rewrite_on_cached_prefix(monkeypatch):
     assert not warm.changed
 
 
+def _without_hybrid_layers(cfg):
+    import dataclasses
+
+    hp = dataclasses.replace(cfg.mode_policy.hybrid, enabled=False)
+    profile = dataclasses.replace(cfg.mode_policy, hybrid=hp)
+
+    class Proxy:
+        def __getattr__(self, name):
+            if name == "mode_policy":
+                return profile
+            return getattr(cfg, name)
+
+    return Proxy()
+
+
+def _tool_only_request():
+    marker = '[sutra: partial · 10 bytes elided · id="old0001"]\n'
+    body = marker + "line of output that the model has already read\n" * 80
+    return {
+        "model": "m",
+        "messages": [
+            {"role": "tool", "tool_call_id": "c0", "content": body},
+            {"role": "user", "content": "task"},
+            {"role": "assistant", "content": "ok"},
+            {"role": "user", "content": "carry on"},
+        ],
+    }
+
+
+def _penalty_for(cached_prefix_tokens: int) -> float:
+    w = hybrid.CostWeights()
+    return cached_prefix_tokens * max(0.0, w.cache_write - w.cached_input)
+
+
+def test_tool_decision_only_rewrite_is_charged_and_refused_when_warm(monkeypatch):
+    cfg = _without_hybrid_layers(_cfg(
+        monkeypatch, "balanced", SUTRA_PROMPT_KEEP_LAST=2,
+        SUTRA_PROMPT_MIN_MESSAGE_BYTES=64,
+        SUTRA_PROMPT_MIN_REQUEST_BYTES=0,
+        SUTRA_PROMPT_MIN_SAVING_PERCENT=0))
+    request = _tool_only_request()
+    cold = hybrid.optimize_request(request, cfg=cfg, min_saving_percent=0)
+    assert cold.changed and cold.cache_penalty == 0.0
+    assert not [r for r in cold.layers if r.get("applied")]
+
+    warm = hybrid.optimize_request(
+        request, cfg=cfg, min_saving_percent=0,
+        cached_prefix_tokens=10_000_000)
+    assert not warm.changed
+    assert warm.request is None
+    assert "weighted cost" in warm.reason
+    assert warm.cache_penalty == pytest.approx(
+        _penalty_for(10_000_000), rel=1e-5)
+    assert warm.weighted_after < warm.weighted_before
+
+
+@pytest.mark.parametrize("mode", ["aggressive", "beast"])
+def test_aggressive_and_beast_tool_path_charges_cache_penalty(
+        monkeypatch, mode):
+    cfg = _without_hybrid_layers(_cfg(
+        monkeypatch, mode, SUTRA_PROMPT_KEEP_LAST=2,
+        SUTRA_PROMPT_MIN_MESSAGE_BYTES=64,
+        SUTRA_PROMPT_MIN_REQUEST_BYTES=0,
+        SUTRA_PROMPT_MIN_SAVING_PERCENT=0))
+    request = _tool_only_request()
+    cold = hybrid.optimize_request(request, cfg=cfg, min_saving_percent=0)
+    assert cold.changed
+    warm = hybrid.optimize_request(
+        request, cfg=cfg, min_saving_percent=0,
+        cached_prefix_tokens=10_000_000)
+    assert not warm.changed
+    assert warm.cache_penalty == pytest.approx(
+        _penalty_for(10_000_000), rel=1e-5)
+
+
+def test_warm_tool_only_saving_larger_than_penalty_is_charged_once(monkeypatch):
+    cfg = _without_hybrid_layers(_cfg(
+        monkeypatch, "balanced", SUTRA_PROMPT_KEEP_LAST=2,
+        SUTRA_PROMPT_MIN_MESSAGE_BYTES=64,
+        SUTRA_PROMPT_MIN_REQUEST_BYTES=0,
+        SUTRA_PROMPT_MIN_SAVING_PERCENT=0))
+    request = _tool_only_request()
+    # One token of cached prefix costs 1.15 weighted tokens; the trim saves
+    # far more, so the rewrite is accepted with the penalty recorded once.
+    decision = hybrid.optimize_request(
+        request, cfg=cfg, min_saving_percent=0, cached_prefix_tokens=1)
+    assert decision.changed and decision.request is not None
+    assert decision.cache_penalty == pytest.approx(_penalty_for(1), rel=1e-6)
+    assert decision.net_weighted_saving > 0
+
+
+def test_multi_layer_combined_saving_charged_once_and_not_blocked_per_layer(
+        monkeypatch):
+    cfg = _cfg(monkeypatch, "balanced",
+               SUTRA_PROMPT_MIN_MESSAGE_BYTES=64,
+               SUTRA_PROMPT_MIN_REQUEST_BYTES=0,
+               SUTRA_PROMPT_MIN_SAVING_PERCENT=0)
+    request = {
+        "model": "m",
+        "system": _verbose_block("instruction", 40),
+        "memory": [_verbose_block("memory", 40)],
+        "messages": [{"role": "user", "content": "task"}],
+    }
+    cold = hybrid.optimize_request(request, cfg=cfg, min_saving_percent=0)
+    assert cold.changed
+    applied_cold = [r for r in cold.layers if r.get("applied")]
+    assert {r["layer"] for r in applied_cold} >= {"instructions", "memory"}
+    assert cold.cache_penalty == 0.0
+
+    # 500 cached tokens cost 575 weighted tokens to invalidate: more than each
+    # layer's 370-token saving, less than their combined 740-token saving.
+    penalty = _penalty_for(500)
+    layer_savings = [float(r["saved_tokens"]) for r in applied_cold]
+    assert max(layer_savings) < penalty < sum(layer_savings)
+
+    warm = hybrid.optimize_request(
+        request, cfg=cfg, min_saving_percent=0, cached_prefix_tokens=500)
+    assert warm.changed and warm.request is not None
+    applied = [r for r in warm.layers if r.get("applied")]
+    assert {r["layer"] for r in applied} >= {"instructions", "memory"}
+    assert warm.cache_penalty == pytest.approx(penalty, rel=1e-6)
+    charged = [r for r in applied if float(r.get("cache_penalty") or 0) > 0]
+    assert len(charged) == 1
+    assert sum(float(r.get("cache_penalty") or 0) for r in applied) == \
+        pytest.approx(penalty, rel=1e-5)
+    assert warm.net_weighted_saving > 0
+
+
+def test_cold_no_cache_decisions_are_unchanged(monkeypatch):
+    cfg = _cfg(monkeypatch, "balanced")
+    request = _request()
+    omitted = hybrid.optimize_request(request, cfg=cfg, min_saving_percent=0)
+    zero = hybrid.optimize_request(request, cfg=cfg, min_saving_percent=0,
+                                   cached_prefix_tokens=0)
+    assert omitted.changed and zero.changed
+    assert omitted.request == zero.request
+    assert omitted.layers == zero.layers
+    assert zero.cache_penalty == 0.0
+    # cache_guard disabled is also a no-penalty path.
+    import dataclasses
+
+    hp = dataclasses.replace(cfg.mode_policy.hybrid, cache_guard=False)
+    profile = dataclasses.replace(cfg.mode_policy, hybrid=hp)
+
+    class Proxy:
+        def __getattr__(self, name):
+            if name == "mode_policy":
+                return profile
+            return getattr(cfg, name)
+
+    guarded_off = hybrid.optimize_request(
+        request, cfg=Proxy(), min_saving_percent=0,
+        cached_prefix_tokens=1_000_000)
+    assert guarded_off.changed
+    assert guarded_off.request == zero.request
+    assert guarded_off.cache_penalty == 0.0
+
+
 def test_policy_layer_requires_explicit_output_benefit(monkeypatch):
     cfg = _cfg(monkeypatch, "balanced")
     base = {"model": "m", "system": "You are a coding agent.",

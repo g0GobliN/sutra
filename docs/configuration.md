@@ -47,6 +47,9 @@ the process. Defaults are a disk and context commitment, not just tuning knobs.
 | `SUTRA_PROMPT_PREVIEW` | `1` | keep a head and a tail of a trimmed result beside its marker, so the model keeps the shape it already read |
 | `SUTRA_PROMPT_PREVIEW_HEAD` | by mode | bytes kept from the start of a trimmed result: `1536` in `balanced`, `512` in `aggressive`, `384` in `beast` |
 | `SUTRA_PROMPT_PREVIEW_TAIL` | by mode | bytes kept from the end of a trimmed result: `768` in `balanced`, `256` in `aggressive`, `192` in `beast` |
+| `SUTRA_CACHE_TTL_SECONDS` | `3600` | how long an in-memory frozen prefix snapshot stays eligible for replay; conservative because provider cache lifetimes are not guaranteed (Anthropic 5m/1h, DeepSeek "hours to days"); `0` disables freezing and replay |
+| `SUTRA_CACHE_MAX_ENTRIES` | `64` | most `(provider, model, session_id)` cache-ledger rows kept in memory; oldest are evicted |
+| `SUTRA_CACHE_MAX_BYTES` | `33554432` | cap on frozen prefix snapshot bytes held in memory (32 MiB) |
 | `SUTRA_LANGUAGE` | `0` | advanced legacy wording gate for `SUTRA_SEARCH`; modes enable wording themselves and never apply it to code, quotes or fenced blocks |
 | `SUTRA_MAX_TOKENS` | unset | advisory token ceiling per result; unset means no token budget |
 | `SUTRA_TOKENIZER` | `byte-estimate` | `byte-estimate` or `tiktoken` (falls back when unavailable) |
@@ -61,6 +64,10 @@ installation can deepen one cap without adopting the rest of that mode. `off`
 resolves the `balanced` caps because the stage never runs in that mode, and
 `SUTRA_PROMPT=0` disables an otherwise mode-enabled stage. `sutra config
 --json` exposes the resolved `mode_features` profile beside the scalar fields.
+The `SUTRA_CACHE_*` variables size the in-memory provider-prefix ledger
+(`cache_state.py`); it never persists to disk and falls back to the plain
+request path when no session key is available. See
+[cache.md](cache.md#cache-aware-request-state-in-memory).
 
 The result stage follows the same ladder for test- and log-shaped text: in
 `aggressive` its effective cap is `2048` bytes and in `beast` `1024` bytes,
