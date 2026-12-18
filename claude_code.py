@@ -777,18 +777,21 @@ def uninstall(*, python: str | None = None, dry_run: bool = False) -> int:
         print(f"sutra: removed the PostToolUse hook from {path}")
 
     entries, disk_problem = _mcp_entries_on_disk()
-    cli_removed = False
     if binary() is not None:
         existing, _ = _mcp_get()
         if existing:
             result = _run(["mcp", "remove", SERVER_NAME, "--scope", "user"], timeout=45)
             message = (result.stderr or result.stdout or "").strip() if result else ""
             if result is not None and result.returncode == 0:
-                cli_removed = True
                 print("sutra: removed the sutra MCP server")
+                entries, disk_problem = _mcp_entries_on_disk()
+                if not entries and not disk_problem:
+                    return 0
             elif "not found" in message.lower():
-                cli_removed = True
                 print("sutra: removed the sutra MCP server")
+                entries, disk_problem = _mcp_entries_on_disk()
+                if not entries and not disk_problem:
+                    return 0
             elif not entries:
                 detail = (f"could not read Claude Code MCP config: {disk_problem}"
                           if disk_problem else
@@ -813,8 +816,6 @@ def uninstall(*, python: str | None = None, dry_run: bool = False) -> int:
         print("sutra: Claude Code has no sutra MCP entry; nothing to do")
         return 0
 
-    if not entries and cli_removed:
-        return 0
     if disk_problem:
         print(f"sutra: could not read Claude Code MCP config: {disk_problem}",
               file=sys.stderr)
