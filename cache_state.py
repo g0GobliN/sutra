@@ -584,13 +584,20 @@ class CacheLedger:
             return matches[0]
         return None
 
-    def _expire_locked(self, entry: CacheEntry) -> None:
+    def _is_expired_locked(self, entry: CacheEntry) -> bool:
         if self.ttl_seconds <= 0:
+            return True
+        return self._now() - entry.updated_at >= self.ttl_seconds
+
+    def _expire_locked(self, entry: CacheEntry) -> None:
+        if self._is_expired_locked(entry):
             self._clear_entry_locked(entry)
-            return
-        now = self._now()
-        if now - entry.updated_at >= self.ttl_seconds:
-            self._clear_entry_locked(entry)
+
+    def _purge_expired_locked(self) -> None:
+        for key, entry in list(self._entries.items()):
+            if self._is_expired_locked(entry):
+                self._clear_entry_locked(entry)
+                self._entries.pop(key, None)
 
     def _clear_entry_locked(self, entry: CacheEntry) -> None:
         self._bytes = max(0, self._bytes - self._entry_bytes(entry))
@@ -607,6 +614,7 @@ class CacheLedger:
         return frozen.snapshot_bytes() if frozen is not None else 0
 
     def _trim_locked(self) -> None:
+        self._purge_expired_locked()
         while len(self._entries) > self.max_entries:
             key, entry = self._entries.popitem(last=False)
             self._bytes = max(0, self._bytes - self._entry_bytes(entry))
@@ -863,6 +871,7 @@ class CacheLedger:
 
     def stats(self) -> dict[str, int]:
         with self._lock:
+            self._purge_expired_locked()
             return {
                 "entries": len(self._entries),
                 "bytes": self._bytes,
@@ -873,6 +882,7 @@ class CacheLedger:
 
     def __len__(self) -> int:
         with self._lock:
+            self._purge_expired_locked()
             return len(self._entries)
 
 

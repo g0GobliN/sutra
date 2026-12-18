@@ -57,6 +57,9 @@ const ND: &str = r"\p{Nd}";
 struct P {
     ansi: Regex,
     tsc: Regex,
+    tsc_diag: Regex,
+    tsc_bare: Regex,
+    tsc_summary: Regex,
     jest_head: Regex,
     vitest_head: Regex,
     cargo_test_line: Regex,
@@ -87,6 +90,11 @@ fn patterns() -> &'static P {
         P {
             ansi: Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]").expect("ansi pattern"),
             tsc: re(format!(r"error TS{ND}+")),
+            tsc_diag: re(format!(
+                r"(?m)^{s}*(?:{n}[^\n]*?\({ND}{{1,7}},{ND}{{1,7}}\):{s}*|(?:[A-Za-z]:)?{ns}+:{ND}{{1,7}}:{ND}{{1,7}}:?{s}*(?:-{s}*)?|{ns}+:{s}*)error TS{ND}+"
+            )),
+            tsc_bare: re(format!(r"(?m)^{s}*error TS{ND}+")),
+            tsc_summary: re(format!(r"Found {ND}+ errors?\b")),
             jest_head: re(format!(r"(?m)^{s}*(?:PASS|FAIL){s}")),
             vitest_head: re(format!(r"(?m)^{s}*FAIL{s}")),
             cargo_test_line: re(format!(r"(?m)^test .*\.\.\. (?:ok|FAILED){s}*$")),
@@ -386,8 +394,14 @@ fn detect(text: &str) -> Option<&'static str> {
     let lower = || lower_cell.get_or_init(|| clean.to_lowercase());
     let structure = || *structure_cell.get_or_init(|| has_structure(clean));
 
-    if p.tsc.is_match(clean) {
-        return Some("tsc");
+    {
+        let score = 2 * p.tsc_diag.find_iter(clean).count()
+            + p.tsc_bare.find_iter(clean).count();
+        if score > 0
+            && score + usize::from(p.tsc_summary.is_match(clean)) >= 2
+        {
+            return Some("tsc");
+        }
     }
     {
         let mut score = 0;
@@ -653,6 +667,23 @@ pub fn compiler_lines(name: &str, text: &str) -> Option<String> {
         }
     }
     Some(kept)
+}
+
+#[cfg(test)]
+mod detection_tests {
+    use super::detect;
+
+    #[test]
+    fn tsc_detection_requires_compiler_output_shape() {
+        let source = "// error TS2345 mentioned in docs\nexport function step_0() {}\n";
+        assert_eq!(detect(source), None);
+        let bare_once = "error TS2345: duplicate identifier\n";
+        assert_eq!(detect(bare_once), None);
+        let qualified = "src/a.ts(3,5): error TS2322: Type 'string' is not assignable.\n";
+        assert_eq!(detect(qualified), Some("tsc"));
+        let bare_twice = "error TS2451: duplicate\nerror TS2452: duplicate\n";
+        assert_eq!(detect(bare_twice), Some("tsc"));
+    }
 }
 
 #[cfg(test)]

@@ -186,6 +186,14 @@ def test_ttl_expiry_bounds_and_malformed_state_fail_open():
     ledger.record_sent("p", "m", "s3", t1, t1)
     assert ledger.get("p", "m", "s3").epoch == 2
 
+    now[0] = 122.0
+    assert ledger.stats()["entries"] == 0
+    assert ledger.stats()["bytes"] == 0
+    assert len(ledger) == 0
+    ledger.record_sent("p", "m", "s3", t1, t1)
+    assert ledger.stats()["entries"] == 1
+    assert ledger.get("p", "m", "s3").epoch == 1
+
     tiny = cache_state.CacheLedger(ttl_seconds=60, max_entries=2,
                                    max_bytes=16)
     tiny.record_sent("p", "m", "big", t1, t1)
@@ -234,6 +242,27 @@ def test_ledger_bytes_accounting_across_invalidate_ttl_and_cold_miss():
     assert ledger.stats()["bytes"] == snapshot
     ledger.configure(ttl_seconds=0)
     assert ledger.stats()["bytes"] == 0
+
+
+def test_expired_row_purge_never_subtracts_live_entry_bytes():
+    now = [100.0]
+    ledger = cache_state.CacheLedger(ttl_seconds=10, clock=lambda: now[0])
+    t1, t2 = _turn(1), _turn(2)
+    ledger.record_sent("p", "m", "s-old", t1, t1)
+    old_bytes = ledger.get("p", "m", "s-old").frozen.snapshot_bytes()
+    now[0] = 105.0
+    ledger.record_sent("p", "m", "s-live", t2, t2)
+    live_bytes = ledger.get("p", "m", "s-live").frozen.snapshot_bytes()
+    assert ledger.stats()["bytes"] == old_bytes + live_bytes
+    now[0] = 111.0
+    # Clearing through get() and then purging through stats() must count the
+    # old row once, never twice against the still-live row.
+    assert ledger.get("p", "m", "s-old").frozen is None
+    assert ledger.stats() == {
+        "entries": 1, "bytes": live_bytes, "ttl_seconds": 10,
+        "max_entries": ledger.max_entries, "max_bytes": ledger.max_bytes,
+    }
+    assert ledger.get("p", "m", "s-live").frozen is not None
 
 
 def test_ledger_namespace_isolation_and_raw_prefix_content_gate():

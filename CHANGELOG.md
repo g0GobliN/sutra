@@ -88,6 +88,29 @@
   could because it keeps the original tool result.
 
 ### Fixed
+- Proxy request-stage previews retained for a request carrying a session header now
+  carry that session's ownership, so session-scoped `sutra_restore` can restore
+  them and a different session is denied; requests without a session header keep
+  the previous unowned behavior. A payload reused by a second session records both
+  owners without changing the content-keyed host id.
+- The TypeScript `tsc` parser now requires a compiler-output shape (file-located or
+  line-start diagnostics with compiler context) instead of matching any
+  `error TS…` substring, so a TypeScript source file mentioning an error code in a
+  comment or string keeps its source lines instead of collapsing to a diagnostic
+  line. Real compiler output still uses `parser:tsc` and keeps its errors.
+- The `go test` parser now collapses long passing output and keeps failing test
+  names, values and nearby context instead of treating every `--- PASS` line as a
+  summary; fallback mid-output salience also recognizes `--- FAIL:` lines.
+- Mid-output log salience now recognizes common timestamp prefixes before
+  `ERROR`/`CRITICAL`/`FATAL`/`PANIC`/`FAILED` levels (for example
+  `2026-12-18T09:41:07Z CRITICAL …`) while keeping shape-rarity limits, so distinct
+  timestamped failure lines survive in long deploy logs and restore exactly.
+- The cache ledger drops expired rows from entry counts on trim, `stats()` and
+  `len()` instead of leaving cleared rows counted until eviction.
+- Documented that the cache ledger and frozen prefix are per-process in-memory
+  state: restarting the host or proxy or using a fresh subprocess per turn loses
+  frozen-prefix replay and cache-hit accounting and can cold-rewrite the prefix,
+  while recovery stays exact.
 - `beast` mode's adaptive result cap for test- and log-shaped text is now 2,048
   bytes, matching `aggressive`. At 1,024 bytes a long deploy log with two
   distinct failure lines could keep only the first; both now stay in the visible

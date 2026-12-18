@@ -12,6 +12,7 @@ from conftest import plugin_module
 
 config = plugin_module("config")
 core = plugin_module("core")
+engine = plugin_module("engine")
 hybrid = plugin_module("hybrid")
 prompt = plugin_module("prompt")
 recovery = plugin_module("recovery")
@@ -19,6 +20,7 @@ store_module = plugin_module("store")
 cache_state = plugin_module("cache_state")
 
 MODES = ("balanced", "aggressive", "beast")
+ALL_MODES = ("off", *MODES)
 PROVIDER = "opencode-go"
 MODEL = "m"
 DEPLOY_ERROR = (
@@ -119,6 +121,105 @@ def test_long_log_keeps_every_distinct_failure_line_and_restores_exact(
     assert restored["content"] == payload
     entry = handle.get(outcome.id).entry
     assert handle.read_bytes(entry) == payload.encode("utf-8")
+
+
+TIMESTAMPED_ERROR = (
+    "2026-12-18T09:41:07Z ERROR deploy incident=inc-4821 "
+    "upstream timeout after 30s"
+)
+TIMESTAMPED_CRITICAL = (
+    "2026-12-18T09:41:08Z CRITICAL deploy listener port=907 bound "
+    "by worker shard=3 (listener check failed)"
+)
+
+
+def _timestamped_deploy_log() -> str:
+    lines = ["$ tail -n 4000 var/log/deploy/release-2026-12-18.log"]
+    for index in range(700):
+        if index == 290:
+            lines.append(TIMESTAMPED_ERROR)
+        if index == 305:
+            lines.append(TIMESTAMPED_CRITICAL)
+        lines.append(
+            f"2026-12-18T09:{index // 60:02d}:{index % 60:02d}Z INFO deploy "
+            f"step={index:04d} shard={index % 6} state=healthy "
+            f"checksum={index * 7919 % 100000:05d}"
+        )
+    return "\n".join(lines) + "\n"
+
+
+@pytest.mark.parametrize("mode", ALL_MODES)
+def test_timestamped_deploy_failures_survive_and_restore_exact(
+        mode, tmp_path, monkeypatch):
+    cfg = _configure(monkeypatch, tmp_path, mode)
+    session_id = f"timestamped-{mode}"
+    payload = _timestamped_deploy_log()
+    assert len(payload.encode("utf-8")) > 49_000
+
+    outcome = core.process_text(
+        payload, cfg=cfg, tool_name="bash", session_id=session_id)
+    assert outcome.changed
+    assert outcome.id and outcome.id in outcome.output
+    assert TIMESTAMPED_ERROR in outcome.output
+    assert TIMESTAMPED_CRITICAL in outcome.output
+    if mode in ("aggressive", "beast"):
+        assert len(outcome.output.encode("utf-8")) <= \
+            config.ADAPTIVE_RESULT_CAPS_BY_MODE[mode]
+
+    handle = store_module.Store(store_module.StoreConfig.from_config(cfg))
+    restored = _restore(handle, outcome.id, session_id)
+    assert restored["status"] == "ok"
+    assert restored["content"] == payload
+
+
+def test_fallback_salience_keeps_a_middle_go_failure_line():
+    body = "\n".join(f"noise line {index}" for index in range(400))
+    failure = "--- FAIL: TestParseDurationWindow (0.00s)"
+    text = body + "\n" + failure + "\n" + body
+    out = engine._salient_middle(text, limit=1_024)
+    assert failure in out
+
+
+def _go_test_long_log() -> str:
+    lines = ["$ go test ./... -v"]
+    for index in range(700):
+        if index == 350:
+            lines.extend([
+                "=== RUN   TestParseDurationWindow",
+                "--- FAIL: TestParseDurationWindow (0.00s)",
+                "    window_test.go:42: got 3 slots, want 4",
+                "    window_test.go:43: expected window length 4",
+            ])
+        lines.append(f"=== RUN   TestPass{index:04d}")
+        lines.append(f"--- PASS: TestPass{index:04d} (0.00s)")
+    lines.extend(["FAIL", "FAIL\texample.com/math\t0.12s"])
+    return "\n".join(lines) + "\n"
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_go_test_log_uses_parser_keeps_failures_and_restores_exact(
+        mode, tmp_path, monkeypatch):
+    cfg = _configure(monkeypatch, tmp_path, mode)
+    session_id = f"go-{mode}"
+    payload = _go_test_long_log()
+    assert len(payload.encode("utf-8")) > 30_000
+
+    outcome = core.process_text(
+        payload, cfg=cfg, tool_name="bash", session_id=session_id)
+    assert outcome.changed
+    assert outcome.rule == "parser:go-test"
+    assert "--- FAIL: TestParseDurationWindow" in outcome.output
+    assert "got 3 slots, want 4" in outcome.output
+    assert "expected window length 4" in outcome.output
+    assert outcome.id and outcome.id in outcome.output
+    if mode in ("aggressive", "beast"):
+        assert len(outcome.output.encode("utf-8")) <= \
+            config.ADAPTIVE_RESULT_CAPS_BY_MODE[mode]
+
+    handle = store_module.Store(store_module.StoreConfig.from_config(cfg))
+    restored = _restore(handle, outcome.id, session_id)
+    assert restored["status"] == "ok"
+    assert restored["content"] == payload
 
 
 def _run_tool_stage(cfg, session_id):

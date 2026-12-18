@@ -1204,11 +1204,29 @@ class TscParser(_BaseParser):
 
     name = "tsc"
     ERROR_RE = re.compile(r"error TS\d+")
+    # A compiler diagnostic line is path-located or starts with the code; a
+    # raw ``error TS`` substring in source prose/comment is not enough.
+    DIAGNOSTIC_RE = re.compile(
+        r"^\s*(?:"
+        r"\S[^\n]*?\(\d{1,7},\d{1,7}\):\s*"
+        r"|(?:[A-Za-z]:)?[^\s:]+:\d{1,7}:\d{1,7}:?\s*(?:-\s*)?"
+        r"|[^\s:]+:\s*"
+        r")error TS\d+",
+        re.MULTILINE,
+    )
+    BARE_DIAGNOSTIC_RE = re.compile(r"^\s*error TS\d+", re.MULTILINE)
     FAIL_RE = ERROR_RE
-    SUMMARY_RE = _NEVER_RE
+    SUMMARY_RE = re.compile(r"Found \d+ errors?\b")
 
     def detect(self, text: str) -> bool:
-        return bool(self.ERROR_RE.search(_strip_ansi(text)))
+        clean = _strip_ansi(text)
+        score = (2 * len(self.DIAGNOSTIC_RE.findall(clean))
+                 + len(self.BARE_DIAGNOSTIC_RE.findall(clean)))
+        if score == 0:
+            return False
+        if self.SUMMARY_RE.search(clean):
+            score += 1
+        return score >= 2
 
     def compress(self, text: str, limits: Limits) -> CompressedResult:
         if not self.detect(text):
@@ -1323,7 +1341,11 @@ class CargoTestParser(_BaseParser):
 class GoTestParser(_BaseParser):
     name = "go-test"
     FAIL_RE = re.compile(r"^--- FAIL:|panic:|expected |got |\bError\b")
-    SUMMARY_RE = re.compile(r"^--- (FAIL|PASS)|^ok |^FAIL\b")
+    # Only the final package/summary lines belong here. ``--- PASS`` lines are
+    # ordinary passing tests and must collapse instead of keeping the log whole.
+    SUMMARY_RE = re.compile(
+        r"^(?:ok\b|FAIL\b|PASS\s*$|\?\s+\S+\s+\[no test files\])")
+    CONTEXT = 3
 
     def detect(self, text: str) -> bool:
         clean = _strip_ansi(text)

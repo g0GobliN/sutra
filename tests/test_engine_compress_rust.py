@@ -104,6 +104,20 @@ def test_a_log_with_a_failure_line_in_the_middle_matches():
     _assert_matches("".join(lines))
 
 
+def test_a_log_with_timestamped_failure_lines_matches():
+    body = _log(900)
+    lines = body.splitlines(keepends=True)
+    lines[450] = (
+        "2026-12-18T09:41:07Z ERROR deploy incident=inc-1 "
+        "upstream timeout after 30s\n"
+    )
+    lines[470] = (
+        "2026-12-18T09:41:08Z CRITICAL deploy listener port=907 "
+        "bound by worker\n"
+    )
+    _assert_matches("".join(lines))
+
+
 def test_a_log_with_repeated_lines_matches():
     body = "".join("same line\n" for _ in range(40)) + _log(800)
     _assert_matches(body)

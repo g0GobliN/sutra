@@ -1214,6 +1214,28 @@ def test_a_trimmed_result_keeps_the_lines_that_say_what_failed(tmp_path):
     assert 'File "src/app/auth.py", line 42' in trimmed
 
 
+def test_a_trimmed_result_keeps_timestamped_error_and_critical_lines(tmp_path):
+    noise = "".join(
+        f"2026-12-18T09:{index // 60:02d}:{index % 60:02d}Z INFO worker "
+        f"step={index:04d} ok\n"
+        for index in range(700)
+    )
+    failures = (
+        "2026-12-18T09:41:07Z ERROR deploy incident=inc-4821 "
+        "upstream timeout after 30s\n"
+        "2026-12-18T09:41:08Z CRITICAL deploy listener port=907 "
+        "bound by worker\n"
+    )
+    text = noise + failures + noise
+    retain = prompt.host_retainer(store=store_at(tmp_path))
+
+    trimmed = prompt.shorten_result(text, retain=retain)
+
+    assert trimmed is not None and len(trimmed) < len(text)
+    assert "2026-12-18T09:41:07Z ERROR deploy incident=inc-4821" in trimmed
+    assert "2026-12-18T09:41:08Z CRITICAL deploy listener port=907" in trimmed
+
+
 def test_the_salient_lines_are_bounded(tmp_path):
     failures = "".join(f"FAILED tests/test_app.py::test_{index} - boom\n" for index in range(400))
     text = ("noise\n" * 2000) + failures + ("noise\n" * 2000)
@@ -1426,6 +1448,18 @@ def test_a_trim_below_the_savings_floor_is_refused(tmp_path):
     assert accepted.changed is True
     assert accepted.elided == 1
     assert accepted.bytes_after < accepted.bytes_before
+
+
+def test_host_retainer_records_a_second_session_owner_without_changing_id(tmp_path):
+    handle = store_at(tmp_path)
+    payload = host_body(4_000)
+    first = prompt.host_retainer(store=handle, session_id="s-one")(payload)
+    second = prompt.host_retainer(store=handle, session_id="s-two")(payload)
+    assert first is not None and second is not None
+    assert entry_ids(first) == entry_ids(second)
+    lookup = handle.get(entry_ids(first)[0])
+    assert lookup.status == "ok"
+    assert lookup.entry.owners == ("s-one", "s-two")
 
 
 def test_host_retainer_ids_are_keyed_stable_and_reject_mismatch(tmp_path):

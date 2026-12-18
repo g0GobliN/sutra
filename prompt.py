@@ -92,7 +92,7 @@ _HOST_MARKER = re.compile(
 # request frame from more than one session at a time, so the table is guarded:
 # the store write happens outside the lock, and only the short lookups and the
 # bounded eviction take it.
-_RETAINED: dict[tuple[str, str], str] = {}
+_RETAINED: dict[tuple[str, str, str], str] = {}
 _RETAINED_LOCK = threading.Lock()
 
 
@@ -213,6 +213,63 @@ def _duplicate_marker(entry_id: str, size: int) -> str:
     )
 
 
+class _HostRetainer:
+    """Callable retainer bound to one optional session id and store handle."""
+
+    def __init__(self, *, session_id: str | None = None,
+                 store: Any = None) -> None:
+        self.session_id = str(session_id or "")
+        self.store = store
+        self._memo: dict[str, str] = {}
+
+    def for_session(self, session_id: str | None) -> "_HostRetainer":
+        """Return a retainer bound to ``session_id`` (same store handle)."""
+        bound = str(session_id or "")
+        if bound == self.session_id:
+            return self
+        return _HostRetainer(session_id=session_id, store=self.store)
+
+    def __call__(self, text: str) -> str | None:
+        try:
+            handle = self.store
+            if handle is None:
+                from .store import store_from_env
+
+                handle = store_from_env()
+            directory = str(getattr(handle, "dir", ""))
+            digest = hashlib.sha256(
+                text.encode("utf-8", "surrogatepass")).hexdigest()
+            # The session is part of the memo key: a payload reused by a
+            # second session must go through the store so that session is
+            # recorded as an owner, without changing the content-derived id.
+            key = (directory, digest, self.session_id)
+            # Single flight per payload: two sessions retaining the same body
+            # at the same moment must agree on one id, or the two conversations
+            # would carry markers that name different copies of the same bytes.
+            with _RETAINED_LOCK:
+                cached = self._memo.get(digest) or _RETAINED.get(key)
+                if cached and getattr(handle.get(cached), "status", "") == "ok":
+                    self._memo[digest] = cached
+                    return _host_marker(cached)
+                _RETAINED.pop(key, None)
+                derive = getattr(handle, "host_entry_id", None)
+                entry_id = derive(text) if callable(derive) else None
+                if not entry_id:
+                    return None
+                entry = handle.put(
+                    text, tool_name="request", session_id=self.session_id,
+                    entry_id=entry_id)
+                if entry is None:
+                    return None
+                self._memo[digest] = entry.id
+                _RETAINED[key] = entry.id
+                while len(_RETAINED) > MAX_RETAINED:
+                    _RETAINED.pop(next(iter(_RETAINED)))
+                return _host_marker(entry.id)
+        except Exception:  # fail open: no store, no retention, no trim
+            return None
+
+
 def host_retainer(*, session_id: str | None = None, store: Any = None):
     """Return ``retain(text) -> marker | None`` backed by the local store.
 
@@ -224,46 +281,7 @@ def host_retainer(*, session_id: str | None = None, store: Any = None):
     caller then leaves that message byte-identical. Retention is never allowed
     to cost the request.
     """
-    memo: dict[str, str] = {}
-
-    def retain(text: str) -> str | None:
-        try:
-            handle = store
-            if handle is None:
-                from .store import store_from_env
-
-                handle = store_from_env()
-            directory = str(getattr(handle, "dir", ""))
-            digest = hashlib.sha256(
-                text.encode("utf-8", "surrogatepass")).hexdigest()
-            key = (directory, digest)
-            # Single flight per payload: two sessions retaining the same body
-            # at the same moment must agree on one id, or the two conversations
-            # would carry markers that name different copies of the same bytes.
-            with _RETAINED_LOCK:
-                cached = memo.get(digest) or _RETAINED.get(key)
-                if cached and getattr(handle.get(cached), "status", "") == "ok":
-                    memo[digest] = cached
-                    return _host_marker(cached)
-                _RETAINED.pop(key, None)
-                derive = getattr(handle, "host_entry_id", None)
-                entry_id = derive(text) if callable(derive) else None
-                if not entry_id:
-                    return None
-                entry = handle.put(
-                    text, tool_name="request", session_id=session_id or "",
-                    entry_id=entry_id)
-                if entry is None:
-                    return None
-                memo[digest] = entry.id
-                _RETAINED[key] = entry.id
-                while len(_RETAINED) > MAX_RETAINED:
-                    _RETAINED.pop(next(iter(_RETAINED)))
-                return _host_marker(entry.id)
-        except Exception:  # fail open: no store, no retention, no trim
-            return None
-
-    return retain
+    return _HostRetainer(session_id=session_id, store=store)
 
 
 #: Lines that answer "what failed". A preview that drops the failing test's name
@@ -274,6 +292,10 @@ SALIENT_MARKERS = (
     "Traceback (most recent call last)",
     "FAILED",
     "ERROR",
+    "CRITICAL",
+    "FATAL",
+    "PANIC",
+    "--- FAIL:",
     "Error:",
     "assert ",
 )

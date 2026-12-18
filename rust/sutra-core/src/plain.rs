@@ -65,14 +65,14 @@ fn failure_re(widen_failures: bool) -> &'static Regex {
     if widen_failures {
         RE.get_or_init(|| {
             Regex::new(
-                r"(?m)^[\s\x{1c}-\x{1f}]*(?:(?:FAILED|ERROR|FATAL|CRITICAL|PANIC)\b|\[(?:ERROR|FATAL|CRITICAL|PANIC)\](?:[\s\x{1c}-\x{1f}]|:|$)|BUILD FAILURE\b|(?:E[\s\x{1c}-\x{1f}]{1,4})?AssertionError\b|Traceback \(most recent call last\)|\S+::\S+[\s\x{1c}-\x{1f}]+FAILED\b|(?:[A-Za-z]:)?[^\s:\x{1c}-\x{1f}]{1,256}:[0-9]{1,8}(?::[0-9]{1,6})?: (?:fatal )?error: [^\s\x{1c}-\x{1f}])",
+                r"(?m)^[\s\x{1c}-\x{1f}]*(?:(?:FAILED|ERROR|FATAL|CRITICAL|PANIC)\b|\[(?:ERROR|FATAL|CRITICAL|PANIC)\](?:[\s\x{1c}-\x{1f}]|:|$)|BUILD FAILURE\b|(?:E[\s\x{1c}-\x{1f}]{1,4})?AssertionError\b|Traceback \(most recent call last\)|\S+::\S+[\s\x{1c}-\x{1f}]+FAILED\b|--- FAIL:|(?:[A-Za-z]:)?[^\s:\x{1c}-\x{1f}]{1,256}:[0-9]{1,8}(?::[0-9]{1,6})?: (?:fatal )?error: [^\s\x{1c}-\x{1f}]|\[?(?:[0-9]{4}[-/][0-9]{2}[-/][0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.,][0-9]+)?(?:Z|[+-][0-9]{2}:?[0-9]{2})?|[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.,][0-9]+)?|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[ \t]+[0-9]{1,2}[ \t]+[0-9]{2}:[0-9]{2}:[0-9]{2})\]?[ \t]+(?:(?:\[[^\]\n]{1,64}\]|[^ \t\r\n:]{1,64}:?)[ \t]+){0,3}(?:\[(?:ERROR|FATAL|CRITICAL|PANIC)\](?:[\s\x{1c}-\x{1f}]|:|$)|(?:FAILED|ERROR|FATAL|CRITICAL|PANIC)\b))",
             )
             .unwrap()
         })
     } else {
         LEGACY.get_or_init(|| {
             Regex::new(
-                r"(?m)^[\s\x{1c}-\x{1f}]*(?:(?:FAILED|ERROR|FATAL|CRITICAL|PANIC)\b|(?:E[\s\x{1c}-\x{1f}]{1,4})?AssertionError\b|Traceback \(most recent call last\)|\S+::\S+[\s\x{1c}-\x{1f}]+FAILED\b|(?:[A-Za-z]:)?[^\s:\x{1c}-\x{1f}]{1,256}:[0-9]{1,8}(?::[0-9]{1,6})?: (?:fatal )?error: [^\s\x{1c}-\x{1f}])",
+                r"(?m)^[\s\x{1c}-\x{1f}]*(?:(?:FAILED|ERROR|FATAL|CRITICAL|PANIC)\b|(?:E[\s\x{1c}-\x{1f}]{1,4})?AssertionError\b|Traceback \(most recent call last\)|\S+::\S+[\s\x{1c}-\x{1f}]+FAILED\b|--- FAIL:|(?:[A-Za-z]:)?[^\s:\x{1c}-\x{1f}]{1,256}:[0-9]{1,8}(?::[0-9]{1,6})?: (?:fatal )?error: [^\s\x{1c}-\x{1f}]|\[?(?:[0-9]{4}[-/][0-9]{2}[-/][0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.,][0-9]+)?(?:Z|[+-][0-9]{2}:?[0-9]{2})?|[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.,][0-9]+)?|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[ \t]+[0-9]{1,2}[ \t]+[0-9]{2}:[0-9]{2}:[0-9]{2})\]?[ \t]+(?:(?:\[[^\]\n]{1,64}\]|[^ \t\r\n:]{1,64}:?)[ \t]+){0,3}(?:\[(?:ERROR|FATAL|CRITICAL|PANIC)\](?:[\s\x{1c}-\x{1f}]|:|$)|(?:FAILED|ERROR|FATAL|CRITICAL|PANIC)\b))",
             )
             .unwrap()
         })
@@ -335,7 +335,7 @@ fn salient_middle(
     static ANCHOR: OnceLock<Regex> = OnceLock::new();
     let anchor = ANCHOR.get_or_init(|| {
         Regex::new(
-            "FAILED|ERROR|FATAL|CRITICAL|PANIC|AssertionError|Traceback|error: |BUILD FAILURE",
+            "FAILED|ERROR|FATAL|CRITICAL|PANIC|AssertionError|Traceback|error: |BUILD FAILURE|--- FAIL:",
         )
         .unwrap()
     });
@@ -693,8 +693,22 @@ mod tests {
             "module::case FAILED",
             "[ERROR] /work/pom.xml:12: element broken",
             "BUILD FAILURE",
+            "--- FAIL: TestParseDurationWindow (0.00s)",
+            "2026-12-18T09:41:07Z ERROR deploy incident=inc-1 timeout",
+            "2026-12-18T09:41:08Z CRITICAL deploy listener port=907",
+            "Dec 18 09:41:07 host kernel: ERROR nope",
         ] {
             assert_eq!(salient_middle(line, 512, false, false, true), line);
+        }
+    }
+
+    #[test]
+    fn timestamped_failures_survive_the_legacy_filter_too() {
+        for line in [
+            "2026-12-18T09:41:07Z ERROR deploy incident=inc-1 timeout",
+            "--- FAIL: TestX (0.00s)",
+        ] {
+            assert_eq!(salient_middle(line, 512, false, false, false), line);
         }
     }
 
