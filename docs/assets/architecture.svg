@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="880" viewBox="0 0 1440 880" role="img" aria-label="SUTRA architecture: agent to host adapters to shared SUTRA core to compact request or result to model, with a separate exact recovery path through an encrypted local store and sutra_restore">
+<defs>
+<marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#2563eb"/></marker>
+<marker id="arrow-slate" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/></marker>
+<filter id="shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="4" stdDeviation="7" flood-color="#0f172a" flood-opacity="0.08"/></filter>
+</defs>
+<rect width="1440" height="880" fill="#ffffff"/>
+<text x="44" y="42" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="12" font-weight="700" letter-spacing="2.2" fill="#2563eb">SUTRA · ARCHITECTURE</text>
+<text x="44" y="78" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="29" font-weight="900" fill="#0f172a">One deterministic core between your agent and the model</text>
+<text x="44" y="103" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="14" fill="#475569">Local middleware: no second model, no API key, no compression API call. Every rewrite is deterministic and fails open.</text>
+
+
+<!-- Main flow -->
+<rect x="44" y="150" width="140" height="255" rx="14" fill="#19192f" filter="url(#shadow)"/>
+<text x="114" y="252" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="19" font-weight="900" fill="#ffffff">Agent</text>
+<text x="114" y="276" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="11.2" fill="#cbd5e1">tool calls</text>
+<text x="114" y="293" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="11.2" fill="#cbd5e1">and context</text>
+<rect x="68" y="320" width="92" height="24" rx="12" fill="#2a2a4a"/>
+<text x="114" y="336" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.4" font-weight="600" fill="#c7d6ff">runs a session</text>
+
+<rect x="230" y="150" width="300" height="255" rx="14" fill="#f8fafc" stroke="#cbd5e1"/>
+<text x="244" y="180" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="15" font-weight="700" fill="#0f172a">Host adapters</text>
+<text x="244" y="198" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.6" fill="#64748b">one seam, host-specific hooks and bridges</text>
+<rect x="238" y="222" width="90" height="29" rx="7" fill="#ffffff" stroke="#dbe3ee"/><text x="283" y="240.5" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" font-weight="600" fill="#0f172a">Hermes</text><rect x="334" y="222" width="90" height="29" rx="7" fill="#ffffff" stroke="#dbe3ee"/><text x="379" y="240.5" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" font-weight="600" fill="#0f172a">Claude Code</text><rect x="430" y="222" width="90" height="29" rx="7" fill="#ffffff" stroke="#dbe3ee"/><text x="475" y="240.5" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" font-weight="600" fill="#0f172a">Codex CLI</text><rect x="238" y="258" width="90" height="29" rx="7" fill="#ffffff" stroke="#dbe3ee"/><text x="283" y="276.5" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" font-weight="600" fill="#0f172a">OpenCode</text><rect x="334" y="258" width="90" height="29" rx="7" fill="#ffffff" stroke="#dbe3ee"/><text x="379" y="276.5" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.0" font-weight="600" fill="#0f172a">DeepSeek Harness</text><rect x="430" y="258" width="90" height="29" rx="7" fill="#ffffff" stroke="#dbe3ee"/><text x="475" y="276.5" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" font-weight="600" fill="#0f172a">OpenClaw</text><rect x="238" y="294" width="90" height="29" rx="7" fill="#ffffff" stroke="#dbe3ee"/><text x="283" y="312.5" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" font-weight="600" fill="#0f172a">HTTP proxy</text><rect x="334" y="294" width="90" height="29" rx="7" fill="#ffffff" stroke="#dbe3ee"/><text x="379" y="312.5" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" font-weight="600" fill="#0f172a">CLI</text><rect x="430" y="294" width="90" height="29" rx="7" fill="#ffffff" stroke="#dbe3ee"/><text x="475" y="312.5" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" font-weight="600" fill="#0f172a">MCP</text>
+<text x="244" y="372" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.4" fill="#475569">same deterministic answer on every surface</text>
+
+<rect x="576" y="150" width="374" height="255" rx="14" fill="#ffffff" stroke="#93c5fd" filter="url(#shadow)"/>
+<rect x="576" y="150" width="374" height="8" rx="4" fill="#2563eb"/>
+<text x="590" y="178" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="16" font-weight="900" fill="#0f172a">Shared SUTRA core</text>
+<text x="590" y="195" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.6" fill="#64748b">deterministic · local · fail-open</text>
+<rect x="590" y="212" width="348" height="50" rx="9" fill="#f8fafc" stroke="#e2e8f0"/><text x="604" y="233" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="12.5" font-weight="700" fill="#0f172a">Parsers &amp; classification</text><text x="604" y="250" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#475569">tool-result parsers · structured formats</text><rect x="590" y="270" width="348" height="50" rx="9" fill="#f8fafc" stroke="#e2e8f0"/><text x="604" y="291" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="12.5" font-weight="700" fill="#0f172a">Preservation gate</text><text x="604" y="308" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#475569">diffs · schemas · roles · citations · failure lines</text><rect x="590" y="328" width="348" height="50" rx="9" fill="#f8fafc" stroke="#e2e8f0"/><text x="604" y="349" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="12.5" font-weight="700" fill="#0f172a">Deterministic rules + modes</text><text x="604" y="366" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#475569">off / balanced / aggressive / beast · cache-aware</text>
+
+<rect x="996" y="150" width="196" height="255" rx="14" fill="#eff6ff" stroke="#bfdbfe"/>
+<text x="1012" y="180" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="800" fill="#1d4ed8">Compact request</text>
+<text x="1012" y="198" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="800" fill="#1d4ed8">/ result</text>
+<line x1="1012" y1="210" x2="1176" y2="210" stroke="#bfdbfe"/>
+<text x="1012" y="232" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="11" fill="#1e3a8a">preview + exact marker</text>
+<text x="1012" y="250" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="9.8" fill="#1e40af">id=su_…</text>
+<text x="1012" y="268" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="11" fill="#1e3a8a">bounds + TTL</text>
+<line x1="1012" y1="288" x2="1176" y2="288" stroke="#bfdbfe"/>
+<text x="1012" y="312" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="11.2" font-weight="600" fill="#1d4ed8">smaller payload</text>
+<text x="1012" y="330" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="11.2" fill="#1e3a8a">same evidence,</text>
+<text x="1012" y="347" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="11.2" fill="#1e3a8a">restorable on demand</text>
+
+<rect x="1232" y="150" width="164" height="255" rx="14" fill="#19192f" filter="url(#shadow)"/>
+<text x="1314" y="260" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="18" font-weight="900" fill="#ffffff">Model</text>
+<text x="1314" y="285" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.8" fill="#cbd5e1">receives compact</text>
+<text x="1314" y="302" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.8" fill="#cbd5e1">context + marker</text>
+<rect x="1250" y="325" width="128" height="24" rx="12" fill="#2a2a4a"/>
+<text x="1314" y="341" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.2" font-weight="600" fill="#c7d6ff">outbound prompt</text>
+
+<line x1="184" y1="277" x2="226" y2="277" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arrow)"/>
+<line x1="530" y1="277" x2="572" y2="277" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arrow)"/>
+<line x1="950" y1="277" x2="992" y2="277" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arrow)"/>
+<line x1="1192" y1="277" x2="1228" y2="277" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arrow)"/>
+<text x="207" y="137" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10" fill="#64748b">session</text>
+<text x="551" y="137" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#64748b">results + requests</text>
+<text x="971" y="137" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#64748b">compact + marker</text>
+<text x="1210" y="137" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#64748b">sent to model</text>
+
+<!-- Recovery path -->
+<line x1="763" y1="405" x2="763" y2="441" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arrow)"/>
+<text x="775" y="431" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.4" font-weight="600" fill="#1d4ed8">retain original first, then rewrite</text>
+
+<rect x="44" y="445" width="1352" height="365" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
+<text x="68" y="480" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="16" font-weight="800" fill="#0f172a">Exact recovery path</text>
+<text x="68" y="501" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="11.5" fill="#475569">The model receives a marker, not the omitted bytes; any removed range stays one bounded sutra_restore call away.</text>
+
+<rect x="68" y="520" width="360" height="265" rx="12" fill="#ffffff" stroke="#dbe3ee"/>
+<text x="86" y="549" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="800" fill="#0f172a">Marker quotes the id</text>
+<text x="86" y="567" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.4" fill="#64748b">embedded in the compact output (retrieve call id abbreviated)</text>
+<rect x="84" y="582" width="328" height="118" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
+<text x="84" y="606" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="9.8" fill="#1e293b">[sutra: partial · 190,473 bytes elided (large output) ·</text><text x="84" y="625" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="9.8" fill="#1e293b"> id=su_131d30ef6802d970a1ba9b337f8533b4 ·</text><text x="84" y="644" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="9.8" fill="#1e293b"> original 208,894 B retained 168h ·</text><text x="84" y="663" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="9.8" fill="#1e293b"> retrieve: sutra_restore(id="su_…", mode="bytes",</text><text x="84" y="682" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="9.8" fill="#1e293b">   start=12283, end=202756)]</text>
+<text x="86" y="727" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#475569">• su_ + 32 lowercase hex characters; not a capability token</text>
+<text x="86" y="748" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#475569">• offsets are exact UTF-8 byte bounds, line range or JSON field</text>
+<text x="86" y="769" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#475569">• a marker is emitted only when the original was retained</text>
+
+<line x1="430" y1="650" x2="500" y2="650" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arrow)"/>
+<text x="465" y="638" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.4" fill="#64748b">id + scope</text>
+
+<rect x="504" y="520" width="360" height="265" rx="12" fill="#ffffff" stroke="#dbe3ee"/>
+<text x="522" y="549" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="14" font-weight="700" fill="#1d4ed8">sutra_restore</text>
+<text x="522" y="567" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.4" fill="#64748b">one tool call, explicit mode</text>
+<rect x="520" y="582" width="328" height="166" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
+<text x="530" y="600" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="10.4" font-weight="700" fill="#1d4ed8">bytes</text><text x="604" y="600" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.9" fill="#334155">exact UTF-8 byte range [start, end)</text><text x="530" y="630" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="10.4" font-weight="700" fill="#1d4ed8">lines</text><text x="604" y="630" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.9" fill="#334155">1-based inclusive line range</text><text x="530" y="660" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="10.4" font-weight="700" fill="#1d4ed8">search</text><text x="604" y="660" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.9" fill="#334155">literal text, ≤200 chars, ≤20 matches</text><text x="530" y="690" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="10.4" font-weight="700" fill="#1d4ed8">full</text><text x="604" y="690" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.9" fill="#334155">whole original within response cap</text><text x="530" y="720" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="10.4" font-weight="700" fill="#1d4ed8">field</text><text x="604" y="720" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.9" fill="#334155">RFC 6901 JSON pointer scope</text>
+<text x="522" y="761" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.8" fill="#475569">bounded response · explicit statuses · session ownership checked</text>
+<text x="522" y="776" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.8" fill="#475569">on every call before scope bytes are read</text>
+
+<line x1="866" y1="650" x2="936" y2="650" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arrow)"/>
+<text x="901" y="638" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.4" fill="#64748b">read slice</text>
+
+<rect x="940" y="520" width="432" height="265" rx="12" fill="#ffffff" stroke="#dbe3ee"/>
+<text x="958" y="549" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="800" fill="#0f172a">Encrypted local store (v2)</text>
+<text x="958" y="567" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.4" fill="#64748b">ownership gate, encryption and hard bounds</text>
+<rect x="956" y="578" width="400" height="46" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+<text x="968" y="596" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.8" font-weight="700" fill="#1d4ed8">Session ownership</text>
+<text x="968" y="611" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.4" fill="#1e3a8a">writer session_id + recorded callers = owners; mismatched caller → denied</text>
+<text x="958" y="641" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#475569">• AES-256-GCM ciphertext; header + AAD bind id, length and SHA-256</text>
+<text x="958" y="660" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#475569">• sibling keyring sutra-store.key (0600); override SUTRA_STORE_KEY_FILE</text>
+<text x="958" y="679" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#475569">• per profile under $HERMES_HOME/cache/sutra-store/ · metadata plaintext</text>
+
+<rect x="956" y="692" width="94" height="40" rx="8" fill="#f8fafc" stroke="#dbe3ee"/>
+<text x="1003" y="709" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="11.5" font-weight="800" fill="#1d4ed8">128 MiB</text>
+<text x="1003" y="723" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="8.6" fill="#64748b">total store</text>
+<rect x="1058" y="692" width="94" height="40" rx="8" fill="#f8fafc" stroke="#dbe3ee"/>
+<text x="1105" y="709" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="11.5" font-weight="800" fill="#1d4ed8">32 MiB</text>
+<text x="1105" y="723" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="8.6" fill="#64748b">per entry</text>
+<rect x="1160" y="692" width="94" height="40" rx="8" fill="#f8fafc" stroke="#dbe3ee"/>
+<text x="1207" y="709" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="11.5" font-weight="800" fill="#1d4ed8">2,000</text>
+<text x="1207" y="723" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="8.6" fill="#64748b">entries</text>
+<rect x="1262" y="692" width="94" height="40" rx="8" fill="#f8fafc" stroke="#dbe3ee"/>
+<text x="1309" y="709" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="11.5" font-weight="800" fill="#1d4ed8">168 h</text>
+<text x="1309" y="723" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="8.6" fill="#64748b">TTL (7 days)</text>
+<text x="958" y="752" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.6" fill="#475569">tamper or missing key fails closed · local --unscoped escape for operators</text>
+<text x="958" y="769" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.6" fill="#475569">no marker for bytes it did not keep</text>
+
+<text x="720" y="842" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="11" fill="#64748b">Fail open: if a parser, validator or store write fails, the original tool result or request is returned unchanged. Diffs and protected spans are never dropped.</text>
+</svg>

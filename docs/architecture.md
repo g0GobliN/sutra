@@ -4,6 +4,8 @@
 
 SUTRA is a deterministic cost-optimization middleware for AI coding agents. Its architecture has two optimization surfaces without model calls: **recoverable tool-output compression** on the result path, and a **request-wide hybrid optimizer** that evaluates the whole outbound request in active modes. Both preserve evidence and fail open.
 
+![SUTRA architecture overview: an agent reaches the shared deterministic core through host adapters (Hermes, Claude Code, Codex CLI, OpenCode, DeepSeek Harness, OpenClaw, HTTP proxy, CLI and MCP), which hands the model a compact request or result with a recovery marker; omitted bytes stay in the local encrypted store for sutra_restore](assets/architecture.png)
+
 ### Core Philosophy
 - **Deterministic**: Same input always produces identical compression, decisions and markers
 - **Recoverable**: Tool-result elision and history previews keep an original retrievable by id; prose compaction is preserve-gated and carries a marker only when a retained preview is used
@@ -108,6 +110,8 @@ if tool_name in ["sutra_restore", "sutra_compress"]:
 - **Exclusion rules**: Diffs, JSON, tracebacks never replaced
 
 ### 6. Optimization Layer (`orchestrator.py`, `optimize.py`, `preserve.py`, `language.py`, `failure.py`, `scoring.py`)
+
+![SUTRA optimization flow: request anatomy and tool-result compression with an exact recovery marker; diffs stay byte-identical, JSON keeps its shape and tracebacks keep failure lines and stack tail](assets/optimization-flow.png)
 
 **Purpose**: active-by-default mode-driven second stage that may only accept smaller, validated text; `off` disables the optimization plans while base compression and recovery remain active
 

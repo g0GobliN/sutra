@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="960" viewBox="0 0 1440 960" role="img" aria-label="SUTRA optimization flow: request anatomy and tool-result compression with an exact recovery marker, while diffs stay untouched, JSON keeps its shape and tracebacks keep failure lines and tail">
+<defs>
+<marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#2563eb"/></marker>
+<marker id="arrow-slate" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/></marker>
+<filter id="shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="4" stdDeviation="7" flood-color="#0f172a" flood-opacity="0.08"/></filter>
+</defs>
+<rect width="1440" height="960" fill="#ffffff"/>
+<text x="44" y="42" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="12" font-weight="700" letter-spacing="2.2" fill="#2563eb">SUTRA · OPTIMIZATION FLOW</text>
+<text x="44" y="78" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="29" font-weight="900" fill="#0f172a">What changes, what stays exact</text>
+<text x="44" y="103" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="14" fill="#475569">Two deterministic surfaces: the outbound request and the tool result. No model call; every stage fails open.</text>
+
+
+<text x="44" y="142" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="12.5" font-weight="800" fill="#2563eb">1 · Request anatomy → request-wide hybrid optimizer</text>
+<rect x="44" y="152" width="1352" height="300" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
+
+<rect x="66" y="172" width="360" height="262" rx="12" fill="#f8fafc" stroke="#dbe3ee"/>
+<text x="82" y="198" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="800" fill="#0f172a">Request before the model call</text>
+<text x="82" y="216" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.4" fill="#64748b">what a coding agent sends</text>
+<rect x="80" y="230" width="332" height="24" rx="6" fill="#ffffff" stroke="#e2e8f0"/><text x="92" y="245.5" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">System / developer instructions</text><rect x="80" y="259" width="332" height="24" rx="6" fill="#ffffff" stroke="#e2e8f0"/><text x="92" y="274.5" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">Tool catalog: schemas + descriptions</text><rect x="80" y="288" width="332" height="24" rx="6" fill="#ffffff" stroke="#e2e8f0"/><text x="92" y="303.5" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">Conversation history: assistant + tool results</text><rect x="80" y="317" width="332" height="24" rx="6" fill="#ffffff" stroke="#e2e8f0"/><text x="92" y="332.5" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">Memory entries</text><rect x="80" y="346" width="332" height="24" rx="6" fill="#ffffff" stroke="#e2e8f0"/><text x="92" y="361.5" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">Task + recent messages (protected)</text><rect x="80" y="375" width="332" height="24" rx="6" fill="#ffffff" stroke="#e2e8f0"/><text x="92" y="390.5" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">Policy guidance (when enabled)</text>
+
+<line x1="426" y1="300" x2="464" y2="300" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arrow)"/>
+<text x="445" y="289" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.2" fill="#64748b">layers</text>
+
+<rect x="470" y="172" width="470" height="262" rx="12" fill="#ffffff" stroke="#dbe3ee"/>
+<text x="486" y="198" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="800" fill="#0f172a">Hybrid optimizer</text>
+<text x="486" y="216" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.4" fill="#64748b">weighted objective: baseline → final request delta</text>
+<rect x="486" y="228" width="438" height="46" rx="8" fill="#ffffff" stroke="#e2e8f0"/><text x="500" y="246" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="11.2" font-weight="700" fill="#0f172a">Instructions + tool catalog</text><text x="500" y="262" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.2" fill="#475569">preserve-gated prose and schema-description caps; structure, names, types and enums intact</text><rect x="486" y="281" width="438" height="46" rx="8" fill="#ffffff" stroke="#e2e8f0"/><text x="500" y="299" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="11.2" font-weight="700" fill="#0f172a">Assistant history + older tool results</text><text x="500" y="315" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.2" fill="#475569">recoverable previews that quote an id and exact bounds; re-preview stays idempotent</text><rect x="486" y="334" width="438" height="46" rx="8" fill="#ffffff" stroke="#e2e8f0"/><text x="500" y="352" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="11.2" font-weight="700" fill="#0f172a">Memory + policy guidance</text><text x="500" y="368" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.2" fill="#475569">preserve-gated, objective-checked; skipped when the combined weighted gain is not positive</text>
+<text x="486" y="411" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.8" font-weight="600" fill="#1d4ed8">Cache-aware: a matching warm prefix is replayed byte-for-byte; only appended messages are optimized.</text>
+
+<line x1="940" y1="300" x2="978" y2="300" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arrow)"/>
+<text x="959" y="289" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.2" fill="#64748b">compact</text>
+
+<rect x="984" y="172" width="390" height="262" rx="12" fill="#ffffff" stroke="#dbe3ee"/>
+<text x="1000" y="198" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="800" fill="#0f172a">Compact request</text>
+<text x="1000" y="216" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.4" fill="#64748b">same task and evidence</text>
+<text x="1000" y="246" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.4" fill="#334155">• schema structure, names, types, enums, roles, order intact</text>
+<text x="1000" y="272" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.4" fill="#334155">• protected task, recent turns and citations kept whole</text>
+<text x="1000" y="298" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.4" fill="#334155">• recoverable previews quote an id and exact offsets</text>
+<text x="1000" y="324" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.4" fill="#334155">• accepted only if the combined objective beats baseline</text>
+<rect x="1000" y="350" width="356" height="58" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+<text x="1014" y="373" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.6" font-weight="700" fill="#1d4ed8">Smaller outbound request, restorable previews</text>
+<text x="1014" y="392" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.6" fill="#1e3a8a">Restores and cache penalties are charged in the same objective.</text>
+
+<text x="44" y="482" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="12.5" font-weight="800" fill="#2563eb">2 · Tool-result path → preview + exact recovery marker</text>
+<rect x="44" y="492" width="1352" height="300" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
+
+<rect x="66" y="512" width="340" height="260" rx="12" fill="#ffffff" stroke="#dbe3ee"/>
+<text x="82" y="538" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="800" fill="#0f172a">Before: raw tool output</text>
+<rect x="82" y="552" width="308" height="58" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
+<text x="94" y="575" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="10.4" fill="#1e293b">208,894 B log · 20,000 lines</text>
+<text x="94" y="594" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="8.8" fill="#64748b">printf 'line %s
+' $(seq 1 20000)</text>
+<text x="82" y="638" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">• classified deterministically by content and parser</text>
+<text x="82" y="660" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">• original retained first when elision is planned</text>
+<text x="82" y="682" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">• structured parsers normalize tables and reports</text>
+<text x="82" y="704" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">• nothing is sent to a model to decide a rewrite</text>
+<text x="82" y="736" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.2" fill="#64748b">Figures are from the 0.1.0 terminal demo run.</text>
+
+<line x1="406" y1="642" x2="466" y2="642" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arrow)"/>
+<text x="436" y="630" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.2" fill="#64748b">classify</text>
+<text x="436" y="658" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.2" fill="#64748b">retain first</text>
+
+<rect x="470" y="512" width="380" height="260" rx="12" fill="#ffffff" stroke="#dbe3ee"/>
+<text x="486" y="538" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="800" fill="#0f172a">Preservation gate</text>
+<text x="486" y="556" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.4" fill="#64748b">a candidate is accepted only if…</text>
+<circle cx="490" cy="586" r="7" fill="#ecfdf5" stroke="#a7f3d0"/><path d="M 486.5 586 l 2.4 2.5 l 4 -4.6" fill="none" stroke="#065f46" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><text x="504" y="590" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">diffs, patches and cited fences stay whole</text><circle cx="490" cy="612" r="7" fill="#ecfdf5" stroke="#a7f3d0"/><path d="M 486.5 612 l 2.4 2.5 l 4 -4.6" fill="none" stroke="#065f46" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><text x="504" y="616" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">JSON re-parses with keys, values, types, count unchanged</text><circle cx="490" cy="638" r="7" fill="#ecfdf5" stroke="#a7f3d0"/><path d="M 486.5 638 l 2.4 2.5 l 4 -4.6" fill="none" stroke="#065f46" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><text x="504" y="642" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">traceback failure lines and stack tail kept</text><circle cx="490" cy="664" r="7" fill="#ecfdf5" stroke="#a7f3d0"/><path d="M 486.5 664 l 2.4 2.5 l 4 -4.6" fill="none" stroke="#065f46" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><text x="504" y="668" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">user text, task and keep_last messages protected</text><circle cx="490" cy="690" r="7" fill="#ecfdf5" stroke="#a7f3d0"/><path d="M 486.5 690 l 2.4 2.5 l 4 -4.6" fill="none" stroke="#065f46" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><text x="504" y="694" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">no marker unless the original was retained</text><circle cx="490" cy="716" r="7" fill="#ecfdf5" stroke="#a7f3d0"/><path d="M 486.5 716 l 2.4 2.5 l 4 -4.6" fill="none" stroke="#065f46" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><text x="504" y="720" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">fail open → original returned unchanged</text>
+
+<line x1="850" y1="642" x2="910" y2="642" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arrow)"/>
+<text x="880" y="630" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.2" fill="#64748b">preview</text>
+<text x="880" y="658" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.2" fill="#64748b">+ id</text>
+
+<rect x="914" y="512" width="460" height="260" rx="12" fill="#eff6ff" stroke="#bfdbfe"/>
+<text x="930" y="538" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="800" fill="#1d4ed8">After: preview + exact recovery marker</text>
+<rect x="930" y="552" width="428" height="118" rx="8" fill="#ffffff" stroke="#dbeafe"/>
+<text x="942" y="574" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="9.6" fill="#1e293b">[sutra: partial · 190,473 bytes elided (large output) ·</text>
+<text x="942" y="592" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="9.6" fill="#1e293b"> id=su_131d30ef6802d970a1ba9b337f8533b4 ·</text>
+<text x="942" y="610" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="9.6" fill="#1e293b"> original 208,894 B retained 168h ·</text>
+<text x="942" y="628" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="9.6" fill="#1e293b"> retrieve: sutra_restore(id="su_…", mode="bytes",</text>
+<text x="942" y="646" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="9.6" fill="#1e293b">   start=12283, end=202756)]</text>
+<text x="930" y="700" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="12.5" font-weight="800" fill="#1d4ed8">208,894 B → 18,663 B (91.1% smaller)</text>
+<text x="930" y="720" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#1e3a8a">The omitted range restores byte-for-byte on demand;</text>
+<text x="930" y="737" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#1e3a8a">the original is retained 168h in the encrypted local store.</text>
+<text x="930" y="758" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="8.8" fill="#64748b">retrieve call shows the id abbreviated for layout</text>
+
+<text x="44" y="822" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="12.5" font-weight="800" fill="#2563eb">3 · Shape contracts</text>
+<rect x="44" y="832" width="326" height="92" rx="12" fill="#ecfdf5" stroke="#a7f3d0"/><text x="60" y="856" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="12.5" font-weight="800" fill="#065f46">Diffs &amp; patches</text><text x="60" y="876" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.8" fill="#334155">Byte-identical. Git patches and diffs are never</text><text x="60" y="892" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.8" fill="#334155">rewritten or elided.</text><rect x="384" y="832" width="326" height="92" rx="12" fill="#eff6ff" stroke="#bfdbfe"/><text x="400" y="856" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="12.5" font-weight="800" fill="#1d4ed8">JSON</text><text x="400" y="876" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.8" fill="#334155">Shape preserved: keys, values, types and element</text><text x="400" y="892" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.8" fill="#334155">count; compact separators only when over the cap.</text><rect x="724" y="832" width="326" height="92" rx="12" fill="#f8fafc" stroke="#dbe3ee"/><text x="740" y="856" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="12.5" font-weight="800" fill="#0f172a">Tracebacks</text><text x="740" y="876" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.8" fill="#334155">Error line, failure evidence and stack tail kept;</text><text x="740" y="892" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.8" fill="#334155">adaptive cap keeps salient failure lines.</text><rect x="1064" y="832" width="326" height="92" rx="12" fill="#f8fafc" stroke="#dbe3ee"/><text x="1080" y="856" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="12.5" font-weight="800" fill="#0f172a">Prose &amp; instructions</text><text x="1080" y="876" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.8" fill="#334155">Preserve-gated wording compaction; roles, schema</text><text x="1080" y="892" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.8" fill="#334155">and citations kept — lossy by design.</text>
+
+<text x="720" y="950" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.6" fill="#64748b">SUTRA is local and deterministic: no second model, no API key, no compression API call. Recoverable previews are exact; preserve-gated prose compaction is lossy.</text>
+</svg>

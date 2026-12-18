@@ -5,6 +5,8 @@ It exists so that a shortened tool result is never mistaken for a complete one,
 and so that the removed bytes can be fetched without trusting the model to
 invent them.
 
+![Recovery overview: a marker carries an id and scope; sutra_restore supports bytes, lines, search, full and field modes under session ownership checks against an encrypted v2 local store bounded to 128 MiB total, 32 MiB per entry, 2,000 entries and 168 hour TTL](assets/recovery-flow.png)
+
 ## 1. Identity
 
 Every retained original gets an id:
