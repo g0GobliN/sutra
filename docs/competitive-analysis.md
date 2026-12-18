@@ -385,8 +385,9 @@ and host lifecycle adapters.
 
 - **SUTRA** keeps one deterministic core and thin adapters, generates the
   capability matrix from one shared data structure, enforces contracts with
-  named tests, has no runtime Python dependencies and documents limits next to
-  claims (`scripts/gen_capability_matrix.py`, `docs/contract.md`).
+  named tests, has one runtime Python dependency (PyCA `cryptography` for
+  at-rest store encryption) and documents limits next to claims
+  (`scripts/gen_capability_matrix.py`, `docs/contract.md`).
 - **Caveman** has a large multi-language monorepo with thousands of Go tests
   plus Node/Python suites and parity/golden gates; capability breadth is high
   but so is the surface area to maintain (`~417` Go `_test.go` files and

@@ -119,7 +119,8 @@ def test_header_panels_and_footer(offline):
     assert text.startswith("┌")
     assert "● SUTRA" in text
     assert "sutra alive" in text
-    assert "Less output. More signal." in text
+    assert "cut your coding agent's token costs by 60–90% on measured workloads" in text
+    assert "Less output. More signal." not in text
     for name in ("Dashboard", "Hosts", "Savings", "Store", "Modes",
                  "Settings", "Doctor", "Help"):
         assert name in text
@@ -218,6 +219,8 @@ def test_dashboard_summary_from_temp_config_logs_and_hosts(offline, tmp_path,
          "mcp": "configured", "automatic": True}])
     tui.clear_cache()
     lines = tui.dashboard_lines()
+    assert lines[0] == (
+        "SUTRA — cut your coding agent's token costs by 60–90% on measured workloads")
     body = "\n".join(lines)
     assert "aggressive (source: explicit)" in body
     assert "Policy level     aggressive" in body

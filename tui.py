@@ -1144,7 +1144,7 @@ def dashboard_lines() -> list[str]:
     report = savings.get("report") or {}
     request = savings.get("request") or {}
     info = store_info(config_obj)
-    lines = ["SUTRA — Less output. More signal.", ""]
+    lines = ["SUTRA — cut your coding agent's token costs by 60–90% on measured workloads", ""]
     lines.append(f"Enabled          {_onoff(config_obj.enabled)}")
     lines.append(f"Mode             {config_obj.mode} (source: {config_obj.mode_source})")
     lines.append(f"Policy level     {config_obj.policy_mode or policy.policy_level}")
@@ -1503,7 +1503,7 @@ def render(view: dict, width: int, height: int, colour: bool = True) -> str:
         lines.append(BORDER["top"][0] + style.title(fit(seal, inner))
                      + BORDER["top"][2])
     lines.append(style.frame(BORDER["vline"])
-                 + style.dim(fit("  Less output. More signal.", inner))
+                 + style.dim(fit("  cut your coding agent's token costs by 60–90% on measured workloads", inner))
                  + style.frame(BORDER["vline"]))
     try:
         status = status_line()

@@ -22,8 +22,8 @@ exit status is 1; a clean run prints one OK line per group.
 
 PyYAML is a development dependency only: the lint and security jobs install a
 pinned version. It is deliberately absent from pyproject.toml and MANIFEST.in,
-so the wheel and the sdist keep the zero-dependency contract that
-scripts/verify_dist.py enforces.
+so the wheel and the sdist keep only their single runtime dependency,
+``cryptography>=46``, which ``scripts/verify_dist.py`` enforces.
 """
 
 from __future__ import annotations

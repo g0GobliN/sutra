@@ -82,5 +82,5 @@ From `bench/benchmark.py`; paste the fixture alongside if it is new.
 
 - [ ] The change follows the conventions in `CONTRIBUTING.md`; no rule there was relaxed
 - [ ] The change is scoped to one concern and contains no unrelated modification
-- [ ] No new dependency was added (SUTRA installs with none)
+- [ ] No new dependency was added (SUTRA has one runtime dependency, `cryptography>=46`)
 - [ ] The pull request title follows `type(scope): summary` and says what changed, not which process produced it
