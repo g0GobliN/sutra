@@ -422,3 +422,23 @@ def test_failed_plugin_add_restores_a_previous_bundle(tmp_path, capsys):
     assert (target / "cordis.patch.yml").read_text(encoding="utf-8") == "old bundle content\n"
     assert (target / "keep.txt").read_text(encoding="utf-8") == "user file\n"
     assert list(home.glob("sutra-host.bak-*")) == []
+
+
+def test_failed_plugin_add_keeps_an_unchanged_existing_bundle(tmp_path, fake_cli, capsys):
+    home = tmp_path / "dsh"
+    cli, _ = fake_cli
+    assert dsh.install(python=sys.executable, home_dir=home,
+                       name="desktop", cli=cli) == 0
+    before = {path.name: path.read_bytes()
+              for path in (home / "sutra-host").iterdir()}
+    failing = [sys.executable, "-c",
+               "import sys; sys.stderr.write('add failed\\n'); sys.exit(1)"]
+
+    assert dsh.install(python=sys.executable, home_dir=home,
+                       name="desktop", cli=failing) == 1
+
+    assert (home / "sutra-host").is_dir()
+    after = {path.name: path.read_bytes()
+             for path in (home / "sutra-host").iterdir()}
+    assert after == before
+    assert "dsh plugin add failed" in capsys.readouterr().err

@@ -483,6 +483,8 @@ def _strip_mcp_text(text: str) -> str | None:
                 key_part = stripped.split("=", 1)[0].strip()
                 pieces = [piece.strip().strip('"').strip("'")
                           for piece in key_part.split(".")]
+                # `sutra` and dotted keys under it (`sutra.env`, `sutra.other`)
+                # are SUTRA's entry; `sutra_extra` is a different key.
                 if pieces and pieces[0] == SERVER_NAME:
                     removed = True
                     continue

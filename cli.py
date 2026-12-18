@@ -173,8 +173,9 @@ def _restore_opencode_plugin(path: Path, before: bytes | None, dry_run: bool) ->
             path.unlink(missing_ok=True)
             try:
                 path.parent.rmdir()
-            except OSError:
-                pass
+            except OSError as exc:
+                LOGGER.debug("sutra: could not remove empty plugin directory %s: %s",
+                             path.parent, exc)
         else:
             path.write_bytes(before)
     except OSError as exc:
@@ -246,7 +247,13 @@ def _install_one(client: str, args, *, required: bool) -> int:
     if path.is_file() and not installer.preflight(path, installing=True):
         return 1
     plugin_file = opencode.plugin_path(args.config)
-    plugin_before = plugin_file.read_bytes() if plugin_file.is_file() else None
+    plugin_before = None
+    if not args.dry_run and plugin_file.is_file():
+        try:
+            plugin_before = plugin_file.read_bytes()
+        except OSError as exc:
+            LOGGER.debug("sutra: could not snapshot %s before install: %s",
+                         plugin_file, exc)
     status = opencode.install(dry_run=args.dry_run, config_path=args.config)
     if status:
         return status

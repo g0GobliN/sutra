@@ -23,6 +23,7 @@ one would be a claim the host does not support.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import pathlib
 import shutil
@@ -45,6 +46,7 @@ except ImportError:  # allow `python -c "import dsh"` run from the package direc
     def print_success(message, /, *, tty=None):
         print(message)
 
+LOGGER = logging.getLogger(__name__)
 BUNDLE_NAME = "dsh-sutra-host"
 BUNDLE_FILES = ("package.json", "cordis.patch.yml", "index.js")
 # The released templates are flat package data, beside the JS adapters.
@@ -141,8 +143,9 @@ def _write_with_backup(path: pathlib.Path, text: str) -> pathlib.Path:
     except BaseException:
         try:
             temporary.unlink()
-        except OSError:
-            pass
+        except OSError as exc:
+            LOGGER.debug("sutra: could not remove temporary file %s: %s",
+                         temporary, exc)
         raise
     return backup
 

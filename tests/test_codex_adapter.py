@@ -368,3 +368,29 @@ def test_uninstall_without_binary_removes_mcp_entry_and_keeps_other_config(
     assert codex.hook_installed() is False
     assert list(config.parent.glob("config.toml.bak-*"))
     assert "removed the sutra MCP entry" in capsys.readouterr().out
+
+
+def test_strip_mcp_text_keeps_similarly_named_keys_and_following_comment():
+    import tomllib
+    source = (
+        '[mcp_servers]\n'
+        'sutra_extra = { command = "/bin/extra" }\n'
+        'sutra = { command = "/venv/python", args = ["-m", "sutra.mcp"] }\n'
+        'other = { command = "/bin/other" }\n'
+        '\n'
+        '[mcp_servers.sutra.env]\n'
+        'SUTRA_RESTORE_UNSCOPED = "1"\n'
+        '\n'
+        '# comment that belongs to the table below\n'
+        '[hooks.state."keep"]\n'
+        'trusted_hash = "sha256:test"\n'
+    )
+    stripped = codex._strip_mcp_text(source)
+    assert stripped is not None
+    parsed = tomllib.loads(stripped)
+    assert "sutra" not in parsed["mcp_servers"]
+    assert parsed["mcp_servers"]["sutra_extra"] == {"command": "/bin/extra"}
+    assert parsed["mcp_servers"]["other"] == {"command": "/bin/other"}
+    assert parsed["hooks"]["state"]["keep"]["trusted_hash"] == "sha256:test"
+    assert ("# comment that belongs to the table below\n"
+            "[hooks.state.\"keep\"]") in stripped
