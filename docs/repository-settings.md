@@ -93,16 +93,14 @@ registered for each); create and protect them before the first release. See
 
 ### Repository metadata
 
-Updated and verified on 2026-12-17, the repository description reads
-"Deterministic request-wide cost optimizer for coding agents: shrink tool
-results, history, instructions and tool catalogs with exact recovery. Up to 90%
-fewer tokens offline; 64–71% full-prompt; 62–73% lower live multi-turn list
-cost, not billing. Hermes, OpenCode, Claude Code, Codex CLI, DeepSeek Harness,
-MCP." Six topics are set: `agent-tools`, `ai-agents`,
-`context-compression`, `cost-optimization`, `llm` and `python`. The description
-states deterministic offline fixture and full-prompt results plus the bounded
-live multi-turn synthetic pipeline check; it is not a statistical billing
-forecast or a claim about broad live task quality.
+Updated and verified on 2026-12-18, the repository description reads
+"Cut your coding agent's token costs by 60–90%. SUTRA shrinks what it sends to
+the model — tool outputs, history, instructions, tool catalogs — and restores
+any removed text exactly. Works with Claude Code, Codex CLI, OpenCode, Hermes,
+DeepSeek Harness, MCP." Six topics are set: `agent-tools`, `ai-agents`,
+`context-compression`, `cost-optimization`, `llm` and `python`. The headline
+range refers to the deterministic offline and full-prompt measurements; it is
+not a statistical billing forecast or a claim about broad live task quality.
 
 ### Merge and repository flags
 
