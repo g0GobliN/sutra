@@ -2,7 +2,7 @@
 
 ## Overview
 
-SUTRA (Less Output. More Signal.) is a deterministic cost-optimization middleware for AI coding agents. Its architecture has two optimization surfaces without model calls: **recoverable tool-output compression** on the result path, and a **request-wide hybrid optimizer** that evaluates the whole outbound request in active modes. Both preserve evidence and fail open.
+SUTRA is a deterministic cost-optimization middleware for AI coding agents. Its architecture has two optimization surfaces without model calls: **recoverable tool-output compression** on the result path, and a **request-wide hybrid optimizer** that evaluates the whole outbound request in active modes. Both preserve evidence and fail open.
 
 ### Core Philosophy
 - **Deterministic**: Same input always produces identical compression, decisions and markers

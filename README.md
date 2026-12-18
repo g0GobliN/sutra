@@ -372,7 +372,7 @@ sutra mode off --clear     # clear the saved mode selection
 
 </div>
 
-<p>The complete documentation index is in <a href="docs/README.md">docs/README.md</a>. The current benchmark results page is published at <strong>https://g0goblin.github.io/sutra/</strong>; CI also uploads per-Python benchmark reports as workflow artifacts.</p>
+<p>The complete documentation index is in <a href="docs/README.md">docs/README.md</a>. Benchmark fixtures, measurements, limitations and reproduction are in <a href="docs/benchmark.md">docs/benchmark.md</a>; the frozen live-model A/B protocols and measured pairs are in <a href="docs/ab-benchmark.md">docs/ab-benchmark.md</a>. CI also uploads per-Python benchmark reports as workflow artifacts.</p>
 
 ## Development
 

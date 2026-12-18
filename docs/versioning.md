@@ -178,10 +178,10 @@ main (stable)
 1. **Dependency specification**: Use compatible version ranges
    ```
    # PEP 508 example for Python projects
-   sutra-agent >=0.6.0,<0.7.0
+   sutra-agent >=0.1.0,<0.2.0
    
    # Semantic versioning example
-   sutra-agent >=0.6.0,<0.7.0
+   sutra-agent >=0.1.0,<0.2.0
    ```
 
 2. **Feature detection**: Check for feature availability at runtime
@@ -215,7 +215,7 @@ main (stable)
    ```ini
    # Configuration based on detected version
    [sutra]
-   version = 0.6.3
+   version = 0.1.0
    features = adaptive-budgets,structured-parsers,hybrid-request-optimizer
    compatibility_level = full
    ```
@@ -242,7 +242,7 @@ main (stable)
 #!/bin/bash
 
 # Deploy new version
-python3 -m pip install --upgrade "sutra-agent==0.6.3"
+python3 -m pip install --upgrade "sutra-agent==0.1.0"
 
 # Start monitoring
 sutra --version && sutra status
@@ -287,7 +287,7 @@ class MigrationManager:
 No per-release compatibility matrix is published. Backward compatibility rests
 on the external contracts above, the `outcome_json` schema version and the
 storage format; the test suite exercises those on every change. The current
-release line is 0.6.x; see [release.md](release.md) for version sources and the
+release line is 0.1.x; see [release.md](release.md) for version sources and the
 release process.
 
 #### Test Coverage Requirements
@@ -311,7 +311,7 @@ release process.
 #### Release Notes Template
 
 ```markdown
-# Release v0.6.0
+# Release v0.1.0
 
 ## Summary
 Description of major changes

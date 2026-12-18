@@ -219,6 +219,6 @@ telemetry.record_strategy("head-tail")
 
 | SUTRA | OpenTelemetry API/SDK |
 |-------|----------------------|
-| 0.6.1+ | >=1.24 |
+| 0.1.0+ | >=1.24 |
 
 The telemetry module uses stable OpenTelemetry 1.x APIs. Breaking changes in OTel 2.x will require a SUTRA major version bump.
