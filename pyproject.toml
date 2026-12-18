@@ -7,7 +7,7 @@ build-backend = "setuptools.build_meta"
 # distribution is `sutra-agent`, the import package and commands stay `sutra`.
 name = "sutra-agent"
 dynamic = ["version"]
-description = "Deterministic request-wide cost optimizer for AI coding agents: compress tool results, history, instructions and tool catalogs with exact recovery, cache-aware guards and fail-open protection."
+description = "Cut your coding agent's token costs by 60–90% — local deterministic optimizer with exact recovery."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
