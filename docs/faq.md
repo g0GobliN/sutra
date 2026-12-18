@@ -36,9 +36,10 @@ No. Compression runs locally in Python (with optional native Rust
 accelerators), makes no model call, uses no compression API and never reads or
 needs a provider API key. By default the compression path makes no network
 requests. The only network activity is what you explicitly invoke: optional
-telemetry when you set `SUTRA_TELEMETRY=1`, `sutra update` checking the package
-index, or `sutra proxy` forwarding your host's requests to the upstream you
-configure. See [SECURITY.md](../SECURITY.md), [telemetry](telemetry.md) and
+telemetry when you set `SUTRA_TELEMETRY=1`, opt-in Impact collection and upload
+after `sutra impact enroll` with `SUTRA_IMPACT=1`, `sutra update` checking the
+package index, or `sutra proxy` forwarding your host's requests to the upstream
+you configure. See [SECURITY.md](../SECURITY.md), [telemetry](telemetry.md) and
 [configuration](configuration.md).
 
 ## 4. Where does my data go, and is it encrypted at rest?
@@ -275,8 +276,14 @@ background threads start and no network connections are made unless you set
 counts, ratios and latency to the configured endpoint — never tool output or
 stored originals. The local savings log also contains no tool output. The
 optional telemetry dependencies are installed with
-`pip install "sutra-agent[telemetry]"`. See [telemetry](telemetry.md),
-[SECURITY.md](../SECURITY.md) and [configuration](configuration.md).
+`pip install "sutra-agent[telemetry]"`.
+
+SUTRA Impact is a separate opt-in: `SUTRA_IMPACT=1` collects content-free
+aggregate counters locally in `SUTRA_IMPACT_DIR/impact.db` (default
+`~/.sutra/impact/impact.db`; non-Hermes hosts also need naming in
+`SUTRA_IMPACT_HOSTS`), and uploads only after `sutra impact enroll`. See
+[telemetry](telemetry.md), [SECURITY.md](../SECURITY.md) and
+[configuration](configuration.md).
 
 ## 15. Is SUTRA open source, and how do I report a problem?
 

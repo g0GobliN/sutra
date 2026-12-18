@@ -441,6 +441,22 @@ def _print_mode_line(info: dict[str, object] | None = None) -> None:
         f"change with `{info['change_with']}`")
 
 
+def _mode_payload() -> dict:
+    """The resolved mode, its policy and engines, shared by `sutra mode` and `--json`."""
+    from . import config as _config
+    from . import orchestrator
+
+    cfg = _config.resolve()
+    policy = orchestrator.policy_for(cfg)
+    return {
+        "mode": cfg.mode,
+        "source": cfg.mode_source,
+        "mode_file": _config.mode_file_path(),
+        "policy": policy.as_dict(),
+        "engines": [engine.as_dict() for engine in orchestrator.engines()],
+    }
+
+
 def _install_summary(clients: list[str], results: dict[str, int], dry_run: bool,
                      config_path: str | None = None,
                      skipped_clients: set[str] | None = None) -> None:
@@ -601,6 +617,8 @@ def _row_configured(row: dict) -> bool:
         or row.get("plugin") == "installed"
         or row.get("automatic") is True
         or row.get("mcp") in ("connected", "verified", "configured")
+        or row.get("status") == "pass"
+        or (row.get("client") == "dsh" and row.get("attached") is True)
     )
 
 
@@ -643,10 +661,19 @@ def _status(as_json: bool = False) -> int:
                   f"plugin={row.get('plugin')} "
                   f"automatic={'yes' if row.get('automatic') else 'no'} "
                   f"config={row.get('config')}")
-        else:
+        elif row["client"] == "dsh":
+            print(f"dsh: binary={'yes' if row.get('binary') else 'no'} "
+                  f"status={row.get('status')} profile={row.get('profile')} "
+                  f"copy={row.get('copy')} "
+                  f"attached={'yes' if row.get('attached') else 'no'} "
+                  f"preset={row.get('preset')}")
+        elif row["client"] == "opencode":
             print(f"opencode: binary={'yes' if row.get('binary') else 'no'} "
                   f"plugin={row.get('plugin')} mcp={row.get('mcp')} "
                   f"automatic={'yes' if row.get('automatic') else 'no'} "
+                  f"config={row.get('config')}")
+        else:
+            print(f"{row['client']}: binary={'yes' if row.get('binary') else 'no'} "
                   f"config={row.get('config')}")
     print(_optimization_line())
     configured_count = sum(1 for row in rows if _row_configured(row))
@@ -2679,7 +2706,6 @@ def _mode(argv: list[str]) -> int:
     import json as _json
 
     from . import config as _config
-    from . import orchestrator
 
     parser = argparse.ArgumentParser(
         prog="sutra mode",
@@ -2700,29 +2726,46 @@ def _mode(argv: list[str]) -> int:
         except FileNotFoundError:
             pass
         except OSError as exc:
+            if args.json:
+                print(_json.dumps({
+                    "action": "clear",
+                    "error": str(exc),
+                    "mode_file": path,
+                }, indent=2))
             print_error(f"sutra mode: could not remove {path}: {exc}")
             return 1
+        if args.json:
+            payload = _mode_payload()
+            payload.update({"action": "clear", "cleared": path})
+            print(_json.dumps(payload, indent=2))
+            return 0
         print(f"sutra mode: cleared {path}")
         return 0
     if args.name is not None:
         try:
             path = _config.write_mode(args.name)
         except (OSError, ValueError) as exc:
+            if args.json:
+                print(_json.dumps({
+                    "action": "set",
+                    "error": str(exc),
+                    "mode_file": _config.mode_file_path(),
+                }, indent=2))
             print_error(f"sutra mode: {exc}")
             return 1
+        if args.json:
+            payload = _mode_payload()
+            payload.update({"action": "set", "written": path})
+            print(_json.dumps(payload, indent=2))
+            return 0
         print(f"sutra mode: {args.name} persisted to {path}")
         return 0
+    from . import orchestrator
+
     cfg = _config.resolve()
     policy = orchestrator.policy_for(cfg)
-    payload = {
-        "mode": cfg.mode,
-        "source": cfg.mode_source,
-        "mode_file": _config.mode_file_path(),
-        "policy": policy.as_dict(),
-        "engines": [engine.as_dict() for engine in orchestrator.engines()],
-    }
     if args.json:
-        print(_json.dumps(payload, indent=2))
+        print(_json.dumps(_mode_payload(), indent=2))
         return 0
     print(f"mode: {cfg.mode} (source: {cfg.mode_source})")
     print(f"policy: passes={policy.passes} combine={policy.combine} "

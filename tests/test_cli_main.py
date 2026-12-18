@@ -306,6 +306,26 @@ def test_detect_with_nothing_installed_does_not_suggest_installing(
     assert "install --all" not in output
 
 
+def test_status_prints_a_present_dsh_row_with_its_own_fields(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "_rows", lambda: [{
+        "client": "dsh",
+        "status": "pass",
+        "profile": "desktop",
+        "copy": "current",
+        "attached": True,
+        "preset": "wired",
+        "binary": "/usr/bin/dsh",
+        "files": ["package.json", "cordis.patch.yml", "index.js"],
+        "problems": [],
+    }])
+    assert cli.main(["status"]) == 0
+    output = capsys.readouterr().out
+    assert "dsh: binary=yes status=pass profile=desktop copy=current " \
+           "attached=yes preset=wired" in output
+    assert "opencode:" not in output
+    assert "dsh: configured" in output
+
+
 def test_status_does_not_call_an_unconfigured_client_a_failure(monkeypatch, capsys):
     _install_fakes(monkeypatch)
     assert cli.main(["status"]) == 1

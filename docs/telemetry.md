@@ -78,6 +78,13 @@ pip install "sutra-agent[telemetry]"
 
 All three settings are also available on `config.Config` and can be set programmatically.
 
+OpenTelemetry export is separate from the opt-in local Impact collector.
+`SUTRA_IMPACT=1` records content-free aggregate counters for `sutra impact
+report` under `SUTRA_IMPACT_DIR/impact.db` (default `~/.sutra/impact/impact.db`;
+non-Hermes hosts also need to be named in `SUTRA_IMPACT_HOSTS`), and data is
+uploaded only after an explicit `sutra impact enroll`. See
+[configuration.md](configuration.md).
+
 ## Zero-Overhead Guarantee
 
 When `telemetry_enabled=False` (the default):

@@ -24,6 +24,11 @@ sutra mode off --clear     # remove the mode file
 sutra mode aggressive --json
 ```
 
+`--json` works for all three forms and prints one JSON document. Showing emits
+`mode`, `source`, `mode_file`, `policy` and `engines`; setting and clearing emit
+that same resolved state plus `action` (`"set"` or `"clear"`) and the `written`
+or `cleared` path.
+
 The mode file lives at `~/.sutra/mode`, or at `SUTRA_MODE_FILE` when set. Writing
 it is atomic and validates the name first. It is read on every call.
 

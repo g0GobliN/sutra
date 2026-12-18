@@ -273,6 +273,79 @@ def test_cli_uninstall_removes_the_hook_without_the_host(isolated, monkeypatch):
     assert json.loads(path.read_text(encoding="utf-8")) == {"theme": "dark"}
 
 
+def test_uninstall_without_binary_removes_mcp_entry_and_keeps_other_config(
+        isolated, monkeypatch, capsys):
+    settings = claude_code.settings_path()
+    document = {"theme": "dark"}
+    command, args = claude_code.hook_command()
+    assert claude_code.add_hook(document, command, args)
+    _settings(settings, document)
+    config_path = claude_code.config_dir() / ".claude.json"
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text(json.dumps({
+        "theme": "dark",
+        "mcpServers": {
+            "other": {"type": "stdio", "command": "/bin/other", "args": []},
+            "sutra": {
+                "type": "stdio",
+                "command": "/venv/python",
+                "args": ["-m", "sutra.mcp"],
+                "env": {"SUTRA_RESTORE_UNSCOPED": "1"},
+            },
+        },
+        "projects": {"/tmp/keep": {"allowedTools": []}},
+    }), encoding="utf-8")
+    monkeypatch.setattr(claude_code, "binary", lambda: None)
+    monkeypatch.setattr(claude_code, "_run", lambda *a, **k: (_ for _ in ()).throw(
+        AssertionError("uninstall without the binary must not invoke claude")))
+
+    assert cli.main(["uninstall", "--client", "claude"]) == 0
+
+    after = json.loads(config_path.read_text(encoding="utf-8"))
+    assert "sutra" not in after["mcpServers"]
+    assert after["mcpServers"]["other"] == {
+        "type": "stdio", "command": "/bin/other", "args": []}
+    assert after["theme"] == "dark"
+    assert after["projects"] == {"/tmp/keep": {"allowedTools": []}}
+    assert json.loads(settings.read_text(encoding="utf-8")) == {"theme": "dark"}
+    assert list(config_path.parent.glob(".claude.json.bak-*"))
+    output = capsys.readouterr().out
+    assert "removed the sutra MCP server" in output
+
+
+def test_uninstall_falls_back_to_direct_edit_when_claude_mcp_remove_fails(
+        isolated, monkeypatch, capsys):
+    config_path = claude_code.config_dir() / ".claude.json"
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text(json.dumps({
+        "mcpServers": {
+            "sutra": {
+                "type": "stdio",
+                "command": "/venv/python",
+                "args": ["-m", "sutra.mcp"],
+            },
+            "other": {"type": "stdio", "command": "/bin/other", "args": []},
+        },
+    }), encoding="utf-8")
+
+    def fake_run(args, timeout=60):
+        if args[:2] == ["mcp", "get"]:
+            return _completed(stdout="Command: /venv/python\nArgs: -m sutra.mcp\n"
+                                      "Status: \u2714 Connected\n")
+        if args[:2] == ["mcp", "remove"]:
+            return _completed(returncode=1, stderr="cli refused\n")
+        raise AssertionError(args)
+
+    _fake_runner(monkeypatch, fake_run)
+    assert claude_code.uninstall() == 0
+    after = json.loads(config_path.read_text(encoding="utf-8"))
+    assert "sutra" not in after["mcpServers"]
+    assert after["mcpServers"]["other"] == {
+        "type": "stdio", "command": "/bin/other", "args": []}
+    assert list(config_path.parent.glob(".claude.json.bak-*"))
+    assert "editing the config directly" in capsys.readouterr().out
+
+
 def test_uninstall_removes_only_the_hook_and_mcp(isolated, monkeypatch, capsys):
     path = claude_code.settings_path()
     _settings(path, {"theme": "dark"})

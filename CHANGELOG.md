@@ -8,6 +8,10 @@
 
 ### Fixed
 
+- `sutra status` prints a `dsh:` row using DeepSeek Harness fields (`status`, `profile`, `copy`, `attached`, `preset`) instead of formatting it as an OpenCode row, and counts a passing DeepSeek Harness check as configured.
+- `sutra mode <name> --json` and `sutra mode --clear --json` emit one JSON document instead of plain text, with the resolved state plus `action` and the `written` or `cleared` path; `sutra mode --json` keeps its existing payload.
+- `sutra uninstall --client claude` removes SUTRA's `sutra` user-scope MCP entry from `.claude.json` directly when `claude` is absent or `claude mcp remove` fails, preserving unrelated config and writing a timestamped backup.
+- `docs/configuration.md` documents `SUTRA_IMPACT`, `SUTRA_IMPACT_DIR`, `SUTRA_IMPACT_HOSTS`, `SUTRA_OPENCODE_CONFIG` and `SUTRA_PYTHONPATH`; the mode, telemetry, FAQ and uninstall docs describe the user-visible behavior above.
 - OpenCode installs validate an explicit `--config` path and parse the JSONC config before writing the generated plugin. A missing path or malformed JSONC now fails with an accurate error and leaves no plugin behind, and a config write failure rolls back a newly written or updated plugin.
 - DeepSeek Harness uninstall removes SUTRA-owned artifacts (bundle, profile dependency and preset entry) without requiring the `dsh` binary; install warns when the profile has no `cordis.patch.yml` instead of implying the preset was wired, backs up SUTRA-owned files it edits, and rolls back the copied bundle and any partial profile dependency when `dsh plugin add` fails.
 - Codex uninstall removes SUTRA's `[mcp_servers.sutra]` table and subtable from `config.toml` directly when the `codex` binary is absent, preserving comments and unrelated tables instead of exiting 0 with the MCP entry left behind.

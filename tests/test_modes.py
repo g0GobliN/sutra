@@ -339,6 +339,40 @@ def test_mode_command_persists_and_clears(monkeypatch, tmp_path, capsys):
     assert config.resolve().mode == "balanced"
 
 
+def test_mode_command_json_covers_set_clear_and_show(monkeypatch, tmp_path, capsys):
+    cli = plugin_module("cli")
+    path = tmp_path / "mode"
+    monkeypatch.setenv("SUTRA_MODE_FILE", str(path))
+    monkeypatch.delenv("SUTRA_MODE", raising=False)
+
+    assert cli.main(["mode", "aggressive", "--json"]) == 0
+    written = json.loads(capsys.readouterr().out)
+    assert written["action"] == "set"
+    assert written["written"] == str(path)
+    assert written["mode"] == "aggressive"
+    assert written["source"] == "file"
+    assert written["mode_file"] == str(path)
+    assert written["policy"]["passes"] == 4
+    assert any(engine["name"] == "ponytail" for engine in written["engines"])
+    assert path.read_text(encoding="utf-8").strip() == "aggressive"
+
+    assert cli.main(["mode", "--clear", "--json"]) == 0
+    cleared = json.loads(capsys.readouterr().out)
+    assert cleared["action"] == "clear"
+    assert cleared["cleared"] == str(path)
+    assert cleared["mode"] == "balanced"
+    assert cleared["source"] == "default"
+    assert not path.exists()
+
+    assert cli.main(["mode", "--json"]) == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert shown["mode"] == "balanced"
+    assert shown["source"] == "default"
+    assert shown["policy"]["passes"] == 2
+    assert any(engine["name"] == "ponytail" for engine in shown["engines"])
+    assert "action" not in shown and "written" not in shown
+
+
 def test_unknown_mode_file_falls_through_to_legacy(monkeypatch, tmp_path):
     path = tmp_path / "mode"
     path.write_text("turbo\n", encoding="utf-8")
