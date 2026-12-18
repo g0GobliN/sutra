@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0 (unreleased)
+
 ### Added
 
 - Cache-aware request prefix ledger (`cache_state.py`): normalizes OpenAI/DeepSeek/Anthropic/Google and proxy/metrics usage shapes and keeps a bounded in-memory ledger keyed by `(provider, model, session_id)` with TTL (`SUTRA_CACHE_TTL_SECONDS`, default 3600, `0` disables freezing), entry and byte bounds (`SUTRA_CACHE_MAX_ENTRIES`, `SUTRA_CACHE_MAX_BYTES`), raw-prefix digest and transformed prefix snapshot. Hermes `llm_request`/`post_api_request` and the HTTP proxy (session keys from non-auth allowlisted headers only) replay a matching warm prefix byte-for-byte and optimize only appended messages; cold-miss observation, TTL expiry, new session/model/provider, mode/config change or raw-prefix mismatch refreshes the freeze epoch for one full pass. The ledger is memory-only, logs no content, never reads credentials and fails open. The hybrid cache guard now charges the invalidation penalty once on the final combined candidate (including initial `prompt.prepare` tool-result trims) instead of per layer, so combined savings are accepted when they beat one penalty; the cold/no-cache path is unchanged. Default `keep_last` still governs new-content compression; lowering `SUTRA_PROMPT_KEEP_LAST` is an explicit opt-in trade-off.
@@ -370,6 +372,7 @@
 
 
 - The A/B report states the whole prompt instead of its uncached remainder: `in tok (uncached)`, `cache read`, `cache write` and their sum are now separate columns, provider-reported token and cost columns read the row the runner actually writes, and a paired run whose uncached tokens fell 38.6% while its total prompt rose 1.2% is documented as the case the old table would have misread as a saving.
+
 ## 0.6.3 - 2026-11-14
 
 ### Fixed
