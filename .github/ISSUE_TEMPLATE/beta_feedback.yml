@@ -1,0 +1,132 @@
+name: Beta feedback
+description: Report a beta test result, a problem found in real use, or a docs gap
+title: "[Beta]: "
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing SUTRA. Use this form for beta feedback on a real
+        install or workflow; use **Bug report** for a crash/mangled result and
+        **Security → Report a vulnerability** for anything that could expose
+        stored output or credentials.
+
+        **Remove secrets and private paths before posting.** Issues are public
+        and permanent: delete API keys, tokens, credentials, `.env` contents,
+        private repository source, customer data, usernames/home-directory paths
+        and internal hostnames from every command output, log, config snippet
+        and fixture you paste here. Prefer synthetic or fully redacted fixtures.
+  - type: input
+    id: sutra_version
+    attributes:
+      label: SUTRA version
+      description: Output of `sutra --version`, and the install source (PyPI, installer, or checkout).
+      placeholder: "sutra 0.1.0 (PyPI sutra-agent==0.1.0)"
+    validations:
+      required: true
+  - type: dropdown
+    id: install_method
+    attributes:
+      label: Install method
+      options:
+        - pip install sutra-agent
+        - Linux/macOS install.sh one-liner
+        - Windows install.ps1 one-liner
+        - source checkout (pip install -e .)
+        - other (explain below)
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: OS, architecture and Python version
+      description: For example Linux x86_64, Python 3.13.5.
+      placeholder: Linux x86_64, Python 3.13.5
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Agent and version
+      description: The coding agent or client you tested (or "CLI/proxy only").
+      placeholder: Claude Code 2.1.330 / OpenCode 1.19.6 / CLI only
+    validations:
+      required: true
+  - type: input
+    id: model_provider
+    attributes:
+      label: Model and provider
+      description: Model/provider used for the test; never paste an API key or account secret.
+      placeholder: provider/model (or local model)
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode tested
+      options:
+        - balanced (default)
+        - aggressive
+        - beast
+        - off (comparison)
+        - more than one (explain below)
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you ran
+      description: Commands, workflow and settings in force (for example relevant `SUTRA_*` variables). Remove secrets and private paths first.
+      placeholder: |
+        1. sutra install --client ...
+        2. restart agent, ran normal task ...
+        3. observed ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+      description: What you expected to happen, including whether integration should have been automatic or explicit.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+      description: What happened instead. Include exit codes and exact error text if short.
+    validations:
+      required: true
+  - type: textarea
+    id: savings
+    attributes:
+      label: Token / savings observations
+      description: Note whether the number is a provider-reported token count, an offline tokenizer count, byte counts from `sutra stats`/logs/TUI, or an estimate; include before/after if available. Never paste provider keys.
+      render: text
+      placeholder: |
+        Example: provider-reported prompt tokens 20,000 -> 12,000 on one task
+        sutra stats: saved bytes ...; or "savings ~0% (small prompt)"
+  - type: dropdown
+    id: recovery_check
+    attributes:
+      label: Recovery check (`sutra_restore`)
+      description: Did you test restoring a marker id or omitted preview?
+      options:
+        - Not tested
+        - Restored exact content (status ok)
+        - Restore failed (include status and id in logs)
+        - Marker was never seen by the model
+        - N/A (explicit MCP/CLI only test)
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and config snippets
+      description: Relevant `sutra doctor --json`, command output, `sutra config --json` or settings snippet. Remove secrets, tokens, private source and private paths before pasting.
+      render: shell
+  - type: textarea
+    id: context
+    attributes:
+      label: Other context
+      description: What would have made this easier? Any docs gap, host quirk or workaround you needed?
