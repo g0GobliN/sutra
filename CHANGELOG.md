@@ -1,6 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 (unreleased)
+
+### Changed
+
+- The TUI dashboard headline now reads `SUTRA — cut your coding agent's token costs by 60–90% on measured workloads`, replacing the retired `Less output. More signal.` tagline. The header and dashboard summary use the same qualified wording.
+
+### Fixed
+
+- README and docs: the dead GitHub Pages benchmark link is replaced with links to `docs/benchmark.md` and `docs/ab-benchmark.md`; current-version examples in the diagnostics, telemetry, rust-engine and versioning docs read `0.1.0` and the current release line is `0.1.x`; the architecture overview drops the retired tagline.
+- `docs/store.md` and `docs/configuration.md` now document the real store defaults (128 MiB total, 32 MiB per entry, 2,000 entries, 168 h TTL), `SUTRA_STORE` instead of `SUTRA_STORE_ENABLED`, and configuration resolution as environment variables with validation fallback to defaults (no application config override); mode precedence is `SUTRA_MODE`, persisted mode file, legacy `SUTRA_SEARCH`, then `balanced`.
+- Dependency wording in the pull request template, README/docs and `scripts/check_github_config.py` now states the single runtime dependency `cryptography>=46` instead of claiming none.
+- README subtitle adds the measured-workloads qualifier and says SUTRA restores removed previews byte-for-byte, since preserve-gated wording compaction is lossy by design.
+- `docs/troubleshooting.md` adds a platform note for Intel macOS and 32-bit Windows, where `cryptography 51.0.1` publishes no wheel, and the README install section links to it.
+- `docs/repository-settings.md` records the verified 2026-12-18 GitHub state (15 topics, discussions enabled, homepage URL, `pypi`/`testpypi` environments present without protection rules, 147 SBOM packages) and makes protecting the release environments the administrator action.
+- `docs/capability-matrix.md` and `.json` are regenerated from `scripts/gen_capability_matrix.py` with refreshed line anchors and a note that file and symbol names are the stable evidence. Counts are unchanged: 37 capabilities × 10 surfaces = 370 cells (188 full, 122 partial, 60 missing, 0 unverified).
 
 ## 0.1.0 - 2026-12-18
 
