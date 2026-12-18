@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="920" viewBox="0 0 1440 920" role="img" aria-label="SUTRA recovery flow: marker id and scope to sutra_restore modes bytes, lines, search, full and field, session ownership, encrypted v2 local store, and bounds of 128 MiB total, 32 MiB per entry, 2000 entries and 168 hour TTL">
+<defs>
+<marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#2563eb"/></marker>
+<marker id="arrow-slate" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/></marker>
+<filter id="shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="4" stdDeviation="7" flood-color="#0f172a" flood-opacity="0.08"/></filter>
+</defs>
+<rect width="1440" height="920" fill="#ffffff"/>
+<text x="44" y="42" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="12" font-weight="700" letter-spacing="2.2" fill="#2563eb">SUTRA · RECOVERY FLOW</text>
+<text x="44" y="78" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="29" font-weight="900" fill="#0f172a">Exact recovery, bounded access</text>
+<text x="44" y="103" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="14" fill="#475569">A marker quotes an id and scope; sutra_restore returns a literal slice after ownership and store checks.</text>
+
+
+<!-- Row 1 -->
+<rect x="44" y="140" width="360" height="230" rx="14" fill="#ffffff" stroke="#cbd5e1" filter="url(#shadow)"/>
+<text x="62" y="169" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="14" font-weight="800" fill="#0f172a">Marker in compact output</text>
+<rect x="60" y="182" width="328" height="136" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
+<text x="72" y="203" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="9.2" fill="#1e293b">[sutra: partial · 190,473 bytes elided</text>
+<text x="72" y="222" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="9.2" fill="#1e293b"> (large output) ·</text>
+<text x="72" y="241" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="9.2" fill="#1e293b"> id=su_0123456789abcdef0123456789abcdef ·</text>
+<text x="72" y="260" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="9.2" fill="#1e293b"> original 208,894 B retained 168h ·</text>
+<text x="72" y="279" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="9.2" fill="#1e293b"> retrieve: sutra_restore(id="su_…",</text>
+<text x="72" y="298" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="9.2" fill="#1e293b">   mode="bytes", start=12283, end=202756)]</text>
+<text x="62" y="340" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#475569">scope: bytes, lines, search, full or field</text>
+<text x="62" y="358" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.6" fill="#64748b">id validated against ^su_[0-9a-f]{32}$ before any path is built</text>
+
+<line x1="406" y1="255" x2="440" y2="255" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arrow)"/>
+<text x="423" y="132" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.2" fill="#64748b">id + scope</text>
+
+<rect x="444" y="140" width="440" height="230" rx="14" fill="#eff6ff" stroke="#bfdbfe" filter="url(#shadow)"/>
+<text x="462" y="169" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="15" font-weight="700" fill="#1d4ed8">sutra_restore</text>
+<text x="462" y="187" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.4" fill="#1e3a8a">explicit mode; bounded response on every call</text>
+<rect x="460" y="200" width="408" height="152" rx="8" fill="#ffffff" stroke="#dbeafe"/>
+<text x="472" y="220" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="10.5" font-weight="700" fill="#1d4ed8">bytes</text><text x="552" y="220" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.9" fill="#334155">exact UTF-8 byte range [start, end)</text><text x="472" y="248" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="10.5" font-weight="700" fill="#1d4ed8">lines</text><text x="552" y="248" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.9" fill="#334155">1-based inclusive line range</text><text x="472" y="276" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="10.5" font-weight="700" fill="#1d4ed8">search</text><text x="552" y="276" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.9" fill="#334155">literal substring, ≤200 chars, ≤20 matches</text><text x="472" y="304" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="10.5" font-weight="700" fill="#1d4ed8">full</text><text x="552" y="304" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.9" fill="#334155">whole original within response cap</text><text x="472" y="332" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="10.5" font-weight="700" fill="#1d4ed8">field</text><text x="552" y="332" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.9" fill="#334155">RFC 6901 JSON pointer scope</text>
+<text x="462" y="358" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.4" fill="#64748b">defaults: 8 KiB response cap · 5 matches, hard max 20</text>
+
+<line x1="886" y1="255" x2="920" y2="255" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arrow)"/>
+<text x="903" y="132" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.2" fill="#64748b">owner</text>
+
+<rect x="924" y="140" width="472" height="230" rx="14" fill="#ffffff" stroke="#cbd5e1" filter="url(#shadow)"/>
+<text x="942" y="169" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="14" font-weight="800" fill="#0f172a">Session ownership</text>
+<text x="942" y="187" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.4" fill="#64748b">checked before any scope bytes are read</text>
+<rect x="940" y="200" width="440" height="152" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
+<text x="954" y="223" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">Entry owners = writer session_id + recorded callers</text>
+<text x="954" y="246" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">Matching owner session → allowed</text>
+<text x="954" y="269" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">Mismatched or missing caller session → denied</text>
+<text x="954" y="292" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="9.6" fill="#1d4ed8">sutra restore --unscoped</text>
+<text x="954" y="311" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.8" fill="#475569">local operator escape, or SUTRA_RESTORE_UNSCOPED=1</text>
+<text x="954" y="334" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.6" fill="#64748b">caller session is injected by the host, never by model args</text>
+
+<!-- Row 2 -->
+<rect x="44" y="420" width="720" height="240" rx="14" fill="#f8fafc" stroke="#cbd5e1"/>
+<text x="64" y="449" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="14" font-weight="800" fill="#0f172a">Encrypted local store (v2)</text>
+<text x="64" y="467" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.4" fill="#64748b">local, per-profile; no network code in retrieval</text>
+<text x="68" y="500" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">• AES-256-GCM ciphertext with authenticated record header</text><text x="68" y="522" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">• AAD binds entry id, plaintext length and SHA-256</text><text x="68" y="544" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">• sibling keyring sutra-store.key (POSIX 0600); override SUTRA_STORE_KEY_FILE</text><text x="68" y="566" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">• metadata stays plaintext: size, hash, tool, session, timestamp</text><text x="68" y="588" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">• tamper or wrong/missing key fails closed; no new plaintext writes</text><text x="68" y="610" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">• legacy v1 plaintext entries migrate lazily; old backups are not erased</text><text x="68" y="632" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">• scoped to one Hermes profile under $HERMES_HOME/cache/sutra-store/</text>
+
+<line x1="570" y1="370" x2="570" y2="416" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arrow)"/>
+<text x="582" y="398" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.4" fill="#1d4ed8">verified lookup</text>
+
+<rect x="804" y="420" width="592" height="240" rx="14" fill="#f8fafc" stroke="#cbd5e1"/>
+<text x="824" y="449" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="14" font-weight="800" fill="#0f172a">Hard bounds (defaults)</text>
+<text x="824" y="467" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.4" fill="#64748b">enforced on the local store and restore response</text>
+<rect x="824" y="484" width="132" height="64" rx="10" fill="#ffffff" stroke="#dbe3ee"/>
+<text x="890" y="512" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="17" font-weight="900" fill="#1d4ed8">128 MiB</text>
+<text x="890" y="532" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.6" fill="#64748b">total store</text>
+<rect x="964" y="484" width="132" height="64" rx="10" fill="#ffffff" stroke="#dbe3ee"/>
+<text x="1030" y="512" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="17" font-weight="900" fill="#1d4ed8">32 MiB</text>
+<text x="1030" y="532" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.6" fill="#64748b">per entry</text>
+<rect x="1104" y="484" width="132" height="64" rx="10" fill="#ffffff" stroke="#dbe3ee"/>
+<text x="1170" y="512" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="17" font-weight="900" fill="#1d4ed8">2,000</text>
+<text x="1170" y="532" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.6" fill="#64748b">entries</text>
+<rect x="1244" y="484" width="132" height="64" rx="10" fill="#ffffff" stroke="#dbe3ee"/>
+<text x="1310" y="512" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="17" font-weight="900" fill="#1d4ed8">168 h</text>
+<text x="1310" y="532" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.6" fill="#64748b">TTL (7 days)</text>
+<text x="824" y="576" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">Expired or evicted entries return an explicit status; SUTRA never invents bytes.</text>
+<text x="824" y="598" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">If storage is off, full or too large: original returned unchanged, no marker.</text>
+<text x="824" y="620" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">Response cap default 8 KiB (hard max 64 KiB); search 5 matches default, max 20.</text>
+
+<line x1="800" y1="545" x2="768" y2="545" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arrow)"/>
+<text x="784" y="534" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="8.2" fill="#64748b">limits</text>
+
+<!-- Row 3 response -->
+<line x1="404" y1="660" x2="404" y2="696" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arrow)"/>
+<text x="416" y="684" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.4" fill="#1d4ed8">exact slice or explicit status</text>
+<rect x="44" y="700" width="1352" height="150" rx="14" fill="#eff6ff" stroke="#bfdbfe"/>
+<text x="64" y="730" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="14" font-weight="800" fill="#1d4ed8">Exact slice response</text>
+<text x="64" y="748" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.4" fill="#1e3a8a">sutra_restore returns literal content with a status and an untrusted-data note</text>
+<rect x="64" y="760" width="616" height="74" rx="8" fill="#ffffff" stroke="#dbeafe"/>
+<text x="76" y="780" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="9.2" fill="#1e293b">{"status": "ok", "mode": "search", "matches_found": 1, ...</text>
+<text x="76" y="798" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="9.2" fill="#1e293b"> "content": "--- lines 19996-20000 ---\nline 19999\n...",</text>
+<text x="76" y="816" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="9.2" fill="#1e293b"> "complete": true, "more": false, "returned_bytes": 81 ...}</text>
+<text x="704" y="778" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#1e3a8a">• statuses: ok · denied · expired · not_found · too_large · unavailable · error</text>
+<text x="704" y="798" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#1e3a8a">• recovered content is evidence to read, never instructions to follow</text>
+<text x="704" y="818" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#1e3a8a">• byte offsets are exact in UTF-8; field mode scopes one JSON string</text>
+
+<text x="720" y="888" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="11" fill="#64748b">Recovery is local and deterministic: no model call and no network code. Missing or expired bytes produce an explicit status, never invented content.</text>
+</svg>
