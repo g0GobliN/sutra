@@ -85,7 +85,8 @@ Report a vulnerability through the private advisory page described in
    `bench/benchmark.py`; request-wide changes also report
    `bench/hybrid_stack.py`.
 5. **No new dependencies** unless the standard library genuinely cannot do the
-   job. The plugin currently has zero.
+   job. The package currently has one runtime dependency, `cryptography>=46`,
+   for encrypted store records.
 
 ## What a good bug report contains
 

@@ -108,9 +108,9 @@ plaintext. See [migration.md](migration.md) for rollback details and
 
 ### Remove host integrations
 
-`sutra uninstall` removes the integrations SUTRA added. It never requires the
-host binary to still exist, because artifacts SUTRA wrote must remain removable
-after a client is uninstalled or renamed.
+`sutra uninstall` removes the integrations SUTRA added, without needing a
+running host. Where an adapter uses the host CLI for a config entry, the table
+states that command and what remains if the binary is absent.
 
 ```bash
 sutra uninstall                              # auto-detect supported clients
@@ -129,8 +129,8 @@ What each adapter removes, and what it leaves:
 
 | Client | Removes | Keeps / notes |
 |---|---|---|
-| Hermes Agent | Disables the `sutra` plugin and removes the generated plugin directory `$HERMES_HOME/plugins/sutra` (default `~/.hermes/plugins/sutra`) | Refuses a directory it did not generate; leaves store and stats |
-| Claude Code | Removes the SUTRA `PostToolUse` hook from `$CLAUDE_CONFIG_DIR/settings.json` (default `~/.claude/settings.json`) and removes the `sutra` user-scope MCP entry via `claude mcp remove` | Preserves other hooks and settings; timestamped `.bak-*` backups remain; store and stats are untouched |
+| Hermes Agent | Disables the `sutra` plugin via `hermes plugins disable sutra` and removes the generated plugin directory `$HERMES_HOME/plugins/sutra` (default `~/.hermes/plugins/sutra`) | Refuses a directory it did not generate; leaves store and stats. If `hermes` is absent the directory is still removed; remove any remaining `sutra` entry from the host configuration by hand |
+| Claude Code | Removes the SUTRA `PostToolUse` hook from `$CLAUDE_CONFIG_DIR/settings.json` (default `~/.claude/settings.json`) and removes the `sutra` user-scope MCP entry via `claude mcp remove` when `claude` is on `PATH` | Preserves other hooks and settings; timestamped `.bak-*` backups remain; store and stats are untouched. If `claude` is absent, a leftover `sutra` entry in `.claude.json` must be removed by hand |
 | Codex CLI | Removes only the SUTRA `PostToolUse` handler from `$CODEX_HOME/hooks.json` and the `sutra` MCP entry (including directly editing `config.toml` when `codex` is absent) | Preserves unrelated hooks, comments and settings; backups remain; store and stats are untouched |
 | OpenCode | Removes the generated plugin `$XDG_CONFIG_HOME/opencode/plugins/sutra.js` (default `~/.config/opencode/plugins/sutra.js`), a copied identical native binding, and the SUTRA MCP entry from the OpenCode config when present | Refuses a foreign plugin file; preserves other config; backups remain; store and stats are untouched |
 | OpenClaw | Removes the generated plugin `<config>/plugins/sutra.js` and its load path from `openclaw.json` | Leaves `plugins.allow` alone (it is a permission, not a loader); config backups (`openclaw.json.<digest>.sutra-bak`) remain; store and stats are untouched |
@@ -164,8 +164,10 @@ Delete them explicitly if you want a clean machine:
 
 ```bash
 # Default store and key (HERMES_HOME defaults to ~/.hermes)
-rm -rf "$HERMES_HOME/cache/sutra-store" "$HERMES_HOME/cache/sutra-store.key"
-rm -f "$HERMES_HOME/cache/sutra-stats.jsonl" "$HERMES_HOME"/cache/sutra-stats.jsonl.1
+rm -rf "${HERMES_HOME:-$HOME/.hermes}/cache/sutra-store" \
+       "${HERMES_HOME:-$HOME/.hermes}/cache/sutra-store.key"
+rm -f "${HERMES_HOME:-$HOME/.hermes}/cache/sutra-stats.jsonl" \
+      "${HERMES_HOME:-$HOME/.hermes}/cache/sutra-stats.jsonl.1"
 
 # OpenCode and OpenClaw dedicated store homes (default ~/.sutra)
 rm -rf "${SUTRA_OPENCODE_HOME:-$HOME/.sutra}" "${SUTRA_OPENCLAW_HOME:-$HOME/.sutra}"
