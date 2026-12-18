@@ -236,6 +236,10 @@ def rewrite_body(body: bytes, cfg: Any, retain: Callable[[str], str | None],
                  ledger: Any = None, namespace: str = "") -> tuple[bytes, str | None]:
     """Return the body to forward and, if it changed, the reason it did.
 
+    When ``retain`` exposes ``for_session`` (as ``prompt.host_retainer`` does)
+    it is bound to ``session_id`` for this request; a plain callable is an
+    explicit override and is used unchanged.
+
     Every failure — undecodable JSON, an unexpected top-level shape, a store
     that declines, a policy bug — returns the original bytes. The function is
     total on purpose: a proxy that can turn a working client into a broken one
@@ -249,13 +253,6 @@ def rewrite_body(body: bytes, cfg: Any, retain: Callable[[str], str | None],
         return body, None
     if not isinstance(request, dict):
         return body, None
-    if session_id:
-        bind = getattr(retain, "for_session", None)
-        if callable(bind):
-            try:
-                retain = bind(session_id)
-            except Exception:
-                pass
     model = request.get("model") if isinstance(request.get("model"), str) else ""
     state = None
     scope = _cache_state.config_signature(cfg)
@@ -264,6 +261,10 @@ def rewrite_body(body: bytes, cfg: Any, retain: Callable[[str], str | None],
         state = ledger.request_state(provider, model, session_id, request,
                                      scope=scope, namespace=namespace)
     try:
+        if session_id:
+            bind = getattr(retain, "for_session", None)
+            if callable(bind):
+                retain = bind(session_id)
         if prepare is _prompt.prepare:
             from . import hybrid as _hybrid
 
@@ -515,7 +516,11 @@ def make_server(*, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT,
                 cfg: Any = None, retain: Callable[[str], str | None] | None = None,
                 ledger: Any = None
                 ) -> http.server.HTTPServer:
-    """Build the server without starting it, so a caller can choose the thread."""
+    """Build the server without starting it, so a caller can choose the thread.
+
+    ``retain`` overrides the default session-scoped host retainer; pass a
+    ``prompt.host_retainer`` (or leave it ``None``) for session-owned previews.
+    """
     resolved = cfg or _config.resolve()
     cache_ledger = ledger
     if cache_ledger is None:

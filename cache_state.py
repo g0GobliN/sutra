@@ -596,8 +596,8 @@ class CacheLedger:
     def _purge_expired_locked(self) -> None:
         for key, entry in list(self._entries.items()):
             if self._is_expired_locked(entry):
+                self._clear_entry_locked(entry)
                 self._entries.pop(key, None)
-                self._bytes = max(0, self._bytes - self._entry_bytes(entry))
 
     def _clear_entry_locked(self, entry: CacheEntry) -> None:
         self._bytes = max(0, self._bytes - self._entry_bytes(entry))
