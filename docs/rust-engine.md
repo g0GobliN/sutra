@@ -221,7 +221,7 @@ than faked.
 
 - `scripts/check_native_lockstep.py` fails when the extra pin, a crate's
   `Cargo.toml` version and the release line disagree. It passes against
-  `rust/*-rs` at `0.1.0`; `sutra.__version__` is `0.6.3` and the two are
+  `rust/*-rs` at `0.1.0`; `sutra.__version__` is `0.1.0` and the two are
   aligned at release, which is exactly what the check guards against
   drifting.
 - `scripts/verify_dist.py` asserts the pure `sutra-agent` wheel ships **no**

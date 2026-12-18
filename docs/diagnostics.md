@@ -5,7 +5,7 @@ reading the source and without revealing private paths.
 
 ```console
 $ sutra explain
-sutra 0.6.3 at /opt/sutra/cli.py
+sutra 0.1.0 at /opt/sutra/cli.py
   scanner   rust/parsers-rs    native: parsers.find and _word_in
   wording   rust/language-rs   native: language.compress_text and compress_tool_description
   patch     rust/engine-rs     native: engine._looks_like_patch
