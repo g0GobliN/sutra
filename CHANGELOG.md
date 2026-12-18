@@ -8,6 +8,12 @@
 
 ### Fixed
 
+- OpenCode installs validate an explicit `--config` path and parse the JSONC config before writing the generated plugin. A missing path or malformed JSONC now fails with an accurate error and leaves no plugin behind, and a config write failure rolls back a newly written or updated plugin.
+- DeepSeek Harness uninstall removes SUTRA-owned artifacts (bundle, profile dependency and preset entry) without requiring the `dsh` binary; install warns when the profile has no `cordis.patch.yml` instead of implying the preset was wired, backs up SUTRA-owned files it edits, and rolls back the copied bundle and any partial profile dependency when `dsh plugin add` fails.
+- Codex uninstall removes SUTRA's `[mcp_servers.sutra]` table and subtable from `config.toml` directly when the `codex` binary is absent, preserving comments and unrelated tables instead of exiting 0 with the MCP entry left behind.
+- `sutra setup --dry-run` prints a truthful preview summary (`would configure` or `skipped`) without running a doctor failure report for uninstalled state.
+- `sutra detect` and the default `sutra doctor` list DeepSeek Harness alongside the other automatic clients; detection and install auto-detection agree for Claude Code settings and OpenClaw configs.
+- Docs now describe OpenClaw's actual `before_tool_call`/`after_tool_call`/`message_sending` plugin hooks, keep OpenClaw `plugins.allow` on uninstall, record DSH in the shipped matrix, and describe SUTRA's own backups accurately.
 - README and docs: the dead GitHub Pages benchmark link is replaced with links to `docs/benchmark.md` and `docs/ab-benchmark.md`; current-version examples in the diagnostics, telemetry, rust-engine and versioning docs read `0.1.0` and the current release line is `0.1.x`; the architecture overview drops the retired tagline.
 - `docs/store.md` and `docs/configuration.md` now document the real store defaults (128 MiB total, 32 MiB per entry, 2,000 entries, 168 h TTL), `SUTRA_STORE` instead of `SUTRA_STORE_ENABLED`, and configuration resolution as environment variables with validation fallback to defaults (no application config override); mode precedence is `SUTRA_MODE`, persisted mode file, legacy `SUTRA_SEARCH`, then `balanced`.
 - Dependency wording in the pull request template, README/docs and `scripts/check_github_config.py` now states the single runtime dependency `cryptography>=46` instead of claiming none.

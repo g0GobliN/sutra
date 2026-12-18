@@ -323,3 +323,91 @@ def test_real_codex_round_trip_uses_an_isolated_home(tmp_path, monkeypatch, caps
     assert real.uninstall() == 0
     assert not real.hook_installed()
     assert real.status()["mcp"] == "not configured"
+
+
+def test_uninstall_without_binary_removes_mcp_entry_and_keeps_other_config(
+        isolated, monkeypatch, capsys):
+    import tomllib
+    config = codex.config_path()
+    config.write_text(
+        '# my comment\n'
+        'model = "o4-mini"\n'
+        '\n'
+        '[mcp_servers.other]\n'
+        'command = "/bin/other"\n'
+        'args = ["--flag"]\n'
+        '\n'
+        '[mcp_servers.sutra]\n'
+        'command = "/venv/python"\n'
+        'args = ["-m", "sutra.mcp"]\n'
+        '\n'
+        '[mcp_servers.sutra.env]\n'
+        'SUTRA_RESTORE_UNSCOPED = "1"\n'
+        '\n'
+        '[hooks.state."keep"]\n'
+        'trusted_hash = "sha256:test"\n',
+        encoding="utf-8",
+    )
+    assert codex._install_hook(sys.executable, dry_run=False)[0] == 0
+    monkeypatch.setattr(codex, "binary", lambda: None)
+    monkeypatch.setattr(codex, "_run", lambda *a, **k: (_ for _ in ()).throw(
+        AssertionError("uninstall without the binary must not invoke codex")))
+
+    assert codex.uninstall() == 0
+
+    after = config.read_text(encoding="utf-8")
+    parsed = tomllib.loads(after)
+    assert "sutra" not in parsed.get("mcp_servers", {})
+    assert parsed["mcp_servers"]["other"] == {
+        "command": "/bin/other", "args": ["--flag"]}
+    assert parsed["model"] == "o4-mini"
+    assert parsed["hooks"]["state"]["keep"]["trusted_hash"] == "sha256:test"
+    assert "# my comment" in after
+    assert "SUTRA_RESTORE_UNSCOPED" not in after
+    assert "[mcp_servers.sutra]" not in after
+    assert codex.hook_installed() is False
+    assert list(config.parent.glob("config.toml.bak-*"))
+    assert "removed the sutra MCP entry" in capsys.readouterr().out
+
+
+def test_strip_mcp_text_keeps_similarly_named_keys_and_following_comment():
+    import tomllib
+    source = (
+        '[mcp_servers]\n'
+        'sutra_extra = { command = "/bin/extra" }\n'
+        'sutra = { command = "/venv/python", args = ["-m", "sutra.mcp"] }\n'
+        'other = { command = "/bin/other" }\n'
+        '\n'
+        '[mcp_servers.sutra.env]\n'
+        'SUTRA_RESTORE_UNSCOPED = "1"\n'
+        '\n'
+        '# comment that belongs to the table below\n'
+        '[hooks.state."keep"]\n'
+        'trusted_hash = "sha256:test"\n'
+    )
+    stripped = codex._strip_mcp_text(source)
+    assert stripped is not None
+    parsed = tomllib.loads(stripped)
+    assert "sutra" not in parsed["mcp_servers"]
+    assert parsed["mcp_servers"]["sutra_extra"] == {"command": "/bin/extra"}
+    assert parsed["mcp_servers"]["other"] == {"command": "/bin/other"}
+    assert parsed["hooks"]["state"]["keep"]["trusted_hash"] == "sha256:test"
+    assert ("# comment that belongs to the table below\n"
+            "[hooks.state.\"keep\"]") in stripped
+
+
+def test_strip_mcp_text_removes_top_level_dotted_mcp_keys():
+    import tomllib
+    source = (
+        'model = "o4-mini"\n'
+        'mcp_servers.sutra.command = "/venv/python"\n'
+        'mcp_servers.sutra.args = ["-m", "sutra.mcp"]\n'
+        'mcp_servers.other.command = "/bin/other"\n'
+    )
+    stripped = codex._strip_mcp_text(source)
+    assert stripped is not None
+    parsed = tomllib.loads(stripped)
+    assert parsed == {
+        "model": "o4-mini",
+        "mcp_servers": {"other": {"command": "/bin/other"}},
+    }

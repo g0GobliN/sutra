@@ -10,7 +10,8 @@ The plugin lives beside OpenClaw's config (``<config>/plugins/sutra.js``), so
 it applies to every project that uses that config. A file in that tree is not
 enough: OpenClaw only discovers a config-tree plugin named in
 ``plugins.load.paths`` and only loads one whose id is in ``plugins.allow``, so
-``install`` writes both entries and ``uninstall`` takes them out again. The
+``install`` writes both entries and ``uninstall`` removes the load path while
+leaving the allow entry alone. The
 plugin is CommonJS because OpenClaw loads it with ``require()``, which cannot
 load an ES module that uses top-level await. It uses OpenClaw's plugin contract
 (``ctx.api.on`` hooks and ``ctx.api.registerTool``) rather than a superficial

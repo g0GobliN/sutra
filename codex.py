@@ -416,40 +416,184 @@ def _install_mcp(python: str, *, dry_run: bool) -> int:
     return 0
 
 
+def _toml_header_path(line: str) -> tuple[str, ...] | None:
+    stripped = line.strip()
+    if not stripped.startswith("[") or stripped.startswith("[["):
+        return None
+    try:
+        parsed = tomllib.loads(stripped + "\n")
+    except ValueError:
+        return None
+    keys: list[str] = []
+    node: object = parsed
+    while isinstance(node, dict) and len(node) == 1:
+        key, node = next(iter(node.items()))
+        keys.append(key)
+    return tuple(keys)
+
+
+def _strip_mcp_text(text: str) -> str | None:
+    """Remove ``mcp_servers.sutra`` tables/keys from TOML text, or None.
+
+    The host owns config.toml, so comments and every unrelated table are kept
+    where they are. The caller verifies the result parses and that no other
+    content changed before writing it.
+    """
+    lines = text.splitlines(keepends=True)
+    chunks: list[tuple[tuple[str, ...] | None, list[str]]] = []
+    current_header: tuple[str, ...] | None = None
+    current: list[str] = []
+    for line in lines:
+        header = _toml_header_path(line)
+        if header is not None:
+            if current:
+                chunks.append((current_header, current))
+            current_header, current = header, [line]
+        else:
+            current.append(line)
+    if current:
+        chunks.append((current_header, current))
+
+    out: list[str] = []
+    removed = False
+    for header, chunk in chunks:
+        if header is None:
+            kept: list[str] = []
+            for line in chunk:
+                stripped = line.strip()
+                if not stripped or stripped.startswith("#"):
+                    kept.append(line)
+                    continue
+                key_part = stripped.split("=", 1)[0].strip()
+                pieces = [piece.strip().strip('"').strip("'")
+                          for piece in key_part.split(".")]
+                if pieces[:2] == ["mcp_servers", SERVER_NAME]:
+                    removed = True
+                    continue
+                kept.append(line)
+            out.extend(kept)
+            continue
+        if header[:2] == ("mcp_servers", SERVER_NAME):
+            removed = True
+            tail = len(chunk)
+            comments: list[str] = []
+            while tail > 1:
+                line = chunk[tail - 1]
+                if not line.strip():
+                    tail -= 1
+                    continue
+                if line.lstrip().startswith("#"):
+                    comments.insert(0, line)
+                    tail -= 1
+                    continue
+                break
+            out.extend(comments)
+            continue
+        if header == ("mcp_servers",):
+            kept: list[str] = []
+            for line in chunk[1:]:
+                stripped = line.strip()
+                if not stripped or stripped.startswith("#"):
+                    kept.append(line)
+                    continue
+                key_part = stripped.split("=", 1)[0].strip()
+                pieces = [piece.strip().strip('"').strip("'")
+                          for piece in key_part.split(".")]
+                # `sutra` and dotted keys under it (`sutra.env`, `sutra.other`)
+                # are SUTRA's entry; `sutra_extra` is a different key.
+                if pieces and pieces[0] == SERVER_NAME:
+                    removed = True
+                    continue
+                kept.append(line)
+            out.append(chunk[0])
+            out.extend(kept)
+            continue
+        out.extend(chunk)
+    return "".join(out) if removed else None
+
+
+def _remove_mcp_from_file(path: pathlib.Path, text: str,
+                          document: dict) -> tuple[str | None, str | None]:
+    updated = _strip_mcp_text(text)
+    if updated is None:
+        return None, "no textual [mcp_servers.sutra] section or key was found"
+    try:
+        after = tomllib.loads(updated)
+    except ValueError as exc:
+        return None, f"the edited config would not be valid TOML: {exc}"
+    servers = after.get("mcp_servers")
+    if isinstance(servers, dict) and SERVER_NAME in servers:
+        return None, "the sutra entry could not be removed safely"
+    before_other = {
+        key: value for key, value in document.items() if key != "mcp_servers"
+    }
+    after_other = {
+        key: value for key, value in after.items() if key != "mcp_servers"
+    }
+    if before_other != after_other:
+        return None, "the edit would have changed unrelated config"
+    before_servers = document.get("mcp_servers")
+    after_servers = after.get("mcp_servers")
+    left = ({key: value for key, value in before_servers.items()
+             if key != SERVER_NAME} if isinstance(before_servers, dict) else {})
+    right = after_servers if isinstance(after_servers, dict) else {}
+    if left != right:
+        return None, "the edit would have changed another MCP server"
+    return updated, None
+
+
 def _remove_mcp(*, dry_run: bool) -> int:
-    if binary() is None:
-        print_info("sutra: codex is not installed; nothing to uninstall")
-        return 0
-    if not config_home().is_dir():
-        print_info("sutra: Codex has no sutra MCP entry; nothing to do")
-        return 0
-    if dry_run:
-        entry, error = _config_entry()
-        if error not in (None, "not configured"):
-            print_error(f"could not read Codex MCP config: {error}")
+    path = config_path()
+    text = ""
+    document: dict = {}
+    entry = None
+    if path.is_file():
+        try:
+            text = path.read_text(encoding="utf-8")
+            document = tomllib.loads(text)
+        except (OSError, ValueError) as exc:
+            print_error(f"could not read Codex MCP config: {exc}")
             return 1
-        if entry is None:
+        servers = document.get("mcp_servers")
+        entry = servers.get(SERVER_NAME) if isinstance(servers, dict) else None
+    if dry_run:
+        if not isinstance(entry, dict):
             print_info("sutra: Codex has no sutra MCP entry; nothing to do")
             return 0
         print_info("sutra: dry run, would remove the sutra MCP entry from Codex")
         return 0
-    entries, error = _list()
-    if entries is None:
-        print_error(f"could not read Codex MCP config: {error}")
-        return 1
-    if _entry(entries) is None:
+    if binary() is not None:
+        entries, error = _list()
+        if entries is None:
+            print_error(f"could not read Codex MCP config: {error}")
+            return 1
+        if _entry(entries) is not None:
+            result = _run(["mcp", "remove", SERVER_NAME], timeout=45)
+            if result is not None and result.returncode == 0:
+                print_success("sutra: removed the sutra MCP entry from Codex")
+                return 0
+            detail = ((result.stderr or result.stdout) if result else "codex did not run")
+            if not isinstance(entry, dict):
+                print_error(f"could not remove the Codex MCP entry: "
+                            f"{(detail or '').strip()[-300:]}")
+                return 1
+            print_info(f"sutra: codex mcp remove did not complete "
+                       f"({(detail or '').strip()[-200:]}); editing {path} directly")
+        elif not isinstance(entry, dict):
+            print_info("sutra: Codex has no sutra MCP entry; nothing to do")
+            return 0
+    elif not isinstance(entry, dict):
         print_info("sutra: Codex has no sutra MCP entry; nothing to do")
         return 0
-    if dry_run:
-        print_info("sutra: dry run, would remove the sutra MCP entry from Codex")
-        return 0
-    result = _run(["mcp", "remove", SERVER_NAME], timeout=45)
-    if result is None or result.returncode != 0:
-        detail = ((result.stderr or result.stdout) if result else "codex did not run")
-        print_error(f"could not remove the Codex MCP entry: "
-                    f"{(detail or '').strip()[-300:]}")
+    updated, problem = _remove_mcp_from_file(path, text, document)
+    if updated is None:
+        print_error(f"could not remove the sutra MCP entry from {path}: {problem}. "
+                    f"Remove [mcp_servers.{SERVER_NAME}] and its subtables by hand.")
         return 1
-    print_success("sutra: removed the sutra MCP entry from Codex")
+    from . import installer
+    backup = installer._write(path, updated)
+    print_success(f"sutra: removed the sutra MCP entry from {path}")
+    print_info(f"sutra: backup at {backup}")
     return 0
 
 

@@ -715,3 +715,52 @@ console.log("opencode spoken opt-in ok")
                             env=env)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "opencode spoken opt-in ok" in result.stdout
+
+
+def test_cli_explicit_missing_config_fails_before_writing_the_plugin(
+        tmp_path, capsys):
+    config = tmp_path / "cfg" / "opencode.json"
+    code = cli.main(["install", "--client", "opencode", "--config", str(config)])
+    assert code == 1
+    captured = capsys.readouterr()
+    assert "does not exist" in captured.err
+    assert "installed the OpenCode plugin" not in captured.out
+    assert not config.parent.exists()
+
+
+def test_cli_malformed_config_fails_before_writing_the_plugin(
+        tmp_path, monkeypatch, capsys):
+    config = tmp_path / "opencode" / "opencode.json"
+    config.parent.mkdir(parents=True)
+    original = '{"mcp": {\n'
+    config.write_text(original, encoding="utf-8")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+
+    code = cli.main(["install", "--client", "opencode"])
+
+    assert code == 1
+    assert config.read_text(encoding="utf-8") == original
+    plugin = tmp_path / "opencode" / "plugins" / "sutra.js"
+    assert not plugin.exists()
+    captured = capsys.readouterr()
+    assert "installed the OpenCode plugin" not in captured.out
+    assert "JSONC" in captured.err
+    assert "permissions" not in captured.err
+    assert "read-only" not in captured.err
+
+
+def test_config_write_failure_rolls_back_a_fresh_opencode_plugin(
+        tmp_path, monkeypatch, capsys):
+    import sutra_plugin.installer as installer_module
+    config = tmp_path / "opencode" / "opencode.json"
+    config.parent.mkdir(parents=True)
+    config.write_text('{"theme": "dark"}\n', encoding="utf-8")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(installer_module, "_write",
+                        lambda *args, **kwargs: (_ for _ in ()).throw(
+                            PermissionError("denied")))
+
+    assert cli.main(["install", "--client", "opencode"]) == 1
+    assert config.read_text(encoding="utf-8") == '{"theme": "dark"}\n'
+    plugin = tmp_path / "opencode" / "plugins" / "sutra.js"
+    assert not plugin.exists()

@@ -16,6 +16,7 @@ def empty_clients(tmp_path, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes"))
+    monkeypatch.setenv("DSH_HOME", str(tmp_path / "dsh"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     return tmp_path
 
@@ -37,7 +38,7 @@ def test_unfiltered_doctor_reports_every_supported_client_when_none_are_installe
     assert cli.main(["doctor", "--json"]) == 0
     reports = json.loads(capsys.readouterr().out)
     assert [report["client"] for report in reports] == [
-        "claude", "opencode", "hermes", "codex", "openclaw"]
+        "claude", "opencode", "hermes", "codex", "openclaw", "dsh"]
     assert all(report["status"] == "not-installed" for report in reports)
     assert all(report["automatic"] is False for report in reports)
 

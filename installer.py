@@ -16,7 +16,6 @@ import time
 from .ui import (
     print_step,
     print_summary,
-    format_error,
     print_error,
     print_success,
     print_warning,
@@ -30,7 +29,7 @@ except ImportError:
     import jsonc
 
 __all__ = ["detect_clients", "install", "opencode_config", "opencode_configured",
-           "uninstall"]
+           "preflight", "uninstall"]
 
 # Clients with a verified configuration path. ``hermes`` is native middleware;
 # ``claude`` is the native PostToolUse hook; ``opencode`` gets a generated
@@ -69,7 +68,7 @@ def detect_clients() -> list[str]:
         pass
     try:
         from . import claude_code
-        if claude_code.binary():
+        if claude_code.binary() or claude_code.settings_path().exists():
             found.append("claude")
     except Exception:  # a detection failure must not make install unusable
         pass
@@ -83,8 +82,8 @@ def detect_clients() -> list[str]:
         pass
     try:
         from . import openclaw
-        if (shutil.which("openclaw") or openclaw.configured()
-                or openclaw.config_file().is_file()):
+        if (shutil.which("openclaw") or openclaw.plugin_path().is_file()
+                or openclaw.named_in_config() or openclaw.unreadable_config()):
             found.append("openclaw")
     except Exception:  # a detection failure must not make install unusable
         pass
@@ -144,6 +143,30 @@ def uninstall(path: pathlib.Path, *, dry_run: bool = False) -> int:
     return _apply(path, installing=False, dry_run=dry_run)
 
 
+def _report_config_error(path: pathlib.Path, exc: Exception) -> None:
+    print_error(
+        f"could not edit {path}: {exc}\n"
+        f"  The config is not valid JSON/JSONC. Fix the syntax in {path} and run the command again."
+    )
+
+
+def preflight(path: pathlib.Path, *, installing: bool = True) -> bool:
+    """Read and parse `path` without writing; print an accurate error on failure."""
+    try:
+        with path.open("r", encoding="utf-8", newline="") as handle:
+            text = handle.read()
+    except OSError as exc:
+        print_error(f"could not read {path}: {exc}")
+        return False
+    try:
+        (jsonc.with_entry(text, _python()) if installing
+         else jsonc.without_entry(text))
+    except ValueError as exc:
+        _report_config_error(path, exc)
+        return False
+    return True
+
+
 def _apply(path: pathlib.Path, *, installing: bool, dry_run: bool) -> int:
     if not path.is_file():
         if installing:
@@ -152,19 +175,17 @@ def _apply(path: pathlib.Path, *, installing: bool, dry_run: bool) -> int:
             return 1
         print_warning(f"{path} does not exist; nothing to uninstall")
         return 0
-    with path.open("r", encoding="utf-8", newline="") as handle:
-        text = handle.read()
+    try:
+        with path.open("r", encoding="utf-8", newline="") as handle:
+            text = handle.read()
+    except OSError as exc:
+        print_error(f"could not read {path}: {exc}")
+        return 1
     try:
         updated, changed = (jsonc.with_entry(text, _python()) if installing
                            else jsonc.without_entry(text))
     except ValueError as exc:
-        friendly = format_error(
-            "permission-error",
-            details=str(exc),
-            step1="Run `sutra doctor` to diagnose the issue",
-            step2="Check file permissions and ensure the config is not read-only",
-        )
-        print_error(friendly)
+        _report_config_error(path, exc)
         return 1
     if not changed:
         state = "has" if installing else "has no"

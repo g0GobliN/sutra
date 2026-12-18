@@ -210,12 +210,13 @@ integrated merely because its config file exists:
 | OpenCode | restart OpenCode | remove generated plugin, remove SUTRA MCP entry if present |
 | OpenClaw | restart OpenClaw | remove generated plugin and its `plugins.load.paths` entry; `plugins.allow` is left alone |
 | Codex | start a new Codex session; run `/hooks` once to trust the SUTRA hook | remove the SUTRA hook entry and `codex mcp remove sutra` |
-| DeepSeek Harness | restart DeepSeek Harness once so the bundle loads | `sutra uninstall --client dsh` removes the bundle and its profile attachment |
+| DeepSeek Harness | restart DeepSeek Harness once so the bundle loads | `sutra uninstall --client dsh` removes the bundle, the profile dependency and the preset entry; it works without the `dsh` binary |
 
 All adapters fail open. A missing interpreter, malformed host payload, failed
 subprocess, or timeout leaves the host's original result untouched. The
-installers refuse foreign files and preserve backups; none of them rewrites
-another client's compression logic or duplicates the engine.
+installers refuse foreign files and back up every config, plugin, bundle or
+preset file SUTRA edits itself (host CLI-owned edits remain the host's); none of
+them rewrites another client's compression logic or duplicates the engine.
 
 ## Verification commands
 

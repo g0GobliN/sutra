@@ -23,13 +23,14 @@ import shutil
 import subprocess
 
 CLIENTS = ("hermes", "claude", "opencode", "openclaw", "cursor", "codex",
-           "windsurf")
+           "dsh", "windsurf")
 
 _AUTOMATIC = {
     "hermes": "native tool_execution middleware",
     "claude": "PostToolUse hook (updatedToolOutput) + MCP recovery",
     "opencode": "generated tool.execute.after plugin + sutra_restore",
-    "openclaw": "generated tool.execute.after plugin + sutra_restore",
+    "openclaw": "generated after_tool_call/message_sending plugin + sutra_restore",
+    "dsh": "host bundle (tools/pre-execute, tools/post-execute) + MCP recovery",
 }
 _MCP_ONLY = {
     "cursor": "MCP server; built-in tool output cannot be replaced",
@@ -178,6 +179,20 @@ def _codex_hook() -> bool:
         return False
 
 
+def _dsh_config() -> pathlib.Path | None:
+    try:
+        from . import dsh
+        manifest = dsh.home() / "profiles" / dsh.profile() / "package.json"
+        if manifest.is_file():
+            return manifest
+        bundle = dsh.bundle_dir()
+        if bundle.is_dir():
+            return bundle
+        return None
+    except Exception:
+        return None
+
+
 def _windsurf_config() -> pathlib.Path | None:
     home = _home()
     appdata = pathlib.Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming")
@@ -208,6 +223,8 @@ def _spec(name: str) -> tuple[tuple[str, ...], pathlib.Path | None, str, str]:
         if _codex_hook():
             return (("codex",), _codex_config(), "automatic", _CODEX_HOOK)
         return (("codex",), _codex_config(), "mcp-only", _MCP_ONLY["codex"])
+    if name == "dsh":
+        return (("dsh",), _dsh_config(), "automatic", _AUTOMATIC["dsh"])
     if name == "windsurf":
         return (("windsurf",), _windsurf_config(), "mcp-only",
                 _MCP_ONLY["windsurf"])

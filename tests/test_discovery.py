@@ -32,6 +32,8 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.delenv("SUTRA_OPENCODE_CONFIG", raising=False)
     monkeypatch.delenv("SUTRA_OPENCLAW_CONFIG", raising=False)
     monkeypatch.delenv("SUTRA_OPENCLAW_HOME", raising=False)
+    monkeypatch.delenv("DSH_HOME", raising=False)
+    monkeypatch.delenv("DSH_PROFILE", raising=False)
     monkeypatch.delenv("APPDATA", raising=False)
     monkeypatch.setattr(discovery.shutil, "which", lambda _name: None)
     monkeypatch.setattr(discovery, "_probe_version", lambda _path: ("9.9.9", None))
@@ -259,3 +261,30 @@ def test_detect_never_writes_or_mutates_configuration(isolated, capsys):
     assert after == before
     assert not list(home.rglob("*.bak-*"))
     assert not list(xdg.rglob("*.bak-*"))
+
+
+def test_dsh_profile_config_is_detected_as_automatic(isolated):
+    root, home, _ = isolated
+    manifest = home / ".dsh" / "profiles" / "desktop" / "package.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text('{"dependencies": {}}\n', encoding="utf-8")
+
+    row = discovery.detect(["dsh"])[0]
+    assert row["installed"] is True
+    assert row["tier"] == "automatic"
+    assert row["automatic"] is True
+    assert "post-execute" in row["mechanism"]
+    assert row["config"] == str(manifest)
+    assert row["evidence"] == [f"config {manifest}"]
+
+
+def test_detect_accepts_dsh_on_the_cli(isolated, capsys):
+    assert cli.main(["detect", "--client", "dsh"]) == 0
+    assert "dsh" in capsys.readouterr().out
+
+
+def test_openclaw_mechanism_names_the_hooks_it_registers(isolated):
+    row = discovery.detect(["openclaw"])[0]
+    assert "after_tool_call" in discovery._AUTOMATIC["openclaw"]
+    assert "tool.execute.after" not in discovery._AUTOMATIC["openclaw"]
+    assert row["client"] == "openclaw"

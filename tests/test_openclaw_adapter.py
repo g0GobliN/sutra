@@ -1387,3 +1387,17 @@ def test_doctor_agrees_with_an_install_whose_tree_and_file_differ(tmp_path, monk
     report = openclaw.doctor(node="/nonexistent/node")
     config_check = next(item for item in report["checks"] if item["name"] == "config")
     assert config_check["status"] == "pass"
+
+
+def test_auto_detection_ignores_an_unrelated_openclaw_config(paths, monkeypatch):
+    monkeypatch.setattr(installer.shutil, "which", lambda _name: None)
+    assert "openclaw" not in installer.detect_clients()
+
+
+def test_auto_detection_includes_openclaw_named_in_config_without_a_binary(
+        paths, monkeypatch):
+    root, config_dir, _ = paths
+    monkeypatch.setattr(installer.shutil, "which", lambda _name: None)
+    assert openclaw.install(python="/opt/python", home=root / "home",
+                            config_path=config_dir) == 0
+    assert "openclaw" in installer.detect_clients()

@@ -79,6 +79,9 @@ def test_reinstall_refreshes_an_old_bundle_with_the_restore_env(tmp_path, fake_c
                        cli=cli) == 0
     assert (target / "index.js").read_text(encoding="utf-8") == refreshed
     assert (target / "keep.txt").read_text(encoding="utf-8") == "user file\n"
+    backups = list(home.glob("sutra-host.bak-*"))
+    assert len(backups) == 1
+    assert (backups[0] / "index.js").read_text(encoding="utf-8") == "old bundle content\n"
 
 
 def test_a_dry_run_writes_nothing(tmp_path, fake_cli):
@@ -315,3 +318,127 @@ def test_the_doctor_line_names_what_the_stage_has_saved():
 
     broken = dsh.format_doctor({"error": "boom"})
     assert broken == "dsh: error: boom"
+
+
+def test_uninstall_without_the_host_binary_removes_owned_entries(tmp_path, fake_cli):
+    """Uninstall must not confuse a missing binary with a dry run."""
+
+    home = tmp_path / "dsh"
+    cli, _ = fake_cli
+    patch = _profile_with_preset(tmp_path)
+    manifest = home / "profiles" / "desktop" / "package.json"
+    manifest.write_text(json.dumps({
+        "name": "profile",
+        "dependencies": {"existing-plugin": "0.2.0"},
+    }, indent=2) + "\n", encoding="utf-8")
+    assert dsh.install(python=sys.executable, home_dir=home, cli=cli) == 0
+    package = json.loads(manifest.read_text(encoding="utf-8"))
+    package["dependencies"][dsh.BUNDLE_NAME] = "link:../../sutra-host"
+    manifest.write_text(json.dumps(package, indent=2) + "\n", encoding="utf-8")
+    before_patch = patch.read_bytes()
+    before_manifest = manifest.read_bytes()
+
+    assert dsh.uninstall(home_dir=home, name="desktop", dry_run=True, cli=[]) == 0
+    assert (home / "sutra-host").exists()
+    assert patch.read_bytes() == before_patch
+    assert manifest.read_bytes() == before_manifest
+
+    assert dsh.uninstall(home_dir=home, name="desktop", cli=[]) == 0
+    assert not (home / "sutra-host").exists()
+    assert dsh.BUNDLE_NAME not in patch.read_text(encoding="utf-8")
+    assert json.loads(manifest.read_text(encoding="utf-8"))["dependencies"] == {
+        "existing-plugin": "0.2.0"}
+    assert list(manifest.parent.glob("package.json.bak-*"))
+    assert patch.read_text(encoding="utf-8").count("preset-test") == 1
+
+
+def test_uninstall_with_the_host_binary_removes_dependency_and_keeps_others(
+        tmp_path, fake_cli):
+    home = tmp_path / "dsh"
+    cli, _ = fake_cli
+    patch = _profile_with_preset(tmp_path)
+    manifest = home / "profiles" / "desktop" / "package.json"
+    manifest.write_text(json.dumps({
+        "name": "profile",
+        "dependencies": {"existing-plugin": "0.2.0"},
+    }, indent=2) + "\n", encoding="utf-8")
+    assert dsh.install(python=sys.executable, home_dir=home, cli=cli) == 0
+    package = json.loads(manifest.read_text(encoding="utf-8"))
+    package["dependencies"][dsh.BUNDLE_NAME] = "link:../../sutra-host"
+    manifest.write_text(json.dumps(package, indent=2) + "\n", encoding="utf-8")
+
+    assert dsh.uninstall(home_dir=home, name="desktop", cli=cli) == 0
+
+    assert not (home / "sutra-host").exists()
+    assert json.loads(manifest.read_text(encoding="utf-8"))["dependencies"] == {
+        "existing-plugin": "0.2.0"}
+    assert dsh.BUNDLE_NAME not in patch.read_text(encoding="utf-8")
+
+
+def test_install_warns_when_the_profile_patch_file_is_missing(
+        tmp_path, fake_cli, capsys):
+    home = tmp_path / "dsh"
+    cli, _ = fake_cli
+    manifest = home / "profiles" / "desktop" / "package.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(json.dumps({"dependencies": {}}), encoding="utf-8")
+
+    assert dsh.install(python=sys.executable, home_dir=home,
+                       name="desktop", cli=cli) == 0
+
+    output = capsys.readouterr().out
+    assert "no cordis.patch.yml" in output
+    assert "not added to an agent preset" in output
+    assert "placed the bundle inside" not in output
+    assert not (manifest.parent / "cordis.patch.yml").exists()
+
+
+def test_failed_plugin_add_rolls_back_a_new_bundle(tmp_path, capsys):
+    home = tmp_path / "dsh"
+    failing = [sys.executable, "-c",
+               "import sys; sys.stderr.write('add failed\\n'); sys.exit(1)"]
+
+    assert dsh.install(python=sys.executable, home_dir=home,
+                       name="desktop", cli=failing) == 1
+    assert not (home / "sutra-host").exists()
+    assert list(home.glob("sutra-host.bak-*")) == []
+    assert "dsh plugin add failed" in capsys.readouterr().err
+
+
+def test_failed_plugin_add_restores_a_previous_bundle(tmp_path, capsys):
+    home = tmp_path / "dsh"
+    target = home / "sutra-host"
+    target.mkdir(parents=True)
+    for filename in dsh.BUNDLE_FILES:
+        (target / filename).write_text("old bundle content\n", encoding="utf-8")
+    (target / "keep.txt").write_text("user file\n", encoding="utf-8")
+    failing = [sys.executable, "-c",
+               "import sys; sys.stderr.write('add failed\\n'); sys.exit(1)"]
+
+    assert dsh.install(python=sys.executable, home_dir=home,
+                       name="desktop", cli=failing) == 1
+
+    assert (target / "index.js").read_text(encoding="utf-8") == "old bundle content\n"
+    assert (target / "cordis.patch.yml").read_text(encoding="utf-8") == "old bundle content\n"
+    assert (target / "keep.txt").read_text(encoding="utf-8") == "user file\n"
+    assert list(home.glob("sutra-host.bak-*")) == []
+
+
+def test_failed_plugin_add_keeps_an_unchanged_existing_bundle(tmp_path, fake_cli, capsys):
+    home = tmp_path / "dsh"
+    cli, _ = fake_cli
+    assert dsh.install(python=sys.executable, home_dir=home,
+                       name="desktop", cli=cli) == 0
+    before = {path.name: path.read_bytes()
+              for path in (home / "sutra-host").iterdir()}
+    failing = [sys.executable, "-c",
+               "import sys; sys.stderr.write('add failed\\n'); sys.exit(1)"]
+
+    assert dsh.install(python=sys.executable, home_dir=home,
+                       name="desktop", cli=failing) == 1
+
+    assert (home / "sutra-host").is_dir()
+    after = {path.name: path.read_bytes()
+             for path in (home / "sutra-host").iterdir()}
+    assert after == before
+    assert "dsh plugin add failed" in capsys.readouterr().err

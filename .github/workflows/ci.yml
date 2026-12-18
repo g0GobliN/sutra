@@ -244,7 +244,7 @@ jobs:
           # these CLIs preinstalled; the contract below only tests SUTRA.
           export PATH="/usr/bin:/bin"
           ./venv/bin/sutra detect > "$CLI_OUT/detect.txt"
-          for client in hermes claude opencode openclaw codex; do
+          for client in hermes claude opencode openclaw codex dsh; do
             grep -q "^$client " "$CLI_OUT/detect.txt"
           done
           ./venv/bin/sutra detect --client openclaw --json > "$CLI_OUT/openclaw-before.json"
@@ -257,7 +257,7 @@ jobs:
           ./venv/bin/python - "$CLI_OUT/doctor.json" <<'PY'
           import json, sys
           rows = json.load(open(sys.argv[1], encoding="utf-8"))
-          expected = {"hermes", "claude", "opencode", "codex", "openclaw"}
+          expected = {"hermes", "claude", "opencode", "codex", "openclaw", "dsh"}
           assert {row["client"] for row in rows} == expected, rows
           assert all(row["status"] == "not-installed" for row in rows), rows
           assert all(row["automatic"] is False for row in rows), rows
@@ -279,7 +279,7 @@ jobs:
           assert all(row["automatic"] is False for row in rows), rows
           PY
           before=$(find "$CLI_HOME" -type f -print0 | sort -z | xargs -0 -r sha256sum)
-          for client in claude codex hermes opencode openclaw; do
+          for client in claude codex hermes opencode openclaw dsh; do
             ./venv/bin/sutra install --client "$client" --dry-run > "$CLI_OUT/install-$client.txt"
             grep -q "dry-run summary: $client=" "$CLI_OUT/install-$client.txt"
             ./venv/bin/sutra uninstall --client "$client" --dry-run > "$CLI_OUT/uninstall-$client.txt"
