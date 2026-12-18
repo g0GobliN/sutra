@@ -270,9 +270,9 @@ and the CLI contract, not a live OpenCode model session.
 `<config>/plugins/sutra.js`. The config directory defaults to `~/.openclaw`, can
 be redirected with `SUTRA_OPENCLAW_CONFIG`, and otherwise follows the parent of
 `OPENCLAW_CONFIG_PATH`. That variable names the config file the host reads
-whenever it is set, even when the directory came from `SUTRA_OPENCLAW_CONFIG` or
-from the command line, because only the host knows which file it opens; the
-entry therefore lands where OpenClaw will look for it. That config file is a
+whenever it is set, even when the directory came from `SUTRA_OPENCLAW_CONFIG`,
+because only the host knows which file it opens; the entry therefore lands where
+OpenClaw will look for it. That config file is a
 JSON document SUTRA edits structurally, so the entry is added by rewriting it as
 JSON with two-space indentation: the values and key order survive, hand-written
 whitespace and comments do not, and the file keeps its own permission bits. The
@@ -283,10 +283,10 @@ host. The name carries a digest of the text it holds, so each distinct text is
 kept exactly once: a later rewrite after the host has edited its config adds a
 second copy instead of burying the first. `OPENCLAW_CONFIG_PATH` decides the file
 whether or not a directory is named, because only the host knows which file it
-opens: a directory argument or `SUTRA_OPENCLAW_CONFIG` moves where the plugin
-goes, and the entry still lands in the file the host reads.
-`doctor` reads the same layout, so pass it the same `--config-path` the install
-used; its `config` check names the file it looked at when the entry is missing.
+opens: `SUTRA_OPENCLAW_CONFIG` moves where the plugin goes, and the entry still
+lands in the file the host reads. `doctor` resolves the same layout from the
+same environment variables; its `config` check names the file it looked at when
+the entry is missing.
 Its `entry` check requires the SUTRA marker and then runs the plugin's
 `register()` against a recording context, so a plugin that loads but throws
 while wiring itself up is reported before the host starts. An

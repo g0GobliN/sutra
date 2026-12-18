@@ -85,7 +85,7 @@ the plugin was copied or symlinked into place instead, delete that directory —
 Removal does not delete retained output or its log. To remove those as well:
 
 ```bash
-rm -rf "$HERMES_HOME/cache/sutra-store" "$HERMES_HOME"/cache/sutra-stats.jsonl*
+rm -rf "${HERMES_HOME:-$HOME/.hermes}/cache/sutra-store" "${HERMES_HOME:-$HOME/.hermes}"/cache/sutra-stats.jsonl*
 ```
 
 This permanently deletes every retained original; back up anything you need

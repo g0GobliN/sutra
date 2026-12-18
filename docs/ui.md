@@ -47,12 +47,15 @@ The theme never changes machine-readable or data output:
   text with no ANSI escape sequences and no background colour.
 - **`NO_COLOR` and `TERM=dumb`** disable the theme (on POSIX; a Windows
   console with virtual-terminal processing still supports colour).
-- **JSON mode** — `--json` or `SUTRA_JSON=1` — emits one machine-readable
-  JSON document with no ANSI escapes.
+- **JSON mode** — a command that accepts `--json` emits one machine-readable
+  JSON document with no ANSI escapes. `SUTRA_JSON=1` suppresses themed and
+  human progress output and makes `install`, `uninstall` and `setup` print
+  their JSON result object without `--json`.
 - **Data channels** — `sutra tui` (managed by the dashboard itself),
   `sutra compress`, `sutra restore`, `sutra shorten-results`,
-  `sutra process-result` and `sutra pre-execute` — are never wrapped by the
-  CLI theme session, so restored bytes and JSON on stdout stay exact.
+  `sutra process-result`, `sutra pre-execute` and `sutra optimize-request` —
+  are never wrapped by the CLI theme session, so restored bytes and JSON on
+  stdout stay exact.
 
 Non-TTY output also degrades glyphs to ASCII on legacy console code pages
 (such as cp932 or cp1252) so a summary panel never raises an encoding error.

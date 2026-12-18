@@ -258,7 +258,7 @@ optimization:
   search:
     maximum_effort: true  # legacy SUTRA_SEARCH=aggressive
     passes: 4             # SUTRA_SEARCH_PASSES (legacy paths only)
-    budget_ms: 250        # SUTRA_SEARCH_BUDGET_MS (recorded, not a stop)
+    budget_ms: 50         # SUTRA_SEARCH_BUDGET_MS (recorded, not a stop)
 safety:
   protected_spans: true   # always on; preserve.py has no off switch
   mandatory_context: true # context items marked mandatory are never dropped
