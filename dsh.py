@@ -345,7 +345,8 @@ def install(*, dry_run: bool = False, python: str | None = None,
         failed_detail = f"dsh plugin add failed: {exc}"
     if failed_detail:
         print_error(failed_detail)
-        _rollback_bundle(target, created=created, backup=backup)
+        if created or backup is not None:
+            _rollback_bundle(target, created=created, backup=backup)
         if not had_dependency and _dependency_present(name, home_dir):
             try:
                 _remove_dependency(name, home_dir)
