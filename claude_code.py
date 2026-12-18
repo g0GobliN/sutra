@@ -320,6 +320,49 @@ def _mcp_entry_readonly() -> tuple[dict | None, str]:
     return None, "not configured"
 
 
+def _mcp_entries_on_disk() -> tuple[list[pathlib.Path], str | None]:
+    """Claude config files that hold a SUTRA user-scope MCP entry, read-only."""
+    found: list[pathlib.Path] = []
+    for path in mcp_config_paths():
+        try:
+            if not path.is_file():
+                continue
+            if path.stat().st_size > 8 * 1024 * 1024:
+                return [], f"{path} is too large to inspect safely"
+            document = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            return [], f"{path} is not readable JSON: {exc}"
+        if not isinstance(document, dict):
+            return [], f"{path}'s root is not a JSON object"
+        servers = document.get("mcpServers")
+        if isinstance(servers, dict) and isinstance(servers.get(SERVER_NAME), dict):
+            found.append(path)
+    return found, None
+
+
+def _remove_mcp_entry_from_file(
+        path: pathlib.Path) -> tuple[pathlib.Path | None, bool, str | None]:
+    """Remove only the SUTRA server key from a Claude config, with a backup."""
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return None, False, f"{path} is not readable JSON: {exc}"
+    if not isinstance(document, dict):
+        return None, False, f"{path}'s root is not a JSON object"
+    servers = document.get("mcpServers")
+    if not isinstance(servers, dict) or SERVER_NAME not in servers:
+        return None, False, None
+    del servers[SERVER_NAME]
+    from . import installer
+
+    try:
+        backup = installer._write(
+            path, json.dumps(document, indent=2, ensure_ascii=False) + "\n")
+    except OSError as exc:
+        return None, False, f"could not write {path}: {exc}"
+    return backup, True, None
+
+
 def _entry_has_restore_env(entry: dict) -> bool:
     env = entry.get("env")
     return isinstance(env, dict) and str(env.get("SUTRA_RESTORE_UNSCOPED")) == "1"
@@ -724,8 +767,6 @@ def uninstall(*, python: str | None = None, dry_run: bool = False) -> int:
         print("sutra: dry run, would remove the sutra MCP server if registered")
         return 0
 
-    existing, _ = _mcp_get()
-
     if changed:
         try:
             _write_json(path, document)
@@ -734,15 +775,65 @@ def uninstall(*, python: str | None = None, dry_run: bool = False) -> int:
             print_error(friendly)
             return 1
         print(f"sutra: removed the PostToolUse hook from {path}")
-    if existing:
-        result = _run(["mcp", "remove", SERVER_NAME, "--scope", "user"], timeout=45)
-        if result is None or result.returncode != 0:
+
+    entries, disk_problem = _mcp_entries_on_disk()
+    if binary() is not None:
+        existing, _ = _mcp_get()
+        if existing:
+            result = _run(["mcp", "remove", SERVER_NAME, "--scope", "user"], timeout=45)
             message = (result.stderr or result.stdout or "").strip() if result else ""
-            if "not found" not in message.lower():
-                print(f"sutra: could not remove the MCP server: {message}", file=sys.stderr)
+            if result is not None and result.returncode == 0:
+                print("sutra: removed the sutra MCP server")
+                entries, disk_problem = _mcp_entries_on_disk()
+                if not entries and not disk_problem:
+                    return 0
+            elif "not found" in message.lower():
+                print("sutra: removed the sutra MCP server")
+                entries, disk_problem = _mcp_entries_on_disk()
+                if not entries and not disk_problem:
+                    return 0
+            elif not entries:
+                detail = (f"could not read Claude Code MCP config: {disk_problem}"
+                          if disk_problem else
+                          f"could not remove the MCP server: {message}")
+                print(f"sutra: {detail}", file=sys.stderr)
                 return 1
-        print("sutra: removed the sutra MCP server")
-    return 0
+            else:
+                print(f"sutra: claude mcp remove did not complete "
+                      f"({message[-200:]}); editing the config directly")
+        elif not entries:
+            if disk_problem:
+                print(f"sutra: could not read Claude Code MCP config: {disk_problem}",
+                      file=sys.stderr)
+                return 1
+            print("sutra: Claude Code has no sutra MCP entry; nothing to do")
+            return 0
+    elif not entries:
+        if disk_problem:
+            print(f"sutra: could not read Claude Code MCP config: {disk_problem}",
+                  file=sys.stderr)
+            return 1
+        print("sutra: Claude Code has no sutra MCP entry; nothing to do")
+        return 0
+
+    if disk_problem:
+        print(f"sutra: could not read Claude Code MCP config: {disk_problem}",
+              file=sys.stderr)
+        return 1
+    errors = 0
+    for entry_path in entries:
+        backup, removed, problem = _remove_mcp_entry_from_file(entry_path)
+        if problem:
+            print(f"sutra: could not remove the MCP server from {entry_path}: {problem}",
+                  file=sys.stderr)
+            errors = 1
+            continue
+        if not removed:
+            continue
+        print(f"sutra: removed the sutra MCP server from {entry_path}")
+        if backup:
+            print(f"sutra: backup at {backup}")
+    return 1 if errors else 0
 
 
 def status() -> dict:

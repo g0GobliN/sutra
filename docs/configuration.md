@@ -27,6 +27,8 @@ the process. Defaults are a disk and context commitment, not just tuning knobs.
 | `SUTRA_REUSE_MIN_BYTES` | `4096` | smallest output eligible for exact-duplicate reuse |
 | `SUTRA_MODE` | `balanced` | the only required optimization setting: `off`, `balanced`, `aggressive` or `beast`; also selects the agent policy level (`off`, `balanced`, `aggressive`, `aggressive`); see [modes.md](modes.md) |
 | `SUTRA_MODE_FILE` | `~/.sutra/mode` | file written by `sutra mode`; read when `SUTRA_MODE` is unset |
+| `SUTRA_OPENCODE_CONFIG` | unset; otherwise `$XDG_CONFIG_HOME/opencode/opencode.jsonc`, then `opencode.json`, else `opencode.json` | OpenCode config path used by install, uninstall, detect, status and doctor, including the plugin location under its directory; `--config` takes precedence |
+| `SUTRA_PYTHONPATH` | parent directory of the installed `sutra` package | import path written as `pythonPath` in the generated DeepSeek Harness bundle and profile preset; the bundle passes it as `PYTHONPATH` to its Python subprocess |
 | `SUTRA_SEARCH` | `off` | legacy effort switch, still honored when `SUTRA_MODE` is unset: `off`, `safe`, `balanced` or `aggressive` |
 | `SUTRA_SEARCH_PASSES` | `4` | advanced legacy pass cap for `SUTRA_SEARCH=aggressive` (1-16); modes derive their own pass count |
 | `SUTRA_SEARCH_BUDGET_MS` | `50` | retained for compatibility and validated (1-5000 ms), but no longer a stop condition: the pass cap is the deterministic bound (see below) |
@@ -56,7 +58,17 @@ the process. Defaults are a disk and context commitment, not just tuning knobs.
 | `SUTRA_TELEMETRY` | `0` | enable OpenTelemetry export; see [telemetry.md](telemetry.md) |
 | `SUTRA_TELEMETRY_ENDPOINT` | `http://localhost:4318/v1/metrics` | OTLP HTTP metrics endpoint |
 | `SUTRA_TELEMETRY_SAMPLE_RATE` | `1.0` | trace sampling ratio from `0.0` to `1.0`; metrics are not downsampled, and `0.0` disables both metric recording and spans |
+| `SUTRA_IMPACT` | unset | set to `1` to collect local aggregate impact measurements for `sutra impact`; any other value or unset leaves collection off |
+| `SUTRA_IMPACT_DIR` | `~/.sutra/impact` | directory holding the local Impact aggregate database `impact.db` |
+| `SUTRA_IMPACT_HOSTS` | unset | comma-separated host names allowed to collect beyond Hermes (`codex`, `claude-code`, `mcp`); Hermes needs no entry |
 | `SUTRA_JSON_ITEMS` | retired | ignored; a warning is logged if set |
+
+The `SUTRA_IMPACT*`, `SUTRA_OPENCODE_CONFIG` and `SUTRA_PYTHONPATH` rows are
+read by the impact collector, installer and DeepSeek Harness adapter rather than
+`config.py`. `SUTRA_IMPACT_HOSTS` matches the integration names exactly and is
+only consulted when `SUTRA_IMPACT=1`; all three impact settings are local
+collection controls, and upload requires explicit enrollment with `sutra impact
+enroll` (see [telemetry.md](telemetry.md) and [faq.md](faq.md)).
 
 A `by mode` default is a starting point, not a fixed value: setting any
 `SUTRA_PROMPT_*` variable overrides the default for the mode in force, so an
