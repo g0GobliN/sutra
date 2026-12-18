@@ -92,17 +92,18 @@ class StoreConfig:
 
 ### Configuration Resolution
 
-Configuration is resolved through `config.resolve()`:
+Configuration is resolved on each call through `config.resolve()`:
 
-1. **Environment variables**: `SUTRA_STORE_DIR`, `SUTRA_STORE_ENABLED`, etc.
-2. **Application config**: Priority over environment variables
-3. **Defaults**: Hardcoded defaults when no configuration is provided
+1. **Environment variables**: `SUTRA_STORE_DIR`, `SUTRA_STORE`, `SUTRA_STORE_TTL_HOURS`, `SUTRA_STORE_MAX_BYTES`, `SUTRA_STORE_MAX_ENTRY_BYTES`, `SUTRA_STORE_MAX_ENTRIES` and `SUTRA_STORE_KEY_FILE`.
+2. **Defaults**: hardcoded values when a variable is unset. There is no application configuration file that overrides the environment; a value that fails validation logs one warning per process and falls back to the default.
+
+The unified mode has its own precedence: `SUTRA_MODE`, then the persisted mode file, then legacy `SUTRA_SEARCH`, then `balanced`. Set `SUTRA_MODE=off` or `SUTRA_ENABLED=0` to disable optimization.
 
 ### Default Values
 
 - **TTL**: 7 days (168 hours)
-- **Maximum storage**: 5 GB (5,242,880,000 bytes)
-- **Maximum entry size**: 100 MB (104,857,600 bytes)
+- **Maximum storage**: 128 MiB (134,217,728 bytes)
+- **Maximum entry size**: 32 MiB (33,554,432 bytes)
 - **Maximum entries**: 2,000 entries
 
 ## Entry & Lookup

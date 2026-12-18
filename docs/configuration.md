@@ -264,7 +264,7 @@ safety:
   mandatory_context: true # context items marked mandatory are never dropped
   probability_cutoff: 0   # no probabilistic exclusion at any setting
 cache:
-  local_result: true      # SUTRA_STORE_ENABLED and the SUTRA_STORE_* bounds
+  local_result: true      # SUTRA_STORE and the SUTRA_STORE_* bounds
   tool_result: explicit   # redundancy.py; a host must ask
   provider_prompt: unobservable
 accounting:

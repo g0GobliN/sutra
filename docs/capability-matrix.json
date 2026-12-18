@@ -43,48 +43,48 @@
       "surfaces": {
         "engine": {
           "status": "full",
-          "evidence": "mode_policy.py:141 MODE_POLICIES[\"off\"].passes=0; engine.py:1289 compress -> _compress_impl:1339 skips the search when policy.passes<=0; config.py:544 resolve honors SUTRA_MODE=off",
+          "evidence": "mode_policy.py:262 MODE_POLICIES[\"off\"].passes=0; engine.py:1650 compress -> _compress_impl:1345 skips the search when policy.passes<=0; config.py:564 resolve honors SUTRA_MODE=off",
           "note": "off is an explicit mode source; legacy SUTRA_SEARCH=off also resolves to off (config.py:_resolve_mode)"
         },
         "cli": {
           "status": "full",
-          "evidence": "scripts/sutra-cli.py:108 cmd_compress -> sutra.core.process_text which resolves mode per call (config.py:544); off skips the search layer",
+          "evidence": "scripts/sutra-cli.py:90 cmd_compress -> sutra.core.process_text which resolves mode per call (config.py:564); off skips the search layer",
           "note": "CLI has no mode flag of its own; it inherits the resolved config"
         },
         "mcp": {
           "status": "full",
-          "evidence": "scripts/sutra-mcp-server.py:93 sutra_compress -> sutra.core.process_text; mode resolved by the seam (config.py:544)",
+          "evidence": "scripts/sutra-mcp-server.py:97 sutra_compress -> sutra.core.process_text; mode resolved by the seam (config.py:564)",
           "note": "same seam as CLI"
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:188 tool_execution -> sutra.core.process_result; off mode (passes=0) skips search (mode_policy.py:141)",
+          "evidence": "__init__.py:195 tool_execution -> sutra.core.process_result; off mode (passes=0) skips search (mode_policy.py:262)",
           "note": "SUTRA_MODE read per call via config.resolve()"
         },
         "claude_code": {
           "status": "full",
-          "evidence": "scripts/sutra-claude-code-hook.py:137 -> sutra.core.process_result; off skips search",
+          "evidence": "scripts/sutra-claude-code-hook.py:138 -> sutra.core.process_result; off skips search",
           "note": "hook inherits resolved mode"
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "openclaw_plugin.js:210 compressOnce tries the compatible native binding first (declines off to Python), then :364 compressArgs runs `sutra compress`, which resolves SUTRA_MODE in the seam; :547 after_tool_call",
+          "evidence": "openclaw_plugin.js:354 compressOnce tries the compatible native binding first (declines off to Python), then :508 compressArgs runs `sutra compress`, which resolves SUTRA_MODE in the seam; :691 after_tool_call",
           "note": "same engine answer as every host; the plugin has no mode logic of its own because it delegates to the engine seam"
         },
         "opencode": {
           "status": "partial",
-          "evidence": "opencode_plugin.js:254 compressOnce tries the compatible native binding first (declines off to Python), then `sutra compress` runs; :471 tool.execute.after; seam resolves mode",
+          "evidence": "opencode_plugin.js:400 compressOnce tries the compatible native binding first (declines off to Python), then `sutra compress` runs; :859 tool.execute.after; seam resolves mode",
           "note": "same engine answer as every host; the plugin has no mode logic of its own"
         },
         "codex": {
           "status": "full",
-          "evidence": "scripts/sutra-codex-hook.py:96 -> sutra.core.process_text; off skips search",
+          "evidence": "scripts/sutra-codex-hook.py:97 -> sutra.core.process_text; off skips search",
           "note": "hook inherits resolved mode"
         },
         "dsh": {
           "status": "partial",
-          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338); off mode resolves to passes=0 and the seam keeps the original, so the host receives the engine's off-mode answer (engine.py:1289 compress -> _compress_impl:1339 skips search when passes=0)",
-          "note": "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
+          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:435-485); off mode resolves to passes=0 and the seam keeps the original, so the host receives the engine's off-mode answer (engine.py:1650 compress -> _compress_impl:1345 skips search when passes=0)",
+          "note": "delegates to the CLI seam (dsh_host_index.js:435-485 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
         },
         "napi": {
           "status": "partial",
@@ -101,48 +101,48 @@
       "surfaces": {
         "engine": {
           "status": "full",
-          "evidence": "mode_policy.py:146 balanced passes=2 plans=(format,wording) reuse=safe; engine.py:1289 compress -> _compress_impl:1339 runs the search when policy.passes>0",
+          "evidence": "mode_policy.py:270 balanced passes=2 plans=(format,wording) reuse=safe; engine.py:1650 compress -> _compress_impl:1345 runs the search when policy.passes>0",
           "note": "default mode when nothing is set (mode_policy.py:28 DEFAULT_MODE=balanced; config.py:105 re-exports it)"
         },
         "cli": {
           "status": "full",
-          "evidence": "same seam; mode resolved per call (config.py:544)",
+          "evidence": "same seam; mode resolved per call (config.py:564)",
           "note": ""
         },
         "mcp": {
           "status": "full",
-          "evidence": "same seam (scripts/sutra-mcp-server.py:93)",
+          "evidence": "same seam (scripts/sutra-mcp-server.py:97)",
           "note": ""
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:188 tool_execution -> seam; balanced search runs for text payloads",
+          "evidence": "__init__.py:195 tool_execution -> seam; balanced search runs for text payloads",
           "note": ""
         },
         "claude_code": {
           "status": "full",
-          "evidence": "scripts/sutra-claude-code-hook.py:137 -> seam",
+          "evidence": "scripts/sutra-claude-code-hook.py:138 -> seam",
           "note": ""
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
           "note": "no mode logic in the plugin"
         },
         "opencode": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:400 compressOnce)",
           "note": "no mode logic in the plugin"
         },
         "codex": {
           "status": "full",
-          "evidence": "scripts/sutra-codex-hook.py:96 -> seam",
+          "evidence": "scripts/sutra-codex-hook.py:97 -> seam",
           "note": ""
         },
         "dsh": {
           "status": "partial",
-          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the host receives the engine's balanced-mode answer byte for byte",
-          "note": "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
+          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:435-485), so the host receives the engine's balanced-mode answer byte for byte",
+          "note": "delegates to the CLI seam (dsh_host_index.js:435-485 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
         },
         "napi": {
           "status": "partial",
@@ -159,48 +159,48 @@
       "surfaces": {
         "engine": {
           "status": "full",
-          "evidence": "mode_policy.py:151 aggressive passes=4 combine=True plans=(format,wording,format+wording) reuse=revalidate; engine.py:1289 compress -> _compress_impl:1339 runs search",
+          "evidence": "mode_policy.py:275 aggressive passes=4 combine=True plans=(format,wording,format+wording) reuse=revalidate; engine.py:1650 compress -> _compress_impl:1345 runs search",
           "note": ""
         },
         "cli": {
           "status": "full",
-          "evidence": "same seam (config.py:544)",
+          "evidence": "same seam (config.py:564)",
           "note": ""
         },
         "mcp": {
           "status": "full",
-          "evidence": "same seam (scripts/sutra-mcp-server.py:93)",
+          "evidence": "same seam (scripts/sutra-mcp-server.py:97)",
           "note": ""
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:195 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
           "status": "full",
-          "evidence": "scripts/sutra-claude-code-hook.py:137 -> seam",
+          "evidence": "scripts/sutra-claude-code-hook.py:138 -> seam",
           "note": ""
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
           "note": "no mode logic in the plugin"
         },
         "opencode": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:400 compressOnce)",
           "note": "no mode logic in the plugin"
         },
         "codex": {
           "status": "full",
-          "evidence": "scripts/sutra-codex-hook.py:96 -> seam",
+          "evidence": "scripts/sutra-codex-hook.py:97 -> seam",
           "note": ""
         },
         "dsh": {
           "status": "partial",
-          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338); the engine seam applies aggressive mode (mode_policy.py:151) via _compress_impl (engine.py:1035), so the host receives the engine's answer",
-          "note": "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
+          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:435-485); the engine seam applies aggressive mode (mode_policy.py:275) via _compress_impl (engine.py:1345), so the host receives the engine's answer",
+          "note": "delegates to the CLI seam (dsh_host_index.js:435-485 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
         },
         "napi": {
           "status": "partial",
@@ -217,48 +217,48 @@
       "surfaces": {
         "engine": {
           "status": "full",
-          "evidence": "mode_policy.py:157 beast passes=8 combine=True triple=True plans=(format,wording,format+wording) reuse=revalidate; engine.py:1289 compress -> _compress_impl:1339 runs search",
+          "evidence": "mode_policy.py:281 beast passes=8 combine=True triple=True plans=(format,wording,format+wording) reuse=revalidate; engine.py:1650 compress -> _compress_impl:1345 runs search",
           "note": ""
         },
         "cli": {
           "status": "full",
-          "evidence": "same seam (config.py:544)",
+          "evidence": "same seam (config.py:564)",
           "note": ""
         },
         "mcp": {
           "status": "full",
-          "evidence": "same seam (scripts/sutra-mcp-server.py:93)",
+          "evidence": "same seam (scripts/sutra-mcp-server.py:97)",
           "note": ""
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:195 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
           "status": "full",
-          "evidence": "scripts/sutra-claude-code-hook.py:137 -> seam",
+          "evidence": "scripts/sutra-claude-code-hook.py:138 -> seam",
           "note": ""
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
           "note": "no mode logic in the plugin"
         },
         "opencode": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:400 compressOnce)",
           "note": "no mode logic in the plugin"
         },
         "codex": {
           "status": "full",
-          "evidence": "scripts/sutra-codex-hook.py:96 -> seam",
+          "evidence": "scripts/sutra-codex-hook.py:97 -> seam",
           "note": ""
         },
         "dsh": {
           "status": "partial",
-          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338); the engine seam applies beast mode (mode_policy.py:157), so the host receives the engine's answer",
-          "note": "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
+          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:435-485); the engine seam applies beast mode (mode_policy.py:281), so the host receives the engine's answer",
+          "note": "delegates to the CLI seam (dsh_host_index.js:435-485 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
         },
         "napi": {
           "status": "partial",
@@ -280,43 +280,43 @@
         },
         "cli": {
           "status": "full",
-          "evidence": "same seam; wording runs when mode active and payload is prose (engine.py:1289 compress)",
+          "evidence": "same seam; wording runs when mode active and payload is prose (engine.py:1650 compress)",
           "note": ""
         },
         "mcp": {
           "status": "full",
-          "evidence": "same seam (scripts/sutra-mcp-server.py:93)",
+          "evidence": "same seam (scripts/sutra-mcp-server.py:97)",
           "note": ""
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:188 tool_execution -> seam search",
+          "evidence": "__init__.py:195 tool_execution -> seam search",
           "note": ""
         },
         "claude_code": {
           "status": "full",
-          "evidence": "scripts/sutra-claude-code-hook.py:137 -> seam",
+          "evidence": "scripts/sutra-claude-code-hook.py:138 -> seam",
           "note": ""
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce); wording only when mode active",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce); wording only when mode active",
           "note": "no wording logic in the plugin"
         },
         "opencode": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:400 compressOnce)",
           "note": "no wording logic in the plugin"
         },
         "codex": {
           "status": "full",
-          "evidence": "scripts/sutra-codex-hook.py:96 -> seam",
+          "evidence": "scripts/sutra-codex-hook.py:97 -> seam",
           "note": ""
         },
         "dsh": {
           "status": "partial",
-          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), which runs the engine's full search including wording (orchestrator.py:235 _wording_strategy, registered at :218); the host receives the engine's wording answer",
-          "note": "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
+          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:435-485), which runs the engine's full search including wording (orchestrator.py:179 _wording_strategy, registered at :218); the host receives the engine's wording answer",
+          "note": "delegates to the CLI seam (dsh_host_index.js:435-485 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
         },
         "napi": {
           "status": "partial",
@@ -333,7 +333,7 @@
       "surfaces": {
         "engine": {
           "status": "missing",
-          "evidence": "core.py:353 process_text compresses results; it never skips a call. Ponytail is decided by orchestrator.py:619 decide_execution (redundancy.py:224 classify) and executed only where a host has a pre-dispatch frame.",
+          "evidence": "core.py:358 process_text compresses results; it never skips a call. Ponytail is decided by orchestrator.py:563 decide_execution (redundancy.py:224 classify) and executed only where a host has a pre-dispatch frame.",
           "note": "no pre-dispatch frame in the engine"
         },
         "cli": {
@@ -348,7 +348,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:188 tool_execution calls replay.store.lookup BEFORE next_call (replay.py:259) and returns the stored value on a hit; orchestrator.py:619 decide_execution / redundancy.py:224 classify gate SAFE_TO_REUSE/REQUIRES_REVALIDATION",
+          "evidence": "__init__.py:195 tool_execution calls replay.store.lookup BEFORE next_call (replay.py:259) and returns the stored value on a hit; orchestrator.py:563 decide_execution / redundancy.py:224 classify gate SAFE_TO_REUSE/REQUIRES_REVALIDATION",
           "note": "Hermes tool_execution is the only shipped pre-dispatch frame (integrations.md)"
         },
         "claude_code": {
@@ -358,7 +358,7 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "openclaw_plugin.js:533 before_tool_call runs `pre-execute` and blockFor can deny an exact recorded read repeat (openclaw_plugin.js:533-545)",
+          "evidence": "openclaw_plugin.js:677 before_tool_call runs `pre-execute` and blockFor can deny an exact recorded read repeat (openclaw_plugin.js:677-689)",
           "note": "only exact recorded read repeats are blocked; not the full redundancy classification, and OpenClaw 2026.11.6 invocation of the hook is unverified (integrations.md)"
         },
         "opencode": {
@@ -373,7 +373,7 @@
         },
         "dsh": {
           "status": "partial",
-          "evidence": "dsh_host_index.js tools/pre-execute runs `python -m sutra pre-execute` (cli.py:1306 _pre_execute) and returns {kind:\"deny\"} quoting the recovery id (dsh_host_index.js:258-280)",
+          "evidence": "dsh_host_index.js tools/pre-execute runs `python -m sutra pre-execute` (cli.py:1663 _pre_execute) and returns {kind:\"deny\"} quoting the recovery id (dsh_host_index.js:258-280)",
           "note": "host runs pre-execute waterfall in JS; delegates classification to `python -m sutra pre-execute`"
         },
         "napi": {
@@ -396,43 +396,43 @@
         },
         "cli": {
           "status": "full",
-          "evidence": "same seam; search candidates validated before applied (engine.py:1289)",
+          "evidence": "same seam; search candidates validated before applied (engine.py:1650)",
           "note": ""
         },
         "mcp": {
           "status": "full",
-          "evidence": "same seam (scripts/sutra-mcp-server.py:93)",
+          "evidence": "same seam (scripts/sutra-mcp-server.py:97)",
           "note": ""
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:188 tool_execution -> seam; request_middleware preserves recovery ids (__init__.py:229)",
+          "evidence": "__init__.py:195 tool_execution -> seam; request_middleware preserves recovery ids (__init__.py:229)",
           "note": ""
         },
         "claude_code": {
           "status": "full",
-          "evidence": "scripts/sutra-claude-code-hook.py:137 -> seam validation",
+          "evidence": "scripts/sutra-claude-code-hook.py:138 -> seam validation",
           "note": ""
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates validation to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)",
+          "evidence": "delegates validation to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
           "note": "plugin does not re-validate spans itself"
         },
         "opencode": {
           "status": "partial",
-          "evidence": "delegates validation to `sutra compress` seam (opencode_plugin.js:254 compressOnce)",
+          "evidence": "delegates validation to `sutra compress` seam (opencode_plugin.js:400 compressOnce)",
           "note": "plugin does not re-validate spans itself"
         },
         "codex": {
           "status": "full",
-          "evidence": "scripts/sutra-codex-hook.py:96 -> seam validation",
+          "evidence": "scripts/sutra-codex-hook.py:97 -> seam validation",
           "note": ""
         },
         "dsh": {
           "status": "partial",
-          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam runs preserve.preservation_ok (preserve.py:268) on every candidate and the host receives the SPC-checked answer",
-          "note": "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
+          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:435-485), so the engine seam runs preserve.preservation_ok (preserve.py:268) on every candidate and the host receives the SPC-checked answer",
+          "note": "delegates to the CLI seam (dsh_host_index.js:435-485 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
         },
         "napi": {
           "status": "partial",
@@ -449,48 +449,48 @@
       "surfaces": {
         "engine": {
           "status": "full",
-          "evidence": "scoring.py:138 net_benefit; orchestrator.py:459 search_overhead and :475 benefit = net_benefit(fraction, overhead); plan rejected when benefit<=0",
+          "evidence": "scoring.py:138 net_benefit; orchestrator.py:385 search_overhead and :475 benefit = net_benefit(fraction, overhead); plan rejected when benefit<=0",
           "note": ""
         },
         "cli": {
           "status": "full",
-          "evidence": "same seam (engine.py:1289)",
+          "evidence": "same seam (engine.py:1650)",
           "note": ""
         },
         "mcp": {
           "status": "full",
-          "evidence": "same seam (scripts/sutra-mcp-server.py:93)",
+          "evidence": "same seam (scripts/sutra-mcp-server.py:97)",
           "note": ""
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:195 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
           "status": "full",
-          "evidence": "scripts/sutra-claude-code-hook.py:137 -> seam",
+          "evidence": "scripts/sutra-claude-code-hook.py:138 -> seam",
           "note": ""
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
           "note": "no SROF logic in the plugin"
         },
         "opencode": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:400 compressOnce)",
           "note": "no SROF logic in the plugin"
         },
         "codex": {
           "status": "full",
-          "evidence": "scripts/sutra-codex-hook.py:96 -> seam",
+          "evidence": "scripts/sutra-codex-hook.py:97 -> seam",
           "note": ""
         },
         "dsh": {
           "status": "partial",
-          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam applies SROF (scoring.py:138) and rejects any plan without positive net benefit",
-          "note": "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
+          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:435-485), so the engine seam applies SROF (scoring.py:138) and rejects any plan without positive net benefit",
+          "note": "delegates to the CLI seam (dsh_host_index.js:435-485 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
         },
         "napi": {
           "status": "missing",
@@ -512,43 +512,43 @@
         },
         "cli": {
           "status": "full",
-          "evidence": "same seam (engine.py:1289)",
+          "evidence": "same seam (engine.py:1650)",
           "note": ""
         },
         "mcp": {
           "status": "full",
-          "evidence": "same seam (scripts/sutra-mcp-server.py:93)",
+          "evidence": "same seam (scripts/sutra-mcp-server.py:97)",
           "note": ""
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:195 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
           "status": "full",
-          "evidence": "scripts/sutra-claude-code-hook.py:137 -> seam",
+          "evidence": "scripts/sutra-claude-code-hook.py:138 -> seam",
           "note": ""
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
           "note": "no SEOF logic in the plugin"
         },
         "opencode": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:400 compressOnce)",
           "note": "no SEOF logic in the plugin"
         },
         "codex": {
           "status": "full",
-          "evidence": "scripts/sutra-codex-hook.py:96 -> seam",
+          "evidence": "scripts/sutra-codex-hook.py:97 -> seam",
           "note": ""
         },
         "dsh": {
           "status": "partial",
-          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam applies SEOF (scoring.py:143)",
-          "note": "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
+          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:435-485), so the engine seam applies SEOF (scoring.py:143)",
+          "note": "delegates to the CLI seam (dsh_host_index.js:435-485 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
         },
         "napi": {
           "status": "missing",
@@ -565,48 +565,48 @@
       "surfaces": {
         "engine": {
           "status": "full",
-          "evidence": "scoring.py:167 sace_select; orchestrator.py:475 _decide calls sace_select and records the chosen plan",
+          "evidence": "scoring.py:167 sace_select; orchestrator.py:401 _decide calls sace_select and records the chosen plan",
           "note": ""
         },
         "cli": {
           "status": "full",
-          "evidence": "same seam (engine.py:1289)",
+          "evidence": "same seam (engine.py:1650)",
           "note": ""
         },
         "mcp": {
           "status": "full",
-          "evidence": "same seam (scripts/sutra-mcp-server.py:93)",
+          "evidence": "same seam (scripts/sutra-mcp-server.py:97)",
           "note": ""
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:195 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
           "status": "full",
-          "evidence": "scripts/sutra-claude-code-hook.py:137 -> seam",
+          "evidence": "scripts/sutra-claude-code-hook.py:138 -> seam",
           "note": ""
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
           "note": "no SACE logic in the plugin"
         },
         "opencode": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:400 compressOnce)",
           "note": "no SACE logic in the plugin"
         },
         "codex": {
           "status": "full",
-          "evidence": "scripts/sutra-codex-hook.py:96 -> seam",
+          "evidence": "scripts/sutra-codex-hook.py:97 -> seam",
           "note": ""
         },
         "dsh": {
           "status": "partial",
-          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam applies SACE (scoring.py:167) to pick the cheapest admissible candidate",
-          "note": "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
+          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:435-485), so the engine seam applies SACE (scoring.py:167) to pick the cheapest admissible candidate",
+          "note": "delegates to the CLI seam (dsh_host_index.js:435-485 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
         },
         "napi": {
           "status": "missing",
@@ -623,48 +623,48 @@
       "surfaces": {
         "engine": {
           "status": "full",
-          "evidence": "scoring.py:157 priority; orchestrator.py:378 _ordered_plans sorts by priority with deterministic name tie-break",
+          "evidence": "scoring.py:157 priority; orchestrator.py:322 _ordered_plans sorts by priority with deterministic name tie-break",
           "note": ""
         },
         "cli": {
           "status": "full",
-          "evidence": "same seam (engine.py:1289)",
+          "evidence": "same seam (engine.py:1650)",
           "note": ""
         },
         "mcp": {
           "status": "full",
-          "evidence": "same seam (scripts/sutra-mcp-server.py:93)",
+          "evidence": "same seam (scripts/sutra-mcp-server.py:97)",
           "note": ""
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:195 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
           "status": "full",
-          "evidence": "scripts/sutra-claude-code-hook.py:137 -> seam",
+          "evidence": "scripts/sutra-claude-code-hook.py:138 -> seam",
           "note": ""
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
           "note": "no SMESP logic in the plugin"
         },
         "opencode": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:400 compressOnce)",
           "note": "no SMESP logic in the plugin"
         },
         "codex": {
           "status": "full",
-          "evidence": "scripts/sutra-codex-hook.py:96 -> seam",
+          "evidence": "scripts/sutra-codex-hook.py:97 -> seam",
           "note": ""
         },
         "dsh": {
           "status": "partial",
-          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam applies SMESP (scoring.py:157) to order plans",
-          "note": "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
+          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:435-485), so the engine seam applies SMESP (scoring.py:157) to order plans",
+          "note": "delegates to the CLI seam (dsh_host_index.js:435-485 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
         },
         "napi": {
           "status": "missing",
@@ -681,48 +681,48 @@
       "surfaces": {
         "engine": {
           "status": "full",
-          "evidence": "optimize.py:319 _search_chains enumerates pairs/triples; optimize.py:37 PAIR_MAX_BYTES=256KiB, :39 TRIPLE_MAX_BYTES=64KiB; mode_policy.py:141-163 MODE_POLICIES sets combine/triple by mode",
+          "evidence": "optimize.py:319 _search_chains enumerates pairs/triples; optimize.py:37 PAIR_MAX_BYTES=256KiB, :39 TRIPLE_MAX_BYTES=64KiB; mode_policy.py:261-286 MODE_POLICIES sets combine/triple by mode",
           "note": ""
         },
         "cli": {
           "status": "full",
-          "evidence": "same seam (engine.py:1289)",
+          "evidence": "same seam (engine.py:1650)",
           "note": ""
         },
         "mcp": {
           "status": "full",
-          "evidence": "same seam (scripts/sutra-mcp-server.py:93)",
+          "evidence": "same seam (scripts/sutra-mcp-server.py:97)",
           "note": ""
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:195 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
           "status": "full",
-          "evidence": "scripts/sutra-claude-code-hook.py:137 -> seam",
+          "evidence": "scripts/sutra-claude-code-hook.py:138 -> seam",
           "note": ""
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
           "note": "no combination logic in the plugin"
         },
         "opencode": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:400 compressOnce)",
           "note": "no combination logic in the plugin"
         },
         "codex": {
           "status": "full",
-          "evidence": "scripts/sutra-codex-hook.py:96 -> seam",
+          "evidence": "scripts/sutra-codex-hook.py:97 -> seam",
           "note": ""
         },
         "dsh": {
           "status": "partial",
-          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam runs combined pair/triple search (optimize.py:602 _search_chains)",
-          "note": "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
+          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:435-485), so the engine seam runs combined pair/triple search (optimize.py:602 _search_chains)",
+          "note": "delegates to the CLI seam (dsh_host_index.js:435-485 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
         },
         "napi": {
           "status": "missing",
@@ -744,43 +744,43 @@
         },
         "cli": {
           "status": "full",
-          "evidence": "same seam (engine.py:1289)",
+          "evidence": "same seam (engine.py:1650)",
           "note": ""
         },
         "mcp": {
           "status": "full",
-          "evidence": "same seam (scripts/sutra-mcp-server.py:93)",
+          "evidence": "same seam (scripts/sutra-mcp-server.py:97)",
           "note": ""
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:195 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
           "status": "full",
-          "evidence": "scripts/sutra-claude-code-hook.py:137 -> seam",
+          "evidence": "scripts/sutra-claude-code-hook.py:138 -> seam",
           "note": ""
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
           "note": "plugin does not classify"
         },
         "opencode": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:400 compressOnce)",
           "note": "plugin does not classify"
         },
         "codex": {
           "status": "full",
-          "evidence": "scripts/sutra-codex-hook.py:96 -> seam",
+          "evidence": "scripts/sutra-codex-hook.py:97 -> seam",
           "note": ""
         },
         "dsh": {
           "status": "partial",
-          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam classifies (engine.py:404 classify) and routes each kind to its rule",
-          "note": "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
+          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:435-485), so the engine seam classifies (engine.py:404 classify) and routes each kind to its rule",
+          "note": "delegates to the CLI seam (dsh_host_index.js:435-485 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
         },
         "napi": {
           "status": "partial",
@@ -802,43 +802,43 @@
         },
         "cli": {
           "status": "full",
-          "evidence": "same seam (engine.py:1289)",
+          "evidence": "same seam (engine.py:1650)",
           "note": ""
         },
         "mcp": {
           "status": "full",
-          "evidence": "same seam (scripts/sutra-mcp-server.py:93)",
+          "evidence": "same seam (scripts/sutra-mcp-server.py:97)",
           "note": ""
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:195 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
           "status": "full",
-          "evidence": "scripts/sutra-claude-code-hook.py:137 -> seam",
+          "evidence": "scripts/sutra-claude-code-hook.py:138 -> seam",
           "note": ""
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
           "note": "plugin does not detect parsers"
         },
         "opencode": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:400 compressOnce)",
           "note": "plugin does not detect parsers"
         },
         "codex": {
           "status": "full",
-          "evidence": "scripts/sutra-codex-hook.py:96 -> seam",
+          "evidence": "scripts/sutra-codex-hook.py:97 -> seam",
           "note": ""
         },
         "dsh": {
           "status": "partial",
-          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam runs the 30 parsers (parsers.py PARSER_REGISTRY, engine.py Parser.compress)",
-          "note": "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
+          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:435-485), so the engine seam runs the 30 parsers (parsers.py PARSER_REGISTRY, engine.py Parser.compress)",
+          "note": "delegates to the CLI seam (dsh_host_index.js:435-485 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
         },
         "napi": {
           "status": "partial",
@@ -860,43 +860,43 @@
         },
         "cli": {
           "status": "full",
-          "evidence": "same seam (engine.py:1289)",
+          "evidence": "same seam (engine.py:1650)",
           "note": ""
         },
         "mcp": {
           "status": "full",
-          "evidence": "same seam (scripts/sutra-mcp-server.py:93)",
+          "evidence": "same seam (scripts/sutra-mcp-server.py:97)",
           "note": ""
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:195 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
           "status": "full",
-          "evidence": "scripts/sutra-claude-code-hook.py:137 -> seam",
+          "evidence": "scripts/sutra-claude-code-hook.py:138 -> seam",
           "note": ""
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
           "note": "plugin does not strip ANSI itself"
         },
         "opencode": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:400 compressOnce)",
           "note": "plugin does not strip ANSI itself"
         },
         "codex": {
           "status": "full",
-          "evidence": "scripts/sutra-codex-hook.py:96 -> seam",
+          "evidence": "scripts/sutra-codex-hook.py:97 -> seam",
           "note": ""
         },
         "dsh": {
           "status": "partial",
-          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam strips ANSI (engine.py:200 strip_ansi) before classification/elision; the host receives the engine's ANSI-cleaned answer",
-          "note": "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
+          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:435-485), so the engine seam strips ANSI (engine.py:200 strip_ansi) before classification/elision; the host receives the engine's ANSI-cleaned answer",
+          "note": "delegates to the CLI seam (dsh_host_index.js:435-485 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
         },
         "napi": {
           "status": "full",
@@ -918,43 +918,43 @@
         },
         "cli": {
           "status": "full",
-          "evidence": "same seam (engine.py:1289)",
+          "evidence": "same seam (engine.py:1650)",
           "note": ""
         },
         "mcp": {
           "status": "full",
-          "evidence": "same seam (scripts/sutra-mcp-server.py:93)",
+          "evidence": "same seam (scripts/sutra-mcp-server.py:97)",
           "note": ""
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:195 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
           "status": "full",
-          "evidence": "scripts/sutra-claude-code-hook.py:137 -> seam",
+          "evidence": "scripts/sutra-claude-code-hook.py:138 -> seam",
           "note": ""
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
           "note": "plugin does not dedupe itself"
         },
         "opencode": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:400 compressOnce)",
           "note": "plugin does not dedupe itself"
         },
         "codex": {
           "status": "full",
-          "evidence": "scripts/sutra-codex-hook.py:96 -> seam",
+          "evidence": "scripts/sutra-codex-hook.py:97 -> seam",
           "note": ""
         },
         "dsh": {
           "status": "partial",
-          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam collapses repeats (engine.py:582 collapse_repeats) with a recoverable marker; the host receives the engine's deduped answer",
-          "note": "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
+          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:435-485), so the engine seam collapses repeats (engine.py:582 collapse_repeats) with a recoverable marker; the host receives the engine's deduped answer",
+          "note": "delegates to the CLI seam (dsh_host_index.js:435-485 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
         },
         "napi": {
           "status": "full",
@@ -976,43 +976,43 @@
         },
         "cli": {
           "status": "full",
-          "evidence": "same seam (engine.py:1289)",
+          "evidence": "same seam (engine.py:1650)",
           "note": ""
         },
         "mcp": {
           "status": "full",
-          "evidence": "same seam (scripts/sutra-mcp-server.py:93)",
+          "evidence": "same seam (scripts/sutra-mcp-server.py:97)",
           "note": ""
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:188 tool_execution -> seam; markers quoted so Hermes Tool Search can restore",
+          "evidence": "__init__.py:195 tool_execution -> seam; markers quoted so Hermes Tool Search can restore",
           "note": ""
         },
         "claude_code": {
           "status": "full",
-          "evidence": "scripts/sutra-claude-code-hook.py:137 -> seam",
+          "evidence": "scripts/sutra-claude-code-hook.py:138 -> seam",
           "note": ""
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
           "note": "plugin does not elide itself"
         },
         "opencode": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:400 compressOnce)",
           "note": "plugin does not elide itself"
         },
         "codex": {
           "status": "full",
-          "evidence": "scripts/sutra-codex-hook.py:96 -> seam",
+          "evidence": "scripts/sutra-codex-hook.py:97 -> seam",
           "note": ""
         },
         "dsh": {
           "status": "partial",
-          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam performs head/tail elision (engine.py:1035 _compress_impl) and quotes a recovery id; the host receives the engine's answer",
-          "note": "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
+          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:435-485), so the engine seam performs head/tail elision (engine.py:1345 _compress_impl) and quotes a recovery id; the host receives the engine's answer",
+          "note": "delegates to the CLI seam (dsh_host_index.js:435-485 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
         },
         "napi": {
           "status": "partial",
@@ -1034,43 +1034,43 @@
         },
         "cli": {
           "status": "full",
-          "evidence": "same seam (engine.py:1289)",
+          "evidence": "same seam (engine.py:1650)",
           "note": ""
         },
         "mcp": {
           "status": "full",
-          "evidence": "same seam (scripts/sutra-mcp-server.py:93)",
+          "evidence": "same seam (scripts/sutra-mcp-server.py:97)",
           "note": ""
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:195 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
           "status": "full",
-          "evidence": "scripts/sutra-claude-code-hook.py:137 -> seam",
+          "evidence": "scripts/sutra-claude-code-hook.py:138 -> seam",
           "note": ""
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
           "note": "plugin does not handle JSON itself"
         },
         "opencode": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:400 compressOnce)",
           "note": "plugin does not handle JSON itself"
         },
         "codex": {
           "status": "full",
-          "evidence": "scripts/sutra-codex-hook.py:96 -> seam",
+          "evidence": "scripts/sutra-codex-hook.py:97 -> seam",
           "note": ""
         },
         "dsh": {
           "status": "partial",
-          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam handles JSON (engine.py:1084-1129); the host receives the engine's JSON answer",
-          "note": "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
+          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:435-485), so the engine seam handles JSON (engine.py:1084-1129); the host receives the engine's JSON answer",
+          "note": "delegates to the CLI seam (dsh_host_index.js:435-485 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
         },
         "napi": {
           "status": "partial",
@@ -1092,43 +1092,43 @@
         },
         "cli": {
           "status": "full",
-          "evidence": "same seam (engine.py:1289)",
+          "evidence": "same seam (engine.py:1650)",
           "note": ""
         },
         "mcp": {
           "status": "full",
-          "evidence": "same seam (scripts/sutra-mcp-server.py:93)",
+          "evidence": "same seam (scripts/sutra-mcp-server.py:97)",
           "note": ""
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:195 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
           "status": "full",
-          "evidence": "scripts/sutra-claude-code-hook.py:137 -> seam",
+          "evidence": "scripts/sutra-claude-code-hook.py:138 -> seam",
           "note": ""
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
           "note": "plugin does not special-case tracebacks"
         },
         "opencode": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:400 compressOnce)",
           "note": "plugin does not special-case tracebacks"
         },
         "codex": {
           "status": "full",
-          "evidence": "scripts/sutra-codex-hook.py:96 -> seam",
+          "evidence": "scripts/sutra-codex-hook.py:97 -> seam",
           "note": ""
         },
         "dsh": {
           "status": "partial",
-          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam handles tracebacks (engine.py:1035 _compress_impl); the host receives the engine's traceback answer",
-          "note": "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
+          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:435-485), so the engine seam handles tracebacks (engine.py:1345 _compress_impl); the host receives the engine's traceback answer",
+          "note": "delegates to the CLI seam (dsh_host_index.js:435-485 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
         },
         "napi": {
           "status": "partial",
@@ -1150,43 +1150,43 @@
         },
         "cli": {
           "status": "full",
-          "evidence": "same seam (engine.py:1289)",
+          "evidence": "same seam (engine.py:1650)",
           "note": ""
         },
         "mcp": {
           "status": "full",
-          "evidence": "same seam (scripts/sutra-mcp-server.py:93)",
+          "evidence": "same seam (scripts/sutra-mcp-server.py:97)",
           "note": ""
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:188 tool_execution -> seam; Hermes read_file N| prefixes handled by _LINE_NUMBER_PREFIX_RE (engine.py:264)",
+          "evidence": "__init__.py:195 tool_execution -> seam; Hermes read_file N| prefixes handled by _LINE_NUMBER_PREFIX_RE (engine.py:264)",
           "note": ""
         },
         "claude_code": {
           "status": "full",
-          "evidence": "scripts/sutra-claude-code-hook.py:137 -> seam",
+          "evidence": "scripts/sutra-claude-code-hook.py:138 -> seam",
           "note": ""
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
           "note": "plugin does not detect diffs itself"
         },
         "opencode": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:400 compressOnce)",
           "note": "plugin does not detect diffs itself"
         },
         "codex": {
           "status": "full",
-          "evidence": "scripts/sutra-codex-hook.py:96 -> seam",
+          "evidence": "scripts/sutra-codex-hook.py:97 -> seam",
           "note": ""
         },
         "dsh": {
           "status": "partial",
-          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam protects diffs (engine.py:1081-1082 diff-kept); the host receives the diff byte-identical",
-          "note": "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
+          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:435-485), so the engine seam protects diffs (engine.py:1081-1082 diff-kept); the host receives the diff byte-identical",
+          "note": "delegates to the CLI seam (dsh_host_index.js:435-485 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
         },
         "napi": {
           "status": "full",
@@ -1208,43 +1208,43 @@
         },
         "cli": {
           "status": "full",
-          "evidence": "same seam (engine.py:1289)",
+          "evidence": "same seam (engine.py:1650)",
           "note": ""
         },
         "mcp": {
           "status": "full",
-          "evidence": "same seam (scripts/sutra-mcp-server.py:93)",
+          "evidence": "same seam (scripts/sutra-mcp-server.py:97)",
           "note": ""
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:195 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
           "status": "full",
-          "evidence": "scripts/sutra-claude-code-hook.py:137 -> seam",
+          "evidence": "scripts/sutra-claude-code-hook.py:138 -> seam",
           "note": ""
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
           "note": "plugin does not detect patches itself"
         },
         "opencode": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:400 compressOnce)",
           "note": "plugin does not detect patches itself"
         },
         "codex": {
           "status": "full",
-          "evidence": "scripts/sutra-codex-hook.py:96 -> seam",
+          "evidence": "scripts/sutra-codex-hook.py:97 -> seam",
           "note": ""
         },
         "dsh": {
           "status": "partial",
-          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam runs `_looks_like_patch` (engine.py:256 _looks_like_patch) and protects detected patches",
-          "note": "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
+          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:435-485), so the engine seam runs `_looks_like_patch` (engine.py:256 _looks_like_patch) and protects detected patches",
+          "note": "delegates to the CLI seam (dsh_host_index.js:435-485 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
         },
         "napi": {
           "status": "full",
@@ -1266,43 +1266,43 @@
         },
         "cli": {
           "status": "full",
-          "evidence": "same seam (engine.py:1289 -> orchestrator search)",
+          "evidence": "same seam (engine.py:1650 -> orchestrator search)",
           "note": ""
         },
         "mcp": {
           "status": "full",
-          "evidence": "same seam (scripts/sutra-mcp-server.py:93)",
+          "evidence": "same seam (scripts/sutra-mcp-server.py:97)",
           "note": ""
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:188 tool_execution -> seam",
+          "evidence": "__init__.py:195 tool_execution -> seam",
           "note": ""
         },
         "claude_code": {
           "status": "full",
-          "evidence": "scripts/sutra-claude-code-hook.py:137 -> seam",
+          "evidence": "scripts/sutra-claude-code-hook.py:138 -> seam",
           "note": ""
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
           "note": "plugin does not run preservation_ok itself"
         },
         "opencode": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:400 compressOnce)",
           "note": "plugin does not run preservation_ok itself"
         },
         "codex": {
           "status": "full",
-          "evidence": "scripts/sutra-codex-hook.py:96 -> seam",
+          "evidence": "scripts/sutra-codex-hook.py:97 -> seam",
           "note": ""
         },
         "dsh": {
           "status": "partial",
-          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam runs preserve.preservation_ok (preserve.py:268) on every candidate; the host receives the SPC-checked answer",
-          "note": "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
+          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:435-485), so the engine seam runs preserve.preservation_ok (preserve.py:268) on every candidate; the host receives the SPC-checked answer",
+          "note": "delegates to the CLI seam (dsh_host_index.js:435-485 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
         },
         "napi": {
           "status": "missing",
@@ -1319,48 +1319,48 @@
       "surfaces": {
         "engine": {
           "status": "full",
-          "evidence": "engine.py:1293 final JSON re-parse guard reverts to original; engine.py:1289 compress try/except returns original on failure; core.py:353 process_text try/except fail-open",
+          "evidence": "engine.py:1293 final JSON re-parse guard reverts to original; engine.py:1650 compress try/except returns original on failure; core.py:358 process_text try/except fail-open",
           "note": ""
         },
         "cli": {
           "status": "full",
-          "evidence": "scripts/sutra-cli.py:108 process_text fail-open; exit 1 only on internal failure/unreadable input (scripts/sutra-cli.py:81 _read_input)",
+          "evidence": "scripts/sutra-cli.py:110 process_text fail-open; exit 1 only on internal failure/unreadable input (scripts/sutra-cli.py:83 _read_input)",
           "note": ""
         },
         "mcp": {
           "status": "full",
-          "evidence": "scripts/sutra-mcp-server.py:93 process_text inside handle; JSON-RPC errors returned as envelopes, never crashes (scripts/sutra-mcp-server.py:98-133)",
+          "evidence": "scripts/sutra-mcp-server.py:97 process_text inside handle; JSON-RPC errors returned as envelopes, never crashes (scripts/sutra-mcp-server.py:102-152)",
           "note": ""
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:188 tool_execution try/except fail-open; request_middleware try/except returns None (__init__.py:229)",
+          "evidence": "__init__.py:195 tool_execution try/except fail-open; request_middleware try/except returns None (__init__.py:229)",
           "note": ""
         },
         "claude_code": {
           "status": "full",
-          "evidence": "scripts/sutra-claude-code-hook.py:137 process_result wrapped in try/except; _noop returns {} on any failure (scripts/sutra-claude-code-hook.py:137-160)",
+          "evidence": "scripts/sutra-claude-code-hook.py:138 process_result wrapped in try/except; _noop returns {} on any failure (scripts/sutra-claude-code-hook.py:119-154)",
           "note": ""
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "openclaw_plugin.js:210/547/575 try/catch fail open; validation delegated to the native/CLI seam",
+          "evidence": "openclaw_plugin.js:354/547/575 try/catch fail open; validation delegated to the native/CLI seam",
           "note": "plugin catches errors and leaves the original; engine validation runs in the seam"
         },
         "opencode": {
           "status": "partial",
-          "evidence": "opencode_plugin.js:254/433/471 try/catch fail open; validation delegated to the native/CLI seam",
+          "evidence": "opencode_plugin.js:400/433/471 try/catch fail open; validation delegated to the native/CLI seam",
           "note": "plugin catches errors and leaves the original; engine validation runs in the seam"
         },
         "codex": {
           "status": "full",
-          "evidence": "scripts/sutra-codex-hook.py:96 process_text inside try/except in main (scripts/sutra-codex-hook.py:73-110)",
+          "evidence": "scripts/sutra-codex-hook.py:97 process_text inside try/except in main (scripts/sutra-codex-hook.py:73-109)",
           "note": ""
         },
         "dsh": {
           "status": "partial",
-          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam validates (engine.py:1289 compress; JSON re-parse guard at :1326-1329)",
-          "note": "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
+          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:435-485), so the engine seam validates (engine.py:1650 compress; JSON re-parse guard at :1326-1329)",
+          "note": "delegates to the CLI seam (dsh_host_index.js:435-485 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
         },
         "napi": {
           "status": "partial",
@@ -1377,7 +1377,7 @@
       "surfaces": {
         "engine": {
           "status": "full",
-          "evidence": "core.py:193 _compress_and_store retains under content-addressed id; core.py:259 store_max_entry_bytes refusal; engine.py:103 Ref.ttl_hours; store.py:609 get enforces TTL and derives Entry.owners from session_id + callers[] (store.py:893 _owners); recovery.py:180 _authorization_error denies cross-session before scope bytes; recovery.py:216 restore implements all statuses/modes",
+          "evidence": "core.py:193 _compress_and_store retains under content-addressed id; core.py:259 store_max_entry_bytes refusal; engine.py:103 Ref.ttl_hours; store.py:1408 get enforces TTL and derives Entry.owners from session_id + callers[] (store.py:1872 _owners); recovery.py:192 _authorization_error denies cross-session before scope bytes; recovery.py:228 restore implements all statuses/modes",
           "note": ""
         },
         "cli": {
@@ -1392,22 +1392,22 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:308 register registers sutra_restore with TOOL_SCHEMA (recovery.py:40) -> recovery.handle_tool_call (recovery.py:578), which reads the host session_id kwarg",
+          "evidence": "__init__.py:308 register registers sutra_restore with TOOL_SCHEMA (recovery.py:40) -> recovery.handle_tool_call (recovery.py:590), which reads the host session_id kwarg",
           "note": ""
         },
         "claude_code": {
           "status": "partial",
-          "evidence": "hook stores entries with the payload session_id (scripts/sutra-claude-code-hook.py:137); recovery is via the separately installed MCP server whose installer sets SUTRA_RESTORE_UNSCOPED=1 for local stdio (claude_code.py:265-270)",
+          "evidence": "hook stores entries with the payload session_id (scripts/sutra-claude-code-hook.py:138); recovery is via the separately installed MCP server whose installer sets SUTRA_RESTORE_UNSCOPED=1 for local stdio (claude_code.py:265-270)",
           "note": "the hook does not expose sutra_restore"
         },
         "openclaw": {
           "status": "full",
-          "evidence": "openclaw_plugin.js:607 registerTool sutra_restore passes the host tool-context session to `restore` CLI -> core.restore (openclaw_plugin.js:657-670)",
+          "evidence": "openclaw_plugin.js:753 registerTool sutra_restore passes the host tool-context session to `restore` CLI -> core.restore (openclaw_plugin.js:806-811)",
           "note": ""
         },
         "opencode": {
           "status": "full",
-          "evidence": "opencode_plugin.js:393 sutra_restore tool backed by `restore` CLI; :405-409 passes host tool-context session -> core.restore",
+          "evidence": "opencode_plugin.js:571 sutra_restore tool backed by `restore` CLI; :550-554 passes host tool-context session -> core.restore",
           "note": ""
         },
         "codex": {
@@ -1435,48 +1435,48 @@
       "surfaces": {
         "engine": {
           "status": "full",
-          "evidence": "core.py:281 _compress_and_store -> store.put; store.py:257 put enforces max_entry_bytes/TTL/quota; store.py:502 get enforces TTL; store.py:prune quota sweep oldest-first",
+          "evidence": "core.py:281 _compress_and_store -> store.put; store.py:591 put enforces max_entry_bytes/TTL/quota; store.py:1408 get enforces TTL; store.py:prune quota sweep oldest-first",
           "note": ""
         },
         "cli": {
           "status": "full",
-          "evidence": "same seam; store dir from config.resolve() store_dir (config.py:544)",
+          "evidence": "same seam; store dir from config.resolve() store_dir (config.py:564)",
           "note": ""
         },
         "mcp": {
           "status": "full",
-          "evidence": "same seam (scripts/sutra-mcp-server.py:93)",
+          "evidence": "same seam (scripts/sutra-mcp-server.py:97)",
           "note": ""
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:188 tool_execution -> seam; store under $HERMES_HOME/cache/sutra-store (config.py:hermes_home/cache_dir)",
+          "evidence": "__init__.py:195 tool_execution -> seam; store under $HERMES_HOME/cache/sutra-store (config.py:hermes_home/cache_dir)",
           "note": ""
         },
         "claude_code": {
           "status": "full",
-          "evidence": "same seam via hook (scripts/sutra-claude-code-hook.py:137); store shared with MCP via SUTRA_STORE_DIR (integrations.md Claude Code)",
+          "evidence": "same seam via hook (scripts/sutra-claude-code-hook.py:138); store shared with MCP via SUTRA_STORE_DIR (integrations.md Claude Code)",
           "note": ""
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to seam store via `sutra compress` subprocess (openclaw_plugin.js:210 compressOnce)",
+          "evidence": "delegates to seam store via `sutra compress` subprocess (openclaw_plugin.js:354 compressOnce)",
           "note": "plugin does not manage the store itself"
         },
         "opencode": {
           "status": "partial",
-          "evidence": "delegates to seam store via `sutra compress` subprocess (opencode_plugin.js:254 compressOnce)",
+          "evidence": "delegates to seam store via `sutra compress` subprocess (opencode_plugin.js:400 compressOnce)",
           "note": "plugin does not manage the store itself"
         },
         "codex": {
           "status": "full",
-          "evidence": "same seam via hook (scripts/sutra-codex-hook.py:96)",
+          "evidence": "same seam via hook (scripts/sutra-codex-hook.py:97)",
           "note": ""
         },
         "dsh": {
           "status": "partial",
-          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam stores under core.py:188 _compress_and_store with TTL, entry cap, quota and atomic SHA-256-verified writes (store.py:325 put)",
-          "note": "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
+          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:435-485), so the engine seam stores under core.py:193 _compress_and_store with TTL, entry cap, quota and atomic SHA-256-verified writes (store.py:591 put)",
+          "note": "delegates to the CLI seam (dsh_host_index.js:435-485 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
         },
         "napi": {
           "status": "partial",
@@ -1493,48 +1493,48 @@
       "surfaces": {
         "engine": {
           "status": "full",
-          "evidence": "core.py:219 reuse.lookup before compression; core.py:406 remember after storing; reuse.py:124 lookup / :84 remember; reuse.py:47 REUSABLE_RULES (head-tail, dedupe, ansi only)",
+          "evidence": "core.py:389 reuse.lookup before compression; core.py:412 remember after storing; reuse.py:124 lookup / :84 remember; reuse.py:47 REUSABLE_RULES (head-tail, dedupe, ansi only)",
           "note": ""
         },
         "cli": {
           "status": "full",
-          "evidence": "same seam (core.py:353 process_text)",
+          "evidence": "same seam (core.py:358 process_text)",
           "note": ""
         },
         "mcp": {
           "status": "full",
-          "evidence": "same seam (scripts/sutra-mcp-server.py:93)",
+          "evidence": "same seam (scripts/sutra-mcp-server.py:97)",
           "note": ""
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:188 tool_execution -> seam; replay store is separate Ponytail (see ponytail row)",
+          "evidence": "__init__.py:195 tool_execution -> seam; replay store is separate Ponytail (see ponytail row)",
           "note": "exact-duplicate reuse cache runs in the seam"
         },
         "claude_code": {
           "status": "full",
-          "evidence": "scripts/sutra-claude-code-hook.py:137 -> seam",
+          "evidence": "scripts/sutra-claude-code-hook.py:138 -> seam",
           "note": ""
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
           "note": "no reuse cache in the plugin"
         },
         "opencode": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:400 compressOnce)",
           "note": "no reuse cache in the plugin"
         },
         "codex": {
           "status": "full",
-          "evidence": "scripts/sutra-codex-hook.py:96 -> seam",
+          "evidence": "scripts/sutra-codex-hook.py:97 -> seam",
           "note": ""
         },
         "dsh": {
           "status": "partial",
-          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam runs the reuse cache (reuse.py:124 lookup, :84 remember); the host receives the answer the reuse-checked seam produces",
-          "note": "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
+          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:435-485), so the engine seam runs the reuse cache (reuse.py:124 lookup, :84 remember); the host receives the answer the reuse-checked seam produces",
+          "note": "delegates to the CLI seam (dsh_host_index.js:435-485 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
         },
         "napi": {
           "status": "missing",
@@ -1551,12 +1551,12 @@
       "surfaces": {
         "engine": {
           "status": "full",
-          "evidence": "redundancy.py:224 Ledger.classify; redundancy.py:59-62 SAFE_TO_REUSE/REQUIRES_REVALIDATION/MUST_EXECUTE/UNKNOWN; orchestrator.py:619 decide_execution consumes it",
+          "evidence": "redundancy.py:224 Ledger.classify; redundancy.py:59-62 SAFE_TO_REUSE/REQUIRES_REVALIDATION/MUST_EXECUTE/UNKNOWN; orchestrator.py:563 decide_execution consumes it",
           "note": ""
         },
         "cli": {
           "status": "partial",
-          "evidence": "scripts/sutra-cli.py:1153 _process_result / cli.py:1306 _pre_execute uses calls.lookup and core.py:411 _calls.remember records call identity; cli pre-execute command exists",
+          "evidence": "cli.py:1732 _process_result / cli.py:1663 _pre_execute uses calls.lookup and core.py:420 _calls.remember records call identity; cli pre-execute command exists",
           "note": "CLI records call identity but classification is exercised by the Hermes/DSH pre-dispatch seam"
         },
         "mcp": {
@@ -1566,7 +1566,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:188 tool_execution uses replay.store.lookup before next_call; decide_execution/classify gate the deny (orchestrator.py:619)",
+          "evidence": "__init__.py:195 tool_execution uses replay.store.lookup before next_call; decide_execution/classify gate the deny (orchestrator.py:563)",
           "note": ""
         },
         "claude_code": {
@@ -1576,7 +1576,7 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "openclaw_plugin.js:533 before_tool_call runs `pre-execute` and blocks exact recorded read repeats (blockFor)",
+          "evidence": "openclaw_plugin.js:677 before_tool_call runs `pre-execute` and blocks exact recorded read repeats (blockFor)",
           "note": "only exact recorded read repeats, not full redundancy classification"
         },
         "opencode": {
@@ -1591,7 +1591,7 @@
         },
         "dsh": {
           "status": "partial",
-          "evidence": "dsh_host_index.js tools/pre-execute runs `python -m sutra pre-execute` (cli.py:1306) and denies on a recorded repeat",
+          "evidence": "dsh_host_index.js tools/pre-execute runs `python -m sutra pre-execute` (cli.py:1663) and denies on a recorded repeat",
           "note": "spawns `python -m sutra pre-execute`; the surface does not implement redundancy in its own process"
         },
         "napi": {
@@ -1614,7 +1614,7 @@
         },
         "cli": {
           "status": "full",
-          "evidence": "scripts/sutra-cli.py:127 cmd_config prints resolved config; metrics.snapshot (metrics.py:536) aggregates store usage",
+          "evidence": "scripts/sutra-cli.py:131 cmd_config prints resolved config; metrics.snapshot (metrics.py:536) aggregates store usage",
           "note": ""
         },
         "mcp": {
@@ -1649,8 +1649,8 @@
         },
         "dsh": {
           "status": "partial",
-          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam records telemetry on every compress (engine.py:1362 record_compression) and dsh.py:last_saves reads the seam stats log",
-          "note": "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
+          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:435-485), so the engine seam records telemetry on every compress (engine.py:1362 record_compression) and dsh.py:last_saves reads the seam stats log",
+          "note": "delegates to the CLI seam (dsh_host_index.js:435-485 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
         },
         "napi": {
           "status": "missing",
@@ -1667,17 +1667,17 @@
       "surfaces": {
         "engine": {
           "status": "full",
-          "evidence": "config.py:544 resolve() returns one Config; config.py:_resolve_mode precedence (SUTRA_MODE env > mode file > SUTRA_SEARCH > balanced); per-call re-resolution (config.py docstring)",
+          "evidence": "config.py:564 resolve() returns one Config; config.py:_resolve_mode precedence (SUTRA_MODE env > mode file > SUTRA_SEARCH > balanced); per-call re-resolution (config.py docstring)",
           "note": ""
         },
         "cli": {
           "status": "full",
-          "evidence": "scripts/sutra-cli.py:108 process_text(cfg=config.resolve())",
+          "evidence": "scripts/sutra-cli.py:110 process_text(cfg=config.resolve())",
           "note": ""
         },
         "mcp": {
           "status": "full",
-          "evidence": "scripts/sutra-mcp-server.py:93 -> core.process_text resolves config",
+          "evidence": "scripts/sutra-mcp-server.py:97 -> core.process_text resolves config",
           "note": ""
         },
         "hermes": {
@@ -1687,7 +1687,7 @@
         },
         "claude_code": {
           "status": "full",
-          "evidence": "scripts/sutra-claude-code-hook.py:137 -> seam resolves config",
+          "evidence": "scripts/sutra-claude-code-hook.py:138 -> seam resolves config",
           "note": ""
         },
         "openclaw": {
@@ -1697,17 +1697,17 @@
         },
         "opencode": {
           "status": "partial",
-          "evidence": "opencode_plugin.js:164 readSeamLimits resolves the live configuration through `python -m sutra config --json` once per process and passes it to the native binding; :254 falls back to `sutra compress`, which resolves config per call",
+          "evidence": "opencode_plugin.js:309 readSeamLimits resolves the live configuration through `python -m sutra config --json` once per process and passes it to the native binding; :254 falls back to `sutra compress`, which resolves config per call",
           "note": "plugin asks the CLI for the live configuration and uses the install-time snapshot only when that probe is unavailable"
         },
         "codex": {
           "status": "full",
-          "evidence": "scripts/sutra-codex-hook.py:96 -> seam resolves config",
+          "evidence": "scripts/sutra-codex-hook.py:97 -> seam resolves config",
           "note": ""
         },
         "dsh": {
           "status": "partial",
-          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), which resolves config per call (config.py:544); the generated config bakes no mode, so mode resolves from SUTRA_MODE, the mode file or the default unless an explicit bundle mode overrides it (dsh_host_index.js:47-54), and SUTRA_STORE_DIR is forwarded in the seam env (dsh_host_index.js:56)",
+          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:435-485), which resolves config per call (config.py:564); the generated config bakes no mode, so mode resolves from SUTRA_MODE, the mode file or the default unless an explicit bundle mode overrides it (dsh_host_index.js:47-54), and SUTRA_STORE_DIR is forwarded in the seam env (dsh_host_index.js:56)",
           "note": "same engine answer via the CLI seam; the surface does not implement config precedence in its own process"
         },
         "napi": {
@@ -1740,7 +1740,7 @@
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:229 request_middleware (llm_request frame) -> prompt.py:889 prepare; mode-enabled request profile from ModePolicy.request (mode_policy.py), balanced 25% savings floor, off disables it; SUTRA_PROMPT=0 advanced override (config.py:544 resolve); preview caps PROMPT_CAPS_BY_MODE",
+          "evidence": "__init__.py:229 request_middleware (llm_request frame) -> prompt.py:889 prepare; mode-enabled request profile from ModePolicy.request (mode_policy.py), balanced 25% savings floor, off disables it; SUTRA_PROMPT=0 advanced override (config.py:564 resolve); preview caps PROMPT_CAPS_BY_MODE",
           "note": "verified by tests/test_mode_policy.py and tests/test_hermes_dispatch.py (mode defaults and explicit overrides)"
         },
         "claude_code": {
@@ -1755,7 +1755,7 @@
         },
         "opencode": {
           "status": "partial",
-          "evidence": "opencode_plugin.js:433 experimental.chat.messages.transform collects large part.state.output and runs `sutra shorten-results` (cli.py:1251)",
+          "evidence": "opencode_plugin.js:855 experimental.chat.messages.transform collects large part.state.output and runs `sutra shorten-results` (cli.py:1251)",
           "note": "plugin-contract tested (tests/test_opencode_request_stage.py); live-session verification of the request stage is still pending"
         },
         "codex": {
@@ -1788,43 +1788,43 @@
         },
         "cli": {
           "status": "full",
-          "evidence": "same seam (engine.py:1289 compress uses ledger)",
+          "evidence": "same seam (engine.py:1650 compress uses ledger)",
           "note": ""
         },
         "mcp": {
           "status": "full",
-          "evidence": "same seam (scripts/sutra-mcp-server.py:93)",
+          "evidence": "same seam (scripts/sutra-mcp-server.py:97)",
           "note": ""
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:188 tool_execution -> seam search with ledger",
+          "evidence": "__init__.py:195 tool_execution -> seam search with ledger",
           "note": ""
         },
         "claude_code": {
           "status": "full",
-          "evidence": "scripts/sutra-claude-code-hook.py:137 -> seam",
+          "evidence": "scripts/sutra-claude-code-hook.py:138 -> seam",
           "note": ""
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:210 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
           "note": "no ledger in the plugin"
         },
         "opencode": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:254 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (opencode_plugin.js:400 compressOnce)",
           "note": "no ledger in the plugin"
         },
         "codex": {
           "status": "full",
-          "evidence": "scripts/sutra-codex-hook.py:96 -> seam",
+          "evidence": "scripts/sutra-codex-hook.py:97 -> seam",
           "note": ""
         },
         "dsh": {
           "status": "partial",
-          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:282-338), so the engine seam applies the failure ledger (failure.py:98); pre-execute also consults it via `python -m sutra pre-execute` (dsh_host_index.js:225)",
-          "note": "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
+          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:435-485), so the engine seam applies the failure ledger (failure.py:98); pre-execute also consults it via `python -m sutra pre-execute` (dsh_host_index.js:225)",
+          "note": "delegates to the CLI seam (dsh_host_index.js:435-485 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
         },
         "napi": {
           "status": "missing",
@@ -1841,22 +1841,22 @@
       "surfaces": {
         "engine": {
           "status": "full",
-          "evidence": "store.py:172 _write_lock (RLock) and :85 _ACCOUNTING_LOCK; reuse.py:49 _LOCK; optimize.py:198 _FENCE_LOCK; host temp uniqueness rust/sutra-store/src/lib.rs:10 TEMP_COUNTER atomic",
+          "evidence": "store.py:195 _write_lock (RLock) and :85 _ACCOUNTING_LOCK; reuse.py:49 _LOCK; optimize.py:198 _FENCE_LOCK; host temp uniqueness rust/sutra-store/src/lib.rs:10 TEMP_COUNTER atomic",
           "note": ""
         },
         "cli": {
           "status": "full",
-          "evidence": "one process per invocation; store locks serialize (store.py:172 _write_lock, used at :250)",
+          "evidence": "one process per invocation; store locks serialize (store.py:195 _write_lock, used at :508)",
           "note": ""
         },
         "mcp": {
           "status": "full",
-          "evidence": "one server process per profile; store locks serialize (store.py:172 _write_lock, used at :250)",
+          "evidence": "one server process per profile; store locks serialize (store.py:195 _write_lock, used at :508)",
           "note": ""
         },
         "hermes": {
           "status": "full",
-          "evidence": "store locks per plugin instance (store.py:172 _write_lock, used at :250); reuse index locked (reuse.py:49)",
+          "evidence": "store locks per plugin instance (store.py:195 _write_lock, used at :508); reuse index locked (reuse.py:49)",
           "note": ""
         },
         "claude_code": {
@@ -1881,8 +1881,8 @@
         },
         "dsh": {
           "status": "partial",
-          "evidence": "one process per oversized result (4 s timeout) and store locks serialize (store.py:172 _write_lock, used at :250); the seam's concurrency behaviour is what dsh runs",
-          "note": "delegates to the CLI seam (dsh_host_index.js:282-338 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
+          "evidence": "one process per oversized result (4 s timeout) and store locks serialize (store.py:195 _write_lock, used at :508); the seam's concurrency behaviour is what dsh runs",
+          "note": "delegates to the CLI seam (dsh_host_index.js:435-485 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
         },
         "napi": {
           "status": "partial",
@@ -1899,12 +1899,12 @@
       "surfaces": {
         "engine": {
           "status": "partial",
-          "evidence": "hybrid.py:1375 optimize_request; hybrid.py:98 weighted_cost; hybrid.py:30 CostWeights; mode_policy.py:70 HybridPolicy; core.process_result runs only the tool-result path and does not receive an outbound request",
+          "evidence": "hybrid.py:3034 optimize_request; hybrid.py:100 weighted_cost; hybrid.py:32 CostWeights; mode_policy.py:70 HybridPolicy; core.process_result runs only the tool-result path and does not receive an outbound request",
           "note": "request-wide decision lives in hybrid.py and prompt.py, not engine.compress"
         },
         "cli": {
           "status": "full",
-          "evidence": "cli.py:1386 _optimize_request calls hybrid.py:1375 optimize_request and prints the JSON report (cli.py:1345); cli.py:1466 _shorten_spoken_results also calls optimize_request; cli.py:2557 dispatch",
+          "evidence": "cli.py:1385 _optimize_request calls hybrid.py:3034 optimize_request and prints the JSON report (cli.py:1344); cli.py:1465 _shorten_spoken_results also calls optimize_request; cli.py:2557 dispatch",
           "note": "runs in the CLI process; invalid stdin exits 1 and a controller failure returns the original object with changed=false"
         },
         "mcp": {
@@ -1929,7 +1929,7 @@
         },
         "opencode": {
           "status": "partial",
-          "evidence": "opencode_plugin.js:637 and :718 gate writable spoken text behind SUTRA_OPENCODE_SPOKEN_TEXT; cli.py:1466 _shorten_spoken_results calls hybrid.optimize_request; default path cli.py:1641 prompt.prepare_structured",
+          "evidence": "opencode_plugin.js:642 and :723 gate writable spoken text behind SUTRA_OPENCODE_SPOKEN_TEXT; cli.py:1465 _shorten_spoken_results calls hybrid.optimize_request; default path cli.py:1640 prompt.prepare_structured",
           "note": "opt-in spoken_texts path runs hybrid on writable system/developer/assistant spoken text plus tool results; top-level system prompt and tool catalog are absent from messages.transform"
         },
         "codex": {
@@ -1957,12 +1957,12 @@
       "surfaces": {
         "engine": {
           "status": "partial",
-          "evidence": "prose.py:120 compact_text and :165 compact_tool_description require preserve.preservation_ok (prose.py:153/205); hybrid.py:383 _layer_instructions and :1226 _layer_memory invoke them; core.process_result does not call prose.py",
+          "evidence": "prose.py:120 compact_text and :165 compact_tool_description require preserve.preservation_ok (prose.py:153/205); hybrid.py:633 _layer_instructions and :2383 _layer_memory invoke them; core.process_result does not call prose.py",
           "note": "request prose layers run in hybrid.py, not engine.compress"
         },
         "cli": {
           "status": "full",
-          "evidence": "cli.py:1386 _optimize_request calls hybrid.optimize_request over the full request, including system/instructions and memory; controller failure returns original unchanged",
+          "evidence": "cli.py:1385 _optimize_request calls hybrid.optimize_request over the full request, including system/instructions and memory; controller failure returns original unchanged",
           "note": "tests/test_prose.py covers prose preservation; tests/test_hybrid.py covers instruction and memory layers"
         },
         "mcp": {
@@ -1987,7 +1987,7 @@
         },
         "opencode": {
           "status": "partial",
-          "evidence": "opencode_plugin.js:637 and :718 send writable system/developer/assistant spoken text when SUTRA_OPENCODE_SPOKEN_TEXT=1; cli.py:1466 _shorten_spoken_results builds synthetic messages and calls hybrid.optimize_request; memory is absent",
+          "evidence": "opencode_plugin.js:642 and :723 send writable system/developer/assistant spoken text when SUTRA_OPENCODE_SPOKEN_TEXT=1; cli.py:1465 _shorten_spoken_results builds synthetic messages and calls hybrid.optimize_request; memory is absent",
           "note": "only opt-in writable spoken text; top-level system prompt and memory fields are absent"
         },
         "codex": {
@@ -2015,12 +2015,12 @@
       "surfaces": {
         "engine": {
           "status": "partial",
-          "evidence": "hybrid.py:423 _layer_tool_catalog; hybrid.py:300 _strip_schema_annotations; hybrid.py:332 _compact_descriptions; mode_policy.py:86-88 schema fields and :203-226 mode caps; not in core.process_result",
+          "evidence": "hybrid.py:689 _layer_tool_catalog; hybrid.py:303 _strip_schema_annotations; hybrid.py:335 _compact_descriptions; mode_policy.py:86-88 schema fields and :203-226 mode caps; not in core.process_result",
           "note": "tool-catalog layer runs in hybrid.py, not engine.compress"
         },
         "cli": {
           "status": "full",
-          "evidence": "cli.py:1386 _optimize_request runs hybrid.optimize_request over a full request including tools",
+          "evidence": "cli.py:1385 _optimize_request runs hybrid.optimize_request over a full request including tools",
           "note": "tests/test_hybrid.py::test_tool_catalog_strips_only_schema_annotation_and_caps_descriptions and ::test_schema_annotation_removal_saves_bytes_without_changing_contract"
         },
         "mcp": {
@@ -2073,12 +2073,12 @@
       "surfaces": {
         "engine": {
           "status": "partial",
-          "evidence": "hybrid.py:873 _layer_assistant_history; hybrid.py:1067 _layer_tool_history; hybrid.py:1375 optimize_request; placeholder replacement hybrid.py:1590-1613; core.process_result does not run request history layers",
+          "evidence": "hybrid.py:1982 _layer_assistant_history; hybrid.py:2195 _layer_tool_history; hybrid.py:3034 optimize_request; placeholder replacement hybrid.py:2580-2610; core.process_result does not run request history layers",
           "note": "request history layers run in hybrid.py, not engine.compress"
         },
         "cli": {
           "status": "full",
-          "evidence": "cli.py:1386 _optimize_request and cli.py:1466 _shorten_spoken_results call hybrid.optimize_request with the store retainer",
+          "evidence": "cli.py:1385 _optimize_request and cli.py:1465 _shorten_spoken_results call hybrid.optimize_request with the store retainer",
           "note": "tests/test_hybrid_hosts.py::test_shorten_results_spoken_texts_extension_compacts_old_assistant_text; tests/test_hybrid.py covers history recovery"
         },
         "mcp": {
@@ -2103,7 +2103,7 @@
         },
         "opencode": {
           "status": "partial",
-          "evidence": "opencode_plugin.js:637 and :718 opt-in spoken assistant/system/developer text; cli.py:1466 _shorten_spoken_results calls hybrid.optimize_request; default path cli.py:1641 prompt.prepare_structured",
+          "evidence": "opencode_plugin.js:642 and :723 opt-in spoken assistant/system/developer text; cli.py:1465 _shorten_spoken_results calls hybrid.optimize_request; default path cli.py:1640 prompt.prepare_structured",
           "note": "opt-in spoken_texts path covers assistant text and tool results; other history shapes depend on the host payload"
         },
         "codex": {
@@ -2131,12 +2131,12 @@
       "surfaces": {
         "engine": {
           "status": "partial",
-          "evidence": "hybrid.py:1298 _layer_policy and optimize_request gating (hybrid.py:1375); policy.section (policy.py:141); core.process_result does not add policy",
+          "evidence": "hybrid.py:2455 _layer_policy and optimize_request gating (hybrid.py:3034); policy.section (policy.py:141); core.process_result does not add policy",
           "note": "host session section is registered by Hermes adapter; request policy layer lives in hybrid.py"
         },
         "cli": {
           "status": "full",
-          "evidence": "cli.py:1386 _optimize_request exposes --inject-policy, --expected-output-tokens and --output-saving-fraction; hybrid.optimize_request gates insertion on net benefit",
+          "evidence": "cli.py:1385 _optimize_request exposes --inject-policy, --expected-output-tokens and --output-saving-fraction; hybrid.optimize_request gates insertion on net benefit",
           "note": "tests/test_hybrid.py::test_policy_layer_requires_explicit_output_benefit and ::test_policy_inject_without_output_inputs_does_not_apply"
         },
         "mcp": {

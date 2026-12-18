@@ -4,6 +4,24 @@ Every failure mode SUTRA can produce, with its cause and remedy. For the
 recovery protocol itself see [recovery.md](recovery.md); for the security
 model see [../SECURITY.md](../SECURITY.md).
 
+## Platforms without a `cryptography` wheel
+
+SUTRA's only runtime dependency is `cryptography>=46`, used for AES-256-GCM
+store encryption; the import is lazy and a missing install fails closed rather
+than writing plaintext. As of `cryptography 51.0.1` (checked 2026-12-18), PyPI
+publishes wheels for macOS 11+ arm64, Linux (manylinux and musllinux) and
+Windows amd64/arm64, but none for Intel macOS (`macosx x86_64`) or 32-bit
+Windows (`win32`). On those platforms `pip install sutra-agent` tries to build
+`cryptography` from source, which needs a Rust toolchain and OpenSSL headers, or
+fails.
+
+Build `cryptography` from source on that host before installing SUTRA, or
+install on a platform with a published wheel. To run without the encrypted
+recovery store, install the package without its dependency
+(`pip install --no-deps sutra-agent`) and set `SUTRA_STORE=0`; content-eliding
+rewrites are then refused and returned unchanged, while lossless formatting and
+wording passes still run.
+
 ## Restore statuses and markers
 
 | Symptom | Likely cause | What to do |

@@ -4,8 +4,10 @@
 
 <h1 align="center">Cut your coding agent's token costs by 60–90%</h1>
 
+<p align="center"><sub>On the measured workloads below; the basis and limits sit beside every figure.</sub></p>
+
 <p align="center">
-  <strong>SUTRA sits between your agent and the model, shrinks everything it sends — tool outputs, history, instructions, tool catalogs — and gives back any removed text byte-for-byte when the agent needs it.</strong>
+  <strong>SUTRA sits between your agent and the model, shrinks what it sends — tool outputs, history, instructions, tool catalogs — and restores removed previews byte-for-byte when the agent needs it.</strong>
 </p>
 
 <p align="center"><sub>Local and deterministic. Fail-open. No second model, no compression API call, no API key.</sub></p>
@@ -113,6 +115,8 @@ sutra-tui
 <p>The installers create <code>~/.sutra-venv</code> and run <code>sutra install</code> automatically. They verify the CLI and wire every detected supported agent host. If no supported host is detected yet, the package still installs and prints the command to run once a host is available. Pass <code>--no-integrations</code> on Linux/macOS (<code>-NoIntegrations</code> on Windows, or <code>SUTRA_NO_INTEGRATIONS=1</code>) to install the package only.</p>
 
 <p>Restart the relevant agent after installation. Codex CLI also requires a one-time review and trust action in <code>/hooks</code>. The installer backs up files it changes; <code>sutra uninstall</code> removes SUTRA-owned entries.</p>
+
+<p><sub>On platforms without a published <code>cryptography</code> wheel (Intel macOS and 32-bit Windows), see the <a href="docs/troubleshooting.md#platforms-without-a-cryptography-wheel">platform install note</a> before installing.</sub></p>
 
 ## Why SUTRA
 

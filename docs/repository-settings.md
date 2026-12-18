@@ -6,7 +6,7 @@ whether that automation can block a merge, who approves a release, and which
 tokens a workflow receives. A workflow cannot set those, and a merged file does
 not prove they are on.
 
-This page separates the two, records what was inspected on 2026-12-17, and lists
+This page separates the two, records what was inspected on 2026-12-18, and lists
 the changes that need an administrator. Re-check a value before relying on it;
 GitHub state changes outside this repository.
 
@@ -62,7 +62,7 @@ guarantees.
 
 | Setting | State |
 | --- | --- |
-| Dependency graph | enabled at inspection; the SBOM endpoint returned 113 packages, so dependency review can compare manifests |
+| Dependency graph | enabled at inspection; the SBOM endpoint returned 147 packages, so dependency review can compare manifests |
 | Dependabot alerts / vulnerability alerts | enabled at inspection; the vulnerability-alerts endpoint returned 204 with no open alerts |
 | Dependabot security updates | disabled |
 | Secret scanning | enabled |
@@ -85,28 +85,34 @@ guarantees.
 | Environment | Protection |
 | --- | --- |
 | `github-pages` | custom branch policy; administrators may bypass |
+| `pypi` | no protection rules or deployment branch policy; administrators may bypass (created 2026-12-18) |
+| `testpypi` | no protection rules or deployment branch policy; administrators may bypass (created 2026-12-18) |
 
-At inspection GitHub listed only `github-pages`. The release workflow targets
-`pypi` and `testpypi` environments (and PyPI Trusted Publishing must be
-registered for each); create and protect them before the first release. See
-[release.md](release.md).
+At inspection GitHub listed all three environments. The `pypi` and `testpypi`
+environments were created by the release workflow on 2026-12-18 and Trusted
+Publishing is registered for both (the 0.1.0 release published successfully),
+but neither environment has protection rules or a deployment branch policy yet.
+See [release.md](release.md).
 
 ### Repository metadata
 
-Updated and verified on 2026-12-18, the repository description reads
+Verified on 2026-12-18, the repository description reads
 "Cut your coding agent's token costs by 60–90%. SUTRA shrinks what it sends to
 the model — tool outputs, history, instructions, tool catalogs — and restores
 any removed text exactly. Works with Claude Code, Codex CLI, OpenCode, Hermes,
-DeepSeek Harness, MCP." Six topics are set: `agent-tools`, `ai-agents`,
-`context-compression`, `cost-optimization`, `llm` and `python`. The headline
-range refers to the deterministic offline and full-prompt measurements; it is
-not a statistical billing forecast or a claim about broad live task quality.
+DeepSeek Harness, MCP." The homepage is `https://sutra-alive.vercel.app/`.
+Fifteen topics are set: `agent-tools`, `ai-agents`, `claude-code`, `cli`,
+`codex`, `context-compression`, `cost-optimization`, `cursor`,
+`developer-tools`, `llm`, `mcp`, `open-source`, `prompt-caching`, `python` and
+`token-optimization`. The headline range refers to the deterministic offline and
+full-prompt measurements; it is not a statistical billing forecast or a claim
+about broad live task quality.
 
 ### Merge and repository flags
 
 Merge commits, squash merges and rebase merges are all allowed. Automatic merge
 is off, branch deletion after merge is off, and commit sign-off is not required.
-Issues, projects and a wiki are enabled; discussions are off.
+Issues, projects, a wiki and discussions are enabled.
 
 ## Administrator actions
 
@@ -127,11 +133,12 @@ outstanding.
    Dependabot security updates remain disabled. Enable Dependabot security
    updates if automatic fix pull requests are wanted, and keep watching the
    CodeQL alert count as the code changes.
-3. **Create and protect release environments.** Create `pypi` and `testpypi` and
-   configure `pypi` with required reviewers (and any branch/tag restriction you
-   want) to match the release workflow and Trusted Publishing setup. Do not
-   dispatch a production release until both environments and their publisher
-   registrations exist.
+3. **Protect the release environments.** The `pypi` and `testpypi`
+   environments now exist and Trusted Publishing is registered for both, but
+   neither has protection rules or a deployment branch policy. Configure
+   `pypi` with required reviewers and a tag or branch restriction (for example
+   `v*`) so production publication needs approval, and add any restriction you
+   want on `testpypi`.
 4. **Enable "Require actions pinned to a full-length commit SHA".** Every
    action in this repository is pinned to a SHA, and the lint workflow enforces
    that in the file it validates. The repository setting closes the gap for any
