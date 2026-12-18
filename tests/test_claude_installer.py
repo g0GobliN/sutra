@@ -346,6 +346,67 @@ def test_uninstall_falls_back_to_direct_edit_when_claude_mcp_remove_fails(
     assert "editing the config directly" in capsys.readouterr().out
 
 
+def test_uninstall_edits_disk_entry_when_claude_does_not_list_it(
+        isolated, monkeypatch, capsys):
+    config_path = claude_code.config_dir() / ".claude.json"
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text(json.dumps({
+        "mcpServers": {
+            "sutra": {
+                "type": "stdio",
+                "command": "/venv/python",
+                "args": ["-m", "sutra.mcp"],
+            },
+            "other": {"type": "stdio", "command": "/bin/other", "args": []},
+        },
+    }), encoding="utf-8")
+
+    def fake_run(args, timeout=60):
+        if args[:2] == ["mcp", "get"]:
+            return _completed(returncode=1, stdout="No MCP server named sutra.\n")
+        raise AssertionError(args)
+
+    _fake_runner(monkeypatch, fake_run)
+    assert claude_code.uninstall() == 0
+    after = json.loads(config_path.read_text(encoding="utf-8"))
+    assert "sutra" not in after["mcpServers"]
+    assert after["mcpServers"]["other"] == {
+        "type": "stdio", "command": "/bin/other", "args": []}
+    assert "removed the sutra MCP server from" in capsys.readouterr().out
+
+
+def test_uninstall_cleans_other_claude_configs_after_cli_remove(
+        isolated, monkeypatch, capsys):
+    settings_config = claude_code.config_dir() / ".claude.json"
+    settings_config.parent.mkdir(parents=True, exist_ok=True)
+    settings_config.write_text(json.dumps({"mcpServers": {}}), encoding="utf-8")
+    home_config = Path.home() / ".claude.json"
+    home_config.parent.mkdir(parents=True, exist_ok=True)
+    home_config.write_text(json.dumps({
+        "mcpServers": {
+            "sutra": {
+                "type": "stdio",
+                "command": "/venv/python",
+                "args": ["-m", "sutra.mcp"],
+            },
+        },
+    }), encoding="utf-8")
+
+    def fake_run(args, timeout=60):
+        if args[:2] == ["mcp", "get"]:
+            return _completed(stdout="Command: /venv/python\nArgs: -m sutra.mcp\n"
+                                      "Status: \u2714 Connected\n")
+        if args[:2] == ["mcp", "remove"]:
+            return _completed(stdout="Removed\n")
+        raise AssertionError(args)
+
+    _fake_runner(monkeypatch, fake_run)
+    assert claude_code.uninstall() == 0
+    after = json.loads(home_config.read_text(encoding="utf-8"))
+    assert "sutra" not in after["mcpServers"]
+    assert "removed the sutra MCP server" in capsys.readouterr().out
+
+
 def test_uninstall_removes_only_the_hook_and_mcp(isolated, monkeypatch, capsys):
     path = claude_code.settings_path()
     _settings(path, {"theme": "dark"})

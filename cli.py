@@ -611,14 +611,15 @@ def _optimization_line() -> str:
 
 def _row_configured(row: dict) -> bool:
     """True when a status row shows a client as configured/active."""
+    if row.get("client") == "dsh":
+        return (row.get("status") == "pass"
+                or bool(row.get("attached") and row.get("preset") == "wired"))
     return (
         row.get("hook") in (True, "installed")
         or row.get("installed") is True
         or row.get("plugin") == "installed"
         or row.get("automatic") is True
         or row.get("mcp") in ("connected", "verified", "configured")
-        or row.get("status") == "pass"
-        or (row.get("client") == "dsh" and row.get("attached") is True)
     )
 
 
@@ -2732,7 +2733,8 @@ def _mode(argv: list[str]) -> int:
                     "error": str(exc),
                     "mode_file": path,
                 }, indent=2))
-            print_error(f"sutra mode: could not remove {path}: {exc}")
+            else:
+                print_error(f"sutra mode: could not remove {path}: {exc}")
             return 1
         if args.json:
             payload = _mode_payload()
@@ -2751,7 +2753,8 @@ def _mode(argv: list[str]) -> int:
                     "error": str(exc),
                     "mode_file": _config.mode_file_path(),
                 }, indent=2))
-            print_error(f"sutra mode: {exc}")
+            else:
+                print_error(f"sutra mode: {exc}")
             return 1
         if args.json:
             payload = _mode_payload()
