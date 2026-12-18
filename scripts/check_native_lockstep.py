@@ -116,7 +116,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"sutra-agent version: {root_version}")
         if version is not None and root_version != version:
             # Different distributions: native crates are new at 0.1.0 while
-            # sutra-agent has its own release line. They are aligned at release,
+            # sutra-agent is at 0.6.3. They are aligned at release,
             # which is exactly what this check guards against drifting.
             print(
                 f"note: sutra.__version__ {root_version!r} != native "
