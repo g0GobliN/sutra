@@ -28,6 +28,7 @@ import pathlib
 import shutil
 import subprocess
 import sys
+import time
 
 try:
     from .ui import print_error, print_info, print_success, print_warning
@@ -112,6 +113,85 @@ def profile_patch(name: str | None = None, home_dir: str | pathlib.Path | None =
     return home(home_dir) / "profiles" / profile(name) / "cordis.patch.yml"
 
 
+def profile_manifest(name: str | None = None,
+                     home_dir: str | pathlib.Path | None = None) -> pathlib.Path:
+    return home(home_dir) / "profiles" / profile(name) / "package.json"
+
+
+def _backup_file(path: pathlib.Path) -> pathlib.Path:
+    stamp = time.strftime("%Y%m%dT%H%M%S")
+    backup = path.with_name(path.name + ".bak-" + stamp)
+    suffix = 1
+    while backup.exists():
+        suffix += 1
+        backup = path.with_name(f"{path.name}.bak-{stamp}-{suffix}")
+    shutil.copy2(path, backup)
+    return backup
+
+
+def _write_with_backup(path: pathlib.Path, text: str) -> pathlib.Path:
+    """Back up ``path`` beside itself, then replace it atomically."""
+    backup = _backup_file(path)
+    temporary = path.with_name(path.name + ".sutra-tmp")
+    try:
+        with temporary.open("w", encoding="utf-8", newline="") as handle:
+            handle.write(text)
+        shutil.copymode(path, temporary)
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            temporary.unlink()
+        except OSError:
+            pass
+        raise
+    return backup
+
+
+def _backup_bundle(target: pathlib.Path) -> pathlib.Path:
+    stamp = time.strftime("%Y%m%dT%H%M%S")
+    backup = target.parent / f"{target.name}.bak-{stamp}"
+    suffix = 1
+    while backup.exists():
+        suffix += 1
+        backup = target.parent / f"{target.name}.bak-{stamp}-{suffix}"
+    shutil.copytree(target, backup)
+    return backup
+
+
+def _dependency_present(name: str | None = None,
+                        home_dir: str | pathlib.Path | None = None) -> bool:
+    manifest = profile_manifest(name, home_dir)
+    if not manifest.is_file():
+        return False
+    try:
+        package = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    dependencies = package.get("dependencies") if isinstance(package, dict) else None
+    return isinstance(dependencies, dict) and BUNDLE_NAME in dependencies
+
+
+def _remove_dependency(name: str | None = None,
+                       home_dir: str | pathlib.Path | None = None) -> bool:
+    """Remove only SUTRA's own profile dependency, preserving the rest."""
+    manifest = profile_manifest(name, home_dir)
+    if not manifest.is_file():
+        return False
+    try:
+        package = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"{manifest} is not valid JSON: {exc}") from None
+    if not isinstance(package, dict):
+        raise ValueError(f"{manifest} is not a JSON object")
+    dependencies = package.get("dependencies")
+    if not isinstance(dependencies, dict) or BUNDLE_NAME not in dependencies:
+        return False
+    del dependencies[BUNDLE_NAME]
+    _write_with_backup(
+        manifest, json.dumps(package, indent=2, ensure_ascii=False) + "\n")
+    return True
+
+
 def _preset_block(python: str, python_path: str, indent: str) -> list[str]:
     pad = indent
     return [
@@ -162,7 +242,7 @@ def wire_preset(python: str, python_path: str, *, name: str | None = None,
     position, indent = located
     block = _preset_block(python, python_path, indent)
     lines[position + 1:position + 1] = block
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _write_with_backup(path, "\n".join(lines) + "\n")
     return "wired"
 
 
@@ -177,8 +257,25 @@ def unwire_preset(*, name: str | None = None, home_dir: str | pathlib.Path | Non
     except StopIteration:
         return False
     del lines[start:end + 1]
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _write_with_backup(path, "\n".join(lines) + "\n")
     return True
+
+
+def _rollback_bundle(target: pathlib.Path, *, created: bool,
+                     backup: pathlib.Path | None) -> bool:
+    try:
+        if created:
+            if target.exists():
+                shutil.rmtree(target)
+        elif backup is not None:
+            if target.exists():
+                shutil.rmtree(target)
+            os.replace(backup, target)
+        return True
+    except OSError as exc:
+        print_warning(f"sutra: could not roll back the bundle at {target}: {exc}; "
+                      "remove it or re-run `sutra install --client dsh`")
+        return False
 
 
 def install(*, dry_run: bool = False, python: str | None = None,
@@ -207,35 +304,69 @@ def install(*, dry_run: bool = False, python: str | None = None,
     if dry_run:
         print_warning(f"dry run, would write {target} and run `dsh plugin --profile {profile(name)} add {target}`")
         return 0
+    desired = {
+        filename: (_patch_text(interpreter, path) if filename == "cordis.patch.yml"
+                   else sources[filename].read_text(encoding="utf-8"))
+        for filename in BUNDLE_FILES
+    }
+    native = pathlib.Path(__file__).resolve().parent / "rust" / "sutra-node" / "sutra_node.node"
+    copy_native = os.environ.get("SUTRA_NODE_NATIVE") == "1" and native.is_file()
+    changed = [
+        filename for filename in BUNDLE_FILES
+        if not (target / filename).is_file()
+        or (target / filename).read_text(encoding="utf-8") != desired[filename]
+    ]
+    if copy_native and (
+            not (target / native.name).is_file()
+            or (target / native.name).read_bytes() != native.read_bytes()):
+        changed.append(native.name)
+    created = not target.exists()
+    had_dependency = _dependency_present(name, home_dir)
+    backup = _backup_bundle(target) if not created and changed else None
     target.mkdir(parents=True, exist_ok=True)
     for filename in BUNDLE_FILES:
-        if filename == "cordis.patch.yml":
-            (target / filename).write_text(_patch_text(interpreter, path), encoding="utf-8")
-        else:
-            shutil.copyfile(sources[filename], target / filename)
-    if os.environ.get("SUTRA_NODE_NATIVE") == "1":
-        native = pathlib.Path(__file__).resolve().parent / "rust" / "sutra-node" / "sutra_node.node"
-        if native.is_file():
-            shutil.copyfile(native, target / native.name)
+        (target / filename).write_text(desired[filename], encoding="utf-8")
+    if copy_native:
+        shutil.copyfile(native, target / native.name)
     print_success(f"sutra: wrote the host bundle at {target}")
+    if backup is not None:
+        print_info(f"sutra: backup at {backup}")
     command = [*prefix, "plugin", "--profile", profile(name), "add", str(target)]
+    failed_detail = ""
     try:
         finished = subprocess.run(command, capture_output=True, text=True, timeout=600)
+        failed_detail = "" if finished.returncode == 0 else (
+            f"dsh plugin add failed ({finished.returncode}): "
+            + ' '.join((finished.stderr or finished.stdout or "").strip().splitlines()[-1:]))
     except (OSError, subprocess.SubprocessError) as exc:
-        print_error(f"dsh plugin add failed: {exc}")
-        return 1
-    if finished.returncode != 0:
-        detail = (finished.stderr or finished.stdout or "").strip().splitlines()[-1:]
-        print_error(f"dsh plugin add failed ({finished.returncode}): {' '.join(detail)}")
+        failed_detail = f"dsh plugin add failed: {exc}"
+    if failed_detail:
+        print_error(failed_detail)
+        _rollback_bundle(target, created=created, backup=backup)
+        if not had_dependency and _dependency_present(name, home_dir):
+            try:
+                _remove_dependency(name, home_dir)
+            except (OSError, ValueError) as exc:
+                print_warning(f"sutra: could not remove {BUNDLE_NAME} from the profile "
+                              f"after a failed add: {exc}")
         return 1
     print_success(f"sutra: attached the bundle to the {profile(name)} profile")
-    wired = wire_preset(interpreter, path, name=name, home_dir=home_dir)
+    try:
+        wired = wire_preset(interpreter, path, name=name, home_dir=home_dir)
+    except (OSError, ValueError) as exc:
+        print_warning(f"sutra: could not edit {profile_patch(name, home_dir)}: {exc}; "
+                      "add the bundle to a preset by hand")
+        wired = "error"
     if wired == "wired":
         print_success("sutra: placed the bundle inside the profile's agent preset, where model tool calls reach it")
     elif wired == "present":
         print_info("sutra: the profile's agent preset already lists the bundle")
     elif wired == "no-preset":
         print_warning("sutra: the profile declares no agent preset; add the bundle to a preset by hand")
+    elif wired == "no-file":
+        print_warning(f"sutra: the {profile(name)} profile has no cordis.patch.yml, so the "
+                      "bundle was not added to an agent preset; model tool calls will not "
+                      "reach it until you add it to a preset by hand")
     print_warning("Restart DeepSeek Harness once so the bundle loads; `sutra doctor` reports dsh after that")
     return 0
 
@@ -244,22 +375,69 @@ def uninstall(*, dry_run: bool = False, name: str | None = None,
               home_dir: str | pathlib.Path | None = None,
               cli: list[str] | None = None) -> int:
     target = bundle_dir(home_dir)
+    manifest = profile_manifest(name, home_dir)
+    patch = profile_patch(name, home_dir)
     prefix = list(cli) if cli is not None else ([found] if (found := binary()) else [])
-    if dry_run or not prefix:
-        print_warning(f"would run `dsh plugin --profile {profile(name)} remove {BUNDLE_NAME}` and delete {target}")
+    dependency_present = _dependency_present(name, home_dir)
+    try:
+        preset_present = patch.is_file() and PRESET_BEGIN in patch.read_text(encoding="utf-8")
+    except OSError:
+        preset_present = False
+    owned = target.exists() or dependency_present or preset_present
+    if not owned:
+        print_info("sutra: no DeepSeek Harness integration found; nothing to uninstall")
         return 0
-    finished = subprocess.run(
-        [*prefix, "plugin", "--profile", profile(name), "remove", BUNDLE_NAME],
-        capture_output=True, text=True, timeout=600,
-    )
-    if finished.returncode != 0:
-        print_warning("dsh plugin remove reported a problem; the profile may need one manual pass")
+    if dry_run:
+        actions = []
+        if prefix:
+            actions.append(f"run `dsh plugin --profile {profile(name)} remove {BUNDLE_NAME}`")
+        if target.exists():
+            actions.append(f"delete {target}")
+        if dependency_present:
+            actions.append(f"remove {BUNDLE_NAME} from {manifest}")
+        if preset_present:
+            actions.append("remove the preset entry from the profile's cordis.patch.yml")
+        print_warning("dry run, would " + " and ".join(actions))
+        return 0
+    if prefix:
+        try:
+            finished = subprocess.run(
+                [*prefix, "plugin", "--profile", profile(name), "remove", BUNDLE_NAME],
+                capture_output=True, text=True, timeout=600,
+            )
+            if finished.returncode != 0:
+                detail = (finished.stderr or finished.stdout or "").strip().splitlines()[-1:]
+                print_warning("sutra: dsh plugin remove did not complete"
+                              + (f": {' '.join(detail)}" if detail else "")
+                              + "; cleaning SUTRA-owned entries directly")
+        except (OSError, subprocess.SubprocessError) as exc:
+            print_warning(f"sutra: dsh plugin remove did not complete: {exc}; "
+                          "cleaning SUTRA-owned entries directly")
+    else:
+        print_info("sutra: dsh is not installed; removing SUTRA-owned entries directly")
+    errors = 0
+    try:
+        if _remove_dependency(name, home_dir):
+            print_success(f"sutra: removed {BUNDLE_NAME} from the {profile(name)} profile")
+    except (OSError, ValueError) as exc:
+        print_error(f"sutra: could not update {manifest}: {exc}; remove {BUNDLE_NAME} "
+                    "from its dependencies by hand")
+        errors += 1
     if target.exists():
-        shutil.rmtree(target, ignore_errors=True)
-    if unwire_preset(name=name, home_dir=home_dir):
-        print_success("sutra: removed the bundle from the profile's agent preset")
-    print_success("sutra: removed the DeepSeek Harness bundle")
-    return 0
+        try:
+            shutil.rmtree(target)
+            print_success(f"sutra: removed the DeepSeek Harness bundle at {target}")
+        except OSError as exc:
+            print_error(f"sutra: could not remove {target}: {exc}; delete it by hand")
+            errors += 1
+    try:
+        if unwire_preset(name=name, home_dir=home_dir):
+            print_success("sutra: removed the bundle from the profile's agent preset")
+    except OSError as exc:
+        print_error(f"sutra: could not edit {patch}: {exc}; remove the sutra preset "
+                    "block by hand")
+        errors += 1
+    return 1 if errors else 0
 
 
 def last_saves(home_dir: str | pathlib.Path | None = None, *, limit: int = 20_000) -> dict:

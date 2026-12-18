@@ -447,3 +447,20 @@ def test_setup_mode_json_reports_written_path(monkeypatch, capsys, tmp_path):
     assert data["mode"]["current"] == "beast"
     assert data["mode"]["recommended"] == "balanced"
     assert mode_file.read_text(encoding="utf-8").strip() == "beast"
+
+
+def test_setup_dry_run_reports_would_configure_without_error_report(
+    monkeypatch, capsys, tmp_path,
+):
+    _hermetic(monkeypatch, tmp_path)
+    _install_fakes(monkeypatch)
+    monkeypatch.setattr(installer, "detect_clients", lambda: ["opencode"])
+
+    assert cli.main(["setup", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "setup summary: opencode=would configure" in out
+    assert "opencode=skipped" not in out
+    assert "Installation completed with" not in out
+    assert "Steps failed" not in out
+    assert not (tmp_path / ".sutra").exists()
+    assert not (tmp_path / ".config").exists()

@@ -38,7 +38,9 @@ non-interactive when stdin is not a TTY (so CI and scripts cannot hang), accepts
 
 `sutra install` never asks the user to edit JSON, register an MCP server by
 hand, or launch a second process. `sutra uninstall` removes only what SUTRA
-added, and every edit is backed up first.
+added. SUTRA backs up every host config, plugin, bundle or preset file it edits
+itself; edits performed by a host's own CLI (for example `hermes plugins enable`
+or `dsh plugin add`) remain the host's.
 
 ## What is shipped today
 
@@ -47,8 +49,9 @@ added, and every edit is backed up first.
 | **Claude Code** | **Yes** — native `PostToolUse` hook replacing `updatedToolOutput` | **Yes** — user settings + user-scope MCP entry, then a doctor probe | Live Claude Code 2.1.268 with a scripted provider; real Bash tool execution; marker seen by the model; retained original restored through MCP |
 | **Hermes Agent** | **Yes** — native `tool_execution` middleware | **Yes** — copies the plugin, runs `hermes plugins validate`, then `hermes plugins enable sutra` | Real gateway E2E on 0.22.5 (2026-10-31): 38,925 B → 22,597 B, marker present, clue hidden, deferred `tool_search` found `sutra_restore`, and the bridge restored `ok: true`; optional live test covers plugin validate/enable |
 | **OpenCode** | **Yes** — generated plugin replaces `tool.execute.after` output | **Yes** — plugin + MCP recovery entry when a config exists | Live OpenCode 1.19.5 with a scripted provider; real Bash tool; 48,436 B → 18,649 B model-facing; clue restored through the plugin's `sutra_restore` |
-| **OpenClaw** | **Yes** — generated plugin replaces `tool.execute.after` output | **Yes** — writes `<config>/plugins/sutra.js`; no host needed to install | Live OpenClaw 0.1.0 with a scripted provider; real Bash tool; 48,436 B → 18,649 B model-facing; clue restored through the MCP server |
+| **OpenClaw** | **Yes** — generated plugin replaces results in `after_tool_call` and compresses outbound strings in `message_sending` (plus a `before_tool_call` pre-execute deny); the legacy `Sutra` factory keeps `tool.execute.after` | **Yes** — writes `<config>/plugins/sutra.js` and names it in the host config; no host needed to install | Live OpenClaw 0.1.0 with a scripted provider; real Bash tool; 48,436 B → 18,649 B model-facing; clue restored through the MCP server |
 | **Codex CLI** | **Yes** — `PostToolUse` feedback replacement (`continue: false`) | **Yes** — writes `$CODEX_HOME/hooks.json` and registers MCP with `codex mcp add` | Codex 0.166.0 with a scripted Responses provider and a real Bash call: 10,110 B → 4,837 B model-visible, marker present, omitted middle line restored; Codex logged `hook: PostToolUse Stopped`; trust is a one-time `/hooks` review |
+| **DeepSeek Harness** | **Yes** — host bundle on `tools/post-execute` replaces changed text blocks, with a `tools/pre-execute` deny and `mcpManager` recovery | **Yes** — copies `$DSH_HOME/sutra-host`, runs `dsh plugin --profile <profile> add`, and places the bundle inside the profile's agent preset | Offline seam runs and a running session trim (53,890 B → 18,340 B with a restore id); `sutra doctor --client dsh` reads the seam's saved-bytes log |
 | **Cursor** | **No** — `postToolUse` replaces MCP tool output only | Not auto-configured | Official hooks and MCP documentation read; no host run |
 | **Windsurf / Cascade** | **No** — no documented output-replacement hook | Not auto-configured | Official MCP documentation read; no host run |
 
@@ -66,11 +69,16 @@ sutra detect --client opencode
 Detection checks for an executable on `PATH` (with a bounded `--version` probe)
 or a known configuration file. An empty directory with a familiar name is not
 evidence, and a binary alone never upgrades a client's capability tier.
+DeepSeek Harness is detected from its executable or its profile manifest
+(`$DSH_HOME/profiles/<profile>/package.json`, or the copied bundle directory).
 
 OpenClaw is also detected from its generated plugin. `sutra install --client
 openclaw` is allowed before the host exists, so `<config>/plugins/sutra.js` is
-concrete evidence of the config tree. `<config>` is `SUTRA_OPENCLAW_CONFIG` when
-set, otherwise the parent of `OPENCLAW_CONFIG_PATH` when the host names its own
+concrete evidence of the config tree. A host config that names SUTRA is
+evidence too; an unrelated `<config>/openclaw.json` that does not name SUTRA is
+not reported as an installed SUTRA integration, although `sutra install
+--client openclaw` can still configure that host. `<config>` is `SUTRA_OPENCLAW_CONFIG` when set,
+otherwise the parent of `OPENCLAW_CONFIG_PATH` when the host names its own
 config file, otherwise `~/.openclaw`; the config file is `OPENCLAW_CONFIG_PATH`
 itself when set, otherwise `<config>/openclaw.json`.
 
@@ -79,9 +87,10 @@ itself when set, otherwise `<config>/openclaw.json`.
 | Hermes Agent | `automatic` | native `tool_execution` middleware |
 | Claude Code | `automatic` | `PostToolUse` replacement + MCP recovery |
 | OpenCode | `automatic` | generated `tool.execute.after` plugin + `sutra_restore` |
-| OpenClaw | `automatic` | generated `tool.execute.after` plugin + `sutra_restore` |
+| OpenClaw | `automatic` | generated `after_tool_call`/`message_sending` plugin + `sutra_restore` |
 | Cursor | `mcp-only` | MCP server; built-in output cannot be replaced |
 | Codex CLI | `automatic` when the SUTRA hook is installed, otherwise `mcp-only` | `PostToolUse` feedback replacement + MCP recovery |
+| DeepSeek Harness | `automatic` | host bundle (`tools/pre-execute`, `tools/post-execute`) + MCP recovery |
 | Windsurf / Cascade | `mcp-only` | MCP server; no documented replacement hook |
 
 `detect` writes nothing: no backups, no config edits, no plugin installs. The
@@ -226,7 +235,9 @@ installer also adds the `sutra` MCP recovery entry; if it does not, the automati
 plugin is still installed and the MCP entry is skipped (the plugin has its own
 `sutra_restore` tool).
 
-Restart OpenCode after installation. The plugin is global for that config tree
+An explicit `--config` path must exist and be a readable file, and a malformed
+JSONC config is refused before any plugin is written; a config write failure
+rolls the plugin back. Restart OpenCode after installation. The plugin is global for that config tree
 and loads on the next start. `SUTRA_MAX_BYTES` overrides the 24,576-byte tool
 threshold; the request stage is governed by the mode policy and the
 `SUTRA_PROMPT_*` settings, and `SUTRA_PROMPT_MAX_BYTES` is only an optional
@@ -369,14 +380,14 @@ auto-configured.
 MCP is a tool protocol, not an interception layer. Registering `sutra` gives the
 model two tools; it does not make another server's results pass through SUTRA.
 Only a host hook that replaces the result before the model reads it is automatic.
-Hermes, Claude Code, OpenCode, OpenClaw and Codex each have such a path; the
-installer configures all five, and Codex's hook additionally needs the one-time
-`/hooks` trust review before Codex will run it.
+Hermes, Claude Code, OpenCode, OpenClaw, Codex and DeepSeek Harness each have
+such a path; the installer configures all six, and Codex's hook additionally
+needs the one-time `/hooks` trust review before Codex will run it.
 
 ## Diagnostic
 
 ```bash
-sutra doctor                         # all five clients, including not-installed rows
+sutra doctor                         # all six automatic clients, including not-installed rows
 sutra doctor --client opencode       # focus on one integration
 sutra doctor --client codex          # hook probe, trust state and MCP
 sutra doctor --json                  # machine-readable list of reports
@@ -400,6 +411,11 @@ export, no helper function exports), checks the `tool.execute.after` contract,
 compresses and restores through the plugin's own `sutra_restore`, and repeats
 the protected-diff check. A missing Node is
 reported as `skip`, not as a pass and not as a failure.
+
+For DeepSeek Harness it checks the copied bundle, the profile dependency, the
+preset entry in the profile's `cordis.patch.yml`, the `dsh` binary and the
+seam's `stats.jsonl`; a wired bundle that has not yet trimmed a result is
+reported as `partial` rather than `pass`.
 
 Every check is reported as `pass`, `fail`, or `skip` with a reason. Codex is
 reported as `limited` with `automatic=no` when its MCP entry is valid; absent

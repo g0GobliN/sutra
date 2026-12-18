@@ -34,6 +34,7 @@ from .ui import (
     print_success,
     print_warning,
     print_summary,
+    print_panel,
     emit_json,
     theme_session,
     trust_label,
@@ -152,6 +153,34 @@ def _selected(args) -> list[str]:
     return installer.detect_clients()
 
 
+def _mark_skipped(args, client: str) -> None:
+    skipped = getattr(args, "_skipped_clients", None)
+    if skipped is None:
+        skipped = []
+        try:
+            setattr(args, "_skipped_clients", skipped)
+        except Exception:
+            return
+    if client not in skipped:
+        skipped.append(client)
+
+
+def _restore_opencode_plugin(path: Path, before: bytes | None, dry_run: bool) -> None:
+    if dry_run:
+        return
+    try:
+        if before is None:
+            path.unlink(missing_ok=True)
+            try:
+                path.parent.rmdir()
+            except OSError:
+                pass
+        else:
+            path.write_bytes(before)
+    except OSError as exc:
+        print_warning(f"sutra: could not roll back {path}: {exc}")
+
+
 def _install_one(client: str, args, *, required: bool) -> int:
     if client in MANUAL_CLIENTS:
         print_error(
@@ -167,6 +196,7 @@ def _install_one(client: str, args, *, required: bool) -> int:
                 print_error("claude is not installed")
                 return 1
             print_warning("claude is not installed; skipped")
+            _mark_skipped(args, client)
             return 0
         return claude_code.install(dry_run=args.dry_run)
     if client == "hermes":
@@ -176,6 +206,7 @@ def _install_one(client: str, args, *, required: bool) -> int:
                 print_error("hermes is not installed")
                 return 1
             print_warning("hermes is not installed; skipped")
+            _mark_skipped(args, client)
             return 0
         return hermes.install(dry_run=args.dry_run)
     if client == "codex":
@@ -185,6 +216,7 @@ def _install_one(client: str, args, *, required: bool) -> int:
                 print_error("codex is not installed")
                 return 1
             print_warning("codex is not installed; skipped")
+            _mark_skipped(args, client)
             return 0
         return codex.install(dry_run=args.dry_run)
     if client == "dsh":
@@ -193,6 +225,7 @@ def _install_one(client: str, args, *, required: bool) -> int:
                 print_error("dsh is not installed")
                 return 1
             print_warning("dsh is not installed; skipped")
+            _mark_skipped(args, client)
             return 0
         return dsh.install(dry_run=args.dry_run)
     if client == "openclaw":
@@ -203,20 +236,34 @@ def _install_one(client: str, args, *, required: bool) -> int:
                           "is ready when OpenClaw starts")
         return openclaw.install(dry_run=args.dry_run)
     from . import opencode
+    path = installer.opencode_config(args.config)
+    if args.config and not path.exists():
+        print_error(f"{path} does not exist; pass a path that exists")
+        return 1
+    if path.exists() and not path.is_file():
+        print_error(f"{path} is not a file; pass the path to your OpenCode config")
+        return 1
+    if path.is_file() and not installer.preflight(path, installing=True):
+        return 1
+    plugin_file = opencode.plugin_path(args.config)
+    plugin_before = plugin_file.read_bytes() if plugin_file.is_file() else None
     status = opencode.install(dry_run=args.dry_run, config_path=args.config)
     if status:
         return status
-    path = installer.opencode_config(args.config)
     if not path.exists():
-        if args.config:
-            print_error(f"{path} does not exist; pass a path that exists")
-            return 1
         if args.dry_run:
             print_warning("dry run, no OpenCode config found; dry run would skip the MCP recovery entry")
         else:
             print_warning("no OpenCode config found; the automatic plugin is installed, MCP recovery entry skipped")
         return 0
-    return installer.install(path, dry_run=args.dry_run)
+    try:
+        config_status = installer.install(path, dry_run=args.dry_run)
+    except BaseException:
+        _restore_opencode_plugin(plugin_file, plugin_before, args.dry_run)
+        raise
+    if config_status and not args.dry_run:
+        _restore_opencode_plugin(plugin_file, plugin_before, args.dry_run)
+    return config_status
 
 
 def _uninstall_one(client: str, args, *, required: bool) -> int:
@@ -264,6 +311,7 @@ def _apply(action: str, args) -> int:
     required = bool(args.client)
     status = 0
     results: dict[str, int] = {}
+    recorded_skipped = set(getattr(args, "_skipped_clients", []) or [])
     json_mode = getattr(args, "json", False) or _json_env()
     for client in clients:
         operation = _install_one if action == "install" else _uninstall_one
@@ -294,6 +342,7 @@ def _apply(action: str, args) -> int:
             code = 1
         results[client] = code
         status = max(status, code)
+    recorded_skipped.update(getattr(args, "_skipped_clients", []) or [])
     verb = "install" if action == "install" else "uninstall"
     if json_mode:
         skipped_clients: list[str] = []
@@ -307,7 +356,8 @@ def _apply(action: str, args) -> int:
                 rows = {}
             skipped_clients = [
                 client for client, code in results.items()
-                if code == 0 and (client not in rows
+                if code == 0 and (client in recorded_skipped
+                                  or client not in rows
                                   or not _row_configured(rows[client]))
             ]
         succeeded = sum(1 for client, code in results.items()
@@ -344,7 +394,8 @@ def _apply(action: str, args) -> int:
             next_steps=next_steps,
         )
     elif action == "install":
-        _install_summary(clients, results, args.dry_run, args.config)
+        _install_summary(clients, results, args.dry_run, args.config,
+                         recorded_skipped)
     return status
 
 
@@ -384,7 +435,8 @@ def _print_mode_line(info: dict[str, object] | None = None) -> None:
 
 
 def _install_summary(clients: list[str], results: dict[str, int], dry_run: bool,
-                     config_path: str | None = None) -> None:
+                     config_path: str | None = None,
+                     skipped_clients: set[str] | None = None) -> None:
     """One concise, truthful line after an install attempt."""
     try:
         rows = {row.get("client"): row for row in _rows(config_path)
@@ -392,9 +444,13 @@ def _install_summary(clients: list[str], results: dict[str, int], dry_run: bool,
     except Exception:  # a summary must never turn a completed install into a failure
         rows = {}
     labels: list[str] = []
+    skipped_clients = skipped_clients or set()
     for client in clients:
         if results.get(client, 1) != 0:
             labels.append(f"{client}=failed")
+            continue
+        if client in skipped_clients:
+            labels.append(f"{client}=skipped")
             continue
         row = rows.get(client)
         if row is None and dry_run and client == "openclaw":
@@ -434,7 +490,10 @@ def _install_summary(clients: list[str], results: dict[str, int], dry_run: bool,
             if row.get("status") == "pass":
                 labels.append("dsh=configured")
             elif row.get("files"):
-                labels.append("dsh=installed, restart needed")
+                if row.get("preset") == "wired":
+                    labels.append("dsh=installed, restart needed")
+                else:
+                    labels.append("dsh=installed, preset not wired")
             else:
                 labels.append("dsh=not configured")
         else:
@@ -666,7 +725,7 @@ def _doctor(as_json: bool = False, clients: list[str] | None = None,
 
     from . import claude_code, codex, dsh, hermes, opencode, openclaw
 
-    selected = clients or ["claude", "opencode", "hermes", "codex", "openclaw"]
+    selected = clients or ["claude", "opencode", "hermes", "codex", "openclaw", "dsh"]
     reports = []
     for client in selected:
         try:
@@ -693,7 +752,9 @@ def _doctor(as_json: bool = False, clients: list[str] | None = None,
                     shutil.which("openclaw") or openclaw.plugin_path().exists())
                     else _not_installed(client))
             elif client == "dsh":
-                report = dsh.doctor() if (shutil.which("dsh") or dsh.configured()) \
+                report = dsh.doctor() if (
+                    shutil.which("dsh") or dsh.configured()
+                    or dsh.bundle_dir().exists()) \
                     else _not_installed(client)
                 report.setdefault("client", "dsh")
                 reports.append(report)
@@ -858,6 +919,7 @@ def _setup(argv: list[str]) -> int:
             return 1
 
     results: dict[str, int] = {}
+    skipped_clients: set[str] = set()
     install_output = io.StringIO()
     for client in selected:
         # Reuse the installer's apply path verbatim: the same code `install`
@@ -880,10 +942,16 @@ def _setup(argv: list[str]) -> int:
             print_error(friendly)
             code = 1
         results[client] = code
+        skipped_clients.update(getattr(namespace, "_skipped_clients", []) or [])
 
     doctor_output = io.StringIO()
     try:
-        if json_mode:
+        if args.dry_run and not json_mode:
+            # Nothing was installed, so a doctor run against the old state is
+            # not a verification; the preview lines above are the report.
+            reports = []
+            doctor_code = 0
+        elif json_mode:
             with contextlib.redirect_stdout(doctor_output):
                 doctor_code = _doctor(as_json=True, clients=selected)
             try:
@@ -996,13 +1064,23 @@ def _setup(argv: list[str]) -> int:
 
     labels = []
     for entry in entries:
+        client = entry["client"]
         if entry["install_code"] != 0:
-            labels.append(f"{entry['client']}=failed")
+            labels.append(f"{client}=failed")
+        elif args.dry_run and not json_mode:
+            labels.append(f"{client}=skipped" if client in skipped_clients
+                          else f"{client}=would configure")
         elif entry["installed"]:
-            labels.append(f"{entry['client']}=configured")
+            labels.append(f"{client}=configured")
         else:
-            labels.append(f"{entry['client']}=skipped")
-    print("sutra: setup summary: " + " ".join(labels))
+            labels.append(f"{client}=skipped")
+    if args.dry_run and not json_mode:
+        print_panel(
+            "SUTRA SETUP DRY RUN",
+            ["sutra: setup summary: " + " ".join(labels),
+             "sutra: dry run: nothing was written"])
+    else:
+        print("sutra: setup summary: " + " ".join(labels))
     if not args.dry_run:
         print("sutra: run `sutra doctor` to verify the installed paths")
     _print_mode_line(mode_state)
@@ -2491,9 +2569,12 @@ def _detect_command(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="sutra detect",
         description="Read-only discovery of supported agents; writes nothing.")
+    from . import discovery
+    clients = getattr(discovery, "CLIENTS", (
+        "hermes", "claude", "opencode", "openclaw", "cursor", "codex",
+        "dsh", "windsurf"))
     parser.add_argument("--client", action="append",
-                        choices=["hermes", "claude", "opencode", "cursor",
-                                 "openclaw", "codex", "windsurf"],
+                        choices=list(clients),
                         help="limit the report to this client (repeatable)")
     parser.add_argument("--json", action="store_true", help="machine-readable output")
     args = parser.parse_args(argv)
