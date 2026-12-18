@@ -9,6 +9,7 @@ need the detail behind a claim.
 | Document | Answers |
 |---|---|
 | [README](../README.md) | What SUTRA is, how to install it, and what it supports |
+| [faq.md](faq.md) | Short answers on cost, privacy, recovery, supported agents, modes, measured savings, platform requirements and native extras |
 | [integrations.md](integrations.md) | The authoritative per-client matrix: mechanism, automatic or explicit, request-wide hybrid seams, install, verification, limits |
 | [automatic-install.md](automatic-install.md) | What `sutra install` changes for each client, with backups and rollback |
 | [universal-integration.md](universal-integration.md) | Host-API evidence: which hook each agent documents, including Codex's PostToolUse feedback contract |
@@ -64,6 +65,7 @@ need the detail behind a claim.
 | Document | Answers |
 |---|---|
 | [troubleshooting.md](troubleshooting.md) | Restore statuses, plugin state, removal and common failures |
+| [upgrade-and-uninstall.md](upgrade-and-uninstall.md) | Update checks and `--apply`, manual and source upgrades, per-client uninstall, what is removed and kept, local cleanup paths |
 | [telemetry.md](telemetry.md) | Optional OTLP metrics, trace sampling, failure behavior and privacy boundary |
 | [../SECURITY.md](../SECURITY.md) | Threat model, storage protections, prompt-injection handling |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | Development, tests and pull-request expectations |
