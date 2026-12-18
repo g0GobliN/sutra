@@ -457,7 +457,23 @@ def _strip_mcp_text(text: str) -> str | None:
     out: list[str] = []
     removed = False
     for header, chunk in chunks:
-        if header is not None and header[:2] == ("mcp_servers", SERVER_NAME):
+        if header is None:
+            kept: list[str] = []
+            for line in chunk:
+                stripped = line.strip()
+                if not stripped or stripped.startswith("#"):
+                    kept.append(line)
+                    continue
+                key_part = stripped.split("=", 1)[0].strip()
+                pieces = [piece.strip().strip('"').strip("'")
+                          for piece in key_part.split(".")]
+                if pieces[:2] == ["mcp_servers", SERVER_NAME]:
+                    removed = True
+                    continue
+                kept.append(line)
+            out.extend(kept)
+            continue
+        if header[:2] == ("mcp_servers", SERVER_NAME):
             removed = True
             tail = len(chunk)
             comments: list[str] = []
@@ -518,10 +534,11 @@ def _remove_mcp_from_file(path: pathlib.Path, text: str,
         return None, "the edit would have changed unrelated config"
     before_servers = document.get("mcp_servers")
     after_servers = after.get("mcp_servers")
-    if isinstance(before_servers, dict) and isinstance(after_servers, dict):
-        if {key: value for key, value in before_servers.items()
-                if key != SERVER_NAME} != after_servers:
-            return None, "the edit would have changed another MCP server"
+    left = ({key: value for key, value in before_servers.items()
+             if key != SERVER_NAME} if isinstance(before_servers, dict) else {})
+    right = after_servers if isinstance(after_servers, dict) else {}
+    if left != right:
+        return None, "the edit would have changed another MCP server"
     return updated, None
 
 

@@ -394,3 +394,20 @@ def test_strip_mcp_text_keeps_similarly_named_keys_and_following_comment():
     assert parsed["hooks"]["state"]["keep"]["trusted_hash"] == "sha256:test"
     assert ("# comment that belongs to the table below\n"
             "[hooks.state.\"keep\"]") in stripped
+
+
+def test_strip_mcp_text_removes_top_level_dotted_mcp_keys():
+    import tomllib
+    source = (
+        'model = "o4-mini"\n'
+        'mcp_servers.sutra.command = "/venv/python"\n'
+        'mcp_servers.sutra.args = ["-m", "sutra.mcp"]\n'
+        'mcp_servers.other.command = "/bin/other"\n'
+    )
+    stripped = codex._strip_mcp_text(source)
+    assert stripped is not None
+    parsed = tomllib.loads(stripped)
+    assert parsed == {
+        "model": "o4-mini",
+        "mcp_servers": {"other": {"command": "/bin/other"}},
+    }
