@@ -434,6 +434,7 @@ def test_psql_table_with_command_and_footer_preserves_context_and_restores(
     assert parsed is not None and parsed.format == "pipe"
     assert parsed.header_cells == shape.header_cells
     assert parsed.header_index == 2
+    assert any("[sutra: partial" in row.raw for row in parsed.data)
 
     handle = store_module.Store(store_module.StoreConfig.from_config(cfg))
     restored = json.loads(recovery.restore(

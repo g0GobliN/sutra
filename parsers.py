@@ -1905,7 +1905,8 @@ class TabularParser(Parser):
         check = _parse_tabular_table(final, allow_marker=True, min_rows=1)
         if (check is None or check.format != shape.format
                 or check.delimiter != shape.delimiter
-                or check.header_cells != shape.header_cells):
+                or check.header_cells != shape.header_cells
+                or not any("[sutra: partial" in row.raw for row in check.data)):
             return CompressedResult(text=text, changed=False)
         return CompressedResult(
             text=final,
