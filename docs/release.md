@@ -173,7 +173,7 @@ sha256sum -c SHA256SUMS
 every runtime module, bundled adapter script, `plugin.yaml` and
 `opencode_plugin.js` in the wheel; it rejects tests, caches, benchmark and probe
 trees, and absolute local paths; and it checks that metadata
-declares `License-Expression: MIT`, that the only unconditional runtime
+declares `License-Expression: Apache-2.0`, that the only unconditional runtime
 requirement is `cryptography>=46` (anything else is rejected), and that the four
 console entry points exist. With `--check-index` it asks PyPI
 whether that version already exists and fails the build before an upload could be

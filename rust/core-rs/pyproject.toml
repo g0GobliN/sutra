@@ -6,7 +6,7 @@ build-backend = "maturin"
 name = "sutra-agent-native-core"
 version = "0.1.0"
 description = "Compiled plan helpers for sutra-agent"
-license = { text = "MIT" }
+license = { text = "Apache-2.0" }
 requires-python = ">=3.9"
 dependencies = []
 

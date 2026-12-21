@@ -21,7 +21,7 @@
   &nbsp;·&nbsp;
   <a href="https://github.com/g0GobliN/sutra/actions/workflows/ci.yml">CI</a>
   &nbsp;·&nbsp;
-  <a href="LICENSE">MIT</a>
+  <a href="LICENSE">Apache-2.0</a>
 </p>
 
 <table align="center">
@@ -392,4 +392,4 @@ ruff check .
 
 ## License
 
-SUTRA is released under the [MIT License](LICENSE).
+SUTRA is released under the [Apache License 2.0](LICENSE).

@@ -35,7 +35,7 @@ def _metadata(name: str, version: str) -> str:
         f"Name: {name}\n"
         f"Version: {version}\n"
         "Requires-Python: >=3.11\n"
-        "License-Expression: MIT\n"
+        "License-Expression: Apache-2.0\n"
         "Description-Content-Type: text/markdown\n"
         "Requires-Dist: cryptography>=46\n"
     )

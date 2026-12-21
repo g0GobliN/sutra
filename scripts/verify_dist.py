@@ -205,7 +205,7 @@ def _check_pure_wheel(archive: zipfile.ZipFile, names: list[str],
 
     metadata = reader(f"{distinfo}/METADATA").decode("utf-8", "replace")
     for expected in (f"Name: {NAME}", f"Version: {version}",
-                     "Requires-Python: >=3.11", "License-Expression: MIT",
+                     "Requires-Python: >=3.11", "License-Expression: Apache-2.0",
                      "Description-Content-Type: text/markdown"):
         if expected not in metadata:
             _fail(problems, f"wheel: METADATA lacks {expected!r}")
@@ -326,7 +326,7 @@ def check_sdist(sdist: pathlib.Path, version: str | None, problems: list[str]) -
         if version and prefix.rstrip("/") != f"sutra_agent-{version}":
             _fail(problems, f"sdist: archive root {prefix!r} does not match version {version}")
 
-        required = {"pyproject.toml", "README.md", "LICENSE", "MANIFEST.in",
+        required = {"pyproject.toml", "README.md", "LICENSE", "NOTICE", "MANIFEST.in",
                     "plugin.yaml"} | {f"{m}.py" for m in RUNTIME_MODULES}
         missing = sorted(required - relative)
         if missing:
