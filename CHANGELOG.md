@@ -13,7 +13,7 @@
 ### Fixed
 
 - `sutra install --client claude` now places the MCP server name before `-e` when calling `claude mcp add` (`claude mcp add --scope user --transport stdio sutra -e SUTRA_RESTORE_UNSCOPED=1 -- <python> -m sutra.mcp`). Claude Code 2.1.330 parses `-e` as variadic and rejected the previous order with `Invalid environment variable format: sutra`, then rolled back the hook; install, `sutra doctor --client claude` and `sutra uninstall --client claude` were verified end to end on 2.1.330. `docs/automatic-install.md` records the corrected command.
-- `docs/host-validation.md` now states that `SUTRA_ENABLED=0` or disabling/removing the host integration is required for untouched output, while `SUTRA_MODE=off` keeps base head/tail compression and recovery active. It also records the 2026-12-22 multi-host validation on 0.1.1 (`ac4f57e`): OpenCode 1.19.6, Claude Code 2.1.330, Codex CLI 0.179.0, DeepSeek Harness 0.2.2-rc.5, Hermes 1.0.8, OpenClaw 2026.12.4 (trim unproven) and OpenThunder 0.5.8 (MCP server only, not an MCP client).
+- `docs/host-validation.md` now states that `SUTRA_ENABLED=0` or disabling/removing the host integration is required for untouched output, while `SUTRA_MODE=off` keeps base head/tail compression and recovery active. It also records the 2026-12-22 multi-host validation on 0.1.1 (`ac4f57e`): OpenCode 1.19.6, Claude Code 2.1.330, Codex CLI 0.179.0, DeepSeek Harness 0.2.2-rc.5, Hermes 1.0.8, OpenClaw 2026.12.4 (trim unproven) and OpenThunder 0.5.8 (MCP server only, not an MCP client). `docs/integrations.md` notes the Claude Code 2.1.330 verification.
 
 ## 0.1.1 - 2026-12-21
 
