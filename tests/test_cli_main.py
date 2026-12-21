@@ -8,9 +8,12 @@ covered by tests/test_cli_adapter.py.
 """
 
 import json
+import os
 import sys
 import types
 from pathlib import Path
+
+import pytest
 
 from conftest import plugin_module
 
@@ -19,6 +22,28 @@ installer = plugin_module("installer")
 
 PACKAGE = "sutra_plugin"
 CLIENTS = ("claude_code", "hermes", "codex", "opencode", "openclaw", "dsh")
+
+
+@pytest.fixture(autouse=True)
+def _isolated_cli_home(tmp_path, monkeypatch):
+    """Keep install/status/detect tests away from real host configs on PATH/HOME."""
+    home = tmp_path / "user-home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(home / ".local" / "share"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(home / ".cache"))
+    monkeypatch.delenv("SUTRA_OPENCODE_CONFIG", raising=False)
+    yield home
+
+
+def test_cli_tests_use_an_isolated_home(_isolated_cli_home):
+    """The temporary home and XDG paths are what the CLI tests see."""
+    assert Path.home() == _isolated_cli_home
+    assert Path(os.environ["XDG_CONFIG_HOME"]) == _isolated_cli_home / ".config"
+    assert Path(os.environ["XDG_DATA_HOME"]) == _isolated_cli_home / ".local" / "share"
+    assert Path(os.environ["XDG_CACHE_HOME"]) == _isolated_cli_home / ".cache"
 
 
 def _fake_client_module(name, *, binary=False):

@@ -155,10 +155,20 @@ in [ab-benchmark.md](ab-benchmark.md) and [benchmark.md](benchmark.md):
 - **Offline deterministic fixtures:** `o200k_base` token counts, not provider
   bills or live task-quality evidence. The request-wide fixture fell 30,688 →
   2,720–2,869 tokens (up to 91.1% fewer, 24/24 exact restores); eight local
-  Hermes sessions saved 64.61–66.83% of rich tokens; tool-output fixtures saved
-  57.3% of bytes (58.2% of tokens), with a patch and an 8,000-item JSON array at
-  0% by design. Token counts can vary by a few tokens between local stores
-  because keyed marker ids differ.
+  Hermes sessions saved 64.61–66.83% of rich tokens; a six-workload four-turn
+  coding matrix saved 64.17–70.39% of content tokens across balanced–beast
+  (TypeScript 58.26–63.52% because its large JSON object and array are
+  protected); tool-output fixtures saved 57.3% of bytes (58.2% of tokens),
+  with a patch and an 8,000-item JSON array at 0% by design. Those two
+  protected payloads alone cap the eight-fixture total at 60.7% of bytes /
+  61.9% of tokens, while the six compressible fixtures save 94.4% / 94.0%.
+  Token counts can vary by a few tokens between local stores because keyed
+  marker ids differ.
+- **Bounded balanced-log check:** one synthetic single-turn deploy-log request
+  on the same model cut provider prompt tokens from 17,267 to 1,680 (−90.3%,
+  $0.00537210 → $0.00062760 provider list cost in the weekday peak window),
+  with both arms correct, 2/2 markers restored with exact stored bytes, and all
+  required facts visible.
 - **Narrow live host checks:** one large-result task per host reduced
   provider-reported prompt tokens by 16.6–29.4% on the same model.
 
