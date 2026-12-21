@@ -269,7 +269,7 @@ MODE_POLICIES: dict[str, ModePolicy] = {
     "balanced": ModePolicy(
         mode="balanced", passes=2, combine=False, triple=False, language=True,
         plans=("format", "wording"), budget_ms=50.0, reuse="safe",
-        request=_BALANCED_REQUEST, adaptive_result_cap=None,
+        request=_BALANCED_REQUEST, adaptive_result_cap=4_096,
         policy_level="balanced", enhanced_parsers=True, hybrid=_HYBRID_BALANCED),
     "aggressive": ModePolicy(
         mode="aggressive", passes=4, combine=True, triple=False, language=True,
@@ -347,9 +347,13 @@ def legacy_policy(*, search_mode: str, search_passes: int = 4,
             target_mode = "balanced"
     target = MODE_POLICIES.get(target_mode, MODE_POLICIES["off"])
     request = _legacy_request(target_mode)
+    # Legacy balanced installs kept the configured result cap; only the
+    # aggressive legacy path took the lower adaptive cap historically.
+    adaptive_cap = (None if target_mode == "balanced"
+                    else target.adaptive_result_cap)
     shared = {
         "request": request,
-        "adaptive_result_cap": target.adaptive_result_cap,
+        "adaptive_result_cap": adaptive_cap,
         "policy_level": POLICY_FROM_MODE.get(target_mode, "off"),
         "enhanced_parsers": target.enhanced_parsers,
     }

@@ -182,18 +182,29 @@ The system and catalog columns are from one measured run; opaque keyed marker id
 | Fixture | Rule | Before | After | Saved |
 |---|---|---:|---:|---:|
 | 3,000-frame traceback | `traceback` | 359.4 kB | 10.3 kB | 97.1% |
-| 8,000-line build log | `head-tail` | 334.9 kB | 18.6 kB | 94.5% |
-| test run, 2,000 cases | `head-tail` | 99.8 kB | 18.6 kB | 81.4% |
+| 8,000-line build log | `head-tail` | 334.9 kB | 3.2 kB | 99.0% |
+| test run, 2,000 cases | `head-tail` | 99.8 kB | 3.2 kB | 96.8% |
 | JSON tool envelope | `json-fields` | 85.9 kB | 19.2 kB | 77.7% |
 | 12,000-line command output | `head-tail` | 60.9 kB | 18.6 kB | 69.5% |
-| 900-row SQL result | `head-tail` | 46.6 kB | 18.5 kB | 60.2% |
+| 900-row SQL result | `parser:tabular` | 46.6 kB | 469 B | 99.0% |
 | 432 kB patch | `diff-kept` | 432.1 kB | 432.1 kB | 0.0% |
 | 8,000-item JSON array | `json-kept` | 206.9 kB | 206.9 kB | 0.0% |
-| **Total** | | **1,626,501 B** | **742,727 B** | **54.3%** |
+| **Total** | | **1,626,501 B** | **693,957 B** | **57.3%** |
 
-- `o200k_base` tokenizer count: **585,977 → 262,517 (−55.2%)**
+- `o200k_base` tokenizer count: **585,977 → 244,852 (−58.2%)**
 - Planted clues visible or recovered: **8/8**
 - The patch and JSON-array zeros are intentional protection results, not failed compression. Offline deterministic fixture measurements are not live-agent or provider-billing measurements.
+
+### Bounded live balanced-log check
+
+<p>Live on <code>opencode-go/deepseek-v4.1-flash</code>: one synthetic single-turn deploy-log request (42,050 B log, verbose system prompt and tool catalog), one cold-start call per arm:</p>
+
+| Mode | Provider prompt tokens | Prompt saved | Correct | Provider list cost | Cost saved |
+|---|---:|---:|---:|---:|---:|
+| `off` | 17,267 | — | 1/1 | $0.00537210 | — |
+| `balanced` | 1,680 | −90.3% | 1/1 | $0.00062760 | −88.3% |
+
+<p><sub>Run 2026-12-21 01:23 UTC, inside the provider's weekday 01:00–04:00 2× peak window: <code>opencode.list_cost</code> matched $0.30/M cache-miss input plus $1.20/M output, twice the 2026-12-17 rates ($0.15/M and $0.60/M), and both calls reported zero cached tokens. The tool stage reduced the log from 42,050 to 3,240 B (<code>head-tail</code>); 2/2 markers restored with exact stored bytes and the log marker restored byte-for-byte to the 42,050 B original; all three required facts remained visible in the outbound request. One synthetic request per arm, one model, one sample: not a billing forecast. A first prompt phrasing that only said "Read the deployment log…" made the balanced arm ask for a tool call and return no final text; the table above uses a prompt stating the log was already in the tool result.</sub></p>
 
 ### Narrow live provider-token check
 
@@ -263,7 +274,7 @@ The system and catalog columns are from one measured run; opaque keyed marker id
 | Mode | Optimization effort | Request floor / adaptive cap | Hybrid controller |
 |---|---|---|---|
 | `off` | No plans, no request trimming, no enhanced parsers, no hybrid controller, no agent guidance; base compression and recovery remain active | off | disabled; requests stay byte-identical |
-| `balanced` | Default. Formatting and wording plans, safe exact reuse, enhanced parsers, balanced agent guidance | 25% floor; configured `SUTRA_MAX_BYTES` | full six-layer pressure; balanced previews and caps |
+| `balanced` | Default. Formatting and wording plans, safe exact reuse, enhanced parsers, balanced agent guidance | 25% floor; 4096 B adaptive cap | full six-layer pressure; balanced previews and caps |
 | `aggressive` | Formatting + wording + pair combinations, reuse requiring revalidation, deeper request trimming, stronger guidance | 10% floor; 2048 B adaptive cap | tighter history/tool previews, smaller description caps, more history/tool reach |
 | `beast` | Largest bounded search including triple combinations, deepest request trimming, aggressive guidance | 0% floor; 2048 B adaptive cap | tightest previews/caps, deepest budgets, no directive retention in instruction preview |
 

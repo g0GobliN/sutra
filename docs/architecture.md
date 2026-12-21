@@ -407,14 +407,14 @@ Input size  →  Core compress  →  Store write  →  Marker generation
 |---------|--------|-------|-------|
 | 12,000-line command output | 60.9 kB | 18.6 kB | 69.5% |
 | JSON tool envelope | 85.9 kB | 19.2 kB | 77.7% |
-| Test run, 2,000 cases | 99.8 kB | 18.6 kB | 81.4% |
+| Test run, 2,000 cases | 99.8 kB | 3.2 kB | 96.8% |
 | 3,000-frame traceback | 359.4 kB | 10.3 kB | 97.1% |
 | 432 kB patch | 432.1 kB | 432.1 kB | 0.0% |
-| 900-row SQL result | 46.6 kB | 18.5 kB | 60.2% |
-| 8,000-line build log | 334.9 kB | 18.6 kB | 94.5% |
+| 900-row SQL result | 46.6 kB | 469 B | 99.0% |
+| 8,000-line build log | 334.9 kB | 3.2 kB | 99.0% |
 | 8,000-item JSON array | 206.9 kB | 206.9 kB | 0.0% |
 
-**Total**: 1.63 MB → 742.7 kB (54.3%)
+**Total**: 1.63 MB → 694.0 kB (57.3%)
 
 These are tool-result fixture measurements. Whole-request hybrid measurements
 are reproduced by `bench/hybrid_stack.py` and documented in

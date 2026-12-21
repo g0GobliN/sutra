@@ -104,7 +104,7 @@ def build_payloads() -> "list[dict]":
          "text": traceback, "clue": "ValueError: the thing broke"},
         {"case": "432 kB patch", "note": "never rewritten (safety case)",
          "text": patch, "clue": "+const line = 'added by the patch'"},
-        {"case": "900-row SQL result", "note": "head + tail",
+        {"case": "900-row SQL result", "note": "rows summarized, header and summary kept",
          "text": sql, "clue": "user450@example.com"},
         {"case": "8,000-line build log", "note": "one error buried in the middle",
          "text": build_log, "clue": "'node' undeclared"},

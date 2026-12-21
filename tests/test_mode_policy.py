@@ -302,7 +302,7 @@ def test_mode_policy_table_is_complete_immutable_and_monotonic():
     assert aggressive.triple is False and beast.triple is True
     assert balanced.reuse == "safe"
     assert aggressive.reuse == beast.reuse == "revalidate"
-    assert balanced.adaptive_result_cap is None
+    assert balanced.adaptive_result_cap == 4_096
     assert aggressive.adaptive_result_cap == beast.adaptive_result_cap == 2_048
     assert balanced.policy_level == "balanced"
     assert aggressive.policy_level == beast.policy_level == "aggressive"
@@ -323,15 +323,15 @@ def test_balanced_default_enables_the_complete_engine(monkeypatch):
     assert cfg.mode_policy.policy_level == "balanced"
     assert cfg.mode_policy.request.enabled is True
     assert cfg.mode_policy.enhanced_parsers is True
-    assert cfg.mode_policy.adaptive_result_cap is None
-    assert cfg.adaptive_result_cap is None
+    assert cfg.mode_policy.adaptive_result_cap == 4_096
+    assert cfg.adaptive_result_cap == 4_096
     assert cfg.enhanced_parsers is True
     assert config.mode_policy() == cfg.mode_policy
 
 
 @pytest.mark.parametrize("mode,policy_level,adaptive,parsers", [
     ("off", "off", None, False),
-    ("balanced", "balanced", None, True),
+    ("balanced", "balanced", 4_096, True),
     ("aggressive", "aggressive", 2_048, True),
     ("beast", "aggressive", 2_048, True),
 ])
@@ -387,6 +387,7 @@ def test_legacy_search_keeps_old_compression_and_request_behavior(monkeypatch):
     assert explicit.prompt_min_saving_percent == 0
     assert explicit.prompt_keep_last == 6
     assert explicit.policy_mode == "balanced"
+    assert explicit.adaptive_result_cap is None
 
     monkeypatch.delenv("SUTRA_PROMPT", raising=False)
     aggressive = _resolve_with(monkeypatch, SUTRA_SEARCH="aggressive")

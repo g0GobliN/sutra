@@ -156,7 +156,7 @@ in [ab-benchmark.md](ab-benchmark.md) and [benchmark.md](benchmark.md):
   bills or live task-quality evidence. The request-wide fixture fell 30,688 →
   2,720–2,869 tokens (up to 91.1% fewer, 24/24 exact restores); eight local
   Hermes sessions saved 64.61–66.83% of rich tokens; tool-output fixtures saved
-  54.3% of bytes (55.2% of tokens), with a patch and an 8,000-item JSON array at
+  57.3% of bytes (58.2% of tokens), with a patch and an 8,000-item JSON array at
   0% by design. Token counts can vary by a few tokens between local stores
   because keyed marker ids differ.
 - **Narrow live host checks:** one large-result task per host reduced

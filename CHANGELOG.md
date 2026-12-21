@@ -4,13 +4,13 @@
 
 ### Changed
 
+- `balanced` now applies a 4,096-byte adaptive result cap to test- and log-shaped text, so a log or test transcript between 4 KiB and the configured `SUTRA_MAX_BYTES` threshold is shortened with the same recoverable head/tail preview and marker as the deeper modes. `aggressive` and `beast` keep their 2,048-byte cap, `off` and legacy `SUTRA_SEARCH` installs keep their historical thresholds, and JSON, diffs, tracebacks and ordinary prose are unaffected. On the deterministic fixture set this lifts test-run byte savings from 81.4% to 96.8% and build-log from 94.5% to 99.0% (`o200k_base` total 585,977 -> 244,852, -58.2%); a bounded single-turn live deploy-log check on `opencode-go/deepseek-v4.1-flash` cut provider prompt tokens 17,267 -> 1,680 (-90.3%) with 1/1 correct in both arms, exact log restore and all required facts visible.
 - The TUI dashboard headline now reads `SUTRA — cut your coding agent's token costs by 60–90% on measured workloads`, replacing the retired `Less output. More signal.` tagline. The header and dashboard summary use the same qualified wording.
 - The benchmark workflow uploads results as workflow artifacts instead of deploying a `gh-pages` branch; the orphaned benchmark page template and branch are removed.
 
 ### Fixed
 
 - Tool-stage compression now covers more real log and table shapes without changing the recovery contract: verbose passing `go test` runs are summarized by the Go test parser, the ESLint detector ignores source files that merely mention a rule id and error text (such as an `eslint-disable` comment), and the tabular parser preserves a leading shell command and trailing footer lines around a psql-style pipe table while compressing only its rows.
-
 - `sutra status` prints a `dsh:` row using DeepSeek Harness fields (`status`, `profile`, `copy`, `attached`, `preset`) instead of formatting it as an OpenCode row, and counts a passing DeepSeek Harness check as configured.
 - `sutra mode <name> --json` and `sutra mode --clear --json` emit one JSON document instead of plain text, with the resolved state plus `action` and the `written` or `cleared` path; `sutra mode --json` keeps its existing payload.
 - `sutra uninstall --client claude` removes SUTRA's `sutra` user-scope MCP entry from `.claude.json` directly when `claude` is absent or `claude mcp remove` fails, preserving unrelated config and writing a timestamped backup.
