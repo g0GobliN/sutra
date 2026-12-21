@@ -109,8 +109,9 @@ are in [integrations.md](integrations.md) and
   (`--client claude`), OpenCode (`--client opencode`), Codex CLI
   (`--client codex`; one-time `/hooks` trust review required), DeepSeek Harness
   (`--client dsh`; restart after install) and OpenClaw (`--client openclaw`;
-  installed and discovered, with trim still unproven on OpenClaw 2026.11.6 per
-  the matrix).
+  live-tested on OpenClaw 2026.12.4, isolated scripted-provider run with a real
+  `exec` tool: 43,718 B → 3,250 B balanced, 1,202 B aggressive and beast, clue
+  recovered through host `sutra_restore`).
 - **Explicit / MCP:** Cursor and Windsurf/Cascade have no automatic adapter and
   are manual MCP configuration only; SUTRA never installs into them. Any other
   MCP client gets `sutra_compress` and `sutra_restore` tools that must be called

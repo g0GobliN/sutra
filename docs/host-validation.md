@@ -25,7 +25,7 @@ rewrite or a host error all fall back to the original.
 | Claude Code | `claude_code.py`, `scripts/sutra-claude-code-hook.py` | `PostToolUse` hook replacing `updatedToolOutput`; MCP server for `sutra_restore` |
 | Codex | `codex.py`, `scripts/sutra-codex-hook.py` | `PostToolUse` feedback hook (`continue: false`) plus MCP recovery |
 | OpenCode | `opencode.py`, `opencode_plugin.js` | generated plugin: default `{ id, server(), setup(ctx) }` plus legacy named `Sutra`; `tool.execute.after` (compatible native binding first, then `sutra compress` subprocess), `experimental.chat.messages.transform` (`sutra shorten-results` with the shared request policy), and a `sutra_restore` tool |
-| OpenClaw | `openclaw.py`, `openclaw_plugin.js` | generated CommonJS plugin: `before_tool_call` (`sutra pre-execute`), `after_tool_call` and `message_sending` (compatible native binding first, then `sutra compress` subprocess), and a `sutra_restore` tool |
+| OpenClaw | `openclaw.py`, `openclaw_plugin.js` | generated CommonJS plugin plus sibling `openclaw.plugin.json` manifest: `before_tool_call` (`sutra pre-execute`), `agentToolResultMiddleware` (async pre-model transform of tool results) with a synchronous `tool_result_persist` fallback, `after_tool_call` (call-argument recording and legacy rewrite) and `message_sending` (compatible native binding first, then `sutra compress` subprocess), and a direct-only `sutra_restore` tool |
 | DeepSeek Harness | `dsh.py`, `dsh_host_index.js` | host bundle: `tools/pre-execute` (`python -m sutra pre-execute`), `tools/post-execute` (`python -m sutra process-result`, or optional native binding), and `mcpManager` registration for the recovery server |
 | MCP | `mcp.py` | stdio server exposing explicit `sutra_compress` and `sutra_restore` tools; it does not intercept other servers automatically |
 | CLI | `cli.py`, `scripts/sutra-cli.py` | explicit subprocess commands: `compress`, `restore`, `process-result`, `shorten-results`, `pre-execute`, `config`, `map` |
@@ -95,8 +95,9 @@ the parity rules in this repository treat it as one.
 
 Live evidence in this repository has two forms: direct host runs described
 below, and host proofs captured from a real host process with a scripted local
-provider (Claude Code 2.1.268, Codex 0.166.0, OpenCode 1.19.5/1.19.6 and
-OpenClaw 0.1.0) recorded in [integrations.md](integrations.md) and
+provider (Claude Code 2.1.268, Codex 0.166.0, OpenCode 1.19.5/1.19.6,
+OpenClaw 0.1.0 and OpenClaw 2026.12.4) recorded in
+[integrations.md](integrations.md) and
 [automatic-install.md](automatic-install.md). Each record covers only the host
 and version named in it. Two hosts were also driven end to end on a live
 installation rather than through a fake seam, using the same 43,719-byte,
@@ -130,7 +131,8 @@ installation rather than through a fake seam, using the same 43,719-byte,
 Fixture: a 43,719-byte, 700-line synthetic log with a planted clue at line 350
 and two failure lines at lines 351–352. Each host ran in an isolated home and
 config directory against a local scripted provider and a real tool call; no
-paid model call was made. Tested at `main` commit `ac4f57e` (`sutra 0.1.1`).
+paid model call was made. Tested at `main` commit `ac4f57e` (`sutra 0.1.1`),
+with OpenClaw re-run after the 2026.12.4 fix at commit `07f0685`.
 
 - **OpenCode 1.19.6** — balanced 43,719 → 3,251 B, aggressive and beast →
   1,202 B; `SUTRA_ENABLED=0` left all 43,719 B unchanged and marker-free;
@@ -164,10 +166,26 @@ paid model call was made. Tested at `main` commit `ac4f57e` (`sutra 0.1.1`).
   returned 43,718 bytes identical to the terminal output (which had no trailing
   newline); the repository E2E harness also passed (`ok: true`, 22,597 B, clue
   recovered through `tool_search` → `sutra_restore`).
-- **OpenClaw 2026.12.4** — the plugin loads and `openclaw plugins list` shows it
-  enabled, but a real `agent exec` turn still showed no SUTRA marker or trim
-  (the host's own ~32 KB cap returned 31,965 B with the clue visible).
-  Trimming on this version remains unproven.
+- **OpenClaw 2026.12.4** — after the fix in `07f0685`, an isolated config and
+  state directory with a loopback scripted provider and the real `exec` tool on
+  the 43,719-byte log (43,718 B supplied to the middleware after the terminal
+  trimmed the trailing newline): balanced → 3,250 model-facing bytes (92.57%
+  saved), aggressive and beast → 1,202 bytes (97.25%). The result carried the
+  marker and id, the line-350 clue was hidden, and the host-registered
+  `sutra_restore` tool returned 781 B with `status: ok` and the clue visible; a
+  wrong session is denied. Paged MCP restore returned 43,718 bytes with
+  matching SHA-256. `SUTRA_ENABLED=0` and the plugin-disabled control both
+  stayed at 31,965 B (the host's own ~32 KB cap, no marker). `plugins inspect
+  --runtime` reported no diagnostics and `toolNames: ["sutra_restore"]`.
+  The earlier run at `ac4f57e` had shown the plugin enabled but untrimmed: real
+  2026.12.4 exposes tool results to `agentToolResultMiddleware` (an async
+  pre-model transform) and persists transcript results through the synchronous
+  `tool_result_persist` hook, while the legacy `after_tool_call` fired but its
+  return value was not applied to the same-turn request. The plugin now
+  registers `agentToolResultMiddleware` and ships the sibling
+  `openclaw.plugin.json` manifest declaring `contracts.tools` and
+  `contracts.agentToolResultMiddleware`, which is what lets `sutra_restore`
+  register and the middleware attach.
 - **OpenThunder 0.5.8** — its CLI and its own MCP server were exercised, but it
   is not an MCP client for external servers (its `mcp` commands only emit
   configuration for its own server), so SUTRA MCP cannot be attached to it in
@@ -193,9 +211,8 @@ paid model call was made. Tested at `main` commit `ac4f57e` (`sutra 0.1.1`).
   request-stage hook is plugin-contract tested, not live-session verified.
 - **OpenClaw** — 0.1.0 with a scripted provider and real Bash tool: 48,436 B →
   18,649 B model-facing with the clue restored through MCP. On 2026.11.6 the
-  plugin loads and is enabled, but end-to-end trim is not yet proven; the
-  post-call hook argument order and `(event, ctx)` shape are corrected and a
-  local rerun remains the proof.
+  plugin loads and is enabled, but end-to-end trim was not proven there; the
+  OpenClaw 2026.12.4 fix and run above supersede that note.
 - **MCP** — protocol and reference-client tests cover tools/list, explicit
   `sutra_compress` and `sutra_restore`; MCP registration alone is not automatic
   interception.

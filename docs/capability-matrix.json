@@ -68,7 +68,7 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "openclaw_plugin.js:354 compressOnce tries the compatible native binding first (declines off to Python), then :508 compressArgs runs `sutra compress`, which resolves SUTRA_MODE in the seam; :691 after_tool_call",
+          "evidence": "openclaw_plugin.js:433 compressOnce tries the compatible native binding first (declines off to Python), then :636 compressArgs runs `sutra compress`, which resolves SUTRA_MODE in the seam; :864 after_tool_call and :914 agentToolResultMiddleware",
           "note": "same engine answer as every host; the plugin has no mode logic of its own because it delegates to the engine seam"
         },
         "opencode": {
@@ -126,7 +126,7 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:433 compressOnce)",
           "note": "no mode logic in the plugin"
         },
         "opencode": {
@@ -184,7 +184,7 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:433 compressOnce)",
           "note": "no mode logic in the plugin"
         },
         "opencode": {
@@ -242,7 +242,7 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:433 compressOnce)",
           "note": "no mode logic in the plugin"
         },
         "opencode": {
@@ -300,7 +300,7 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce); wording only when mode active",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:433 compressOnce); wording only when mode active",
           "note": "no wording logic in the plugin"
         },
         "opencode": {
@@ -358,8 +358,8 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "openclaw_plugin.js:677 before_tool_call runs `pre-execute` and blockFor can deny an exact recorded read repeat (openclaw_plugin.js:677-689)",
-          "note": "only exact recorded read repeats are blocked; not the full redundancy classification, and OpenClaw 2026.11.6 invocation of the hook is unverified (integrations.md)"
+          "evidence": "openclaw_plugin.js:848 before_tool_call runs `pre-execute` and blockFor can deny an exact recorded read repeat (openclaw_plugin.js:670)",
+          "note": "only exact recorded read repeats are blocked; not the full redundancy classification; the recorded 2026.12.4 trim run exercised the middleware and sutra_restore, not before_tool_call"
         },
         "opencode": {
           "status": "missing",
@@ -416,7 +416,7 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates validation to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
+          "evidence": "delegates validation to `sutra compress` seam (openclaw_plugin.js:433 compressOnce)",
           "note": "plugin does not re-validate spans itself"
         },
         "opencode": {
@@ -474,7 +474,7 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:433 compressOnce)",
           "note": "no SROF logic in the plugin"
         },
         "opencode": {
@@ -532,7 +532,7 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:433 compressOnce)",
           "note": "no SEOF logic in the plugin"
         },
         "opencode": {
@@ -590,7 +590,7 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:433 compressOnce)",
           "note": "no SACE logic in the plugin"
         },
         "opencode": {
@@ -648,7 +648,7 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:433 compressOnce)",
           "note": "no SMESP logic in the plugin"
         },
         "opencode": {
@@ -706,7 +706,7 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:433 compressOnce)",
           "note": "no combination logic in the plugin"
         },
         "opencode": {
@@ -764,7 +764,7 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:433 compressOnce)",
           "note": "plugin does not classify"
         },
         "opencode": {
@@ -822,7 +822,7 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:433 compressOnce)",
           "note": "plugin does not detect parsers"
         },
         "opencode": {
@@ -880,7 +880,7 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:433 compressOnce)",
           "note": "plugin does not strip ANSI itself"
         },
         "opencode": {
@@ -938,7 +938,7 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:433 compressOnce)",
           "note": "plugin does not dedupe itself"
         },
         "opencode": {
@@ -996,7 +996,7 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:433 compressOnce)",
           "note": "plugin does not elide itself"
         },
         "opencode": {
@@ -1054,7 +1054,7 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:433 compressOnce)",
           "note": "plugin does not handle JSON itself"
         },
         "opencode": {
@@ -1112,7 +1112,7 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:433 compressOnce)",
           "note": "plugin does not special-case tracebacks"
         },
         "opencode": {
@@ -1170,7 +1170,7 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:433 compressOnce)",
           "note": "plugin does not detect diffs itself"
         },
         "opencode": {
@@ -1228,7 +1228,7 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:433 compressOnce)",
           "note": "plugin does not detect patches itself"
         },
         "opencode": {
@@ -1286,7 +1286,7 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:433 compressOnce)",
           "note": "plugin does not run preservation_ok itself"
         },
         "opencode": {
@@ -1344,7 +1344,7 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "openclaw_plugin.js:354/547/575 try/catch fail open; validation delegated to the native/CLI seam",
+          "evidence": "openclaw_plugin.js:433 compressOnce, :441 compressOnceSync, :914 agentToolResultMiddleware and :966 message_sending fail open; validation delegated to the native/CLI seam",
           "note": "plugin catches errors and leaves the original; engine validation runs in the seam"
         },
         "opencode": {
@@ -1402,7 +1402,7 @@
         },
         "openclaw": {
           "status": "full",
-          "evidence": "openclaw_plugin.js:753 registerTool sutra_restore passes the host tool-context session to `restore` CLI -> core.restore (openclaw_plugin.js:806-811)",
+          "evidence": "openclaw_plugin.js:1000 registerTool sutra_restore passes the host tool-context session to `restore` CLI -> core.restore (openclaw_plugin.js:1052-1070)",
           "note": ""
         },
         "opencode": {
@@ -1460,7 +1460,7 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to seam store via `sutra compress` subprocess (openclaw_plugin.js:354 compressOnce)",
+          "evidence": "delegates to seam store via `sutra compress` subprocess (openclaw_plugin.js:433 compressOnce)",
           "note": "plugin does not manage the store itself"
         },
         "opencode": {
@@ -1518,7 +1518,7 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:433 compressOnce)",
           "note": "no reuse cache in the plugin"
         },
         "opencode": {
@@ -1576,7 +1576,7 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "openclaw_plugin.js:677 before_tool_call runs `pre-execute` and blocks exact recorded read repeats (blockFor)",
+          "evidence": "openclaw_plugin.js:848 before_tool_call runs `pre-execute` and blocks exact recorded read repeats (blockFor)",
           "note": "only exact recorded read repeats, not full redundancy classification"
         },
         "opencode": {
@@ -1692,7 +1692,7 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "openclaw_plugin.js:92 readSeamLimits asks `sutra config --json` once per process for the native path and forwards SUTRA_MODE/SUTRA_STORE_DIR env to the CLI subprocess; seam resolves config",
+          "evidence": "openclaw_plugin.js:281 readSeamLimits asks `sutra config --json` once per process for the native path and forwards SUTRA_MODE/SUTRA_STORE_DIR env to the CLI subprocess; seam resolves config",
           "note": "plugin forwards/reads resolved config, does not implement precedence itself"
         },
         "opencode": {
@@ -1808,7 +1808,7 @@
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:354 compressOnce)",
+          "evidence": "delegates to `sutra compress` seam (openclaw_plugin.js:433 compressOnce)",
           "note": "no ledger in the plugin"
         },
         "opencode": {
@@ -1924,8 +1924,8 @@
         },
         "openclaw": {
           "status": "missing",
-          "evidence": "openclaw_plugin.js has before_tool_call/after_tool_call/message_sending only; no assembled-provider-request hook",
-          "note": "post-call and message-sending only; no request-wide claim"
+          "evidence": "openclaw_plugin.js registers before_tool_call, after_tool_call, tool_result_persist, agentToolResultMiddleware and message_sending; none receives the assembled provider request",
+          "note": "tool-result and message-sending stages only; no request-wide claim"
         },
         "opencode": {
           "status": "partial",
@@ -1982,7 +1982,7 @@
         },
         "openclaw": {
           "status": "missing",
-          "evidence": "no assembled-request hook; message_sending only",
+          "evidence": "no assembled-request hook; tool-result middleware and message_sending only",
           "note": "no request-wide seam"
         },
         "opencode": {
@@ -2098,7 +2098,7 @@
         },
         "openclaw": {
           "status": "missing",
-          "evidence": "no assembled-request hook; message_sending only",
+          "evidence": "no assembled-request hook; tool-result middleware and message_sending only",
           "note": "no request-wide seam"
         },
         "opencode": {
