@@ -224,10 +224,11 @@ resolve here — that is the honest, pre-publication state, documented rather
 than faked.
 
 - `scripts/check_native_lockstep.py` fails when the extra pin, a crate's
-  `Cargo.toml` version and the release line disagree. It passes against
-  `rust/*-rs` at `0.1.0`; `sutra.__version__` is `0.1.0` and the two are
-  aligned at release, which is exactly what the check guards against
-  drifting.
+  `rust/*-rs/pyproject.toml` version or a built native wheel's version
+  disagree. It passes with the four crates at `0.1.0` while
+  `sutra.__version__` is `0.1.1`: the native crates and `sutra-agent` are
+  separate distributions, so the check records that difference as an
+  intentional release-alignment note rather than requiring one shared number.
 - `scripts/verify_dist.py` asserts the pure `sutra-agent` wheel ships **no**
   `_native` artifact, and that a native wheel ships exactly its own crate's
   `_native.abi3.so`. Proven on real wheels: `python -m build` for the pure
