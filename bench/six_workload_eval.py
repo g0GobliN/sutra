@@ -32,14 +32,15 @@ MODES = ("off", "balanced", "aggressive", "beast")
 
 
 def _worktree_head() -> str:
+    """Return the checkout HEAD, or ``working-tree`` when git is unavailable."""
     try:
         proc = subprocess.run(
             ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
             capture_output=True, text=True, timeout=10)
-        if proc.returncode == 0 and proc.stdout.strip():
-            return proc.stdout.strip()
-    except Exception:
-        pass
+    except (OSError, subprocess.SubprocessError):
+        return "working-tree"
+    if proc.returncode == 0 and proc.stdout.strip():
+        return proc.stdout.strip()
     return "working-tree"
 
 
