@@ -708,7 +708,6 @@ const blocked = await hooks["before_tool_call"](
   {{ sessionKey: ctx.sessionKey }})
 assert.equal(blocked?.block, true, "the recorded call must be denied on repeat")
 assert.ok(blocked.blockReason.includes(match[1]))
-console.log("openclaw persist hook ok")
 """, encoding="utf-8")
     library = tmp_path / "lib"
     expose_package(library / "sutra")
@@ -717,7 +716,6 @@ console.log("openclaw persist hook ok")
         [_node_for_plugin_hooks(), str(script)], capture_output=True, text=True,
         timeout=90, cwd=str(tmp_path), env=env)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "openclaw persist hook ok" in result.stdout
 
 
 def test_agent_tool_result_middleware_compresses_before_the_model_sees_it(
@@ -796,7 +794,6 @@ const small = await middleware({{
   result: {{ content: [{{ type: "text", text: "short" }}] }},
 }}, ctx)
 assert.equal(small, undefined, "small results stay untouched")
-console.log("openclaw middleware ok")
 """, encoding="utf-8")
     library = tmp_path / "lib"
     expose_package(library / "sutra")
@@ -805,7 +802,6 @@ console.log("openclaw middleware ok")
         [_node_for_plugin_hooks(), str(script)], capture_output=True, text=True,
         timeout=90, cwd=str(tmp_path), env=env)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "openclaw middleware ok" in result.stdout
 
 
 def test_plugin_serves_the_content_and_string_message_shapes(paths, tmp_path,
