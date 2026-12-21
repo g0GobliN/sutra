@@ -87,12 +87,12 @@ guarantees.
 | `pypi` | no protection rules or deployment branch policy; administrators may bypass (created 2026-12-18) |
 | `testpypi` | no protection rules or deployment branch policy; administrators may bypass (created 2026-12-18) |
 
-At inspection GitHub listed three environments; the unused `github-pages`
-environment and `gh-pages` branch from the retired benchmark page were removed
-on 2026-12-21. The `pypi` and `testpypi` environments were created by the release
-workflow on 2026-12-18 and Trusted Publishing is registered for both (the 0.1.0
-release published successfully), but neither environment has protection rules or
-a deployment branch policy yet. See [release.md](release.md).
+GitHub lists only the `pypi` and `testpypi` environments. The unused
+`github-pages` environment and `gh-pages` branch from the retired benchmark page
+were removed on 2026-12-21. The `pypi` and `testpypi` environments were created
+by the release workflow on 2026-12-18 and Trusted Publishing is registered for
+both (the 0.1.0 release published successfully), but neither environment has
+protection rules or a deployment branch policy yet. See [release.md](release.md).
 
 ### Repository metadata
 
