@@ -265,6 +265,13 @@ def _pytest_output() -> str:
     return "\n".join(lines) + "\n"
 
 
+def _long_test_log() -> str:
+    lines = [f"[INFO] worker {index} processed job {index} queue=ok"
+             for index in range(480)]
+    lines[240] = "[ERROR] job 240 failed: AssertionError: boom"
+    return "\n".join(lines) + "\n"
+
+
 def _off_mode_log() -> str:
     lines = [f"[INFO] worker {index} processed job {index} queue=ok"
              for index in range(600)]
@@ -341,8 +348,8 @@ def test_optimization_modes_keep_widened_failure_lines_and_pytest_headers(
     assert "AssertionError: boom" in pytest_out
 
 
-@pytest.mark.parametrize("payload", [_test_log(), _pytest_output()],
-                         ids=["log", "pytest"])
+@pytest.mark.parametrize("payload", [_test_log(), _long_test_log()],
+                         ids=["log", "long-log"])
 def test_the_result_cap_ladder_saves_more_as_the_mode_deepens(payload, monkeypatch):
     saved = {}
     for mode in ("off", *MODES):
@@ -357,8 +364,26 @@ def test_the_result_cap_ladder_saves_more_as_the_mode_deepens(payload, monkeypat
 
     assert saved["off"] == 0
     assert saved["off"] <= saved["balanced"] <= saved["aggressive"] <= saved["beast"]
-    if payload == _test_log():
-        assert saved["balanced"] < saved["aggressive"]
+    assert saved["balanced"] < saved["aggressive"]
+
+
+def test_balanced_adaptive_cap_compresses_test_transcript_and_restores(
+        tmp_path, monkeypatch):
+    cfg = _cfg_for_mode(monkeypatch, "balanced", tmp_path)
+    payload = _pytest_output()
+    assert config.ADAPTIVE_RESULT_CAPS_BY_MODE["balanced"] < len(payload.encode())
+    assert len(payload.encode()) < cfg.max_bytes
+    outcome = core.process_text(payload, cfg=cfg, tool_name="bash",
+                                session_id="balanced-adaptive")
+    assert outcome.changed and outcome.id and outcome.id in outcome.output
+    assert len(outcome.output.encode()) <= config.ADAPTIVE_RESULT_CAPS_BY_MODE["balanced"]
+    assert "AssertionError: payload mismatch" in outcome.output
+    handle = store_module.Store(store_module.StoreConfig.from_config(cfg))
+    restored = json.loads(recovery.restore(
+        {"id": outcome.id, "mode": "full", "max_bytes": 65_536},
+        store=handle, session_id="balanced-adaptive"))
+    assert restored["status"] == "ok"
+    assert restored["content"] == payload
 
 
 def test_ordinary_prose_keeps_the_configured_threshold(monkeypatch):
