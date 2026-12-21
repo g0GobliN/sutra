@@ -22,7 +22,6 @@ installer = plugin_module("installer")
 
 PACKAGE = "sutra_plugin"
 CLIENTS = ("claude_code", "hermes", "codex", "opencode", "openclaw", "dsh")
-_REAL_HOME = Path.home()
 
 
 @pytest.fixture(autouse=True)
@@ -40,10 +39,11 @@ def _isolated_cli_home(tmp_path, monkeypatch):
 
 
 def test_cli_tests_use_an_isolated_home(_isolated_cli_home):
-    """A configured developer home must never satisfy the no-client tests."""
+    """The temporary home and XDG paths are what the CLI tests see."""
     assert Path.home() == _isolated_cli_home
-    assert Path.home() != _REAL_HOME
     assert Path(os.environ["XDG_CONFIG_HOME"]) == _isolated_cli_home / ".config"
+    assert Path(os.environ["XDG_DATA_HOME"]) == _isolated_cli_home / ".local" / "share"
+    assert Path(os.environ["XDG_CACHE_HOME"]) == _isolated_cli_home / ".cache"
 
 
 def _fake_client_module(name, *, binary=False):
