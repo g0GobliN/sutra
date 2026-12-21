@@ -45,6 +45,7 @@ spec.loader.exec_module(sutra)
 
 config = importlib.import_module("sutra_modes_pkg.config")
 core = importlib.import_module("sutra_modes_pkg.core")
+mode_policy = importlib.import_module("sutra_modes_pkg.mode_policy")
 recovery = importlib.import_module("sutra_modes_pkg.recovery")
 store_module = importlib.import_module("sutra_modes_pkg.store")
 
@@ -111,11 +112,15 @@ def workloads() -> list[dict[str, str]]:
 
 def _cfg(mode: str, directory: pathlib.Path):
     base = config.resolve()
+    policy = mode_policy.MODE_POLICIES.get(
+        mode, mode_policy.MODE_POLICIES[config.DEFAULT_MODE])
     return dataclasses.replace(
         base,
         enabled=True,
         mode=mode,
         mode_source="explicit",
+        head_bytes=policy.head_bytes,
+        tail_bytes=policy.tail_bytes,
         store_dir=str(directory),
         store_enabled=True,
         store_max_bytes=8 * 1024 * 1024,

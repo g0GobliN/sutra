@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Active modes now use smaller default plain-text result previews: `head_bytes`/`tail_bytes` default to 6144/3072 in `balanced`, 4096/2048 in `aggressive` and 3072/1536 in `beast` (`off` keeps the historical 12288/6144; explicit `SUTRA_HEAD_BYTES`/`SUTRA_TAIL_BYTES` still override). Protected diffs, JSON shapes, tracebacks and tool schemas are untouched, and every elided preview still carries its exact recovery marker. The request-stage `keep_last` windows are 4/3/2 messages in balanced/aggressive/beast so older assistant replies can be compacted while the newest tool result and user prompt stay untouched.
+- On the deterministic six-workload four-turn coding matrix, content tokens saved vs off are now 70.75% `balanced` (rich 70.49%), 74.16% `aggressive` (rich 73.89%) and 76.08% `beast` (rich 75.81%), up from 64.17% / 64.69% / 70.39%; TypeScript remains the protected floor at 63.78% / 66.85% / 68.61% because its JSON object and array stay shape-valid. All 24 turn requests per mode retain 62/62 recoverable facts (0 unrecoverable; 54/62 directly visible balanced, 49/62 aggressive and beast), 0 structural violations, 18/18 exact prefix transitions, 6/6 non-frozen idempotent turns and exact marker restores (96/96 balanced, 115/115 aggressive, 127/127 beast; encrypted v2 store, 0 plaintext hits).
+- The eight-session local Hermes full-prompt measurement now saves 70.34% / 71.59% / 71.89% of content tokens and 66.10% / 67.29% / 67.57% of rich tokens for balanced/aggressive/beast, with 336/336, 342/342 and 349/349 fresh preview restores exact, 8/8 instruction previews exact, 8/8 sessions idempotent, and the protected tail, user messages, protocol fields and schema contract unchanged. The deterministic eight-fixture set now measures 1,626,501 -> 684,740 bytes (57.9%) and 585,977 -> 239,629 `o200k_base` tokens (59.1%); the six compressible fixtures save 95.4% of both while the protected patch and JSON array remain at 0% and cap the suite at 60.7% / 61.9%.
+- Added `bench/six_workload_eval.py` and `bench/six_workloads.py` so the synthetic six-workload four-turn coding matrix is reproducible from the repository (`python3 bench/six_workload_eval.py --out /tmp/six-workloads`, using `bench/requirements.txt`); README, `docs/benchmark.md`, `docs/modes.md`, `docs/configuration.md`, `docs/faq.md`, `docs/hybrid-optimizer-design.md` and `docs/architecture.md` record the updated defaults and measured numbers.
+
 ## 0.1.1 - 2026-12-21
 
 ### Changed

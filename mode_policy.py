@@ -158,6 +158,13 @@ class ModePolicy:
     # Whether the enhanced parsers added for active modes may claim a payload.
     enhanced_parsers: bool = False
 
+    # Default head/tail preview budget for plain-text result elision. Off and
+    # legacy profiles keep the historical 12288/6144 defaults; active modes
+    # tighten the preview as the mode deepens. Explicit SUTRA_HEAD_BYTES /
+    # SUTRA_TAIL_BYTES still override these defaults.
+    head_bytes: int = 12_288
+    tail_bytes: int = 6_144
+
     # Request-wide hybrid optimizer pressure for this mode.
     hybrid: HybridPolicy = field(default_factory=HybridPolicy)
 
@@ -177,6 +184,8 @@ class ModePolicy:
             "adaptive_result_cap": self.adaptive_result_cap,
             "policy_level": self.policy_level,
             "enhanced_parsers": self.enhanced_parsers,
+            "head_bytes": self.head_bytes,
+            "tail_bytes": self.tail_bytes,
             "hybrid": self.hybrid.as_dict(),
         }
 
@@ -187,21 +196,21 @@ class ModePolicy:
 # accepts smaller wins (10%) and beast accepts any positive saving. These are
 # mode defaults; explicit ``SUTRA_PROMPT_*`` variables still override them.
 _BALANCED_REQUEST = RequestStagePolicy(
-    enabled=True, keep_last=6, min_message_bytes=8_192,
+    enabled=True, keep_last=4, min_message_bytes=8_192,
     min_request_bytes=65_536, max_messages=8, preview=True,
     preview_head=1_536, preview_tail=768, min_saving_percent=25)
 _AGGRESSIVE_REQUEST = RequestStagePolicy(
-    enabled=True, keep_last=5, min_message_bytes=1_024,
+    enabled=True, keep_last=3, min_message_bytes=1_024,
     min_request_bytes=8_192, max_messages=32, preview=True,
     preview_head=512, preview_tail=256, min_saving_percent=10)
 _BEAST_REQUEST = RequestStagePolicy(
-    enabled=True, keep_last=4, min_message_bytes=512,
+    enabled=True, keep_last=2, min_message_bytes=512,
     min_request_bytes=4_096, max_messages=64, preview=True,
     preview_head=384, preview_tail=192, min_saving_percent=0)
-# The stage never runs in off mode; its caps mirror balanced only so the
-# resolved configuration keeps its historical, inert values.
+# The stage never runs in off mode; its caps mirror balanced so the resolved
+# configuration keeps inert values.
 _OFF_REQUEST = RequestStagePolicy(
-    enabled=False, keep_last=6, min_message_bytes=8_192,
+    enabled=False, keep_last=4, min_message_bytes=8_192,
     min_request_bytes=65_536, max_messages=8, preview=True,
     preview_head=1_536, preview_tail=768, min_saving_percent=0)
 
@@ -270,19 +279,22 @@ MODE_POLICIES: dict[str, ModePolicy] = {
         mode="balanced", passes=2, combine=False, triple=False, language=True,
         plans=("format", "wording"), budget_ms=50.0, reuse="safe",
         request=_BALANCED_REQUEST, adaptive_result_cap=4_096,
-        policy_level="balanced", enhanced_parsers=True, hybrid=_HYBRID_BALANCED),
+        policy_level="balanced", enhanced_parsers=True,
+        head_bytes=6_144, tail_bytes=3_072, hybrid=_HYBRID_BALANCED),
     "aggressive": ModePolicy(
         mode="aggressive", passes=4, combine=True, triple=False, language=True,
         plans=("format", "wording", "format+wording"), budget_ms=150.0,
         reuse="revalidate", request=_AGGRESSIVE_REQUEST,
         adaptive_result_cap=2_048, policy_level="aggressive",
-        enhanced_parsers=True, hybrid=_HYBRID_AGGRESSIVE),
+        enhanced_parsers=True, head_bytes=4_096, tail_bytes=2_048,
+        hybrid=_HYBRID_AGGRESSIVE),
     "beast": ModePolicy(
         mode="beast", passes=8, combine=True, triple=True, language=True,
         plans=("format", "wording", "format+wording"), budget_ms=400.0,
         reuse="revalidate", request=_BEAST_REQUEST,
         adaptive_result_cap=2_048, policy_level="aggressive",
-        enhanced_parsers=True, hybrid=_HYBRID_BEAST),
+        enhanced_parsers=True, head_bytes=3_072, tail_bytes=1_536,
+        hybrid=_HYBRID_BEAST),
 }
 
 # Backwards-compatible module-level views derived from the table above.
@@ -316,15 +328,33 @@ def policy_for_mode(mode: str) -> ModePolicy:
     return MODE_POLICIES.get(mode, MODE_POLICIES[DEFAULT_MODE])
 
 
+# Request caps legacy ``SUTRA_SEARCH`` installations used before the mode
+# table tightened the active modes; kept here so an explicit legacy
+# ``SUTRA_PROMPT=1`` still trims exactly as it did historically.
+_LEGACY_REQUEST_CAPS = {
+    "balanced": {"keep_last": 6, "min_message_bytes": 8_192,
+                 "min_request_bytes": 65_536, "max_messages": 8,
+                 "preview_head": 1_536, "preview_tail": 768},
+    "aggressive": {"keep_last": 5, "min_message_bytes": 1_024,
+                   "min_request_bytes": 8_192, "max_messages": 32,
+                   "preview_head": 512, "preview_tail": 256},
+    "beast": {"keep_last": 4, "min_message_bytes": 512,
+              "min_request_bytes": 4_096, "max_messages": 64,
+              "preview_head": 384, "preview_tail": 192},
+}
+
+
 def _legacy_request(target_mode: str) -> RequestStagePolicy:
     """The pre-mode request defaults: opt-in and without a savings floor.
 
-    Caps still follow the resolved legacy mode so an explicit
-    ``SUTRA_PROMPT=1`` behaves as it did before request trimming became
-    mode-controlled by default.
+    Caps still follow the resolved legacy mode's historical values so an
+    explicit ``SUTRA_PROMPT=1`` behaves as it did before request trimming
+    became mode-controlled by default.
     """
     base = MODE_POLICIES.get(target_mode, MODE_POLICIES[DEFAULT_MODE])
-    return replace(base.request, enabled=False, min_saving_percent=0)
+    caps = _LEGACY_REQUEST_CAPS.get(target_mode,
+                                    _LEGACY_REQUEST_CAPS[DEFAULT_MODE])
+    return replace(base.request, enabled=False, min_saving_percent=0, **caps)
 
 
 def legacy_policy(*, search_mode: str, search_passes: int = 4,
@@ -335,8 +365,9 @@ def legacy_policy(*, search_mode: str, search_passes: int = 4,
     ``safe`` stays formatting-only and ``SUTRA_LANGUAGE`` remains the only
     switch that adds wording; the request stage stays opt-in. The resolved
     target mode determines the mode-gated features already added for active
-    modes (parsers, adaptive cap and policy guidance), preserving them for
-    installations that have not migrated to ``SUTRA_MODE`` yet.
+    modes (parsers, adaptive cap, default result preview budgets and policy
+    guidance), preserving them for installations that have not migrated to
+    ``SUTRA_MODE`` yet.
     """
     if target_mode is None:
         if search_mode == "off":
@@ -356,6 +387,8 @@ def legacy_policy(*, search_mode: str, search_passes: int = 4,
         "adaptive_result_cap": adaptive_cap,
         "policy_level": POLICY_FROM_MODE.get(target_mode, "off"),
         "enhanced_parsers": target.enhanced_parsers,
+        "head_bytes": target.head_bytes,
+        "tail_bytes": target.tail_bytes,
     }
     if search_mode == "off":
         return MODE_POLICIES["off"]

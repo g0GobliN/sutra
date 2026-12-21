@@ -174,7 +174,7 @@ median of 0.2–0.8 ms per conversation. Every run reported `recovered=yes` and
 
 | payload | rule | before | after | saved |
 |---|---|---|---:|---:|
-| 12,000-line command output | `head-tail` | 60.9 kB | 18.6 kB | 69.5% |
+| 12,000-line command output | `head-tail` | 60.9 kB | 9.4 kB | 84.6% |
 | JSON tool envelope | `json-fields` | 85.9 kB | 19.2 kB | 77.7% |
 | test run, 2,000 cases | `head-tail` | 99.8 kB | 3.2 kB | 96.8% |
 | 3,000-frame traceback | `traceback` | 359.4 kB | 10.3 kB | 97.1% |
@@ -182,13 +182,13 @@ median of 0.2–0.8 ms per conversation. Every run reported `recovered=yes` and
 | 900-row SQL result | `parser:tabular` | 46.6 kB | 469 B | 99.0% |
 | 8,000-line build log | `head-tail` | 334.9 kB | 3.2 kB | 99.0% |
 | 8,000-item JSON array | `json-kept` | 206.9 kB | 206.9 kB | 0.0% |
-| **total** | | **1,626,501 B** | **693,957 B** | **57.3%** |
+| **total** | | **1,626,501 B** | **684,740 B** | **57.9%** |
 
 The protected patch (432,087 B) and JSON array (206,890 B) account for
 638,977 of the 1,626,501 input bytes. Even if every other fixture were reduced
 to zero bytes, the eight-fixture total could save at most 60.7% of bytes; the
 equivalent token ceiling is 61.9% because those two fixtures hold 223,041 of the
-585,977 input tokens. The measured 57.3% / 58.2% is therefore the honest
+585,977 input tokens. The measured 57.9% / 59.1% is therefore the honest
 protected-content floor with ordinary-text and small-field JSON previews kept,
 not a compression cap.
 
@@ -196,7 +196,7 @@ not a compression cap.
 
 | payload | visible | calls | response | total to the clue | clue recovered |
 |---|---|---:|---:|---:|---|
-| 12,000-line command output | 18.7 kB | 1 | 554 B | 19.2 kB | yes |
+| 12,000-line command output | 9.5 kB | 1 | 554 B | 10.0 kB | yes |
 | JSON tool envelope | 19.3 kB | 1 | 8.9 kB | 28.2 kB | yes |
 | test run, 2,000 cases | 3.3 kB | 1 | 711 B | 4.0 kB | yes |
 | 3,000-frame traceback | 10.4 kB | 0 | — | 10.4 kB | yes (error end kept) |
@@ -226,28 +226,32 @@ between local stores.
 | Mode | Content tokens saved vs off | Rich tokens saved vs off | Exact marker restores | Facts recoverable | Prefix exact |
 |---|---:|---:|---:|---:|---:|
 | `off` | 0.00% | 0.00% | 0/0 | 62/62 | 18/18 |
-| `balanced` | 64.17% | 63.94% | 67/67 | 62/62 | 18/18 |
-| `aggressive` | 64.69% | 64.46% | 67/67 | 62/62 | 18/18 |
-| `beast` | 70.39% | 70.14% | 127/127 | 62/62 | 18/18 |
+| `balanced` | 70.75% | 70.49% | 96/96 | 62/62 | 18/18 |
+| `aggressive` | 74.16% | 73.89% | 115/115 | 62/62 | 18/18 |
+| `beast` | 76.08% | 75.81% | 127/127 | 62/62 | 18/18 |
 
 | Task (content tokens saved vs off) | `balanced` | `aggressive` | `beast` |
 |---|---:|---:|---:|
-| Python/pytest | 69.32% | 69.34% | 75.13% |
-| Go tests | 69.47% | 69.48% | 75.43% |
-| TypeScript/JSON config | 58.26% | 58.28% | 63.52% |
-| Rust cargo | 64.46% | 64.44% | 71.74% |
-| SQL migration/deploy log | 63.10% | 63.60% | 68.79% |
-| YAML incident log | 61.57% | 63.86% | 69.03% |
+| Python/pytest | 76.27% | 79.23% | 81.22% |
+| Go tests | 76.71% | 79.68% | 81.71% |
+| TypeScript/JSON config | 63.78% | 66.85% | 68.61% |
+| Rust cargo | 72.69% | 76.03% | 78.35% |
+| SQL migration/deploy log | 68.91% | 72.02% | 73.81% |
+| YAML incident log | 67.81% | 72.67% | 74.45% |
 
 Checks across the 24 turn requests per mode: 62/62 facts recoverable in every
-mode (57/62 directly visible in `balanced`, 56/62 in `aggressive` and `beast`);
-0 structural violations; 18/18 consecutive-turn prefixes exact; 6/6 non-frozen
-turns idempotent per mode; stored entries AES-GCM v2 with 0 plaintext sentinel
-hits (52/52 in `balanced` and `aggressive`, 64/64 in `beast`). TypeScript stays
-at 58.26% in `balanced` and 58.28% in `aggressive` because its 50.9 kB JSON
-object (`json-kept`) and compacted 24.1 kB JSON array must stay shape-valid and
-recur in later frozen-prefix turns; `beast` reaches 63.52% through tighter
-history previews. That is the protected-content residual.
+mode (54/62 directly visible in `balanced`, 49/62 in `aggressive` and `beast`;
+hidden mid-file lines restore byte-exactly by marker and 0 facts are
+unrecoverable); 0 structural violations; 18/18 consecutive-turn prefixes exact;
+6/6 non-frozen turns idempotent per mode; stored entries AES-GCM v2 with 0
+plaintext sentinel hits (63/63 in `balanced`, 64/64 in `aggressive` and `beast`).
+TypeScript stays the lowest case at 63.78% in `balanced`, 66.85% in `aggressive`
+and 68.61% in `beast` because its 50.9 kB JSON object (`json-kept`) and
+compacted 24.1 kB JSON array must stay shape-valid and recur in later
+frozen-prefix turns. That is the protected-content residual. Reproduce the
+matrix with `python3 bench/six_workload_eval.py --out /tmp/six-workloads`; it
+uses deterministic synthetic workloads and `tiktoken` from
+`bench/requirements.txt`.
 
 ### Measurement matrix
 
@@ -259,6 +263,7 @@ provider-reported prompt tokens and billing.
 |---|---|---|---|
 | Fixture bytes and recovery | `python3 bench/benchmark.py --timing off` | Eight deterministic fixture payloads: rule, byte savings, recovery calls, clue recovery | none |
 | Fixture tokens | `python3 bench/tokens.py` | `o200k_base` counts for the same eight payloads (needs `bench/requirements.txt`) | none |
+| Six-workload coding matrix | `python3 bench/six_workload_eval.py --out /tmp/six-workloads` | Six synthetic four-turn coding conversations: content/rich tokens, marker restores, facts, prefix stability, protected inputs (needs `bench/requirements.txt`) | none |
 | Request-wide hybrid stack | `python3 bench/hybrid_stack.py --json` | One synthetic request with instructions, tool schemas, old history/tool results, memory and protected task: bytes, tokens, layers, schema/user/fence checks, exact marker restores | none |
 | Mode table | `python3 bench/modes.py` | Fixtures and generated synthetic payloads across `off`/`balanced`/`aggressive`/`beast` with restore status | none |
 | Marginal passes | `python3 bench/passes.py` | Whether extra optimizer passes or a second run save more | none |
@@ -318,7 +323,7 @@ payload size.
 
 | payload | before | after | saved |
 |---|---:|---:|---:|
-| 12,000-line command output | 35,000 | 10,149 | 71.0% |
+| 12,000-line command output | 35,000 | 4,926 | 85.9% |
 | JSON tool envelope | 26,012 | 5,670 | 78.2% |
 | test run, 2,000 cases | 29,998 | 975 | 96.7% |
 | 3,000-frame traceback | 126,015 | 3,680 | 97.1% |
@@ -326,11 +331,11 @@ payload size.
 | 900-row SQL result | 18,906 | 172 | 99.1% |
 | 8,000-line build log | 127,005 | 1,165 | 99.1% |
 | 8,000-item JSON array | 103,002 | 103,002 | 0.0% |
-| **total** | **585,977** | **244,852** | **58.2%** |
+| **total** | **585,977** | **239,629** | **59.1%** |
 
-The two protected fixtures account for 223,041 of the 244,852 remaining tokens.
-Excluding them, the six compressible fixtures drop from 362,936 to 21,811
-`o200k_base` tokens (94.0%) and from 987,524 to 54,980 bytes (94.4%). Because
+The two protected fixtures account for 223,041 of the 239,629 remaining tokens.
+Excluding them, the six compressible fixtures drop from 362,936 to 16,588
+`o200k_base` tokens (95.4%) and from 987,524 to 45,763 bytes (95.4%). Because
 the protected inputs hold 223,041 of the 585,977 input tokens, even zeroing the
 other six fixtures would cap token savings at 61.9%.
 

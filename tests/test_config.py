@@ -16,8 +16,8 @@ import pytest
 _DEFAULTS = {
     "enabled": True,
     "max_bytes": 24_576,
-    "head_bytes": 12_288,
-    "tail_bytes": 6_144,
+    "head_bytes": 6_144,
+    "tail_bytes": 3_072,
     "stats_max_bytes": 5 * 1024 * 1024,
     "store_enabled": True,
     "store_ttl_hours": 168,

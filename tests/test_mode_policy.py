@@ -75,7 +75,7 @@ def test_the_request_cap_ladder_is_monotonic():
     balanced, aggressive, beast = (
         config.PROMPT_CAPS_BY_MODE[mode] for mode in MODES)
     assert (balanced["keep_last"], aggressive["keep_last"],
-            beast["keep_last"]) == (6, 5, 4)
+            beast["keep_last"]) == (4, 3, 2)
     assert (balanced["min_message_bytes"], aggressive["min_message_bytes"],
             beast["min_message_bytes"]) == (8_192, 1_024, 512)
     assert (balanced["min_request_bytes"], aggressive["min_request_bytes"],
@@ -85,6 +85,28 @@ def test_the_request_cap_ladder_is_monotonic():
     assert balanced["preview_head"] > aggressive["preview_head"] > beast["preview_head"]
     assert balanced["preview_tail"] > aggressive["preview_tail"] > beast["preview_tail"]
     assert beast["min_message_bytes"] >= 512
+
+
+def test_mode_result_preview_defaults_tighten_with_mode_and_explicit_wins(monkeypatch):
+    expected = {
+        "off": (12_288, 6_144),
+        "balanced": (6_144, 3_072),
+        "aggressive": (4_096, 2_048),
+        "beast": (3_072, 1_536),
+    }
+    for mode, (head, tail) in expected.items():
+        cfg = _resolve_with(monkeypatch, SUTRA_MODE=mode)
+        assert (cfg.head_bytes, cfg.tail_bytes) == (head, tail), mode
+        assert (cfg.mode_policy.head_bytes, cfg.mode_policy.tail_bytes) == \
+            (head, tail), mode
+    explicit = _resolve_with(
+        monkeypatch, SUTRA_MODE="beast",
+        SUTRA_HEAD_BYTES="9000", SUTRA_TAIL_BYTES="100")
+    assert (explicit.head_bytes, explicit.tail_bytes) == (9_000, 100)
+    assert (explicit.mode_policy.head_bytes,
+            explicit.mode_policy.tail_bytes) == (9_000, 100)
+    monkeypatch.delenv("SUTRA_HEAD_BYTES", raising=False)
+    monkeypatch.delenv("SUTRA_TAIL_BYTES", raising=False)
 
 
 def _conversation(results: int = 40, size: int = 12_288) -> dict:
@@ -386,6 +408,7 @@ def test_legacy_search_keeps_old_compression_and_request_behavior(monkeypatch):
     assert explicit.prompt_enabled is True
     assert explicit.prompt_min_saving_percent == 0
     assert explicit.prompt_keep_last == 6
+    assert explicit.head_bytes == 6_144 and explicit.tail_bytes == 3_072
     assert explicit.policy_mode == "balanced"
     assert explicit.adaptive_result_cap is None
 
