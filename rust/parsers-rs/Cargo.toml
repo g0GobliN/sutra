@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.75"
 description = "Rust line scanner for sutra parsers.find"
-license = "MIT"
+license = "Apache-2.0"
 
 [lib]
 name = "_native"
