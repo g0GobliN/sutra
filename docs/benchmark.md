@@ -184,6 +184,14 @@ median of 0.2–0.8 ms per conversation. Every run reported `recovered=yes` and
 | 8,000-item JSON array | `json-kept` | 206.9 kB | 206.9 kB | 0.0% |
 | **total** | | **1,626,501 B** | **693,957 B** | **57.3%** |
 
+The protected patch (432,087 B) and JSON array (206,890 B) account for
+638,977 of the 1,626,501 input bytes. Even if every other fixture were reduced
+to zero bytes, the eight-fixture total could save at most 60.7% of bytes; the
+equivalent token ceiling is 61.9% because those two fixtures hold 223,041 of the
+585,977 input tokens. The measured 57.3% / 58.2% is therefore the honest
+protected-content floor with ordinary-text and small-field JSON previews kept,
+not a compression cap.
+
 ### Recovery
 
 | payload | visible | calls | response | total to the clue | clue recovered |
@@ -201,6 +209,45 @@ Four cases needed one call; four were already visible. The JSON envelope pays
 the most (8.9 kB) because its whole payload is one 86 kB line and the search has
 to return a clipped window around the match; everything with normal line breaks
 costs about 700 bytes.
+
+### Multi-turn coding matrix
+
+A separate deterministic offline matrix covers six synthetic four-turn coding
+conversations: Python/pytest, Go tests, TypeScript/JSON configuration, Rust
+cargo tests, SQL migration/deploy log and YAML incident logs. Active arms run
+the tool stage (`core.process_text`) then the request-wide controller
+(`hybrid.optimize_request`) with an encrypted store and frozen-prefix replay;
+`off` sends raw tool outputs and uncompressed requests. Counts are `o200k_base`
+over serialized requests; they are not provider billing or live task-quality
+evidence, and this matrix is separate from the committed eight-fixture
+payloads. Opaque keyed marker ids can shift token counts by a few tokens
+between local stores.
+
+| Mode | Content tokens saved vs off | Rich tokens saved vs off | Exact marker restores | Facts recoverable | Prefix exact |
+|---|---:|---:|---:|---:|---:|
+| `off` | 0.00% | 0.00% | 0/0 | 62/62 | 18/18 |
+| `balanced` | 64.17% | 63.94% | 67/67 | 62/62 | 18/18 |
+| `aggressive` | 64.69% | 64.46% | 67/67 | 62/62 | 18/18 |
+| `beast` | 70.39% | 70.14% | 127/127 | 62/62 | 18/18 |
+
+| Task (content tokens saved vs off) | `balanced` | `aggressive` | `beast` |
+|---|---:|---:|---:|
+| Python/pytest | 69.32% | 69.34% | 75.13% |
+| Go tests | 69.47% | 69.48% | 75.43% |
+| TypeScript/JSON config | 58.26% | 58.28% | 63.52% |
+| Rust cargo | 64.46% | 64.44% | 71.74% |
+| SQL migration/deploy log | 63.10% | 63.60% | 68.79% |
+| YAML incident log | 61.57% | 63.86% | 69.03% |
+
+Checks across the 24 turn requests per mode: 62/62 facts recoverable in every
+mode (57/62 directly visible in `balanced`, 56/62 in `aggressive` and `beast`);
+0 structural violations; 18/18 consecutive-turn prefixes exact; 6/6 non-frozen
+turns idempotent per mode; stored entries AES-GCM v2 with 0 plaintext sentinel
+hits (52/52 in `balanced` and `aggressive`, 64/64 in `beast`). TypeScript stays
+at 58.26% in `balanced` and 58.28% in `aggressive` because its 50.9 kB JSON
+object (`json-kept`) and compacted 24.1 kB JSON array must stay shape-valid and
+recur in later frozen-prefix turns; `beast` reaches 63.52% through tighter
+history previews. That is the protected-content residual.
 
 ### Measurement matrix
 
@@ -283,7 +330,9 @@ payload size.
 
 The two protected fixtures account for 223,041 of the 244,852 remaining tokens.
 Excluding them, the six compressible fixtures drop from 362,936 to 21,811
-`o200k_base` tokens (94.0%) and from 987,524 to 54,980 bytes (94.4%).
+`o200k_base` tokens (94.0%) and from 987,524 to 54,980 bytes (94.4%). Because
+the protected inputs hold 223,041 of the 585,977 input tokens, even zeroing the
+other six fixtures would cap token savings at 61.9%.
 
 These are tokenizer counts of the text, not a provider bill: prompt caching,
 host truncation and the model's own choices all change what is actually re-sent.

@@ -32,9 +32,9 @@
 <sub>4-turn coding task · list cost, not billing</sub>
 </td>
 <td align="center" width="50%">
-<h3>64.6–66.8%</h3>
-<strong>fewer tokens across 8 local Hermes sessions</strong><br>
-<sub>rich full-prompt count · 68.7–71.1% content-only · offline tokenizer</sub>
+<h3>64.2–70.4%</h3>
+<strong>fewer content tokens across six multi-turn coding workloads</strong><br>
+<sub>Python, Go, TypeScript, Rust, SQL, YAML · offline tokenizer · 8 local Hermes sessions: 64.6–66.8% rich</sub>
 </td>
 </tr>
 <tr>
@@ -137,7 +137,7 @@ sutra-tui
 
 ## Results
 
-<p><strong>Does it save money? Yes — on the measured workloads below, with the basis stated beside each number.</strong> The headline tiles above come from these tables: live list cost on a synthetic four-turn coding task, the offline full-prompt aggregate over eight local Hermes sessions, the offline request-wide fixture, and the exact-recovery checks. Two payload classes — patches and a large JSON array — are intentionally protected and show 0% by design.</p>
+<p><strong>Does it save money? Yes — on the measured workloads below, with the basis stated beside each number.</strong> The headline tiles above come from these tables: live list cost on a synthetic four-turn coding task, the offline six-workload multi-turn coding matrix, the offline full-prompt aggregate over eight local Hermes sessions, the offline request-wide fixture, and the exact-recovery checks. Patches and a large JSON array are intentionally protected and show 0% by design; that protection caps the eight-fixture totals, and the TypeScript workload is the one matrix case below 60% because its large JSON object and array must stay shape-valid.</p>
 
 <p><sub>Unless marked live, figures below are deterministic offline measurements using <code>o200k_base</code> token counts over serialized payloads. They are not provider bills or live task-quality evidence. Live figures are bounded provider-reported checks on one model, not billing forecasts.</sub></p>
 
@@ -193,8 +193,32 @@ The system and catalog columns are from one measured run; opaque keyed marker id
 
 - `o200k_base` tokenizer count: **585,977 → 244,852 (−58.2%)**
 - Excluding the two intentionally preserved payloads, the six compressible fixtures save **94.4% of bytes** and **94.0% of `o200k_base` tokens**.
+- The protected patch and JSON array account for **638,977 of 1,626,501 input bytes** and **223,041 of 585,977 input tokens**; even reducing every other fixture to zero would cap the eight-fixture total at **60.7% of bytes / 61.9% of tokens**. The measured 57.3% / 58.2% is that protected-content floor with useful previews still kept, not a failed compression.
 - Planted clues visible or recovered: **8/8**
 - The patch and JSON-array zeros are intentional protection results, not failed compression. Offline deterministic fixture measurements are not live-agent or provider-billing measurements.
+
+### Deterministic six-workload multi-turn coding matrix
+
+<p>Six deterministic synthetic coding conversations (Python/pytest, Go test, TypeScript/JSON configuration, Rust cargo, SQL migration/deploy log, YAML incident log), four turns each. Active arms run tool-stage <code>core.process_text</code> then request-stage <code>hybrid.optimize_request</code> with an encrypted store and frozen-prefix replay; <code>off</code> sends raw tool outputs and uncompressed requests. Counts are offline <code>o200k_base</code> over serialized requests, not provider billing or live task-quality evidence; opaque keyed marker ids can shift token counts by a few tokens between local stores.</p>
+
+| Mode | Content tokens saved vs off | Rich tokens saved vs off | Exact marker restores | Facts recoverable | Prefix exact |
+|---|---:|---:|---:|---:|---:|
+| `off` | 0.00% | 0.00% | 0/0 | 62/62 | 18/18 |
+| `balanced` | 64.17% | 63.94% | 67/67 | 62/62 | 18/18 |
+| `aggressive` | 64.69% | 64.46% | 67/67 | 62/62 | 18/18 |
+| `beast` | 70.39% | 70.14% | 127/127 | 62/62 | 18/18 |
+
+| Task (content tokens saved vs off) | `balanced` | `aggressive` | `beast` |
+|---|---:|---:|---:|
+| Python/pytest | 69.32% | 69.34% | 75.13% |
+| Go tests | 69.47% | 69.48% | 75.43% |
+| TypeScript/JSON config | 58.26% | 58.28% | 63.52% |
+| Rust cargo | 64.46% | 64.44% | 71.74% |
+| SQL migration/deploy log | 63.10% | 63.60% | 68.79% |
+| YAML incident log | 61.57% | 63.86% | 69.03% |
+
+- **Protected residual:** TypeScript is 58.26% in `balanced` and 58.28% in `aggressive` because its 50.9 kB JSON object (`json-kept`) and compacted 24.1 kB JSON array must stay shape-valid and recur in later frozen-prefix turns; `beast` reaches 63.52% through tighter history previews. This is the protected-content floor, not a compression failure.
+- **Checks:** 62/62 facts recoverable in every mode (57/62 directly visible in `balanced`, 56/62 in `aggressive` and `beast`); 0 structural violations; 18/18 consecutive-turn prefixes exact; 6/6 non-frozen turns idempotent per mode; stored entries are AES-GCM v2 with 0 plaintext sentinel hits (52/52 in `balanced` and `aggressive`, 64/64 in `beast`).
 
 ### Bounded live balanced-log check
 
