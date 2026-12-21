@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/g0GobliN/sutra/main/public/logo/sutra-logo.png" alt="SUTRA logo — a faceted blue crystal-winged crest with a tall ice spear and central diamond on deep navy." width="200">
+  <img src="https://raw.githubusercontent.com/g0GobliN/sutra/main/public/logo/sutra-logo.png" alt="SUTRA logo — a faceted blue crystal-winged crest with a tall ice spear and a central diamond on deep navy." width="200">
 </p>
 
 <h1 align="center">Cut your coding agent's token costs by 60–90%</h1>
