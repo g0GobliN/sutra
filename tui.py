@@ -252,6 +252,238 @@ def _trust_state(value) -> tuple[bool | None, str]:
     return None, "unknown"
 
 
+# --------------------------------------------------------- savings summaries
+
+#: A balanced run below this measured share gets a gentle "try a deeper mode" hint.
+LOW_SAVINGS_PCT = 50.0
+#: Rough bytes-per-token rule of thumb for the clearly labelled estimate.
+BYTES_PER_TOKEN_ESTIMATE = 4
+QUICK_KEYS_LINE = "Quick keys: r refresh · m modes · d doctor"
+
+
+def progress_bar(percent, width: int = 10) -> str:
+    """A fixed-width block bar for a percentage clamped to 0..100."""
+    try:
+        value = float(percent)
+    except (TypeError, ValueError):
+        value = 0.0
+    if value != value:  # NaN
+        value = 0.0
+    value = max(0.0, min(100.0, value))
+    cells = max(1, int(width))
+    filled = max(0, min(cells, int(round(value * cells / 100.0))))
+    return "█" * filled + "░" * (cells - filled)
+
+
+def _rewrite_count(count) -> str:
+    try:
+        number = max(0, int(count or 0))
+    except (TypeError, ValueError):
+        number = 0
+    return f"{number:,} rewrite" if number == 1 else f"{number:,} rewrites"
+
+
+def savings_summary(report=None, request=None, error: str = "") -> dict:
+    """Combine the durable tool-result and request-stage reports honestly.
+
+    The logs measure bytes rewritten or removed locally; they are not provider
+    billing. The token figure is a labelled heuristic derived from those bytes.
+    """
+    report = report or {}
+    request = request or {}
+    tool_records = int(report.get("records") or 0)
+    tool_before = int(report.get("original_bytes") or 0)
+    tool_after = int(report.get("compressed_bytes") or 0)
+    tool_saved = int(report.get("saved_bytes") or 0)
+    request_records = int(request.get("records") or 0)
+    request_before = int(request.get("before") or 0)
+    request_after = int(request.get("after") or 0)
+    request_saved = int(request.get("saved") or 0)
+    before = tool_before + request_before
+    after = tool_after + request_after
+    saved = tool_saved + request_saved
+    records = tool_records + request_records
+    saved_pct = round(100.0 * saved / before, 1) if before > 0 else 0.0
+    tool_pct = float(report.get("saved_pct") or 0.0)
+    request_pct = float(request.get("saved_pct") or 0.0)
+    tool_after_pct = round(100.0 * tool_after / tool_before, 1) if tool_before > 0 else 0.0
+    request_after_pct = (round(100.0 * request_after / request_before, 1)
+                         if request_before > 0 else 0.0)
+    token_estimate = (int(round(saved / BYTES_PER_TOKEN_ESTIMATE))
+                      if saved > 0 else 0)
+    return {
+        "available": not error,
+        "error": error,
+        "tool_records": tool_records,
+        "tool_before": tool_before,
+        "tool_after": tool_after,
+        "tool_saved": tool_saved,
+        "tool_pct": tool_pct,
+        "tool_after_pct": tool_after_pct,
+        "request_records": request_records,
+        "request_before": request_before,
+        "request_after": request_after,
+        "request_saved": request_saved,
+        "request_pct": request_pct,
+        "request_after_pct": request_after_pct,
+        "records": records,
+        "before": before,
+        "after": after,
+        "saved": saved,
+        "saved_pct": saved_pct,
+        "token_estimate": token_estimate,
+    }
+
+
+def _top_breakdown(table) -> tuple[str, dict, float] | None:
+    """The saved-bytes leader of a by_rule/by_tool table and its share."""
+    rows = []
+    for name, row in (table or {}).items():
+        if not isinstance(row, dict):
+            continue
+        rows.append((str(name), row, int(row.get("saved_bytes") or 0)))
+    if not rows:
+        return None
+    rows.sort(key=lambda item: (-item[2], item[0]))
+    name, row, saved = rows[0]
+    total = sum(item[2] for item in rows)
+    share = (100.0 * saved / total) if total > 0 else 0.0
+    return name, row, share
+
+
+def _share_rows(table, saved_key: str = "saved_bytes",
+                bar_width: int = 10, max_rows: int = 8,
+                saved_suffix: str = "") -> list[str]:
+    """Proportional rows with each entry's share of the section's saved bytes."""
+    rows = []
+    for name, row in (table or {}).items():
+        if not isinstance(row, dict):
+            continue
+        saved = int(row.get(saved_key) or 0)
+        records = int(row.get("records") or 0)
+        rows.append((str(name), saved, records))
+    rows.sort(key=lambda item: (-item[1], item[0]))
+    if not rows:
+        return []
+    total = sum(item[1] for item in rows)
+    width = max(6, min(10, max(len(item[0]) for item in rows[:max_rows])))
+    lines: list[str] = []
+    for name, saved, records in rows[:max_rows]:
+        pct = (100.0 * saved / total) if total > 0 else 0.0
+        lines.append(
+            f"    {name[:width]:<{width}} [{progress_bar(pct, bar_width)}] "
+            f"{pct:>5.1f}%  {saved:,} B{saved_suffix}  {_rewrite_count(records)}"
+        )
+    if len(rows) > max_rows:
+        lines.append(f"    … and {len(rows) - max_rows} more")
+    return lines
+
+
+def _store_near_quota(info: dict, threshold: float = 0.9) -> bool:
+    if not info or not info.get("enabled"):
+        return False
+    for used_key, max_key in (("entries", "max_entries"), ("bytes", "max_bytes")):
+        used = info.get(used_key)
+        limit = info.get(max_key)
+        try:
+            if used is not None and limit and int(limit) > 0:
+                if int(used) >= int(limit) * threshold:
+                    return True
+        except (TypeError, ValueError):
+            continue
+    return False
+
+
+def next_steps_lines(config_obj, report, request, hosts, info,
+                     savings_error: str = "") -> list[str]:
+    """Short, prioritised guidance derived only from the observed state."""
+    report = report or {}
+    request = request or {}
+    hosts = hosts or []
+    info = info or {}
+    configured = sum(1 for row in hosts if row.get("configured"))
+    summary = savings_summary(report, request, savings_error)
+    enabled = bool(getattr(config_obj, "enabled", False))
+    hints: list[str] = []
+    if savings_error:
+        hints.append("Savings log could not be read — check the log path.")
+        hints.append("Run `sutra stats` to check the stats file.")
+    if not enabled:
+        hints.append("SUTRA_ENABLED=0 disables optimization.")
+        hints.append("Unset it or set it to 1 to process results.")
+    elif configured == 0:
+        hints.append("Next: run `sutra setup` or `sutra install --all`")
+    elif not savings_error and summary["records"] == 0:
+        hints.append("Next: use an agent with SUTRA installed")
+        hints.append("`sutra logs` shows records once a result is rewritten.")
+    if not savings_error:
+        unreadable = (int(report.get("unreadable") or 0)
+                      + int(request.get("unreadable") or 0))
+        if unreadable:
+            hints.append(f"{unreadable} unreadable log line(s) skipped — "
+                         "check the stats files.")
+        partial = int(report.get("partial") or 0)
+        fail_open = int(report.get("fail_open") or 0)
+        if partial or fail_open:
+            notes = []
+            if partial:
+                notes.append(f"partial={partial}")
+            if fail_open:
+                notes.append(f"fail_open={fail_open}")
+            hints.append("Log notes: " + " ".join(notes) + " — see Savings.")
+    if info.get("error"):
+        hints.append("Recovery store is unavailable — check directory permissions.")
+    elif info.get("enabled") is False:
+        hints.append("Store is off (SUTRA_STORE=0): restores are unavailable.")
+    elif _store_near_quota(info):
+        hints.append(
+            f"Store nearly full ({int(info.get('entries') or 0):,}/"
+            f"{int(info.get('max_entries') or 0):,} entries); lower TTL or raise limits."
+        )
+    if (not savings_error and enabled and configured > 0
+            and summary["records"] > 0
+            and str(getattr(config_obj, "mode", "")) == "balanced"
+            and summary["saved_pct"] < LOW_SAVINGS_PCT):
+        hints.append(f"Balanced is saving {summary['saved_pct']:.1f}% so far.")
+        hints.append("Press m to try aggressive or beast (deeper, slower).")
+    if not hints:
+        hints.append("All good — your next rewrite will show here.")
+    return [f"  • {line}" for line in hints[:3]] + [f"  • {QUICK_KEYS_LINE}"]
+
+
+def _dashboard_hero_lines(summary: dict, savings_error: str = "") -> list[str]:
+    """The savings-at-a-glance block at the top of the Dashboard."""
+    source = "  source: local measured log bytes, not provider billing"
+    if savings_error:
+        return [
+            "◆ Savings at a glance — unavailable",
+            "  Savings logs could not be read; see Next steps.",
+            source,
+        ]
+    if summary["records"] == 0:
+        return [
+            "◆ Savings at a glance",
+            f"  [{progress_bar(0.0)}] 0.0% smaller",
+            "  No measured savings yet — no rewritten results recorded.",
+            source,
+        ]
+    pct = summary["saved_pct"]
+    lines = [
+        "◆ Savings at a glance",
+        f"  [{progress_bar(pct)}] {pct:.1f}% smaller",
+        f"  saved {summary['saved']:,} B ({pct:.1f}%): "
+        f"{summary['before']:,} B before → {summary['after']:,} B after",
+        f"  rewrites {summary['records']:,} ({summary['tool_records']:,} tool-result "
+        f"+ {summary['request_records']:,} request-stage)",
+        f"  request stage {summary['request_saved']:,} B removed "
+        f"({summary['request_pct']:.1f}%), {_rewrite_count(summary['request_records'])}",
+        f"  token estimate ~{summary['token_estimate']:,} "
+        f"({BYTES_PER_TOKEN_ESTIMATE} B/token heuristic; not billing)",
+        source,
+    ]
+    return lines
+
+
 # --------------------------------------------------------------- data layer
 
 def raw_host_rows() -> list[dict]:
@@ -499,94 +731,188 @@ def savings_lines(config_obj=None) -> list[str]:
             f"Reason: {data['error']}",
             "",
             f"Log: {short_path(config_obj.stats_path)}",
+            "",
+            "Run `sutra stats` to check the stats file, then press r.",
         ]
-    report = data["report"]
-    request = data["request"]
+    report = data["report"] or {}
+    request = data["request"] or {}
+    summary = savings_summary(report, request)
+    tool_records = int(report.get("records") or 0)
+    request_records = int(request.get("records") or 0)
     lines: list[str] = []
-    if not report.get("records"):
+    if summary["records"] == 0:
         lines.extend([
+            "◆ Savings — nothing recorded yet",
+            "",
             "No tool-result records yet.",
             "",
-            "The savings log is written when a tool result is rewritten;",
-            "an untouched installation legitimately has no records yet.",
+            "This panel will show how many bytes SUTRA kept out of",
+            "model context: before → after sizes, percent smaller, and",
+            "breakdowns by rule, tool and mode.",
+            "An untouched installation legitimately has no records yet.",
+            "",
+            "Get started:",
+            "  1. `sutra setup` wires detected agents to SUTRA.",
+            "  2. Use a configured agent; each rewrite adds a record.",
+            "  3. `sutra logs` prints newest records (sizes, rule, id).",
             f"Log: {short_path(report.get('path') or config_obj.stats_path)}",
+            "",
+            "Request stage",
+            "  no request-stage rewrites recorded yet.",
         ])
+        if request:
+            lines.append(f"  log          {short_path(request.get('path') or '')}")
+            if request.get("unreadable"):
+                lines.append(f"  unreadable   {request['unreadable']}")
         if report.get("unreadable"):
             lines.append(f"Unreadable lines skipped: {report['unreadable']}")
         for path in report.get("unreadable_files") or []:
             lines.append(f"Could not read: {short_path(path)}")
-    else:
-        lines.append("Tool-result savings")
-        lines.append(f"  rewrites     {int(report.get('records') or 0):,}")
-        lines.append(
-            f"  bytes        {int(report.get('original_bytes') or 0):,} before "
-            f"→ {int(report.get('compressed_bytes') or 0):,} after")
-        lines.append(
-            f"  saved        {int(report.get('saved_bytes') or 0):,} B "
-            f"({report.get('saved_pct', 0.0)}%)")
-        if report.get("duration_ms_samples"):
-            lines.append(
-                f"  latency      p50 {report.get('duration_ms_p50', 0.0):g} ms · "
-                f"p95 {report.get('duration_ms_p95', 0.0):g} ms "
-                f"({report['duration_ms_samples']} sample(s))")
-        if report.get("first_at"):
-            lines.append(f"  span         {report['first_at']} → {report.get('last_at', '')}")
-        files = report.get("files") or []
-        if len(files) > 1:
-            lines.append(f"  rotated log  {short_path(files[0])}")
-        lines.append(f"  log          {short_path(report.get('path') or config_obj.stats_path)}")
-        extras = []
-        if report.get("partial"):
-            extras.append(f"partial={report['partial']}")
-        if report.get("fail_open"):
-            extras.append(f"fail_open={report['fail_open']}")
-        if report.get("unreadable"):
-            extras.append(f"unreadable={report['unreadable']}")
-        for path in report.get("unreadable_files") or []:
-            extras.append(f"unreadable file: {short_path(path)}")
-        if extras:
-            lines.append("  notes        " + "  ".join(extras))
-        for title, key in (("rule", "by_rule"), ("tool", "by_tool")):
-            table = report.get(key) or {}
-            rows = sorted(table.items(),
-                          key=lambda item: (-int(item[1].get("saved_bytes") or 0),
-                                            str(item[0])))
-            if not rows:
-                continue
-            lines.append(f"  by {title}:")
-            for name, row in rows[:8]:
-                lines.append(
-                    f"    {str(name):<18} {int(row.get('records') or 0):>5} "
-                    f"rewrite(s)  {int(row.get('saved_bytes') or 0):,} B saved")
-            if len(rows) > 8:
-                lines.append(f"    … and {len(rows) - 8} more")
+        return lines
+
+    lines.extend([
+        "◆ Savings at a glance",
+        f"  [{progress_bar(summary['saved_pct'])}] {summary['saved_pct']:.1f}% smaller",
+        f"You saved {summary['saved']:,} B ({summary['saved_pct']:.1f}%) across "
+        f"{_rewrite_count(summary['records'])}",
+        f"  {summary['saved']:,} B kept out of model context",
+        f"  before → after: {summary['before']:,} B → {summary['after']:,} B",
+        f"  tool results:  {summary['tool_saved']:,} B saved "
+        f"({summary['tool_pct']:.1f}%) across {_rewrite_count(summary['tool_records'])}",
+        f"  request stage: {summary['request_saved']:,} B removed "
+        f"({summary['request_pct']:.1f}%) across "
+        f"{_rewrite_count(summary['request_records'])}",
+        f"  token estimate ~{summary['token_estimate']:,} "
+        f"({BYTES_PER_TOKEN_ESTIMATE} B/token heuristic; not billing)",
+        "  source: local measured log bytes; not provider billing",
+    ])
+
     lines.append("")
-    lines.append("Request stage")
-    if request and request.get("records"):
-        lines.append(f"  rewrites     {int(request.get('records') or 0):,}")
-        lines.append(
-            f"  bytes        {int(request.get('before') or 0):,} before "
-            f"→ {int(request.get('after') or 0):,} after")
-        lines.append(
-            f"  removed      {int(request.get('saved') or 0):,} B "
-            f"({request.get('saved_pct', 0.0)}%)")
+    if tool_records:
+        original = int(report.get("original_bytes") or 0)
+        compressed = int(report.get("compressed_bytes") or 0)
+        saved = int(report.get("saved_bytes") or 0)
+        tool_pct = summary["tool_pct"]
+        lines.extend([
+            "◆ Tool-result savings",
+            f"  rewrites     {tool_records:,}",
+            f"  bytes        {original:,} before → {compressed:,} after",
+            f"  saved        {saved:,} B ({tool_pct:.1f}%)",
+            f"  before  [{progress_bar(100.0, 12)}] {format_bytes(original)} (100.0%)",
+            f"  after   [{progress_bar(summary['tool_after_pct'], 12)}] "
+            f"{format_bytes(compressed)} ({summary['tool_after_pct']:.1f}% of before)",
+            f"  smaller [{progress_bar(tool_pct, 12)}] {tool_pct:.1f}%",
+        ])
+        top_rule = _top_breakdown(report.get("by_rule"))
+        if top_rule:
+            name, row, share = top_rule
+            lines.append(
+                f"  top rule     {name} — {int(row.get('saved_bytes') or 0):,} B "
+                f"({share:.1f}% of saved)")
+        top_tool = _top_breakdown(report.get("by_tool"))
+        if top_tool:
+            name, row, share = top_tool
+            lines.append(
+                f"  top tool     {name} — {int(row.get('saved_bytes') or 0):,} B "
+                f"({share:.1f}% of saved)")
+        if report.get("by_rule"):
+            lines.extend(["", "  By rule (share of saved bytes)"])
+            lines.extend(_share_rows(report.get("by_rule")))
+        if report.get("by_tool"):
+            lines.extend(["", "  By tool (share of saved bytes)"])
+            lines.extend(_share_rows(report.get("by_tool")))
+    else:
+        lines.extend([
+            "◆ Tool-result savings",
+            "  No tool-result records yet.",
+            "",
+            "  Tool-result savings appear when an agent rewrites a tool result;",
+            "  `sutra setup` wires detected agents and `sutra logs` shows records.",
+            f"  Log: {short_path(report.get('path') or config_obj.stats_path)}",
+        ])
+        if report.get("unreadable"):
+            lines.append(f"  Unreadable lines skipped: {report['unreadable']}")
+        for path in report.get("unreadable_files") or []:
+            lines.append(f"  Could not read: {short_path(path)}")
+
+    lines.append("")
+    if request_records:
+        request_pct = summary["request_pct"]
+        before = int(request.get("before") or 0)
+        after = int(request.get("after") or 0)
+        saved = int(request.get("saved") or 0)
+        lines.extend([
+            f"◆ Request stage — {saved:,} B ({request_pct:.1f}%) removed",
+            f"  kept {saved:,} B out of request context across "
+            f"{_rewrite_count(request_records)}",
+            f"  rewrites     {request_records:,}",
+            f"  bytes        {before:,} before → {after:,} after",
+            f"  removed      {saved:,} B ({request_pct:.1f}%)",
+            f"  before  [{progress_bar(100.0, 12)}] {format_bytes(before)} (100.0%)",
+            f"  after   [{progress_bar(summary['request_after_pct'], 12)}] "
+            f"{format_bytes(after)} ({summary['request_after_pct']:.1f}% of before)",
+            f"  removed [{progress_bar(request_pct, 12)}] {request_pct:.1f}%",
+        ])
         if request.get("first_at"):
             lines.append(f"  span         {request['first_at']} → {request.get('last_at', '')}")
-        lines.append(
-            f"  log          {short_path(request.get('path') or '')}")
         modes = request.get("by_mode") or {}
-        for name, row in sorted(
-                modes.items(),
-                key=lambda item: (-int(item[1].get("saved") or 0), str(item[0])))[:8]:
-            lines.append(
-                f"    mode {str(name):<12} {int(row.get('records') or 0):>5} "
-                f"rewrite(s)  {int(row.get('saved') or 0):,} B removed")
+        rows = []
+        for name, row in modes.items():
+            if isinstance(row, dict):
+                rows.append((str(name), int(row.get("saved") or 0),
+                             int(row.get("records") or 0)))
+        rows.sort(key=lambda item: (-item[1], item[0]))
+        if rows:
+            total = sum(item[1] for item in rows)
+            width = max(8, min(10, max(len(item[0]) for item in rows[:8])))
+            lines.append("  By mode (share of removed bytes)")
+            for name, saved_row, records in rows[:8]:
+                pct = (100.0 * saved_row / total) if total > 0 else 0.0
+                lines.append(
+                    f"    mode {name[:width]:<{width}} "
+                    f"{_rewrite_count(records)} [{progress_bar(pct, 6)}] "
+                    f"{pct:.1f}% {saved_row:,} B removed"
+                )
+            if len(rows) > 8:
+                lines.append(f"    … and {len(rows) - 8} more")
         if request.get("unreadable"):
             lines.append(f"  unreadable   {request['unreadable']}")
     else:
+        lines.append("Request stage")
         lines.append("  no request-stage rewrites recorded yet.")
         if request:
             lines.append(f"  log          {short_path(request.get('path') or '')}")
+            if request.get("unreadable"):
+                lines.append(f"  unreadable   {request['unreadable']}")
+
+    lines.extend(["", "◆ Logs and notes"])
+    if tool_records and report.get("first_at"):
+        lines.append(f"  span         {report['first_at']} → {report.get('last_at', '')}")
+    if tool_records and report.get("duration_ms_samples"):
+        lines.append(
+            f"  latency      p50 {report.get('duration_ms_p50', 0.0):g} ms · "
+            f"p95 {report.get('duration_ms_p95', 0.0):g} ms "
+            f"({report['duration_ms_samples']} sample(s))")
+    files = report.get("files") or []
+    if len(files) > 1:
+        lines.append(f"  rotated log  {short_path(files[0])}")
+    lines.append(f"  log          {short_path(report.get('path') or config_obj.stats_path)}")
+    if request:
+        request_files = request.get("files") or []
+        if len(request_files) > 1:
+            lines.append(f"  rotated request log {short_path(request_files[0])}")
+        lines.append(f"  request log  {short_path(request.get('path') or '')}")
+    extras = []
+    if report.get("partial"):
+        extras.append(f"partial={report['partial']}")
+    if report.get("fail_open"):
+        extras.append(f"fail_open={report['fail_open']}")
+    if report.get("unreadable"):
+        extras.append(f"unreadable={report['unreadable']}")
+    for path in report.get("unreadable_files") or []:
+        extras.append(f"unreadable file: {short_path(path)}")
+    if extras:
+        lines.append("  notes        " + "  ".join(extras))
     return lines
 
 
@@ -1141,10 +1467,17 @@ def dashboard_lines() -> list[str]:
     hosts = host_rows()
     configured = sum(1 for row in hosts if row.get("configured"))
     savings = savings_reports(config_obj)
+    savings_error = savings.get("error") or ""
     report = savings.get("report") or {}
     request = savings.get("request") or {}
     info = store_info(config_obj)
-    lines = ["SUTRA — cut your coding agent's token costs by 60–90% on measured workloads", ""]
+    summary = savings_summary(report, request, savings_error)
+    lines = ["SUTRA — cut your coding agent's token costs by 60–90% on measured workloads"]
+    lines.extend(_dashboard_hero_lines(summary, savings_error))
+    lines.extend(["", "◆ Next steps"])
+    lines.extend(next_steps_lines(config_obj, report, request, hosts, info,
+                                  savings_error))
+    lines.extend(["", "◆ Configuration"])
     lines.append(f"Enabled          {_onoff(config_obj.enabled)}")
     lines.append(f"Mode             {config_obj.mode} (source: {config_obj.mode_source})")
     lines.append(f"Policy level     {config_obj.policy_mode or policy.policy_level}")
@@ -1163,9 +1496,9 @@ def dashboard_lines() -> list[str]:
     lines.append(f"Adaptive cap     {cap}")
     lines.append(f"Enhanced parsers {_onoff(policy.enhanced_parsers)}")
     lines.append(f"Telemetry        {_onoff(config_obj.telemetry_enabled)}")
-    lines.append("")
-    if savings.get("error"):
-        lines.append(f"Tool results     unavailable ({savings['error']})")
+    lines.extend(["", "◆ Logs and totals"])
+    if savings_error:
+        lines.append(f"Tool results     unavailable ({savings_error})")
         lines.append("Request stage    unavailable")
     else:
         records = int(report.get("records") or 0)
@@ -1189,19 +1522,6 @@ def dashboard_lines() -> list[str]:
     lines.append(f"Stats log        {short_path(config_obj.stats_path)}")
     lines.append(f"Hosts            {configured} configured")
     lines.append("")
-    if not config_obj.enabled:
-        step = ("Next: SUTRA_ENABLED=0 disables optimization; unset it or set it "
-                "to 1 to process results.")
-    elif configured == 0:
-        step = ("Next: run `sutra setup` or `sutra install --all` to configure "
-                "detected hosts.")
-    elif not report.get("records") and not request.get("records"):
-        step = ("Next: use an agent with SUTRA installed; `sutra logs` shows "
-                "records once a result is rewritten.")
-    else:
-        step = ""
-    if step:
-        lines.extend([step, ""])
     lines.append("Press ? for every key, 1-8 or Tab to change panel, q to quit.")
     return lines
 
@@ -1226,7 +1546,18 @@ def help_lines() -> list[str]:
         "  ?                  open this Help panel",
         "  q, Esc, Ctrl-C     quit",
         "",
-        "Data sources",
+        "Dashboard and Savings",
+        "  Dashboard   a Savings at a glance hero (bytes, percent smaller,",
+        "              before → after, rewrites, request stage, block bar,",
+        "              labelled token estimate) and dynamic Next steps",
+        "  Savings     combined measured story, before/after bars, by-rule,",
+        "              by-tool and by-mode shares, request-stage headline,",
+        "              log notes and a get-started empty state",
+        "  Next steps  prioritised from real state: disabled, no hosts,",
+        "              no records, unreadable logs, store off or near quota,",
+        "              balanced mode with low savings, or all good",
+        "",
+        "Data sources and limits",
         "  Dashboard, Settings  config.resolve(): the resolved settings",
         "  Hosts                cli._rows() and discovery for manual clients",
         "  Savings              metrics.read_savings_log and read_request_log",
@@ -1235,6 +1566,11 @@ def help_lines() -> list[str]:
         "                       original contents are never read or shown",
         "  Modes                mode_policy.MODE_POLICIES and the mode file",
         "  Doctor               the live `sutra doctor` report, on demand",
+        "",
+        "Savings numbers are measured local log bytes rewritten or removed,",
+        "not provider billing. The token estimate is a 4 B/token heuristic,",
+        "not measured provider tokens; process-local provider counters are",
+        "not on disk and are not shown.",
         "",
         "The dashboard only reads, except choosing a mode writes the mode file",
         "through config.write_mode. Paths under your home directory are shown as ~.",
@@ -1381,22 +1717,43 @@ def status_line() -> str:
     hosts = host_rows()
     configured = sum(1 for row in hosts if row.get("configured"))
     savings = savings_reports(config_obj)
-    report = savings.get("report") or {}
-    records = int(report.get("records") or 0) if not savings.get("error") else 0
+    savings_error = savings.get("error") or ""
+    summary = savings_summary(savings.get("report") or {},
+                              savings.get("request") or {}, savings_error)
+    if savings_error:
+        saving_text = "savings unavailable"
+    elif summary["records"] == 0:
+        saving_text = "no savings recorded yet"
+    else:
+        saving_text = (f"saved {format_bytes(summary['saved'])} "
+                       f"({summary['saved_pct']:.1f}% smaller)")
     return (f"enabled {_onoff(config_obj.enabled)}  ·  "
+            f"{saving_text}  ·  "
             f"mode {config_obj.mode} ({config_obj.mode_source})  ·  "
-            f"policy {config_obj.policy_mode or 'off'}  ·  "
-            f"hosts {configured} configured  ·  {records:,} rewrite(s)")
+            f"hosts {configured} configured  ·  "
+            f"{summary['records']:,} rewrite(s)")
 
 
 # --------------------------------------------------------------- the screen
 
 SIDE_WIDTH = 20  # the panel list on the left
+SIDE_WIDTH_MID = 14  # narrower list on mid-width terminals
+NARROW_WIDTH = 52  # below this the panel list is hidden and content uses the width
+MID_WIDTH = 96
 # The key hints, least important first: a narrow window drops them from the
 # front until the line fits, and `q quit` is therefore always visible.
 FOOTER_FULL = ("↑↓ select/scroll", "Tab panel", "r refresh", "d doctor",
                "m mode picker", "? keys", "q quit")
 FOOTER_SHORT = ("Tab panel", "r refresh", "d doctor", "? keys", "q quit")
+
+
+def side_width_for(width: int) -> int:
+    """The panel-list width for a terminal width (0 hides it)."""
+    if width < NARROW_WIDTH:
+        return 0
+    if width < MID_WIDTH:
+        return SIDE_WIDTH_MID
+    return SIDE_WIDTH
 def palette() -> dict[str, str]:
     """The active palette; kept local so callers can patch ``tui.truecolour``."""
     return PALETTE_TRUE if truecolour() else PALETTE_256
@@ -1471,7 +1828,8 @@ def render(view: dict, width: int, height: int, colour: bool = True) -> str:
     panel_index = int(view.get("panel", 0)) % len(PANELS)
     panel = PANELS[panel_index]
     inner = width - 2
-    content_width = max(10, inner - SIDE_WIDTH - 1)
+    side_width = side_width_for(width)
+    content_width = max(10, inner - side_width - 1) if side_width else inner
     main_rows = max(1, height - 7)
     choices = view.get("choices")
     if choices:
@@ -1484,10 +1842,14 @@ def render(view: dict, width: int, height: int, colour: bool = True) -> str:
                             max(0, len(body) - visible)))
 
     def cell(text: str, columns: int) -> str:
-        """One content cell; the selection mark is the only brass in the body."""
+        """One content cell; section headings and the selection mark are brass."""
         padded = (" " + text) if text else ""
         if padded.startswith(" ▸"):
             return " " + style.accent("▸") + fit(padded[2:], columns - 2)
+        if text.startswith("◆"):
+            return style.title(fit(padded, columns))
+        if text.startswith("  ["):
+            return style.accent(fit(padded, columns))
         return fit(padded, columns)
 
     lines: list[str] = []
@@ -1512,39 +1874,55 @@ def render(view: dict, width: int, height: int, colour: bool = True) -> str:
     lines.append(style.frame(BORDER["vline"])
                  + style.dim(fit("  " + status, inner))
                  + style.frame(BORDER["vline"]))
-    lines.append(style.frame(BORDER["mid"][0] + BORDER["hline"] * SIDE_WIDTH
-                             + BORDER["mid"][1] + BORDER["hline"] * content_width
-                             + BORDER["mid"][2]))
+    if side_width:
+        lines.append(style.frame(BORDER["mid"][0] + BORDER["hline"] * side_width
+                                 + BORDER["mid"][1] + BORDER["hline"] * content_width
+                                 + BORDER["mid"][2]))
+    else:
+        lines.append(style.frame(BORDER["mid"][0] + BORDER["hline"] * inner
+                                 + BORDER["mid"][2]))
 
     for row in range(main_rows):
         if row == 0:
-            side = style.title(fit(" PANELS", SIDE_WIDTH))
+            side = style.title(fit(" PANELS", side_width)) if side_width else ""
             right = style.title(fit(f" {panel}", content_width))
         elif row == 1:
-            side = fit("", SIDE_WIDTH)
+            side = fit("", side_width) if side_width else ""
             right = style.frame(fit(" " + BORDER["hline"] * (content_width - 2),
                                     content_width))
         else:
-            index = row - 2
-            if index < len(PANELS):
-                label = f" {index + 1}. {PANELS[index]}"
-                if index == panel_index:
-                    side = style.selected(fit("▸" + label[1:], SIDE_WIDTH))
+            if side_width:
+                index = row - 2
+                if index < len(PANELS):
+                    label = f" {index + 1}. {PANELS[index]}"
+                    if index == panel_index:
+                        side = style.selected(fit("▸" + label[1:], side_width))
+                    else:
+                        side = fit(label, side_width)
                 else:
-                    side = fit(label, SIDE_WIDTH)
+                    side = fit("", side_width)
             else:
-                side = fit("", SIDE_WIDTH)
-            body_index = offset + index
+                side = ""
+            body_index = offset + row - 2
             text = body[body_index] if 0 <= body_index < len(body) else ""
             right = cell(text, content_width)
-        lines.append(style.frame(BORDER["vline"]) + side
-                     + style.frame(BORDER["vline"]) + right
-                     + style.frame(BORDER["vline"]))
+        if side_width:
+            lines.append(style.frame(BORDER["vline"]) + side
+                         + style.frame(BORDER["vline"]) + right
+                         + style.frame(BORDER["vline"]))
+        else:
+            lines.append(style.frame(BORDER["vline"]) + right
+                         + style.frame(BORDER["vline"]))
 
     # One box, not two: the footer hangs off the same frame as the panels.
-    lines.append(style.frame(BORDER["mid"][0] + BORDER["hline"] * SIDE_WIDTH
-                             + BORDER["bottom"][1] + BORDER["hline"] * content_width
-                             + BORDER["mid"][2]))
+    if side_width:
+        lines.append(style.frame(BORDER["mid"][0] + BORDER["hline"] * side_width
+                                 + BORDER["bottom"][1]
+                                 + BORDER["hline"] * content_width
+                                 + BORDER["mid"][2]))
+    else:
+        lines.append(style.frame(BORDER["mid"][0] + BORDER["hline"] * inner
+                                 + BORDER["mid"][2]))
 
     prompt = view.get("prompt")
     if prompt:
