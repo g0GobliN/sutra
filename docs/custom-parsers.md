@@ -7,7 +7,9 @@ SQL-style pipe tables) and structured test-report parsers (JUnit XML, pytest
 JSON, Jest JSON). They live in `sutra/parsers.py` and are tried before the
 generic head-tail compressor. The tabular and test-report parsers run only in
 active modes (`balanced`, `aggressive`, `beast`); `off` keeps the earlier parser
-set and byte-identical output.
+set and byte-identical output. A pipe table preceded by a short shell-command
+echo and followed by footer lines (for example a psql row count) is compressed
+row-wise while those context lines are kept unchanged.
 
 A parser can also be registered at runtime with the public `register_parser()`
 API. There is **no** configuration-file loader, entry-point discovery or

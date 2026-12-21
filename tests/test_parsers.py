@@ -368,6 +368,17 @@ def test_tsc_detection_ignores_error_text_in_source_comments_and_strings():
     assert len(out.encode()) > 1_000
 
 
+def test_eslint_detection_ignores_source_with_disable_comment():
+    """A source file mentioning a rule id and error text is not an eslint report."""
+    source = (
+        "// Configuration loader for retry gateway.\n"
+        "/* eslint-disable no-unused-vars */\n"
+        "export function load(name) { return name.trim(); } // error TS2345 path\n"
+    )
+    assert ESLintParser().detect(source) is False
+    assert ESLintParser().detect(ESLINT_ERRORS) is True
+
+
 def test_tsc_detection_still_accepts_real_compiler_output():
     assert TscParser().detect(TSC_ERRORS) is True
     assert TscParser().detect("app.ts: error TS2451: duplicate\n") is True
@@ -529,6 +540,25 @@ def test_go_test_parser_collapses_passing_runs_and_keeps_failures():
     assert stats["rule"] == "parser:go-test"
     assert "TestParseDurationWindow" in out
     assert "got 3 slots, want 4" in out
+
+
+def test_go_test_parser_detects_passing_run_and_keeps_summary():
+    lines = ["$ go test ./... -v"]
+    for index in range(400):
+        lines.append(f"=== RUN   TestPass{index:04d}")
+        lines.append(f"--- PASS: TestPass{index:04d} (0.00s)")
+    lines.extend(["PASS", "ok  \texample.com/math\t0.12s"])
+    text = "\n".join(lines) + "\n"
+
+    parser = PARSER_REGISTRY.find(text)
+    assert parser is not None and parser.name == "go-test"
+    result = parser.compress(text, Limits(24_576, 12_288, 6_144))
+    assert result.changed is True and result.rule == "go-test"
+    assert len(result.text.encode()) < len(text.encode()) // 10
+    assert "ok  \texample.com/math\t0.12s" in result.text
+    out, stats = engine._compress_impl(text, max_bytes=900)
+    assert stats["rule"] == "parser:go-test"
+    assert "ok  \texample.com/math\t0.12s" in out
 
 
 # --- fallback --------------------------------------------------------------

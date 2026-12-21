@@ -507,6 +507,16 @@ def _might_be_new_parser_input(text: str) -> bool:
             # delimiter is enough to let the strict Python detector decide.
             if any(delimiter in line for line in lines[1:4]):
                 return True
+    # A pipe table may follow a short command echo and a blank line, so its
+    # header is not the first line. A separator row with a pipe-bearing
+    # neighbour is enough to route the payload to the strict Python detector.
+    window = lines[:16]
+    for index, line in enumerate(window):
+        if _TABLE_SEPARATOR_RE.fullmatch(line) and (
+                "|" in line or "+" in line):
+            if ((index > 0 and "|" in window[index - 1])
+                    or (index + 1 < len(window) and "|" in window[index + 1])):
+                return True
     return False
 
 
@@ -1356,6 +1366,8 @@ class GoTestParser(_BaseParser):
             score += 1
         if re.search(r"^ok\s+\S+\s+\d", clean, re.M):
             score += 1
+        if re.search(r"^PASS\s*$", clean, re.M):
+            score += 1
         if re.search(r"^FAIL\s", clean, re.M):
             score += 2
         return score >= 3
@@ -1469,7 +1481,9 @@ class ESLintParser(_BaseParser):
             score += 1
         if self.FAIL_RE.search(clean):
             score += 1
-        return score >= 3
+        # A source comment can mention a rule id and the word error; require a
+        # second lint signal so an eslint-disable header is not a report.
+        return score >= 4
 
 
 class NpmParser(_BaseParser):
@@ -1578,30 +1592,35 @@ def _valid_header(cells: tuple[str, ...]) -> bool:
     return True
 
 
-def _parse_pipe_table(lines: list[str], *, allow_marker: bool,
+def _is_pipe_separator(body: str) -> bool:
+    separator = body.strip()
+    return (bool(separator) and "-" in separator
+            and _TABLE_SEPARATOR_RE.fullmatch(separator) is not None
+            and ("|" in separator or "+" in separator))
+
+
+def _parse_pipe_block(lines: list[str], bodies: list[str], *, header_index: int,
+                      separator_index: int, end_index: int,
+                      allow_marker: bool,
                       min_rows: int) -> _TabularShape | None:
-    if len(lines) < min_rows + 2:
+    if header_index < 0 or separator_index != header_index + 1:
         return None
-    bodies = [_table_line_body(line) for line in lines]
-    for body in bodies:
+    if end_index > len(lines) or end_index - separator_index - 1 < min_rows:
+        return None
+    for body in bodies[header_index:end_index]:
         if not body.strip() or "\r" in body:
             return None
-    if "|" not in bodies[0]:
+    if "|" not in bodies[header_index]:
         return None
-    separator = bodies[1].strip()
-    if not separator or "-" not in separator:
+    if not _is_pipe_separator(bodies[separator_index]):
         return None
-    if not _TABLE_SEPARATOR_RE.fullmatch(separator):
-        return None
-    if "|" not in separator and "+" not in separator:
-        return None
-    header_cells = _split_pipe_row(bodies[0])
+    header_cells = _split_pipe_row(bodies[header_index])
     if not _valid_header(header_cells):
         return None
     rows: list[_TabularRow] = []
-    for index in range(2, len(lines)):
+    for index in range(separator_index + 1, end_index):
         body = bodies[index].strip()
-        if not body or "|" not in body:
+        if "|" not in body:
             return None
         cells = _split_pipe_row(body)
         if len(cells) != len(header_cells):
@@ -1615,16 +1634,71 @@ def _parse_pipe_table(lines: list[str], *, allow_marker: bool,
         return None
     newline = "\r\n" if lines[0].endswith("\r\n") else "\n"
     return _TabularShape(
-        format="markdown" if "|" in separator else "pipe",
+        format="markdown" if "|" in bodies[separator_index] else "pipe",
         delimiter="|",
         header_cells=header_cells,
-        header_index=0,
-        separator_index=1,
+        header_index=header_index,
+        separator_index=separator_index,
         data=tuple(rows),
         lines=tuple(lines),
         newline=newline,
         ends_with_newline=lines[-1].endswith(("\n", "\r")),
     )
+
+
+def _parse_pipe_table(lines: list[str], *, allow_marker: bool,
+                      min_rows: int) -> _TabularShape | None:
+    if len(lines) < min_rows + 2:
+        return None
+    bodies = [_table_line_body(line) for line in lines]
+    if any("\r" in body for body in bodies):
+        return None
+    pure = _parse_pipe_block(
+        lines, bodies, header_index=0, separator_index=1,
+        end_index=len(lines), allow_marker=allow_marker, min_rows=min_rows)
+    if pure is not None:
+        return pure
+    # A shell command echo before a psql-style table and a row-count/footer
+    # after it are context, not data. Keep those lines untouched and compress
+    # only the contiguous pipe block between them.
+    if len(lines) < min_rows + 3:
+        return None
+    for separator_index in range(1, len(lines) - min_rows - 1):
+        if not _is_pipe_separator(bodies[separator_index]):
+            continue
+        header_index = separator_index - 1
+        if "|" not in bodies[header_index]:
+            continue
+        prefix = bodies[:header_index]
+        if len(prefix) > 8 or any("|" in body for body in prefix):
+            continue
+        if any("\r" in body for body in prefix):
+            continue
+        try:
+            if sum(len(body.encode("utf-8")) for body in prefix) > 4_096:
+                continue
+        except UnicodeEncodeError:
+            return None
+        end_index = separator_index + 1
+        while end_index < len(lines) and "|" in bodies[end_index]:
+            end_index += 1
+        suffix = bodies[end_index:]
+        if len(suffix) > 32 or any("|" in body for body in suffix):
+            continue
+        if any("\r" in body for body in suffix):
+            continue
+        try:
+            if sum(len(body.encode("utf-8")) for body in suffix) > 4_096:
+                continue
+        except UnicodeEncodeError:
+            return None
+        embedded = _parse_pipe_block(
+            lines, bodies, header_index=header_index,
+            separator_index=separator_index, end_index=end_index,
+            allow_marker=allow_marker, min_rows=min_rows)
+        if embedded is not None:
+            return embedded
+    return None
 
 
 def _parse_delimited_table(lines: list[str], *, allow_marker: bool,
@@ -1709,7 +1783,7 @@ def _format_marker_row(shape: _TabularShape, marker: str) -> str:
                             lineterminator="", quotechar='"', doublequote=True)
         writer.writerow(cells)
         return buffer.getvalue()
-    header = _table_line_body(shape.lines[0]).strip()
+    header = _table_line_body(shape.lines[shape.header_index]).strip()
     outer = header.startswith("|") and header.endswith("|")
     joined = " | ".join(cell.replace("|", "/") for cell in cells)
     return f"| {joined} |" if outer else joined
@@ -1797,7 +1871,13 @@ class TabularParser(Parser):
                 extrema.append(high_line)
         selected.update(extrema)
 
-        body = "".join(shape.lines[index] for index in sorted(selected))
+        prefix = "".join(shape.lines[index]
+                         for index in range(0, shape.header_index))
+        table_body = "".join(shape.lines[index] for index in sorted(selected))
+        last_table_line = shape.data[-1].line_index
+        suffix = "".join(shape.lines[index]
+                         for index in range(last_table_line + 1, len(shape.lines)))
+        body = prefix + table_body
         if not body.endswith(("\n", "\r")):
             body += shape.newline
         body_bytes = _utf8_bytes(body)
@@ -1813,16 +1893,20 @@ class TabularParser(Parser):
             quote="'",
         )
         marker_row = _format_marker_row(shape, marker)
-        final = body + marker_row
-        if shape.ends_with_newline:
-            final += shape.newline
+        if suffix:
+            final = body + marker_row + shape.newline + suffix
+        else:
+            final = body + marker_row
+            if shape.ends_with_newline:
+                final += shape.newline
         final_bytes = _utf8_bytes(final)
         if final_bytes >= total_bytes or final_bytes > limits.max_bytes:
             return CompressedResult(text=text, changed=False)
         check = _parse_tabular_table(final, allow_marker=True, min_rows=1)
         if (check is None or check.format != shape.format
                 or check.delimiter != shape.delimiter
-                or check.header_cells != shape.header_cells):
+                or check.header_cells != shape.header_cells
+                or not any("[sutra: partial" in row.raw for row in check.data)):
             return CompressedResult(text=text, changed=False)
         return CompressedResult(
             text=final,

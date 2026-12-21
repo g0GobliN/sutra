@@ -69,6 +69,24 @@ def _pipe_table(rows: int = 160) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _psql_table(rows: int = 300, special_row: int = 150) -> str:
+    lines = [
+        '$ psql -c "SELECT id, tenant, state, window_days FROM audit ORDER BY id"',
+        "",
+        " id   | tenant      | state    | window_days",
+        "------+-------------+----------+-------------",
+    ]
+    for i in range(1, rows + 1):
+        tenant = "atlas-42" if i == special_row else f"tenant-{i % 61:02d}"
+        state = "failed" if i == special_row * 2 else (
+            "pending" if i % 9 == 0 else "applied")
+        lines.append(
+            f" {i:4d} | {tenant:<11} | {state:<8} | {14 if i % 7 == 0 else 7}")
+    lines.extend([f"({rows} rows)", "note: migration_id=20261218_retry",
+                  "$ marker=psql"])
+    return "\n".join(lines) + "\n"
+
+
 def _junit(rows: int = 420) -> str:
     lines = ['<?xml version="1.0" encoding="UTF-8"?>',
              '<testsuites tests="4" failures="1" errors="1" skipped="1">',
@@ -388,6 +406,42 @@ def test_tabular_marker_hint_parses_and_restores(sutra, tmp_path, monkeypatch):
         {**kwargs, "max_bytes": 65_536}))
     assert response["status"] == "ok"
     assert response["content"] == text
+
+
+def test_psql_table_with_command_and_footer_preserves_context_and_restores(
+        sutra, tmp_path, monkeypatch):
+    cfg = _cfg(monkeypatch, "balanced", tmp_path)
+    text = _psql_table(rows=300, special_row=150)
+    shape = parsers._parse_tabular_table(text, allow_marker=False, min_rows=8)
+    assert shape is not None and shape.header_index == 2
+    assert parsers.TabularParser().detect(text) is True
+    assert parsers._might_be_new_parser_input(text) is True
+
+    outcome = core.process_text(text, cfg=cfg, tool_name="bash",
+                                 session_id="psql-context")
+    assert outcome.changed and outcome.id and outcome.id in outcome.output
+    assert outcome.rule == "parser:tabular"
+    lines = outcome.output.splitlines()
+    assert lines[0] == (
+        '$ psql -c "SELECT id, tenant, state, window_days FROM audit ORDER BY id"')
+    assert lines[1] == ""
+    assert tuple(cell.strip() for cell in lines[2].split("|")) == shape.header_cells
+    assert "note: migration_id=20261218_retry" in outcome.output
+    assert outcome.output.rstrip().endswith("$ marker=psql")
+    assert len(outcome.output.encode()) < len(text.encode()) // 10
+    parsed = parsers._parse_tabular_table(
+        outcome.output, allow_marker=True, min_rows=1)
+    assert parsed is not None and parsed.format == "pipe"
+    assert parsed.header_cells == shape.header_cells
+    assert parsed.header_index == 2
+    assert any("[sutra: partial" in row.raw for row in parsed.data)
+
+    handle = store_module.Store(store_module.StoreConfig.from_config(cfg))
+    restored = json.loads(recovery.restore(
+        {"id": outcome.id, "mode": "full", "max_bytes": 65_536},
+        store=handle, session_id="psql-context"))
+    assert restored["status"] == "ok"
+    assert restored["content"] == text
 
 
 # --- structured test report parsers ----------------------------------------
