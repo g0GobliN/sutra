@@ -554,7 +554,7 @@ def test_savings_panel_story_bars_shares_and_request_stage(
     assert "mode aggressive" in body
     assert "◆ Logs and notes" in body
     assert "p50 1.8 ms" in body and "p95 4.2 ms" in body
-    assert "log          ~/.sutra/stats.jsonl" in body
+    assert "log          ~/.sutra/stats.jsonl" in body.replace("\\", "/")
     assert str(home) not in body
 
 
