@@ -60,11 +60,21 @@ def independent_reference(monkeypatch):
 
 def _plan(text: str):
     """Ask the native helper, with the classification the engine itself uses."""
-    kind = engine._classify_work(engine.strip_ansi(text)).kind
-    claims = engine.PARSER_REGISTRY.find(text) is not None
+    work = engine.strip_ansi(text)
+    kind = engine._classify_work(work).kind
+    parser = engine.PARSER_REGISTRY.find(text)
+    claims = parser is not None
+    max_bytes = CFG.max_bytes
+    adaptive = CFG.adaptive_result_cap
+    if (kind == engine.KIND_TEXT and adaptive is not None
+            and adaptive < max_bytes):
+        adaptive_parser = (parser is not None
+                           and engine._is_test_log_parser(parser))
+        if adaptive_parser or engine._looks_like_test_or_log(work):
+            max_bytes = adaptive
     return NATIVE.compress_plain(
         text,
-        CFG.max_bytes,
+        max_bytes,
         CFG.head_bytes,
         CFG.tail_bytes,
         REF.id,

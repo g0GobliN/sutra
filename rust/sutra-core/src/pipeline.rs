@@ -1,10 +1,13 @@
 //! Deterministic processing for balanced requests. The caller owns persistence.
 //! Only publish a candidate after the exact original is available for recovery.
 
+use std::sync::OnceLock;
+
 use crate::plain::{Plan, compress_plain};
 use crate::json_fields::compress_json_document;
 use crate::patch::looks_like_patch;
 use crate::scan;
+use regex::Regex;
 use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, Copy)]
@@ -413,6 +416,46 @@ fn claimed_by_tabular_parser(text: &str) -> bool {
     first_line.contains('\t') || first_line.contains(',') || first_line.contains('|')
 }
 
+/// Parser families whose test/log output takes the mode's adaptive cap in
+/// Python (`engine._ADAPTIVE_PARSER_NAMES`). The native path passes the
+/// configured `max_bytes` straight through, so it declines these shapes instead
+/// of emitting a different size than the Python seam.
+const ADAPTIVE_PARSERS: [&str; 18] = [
+    "tsc", "jest", "vitest", "pytest", "cargo-test", "go-test", "mypy",
+    "cargo-check", "go-compiler", "eslint", "npm", "pnpm", "yarn", "docker",
+    "node-stack-trace", "junit-xml", "pytest-json", "jest-json",
+];
+
+/// Mirror of `engine._TEST_LOG_LINE_RE`, used only to decide whether the
+/// native path must leave the payload to Python's mode-aware adaptive cap.
+fn test_log_line_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"(?m)^(?:\s*\[?(?:TRACE|DEBUG|INFO|NOTICE|WARN|WARNING|ERROR|CRITICAL|FATAL)\]?(?:\s|:|$)|\s*\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}|\s*\d{2}:\d{2}:\d{2}(?:[.,]\d+)?\s|\s*\[?\d+/\d+\]?\s+\w|\s*(?:PASS|FAIL|FAILED|PASSED)\b|.*\b\d+\s+(?:passed|failed|skipped)\b.*|\s*(?:Test Files|Tests|Test Suites):|\s*(?:✓|✕|×|●)\s|\s*[.FEsx]{4,}\s*\[\s*\d+%\]|.*(?:level|severity)=(?:trace|debug|info|warn|warning|error|critical|fatal)\b)",
+        )
+        .unwrap()
+    })
+}
+
+fn looks_like_test_or_log(text: &str) -> bool {
+    let clean = crate::scan::strip_ansi_text(text);
+    test_log_line_re().find_iter(&clean).take(2).count() >= 2
+}
+
+/// True when balanced-mode Python would apply its lower adaptive result cap
+/// to this payload (a test/log-shaped plain payload or an adaptive parser).
+pub fn adaptive_result_possible(text: &str) -> bool {
+    if let Some(found) = scan::try_find(text) {
+        if let Some((name, _)) = found.first() {
+            if ADAPTIVE_PARSERS.contains(&name.as_str()) {
+                return true;
+            }
+        }
+    }
+    looks_like_test_or_log(text)
+}
+
 /// A decline delegates to the compatibility path. The original stays authoritative.
 pub fn process_text(text: &str, limits: Limits) -> Option<Candidate> {
     let Limits { max_bytes, head_bytes, tail_bytes, ttl_hours } = limits;
@@ -484,4 +527,18 @@ fn candidate(original: &str, plan: Plan, id: String) -> Option<Candidate> {
         return None;
     }
     Some(Candidate { plan, id })
+}
+
+#[test]
+fn adaptive_result_possible_matches_log_and_test_shapes() {
+    let timestamp_log = "2026-01-01T00:00:00Z worker 0 line 0\n".repeat(4);
+    assert!(adaptive_result_possible(&timestamp_log));
+    let level_log = "INFO worker ready\nWARN worker slow\n";
+    assert!(adaptive_result_possible(level_log));
+    let pytest_lines = "FAIL tests/a.py::test_a\n1 failed, 2 passed\n";
+    assert!(adaptive_result_possible(pytest_lines));
+    let prose = "The deployment failed because the database was unreachable.\n".repeat(4);
+    assert!(!adaptive_result_possible(&prose));
+    let single_timestamp = "2026-01-01T00:00:00Z only one line\n";
+    assert!(!adaptive_result_possible(single_timestamp));
 }

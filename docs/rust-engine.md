@@ -176,7 +176,11 @@ mode (one deterministic elision + formatting + wording pass) with no token budge
 `host::configuration_is_reproducible` returns `false` for `off` (which skips the
 search layer and would keep bytes the native path shrinks), `aggressive` (pair
 combinations), `beast` (triple combinations), and whenever `max_tokens` is set
-(the native path does not model a token budget).
+(the native path does not model a token budget). It also declines balanced
+test/log-shaped payloads (timestamped or level-prefixed logs, test-runner output
+and the adaptive parser families), because Python applies the mode's lower
+adaptive result cap to those shapes and the binding accepts only the configured
+`max_bytes`; the host falls back to the Python seam and gets that capped result.
 
 When the binding cannot reproduce the configuration it declines and returns
 `None`; the host adapter then runs the Python seam (`core.process_result`) and

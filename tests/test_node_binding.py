@@ -682,7 +682,14 @@ def test_the_native_reply_is_byte_identical_to_the_engine_and_restores():
 
     # The engine hashes the payload, so the store location does not change its
     # answer; comparing here keeps the two answers independent of each other.
-    expected = core.process_text(body, cfg=config.resolve(), tool_name="bash", session_id="s1")
+    # The legacy 8-argument binding call passes the configured caps explicitly,
+    # so compare against the off-mode engine where no adaptive cap applies.
+    import dataclasses
+    cfg = dataclasses.replace(
+        config.resolve(), mode="off", store_enabled=True,
+        store_dir=str(store), store_ttl_hours=168,
+    )
+    expected = core.process_text(body, cfg=cfg, tool_name="bash", session_id="s1")
     assert native["text"] == expected.output
     assert native["id"] == expected.id
 
@@ -812,8 +819,14 @@ assert.ok(call(text + "new", size * 2, size * 2, 2) == null)
 """
     # Text-mode pipes on Windows insert CRs. The planner declines CRLF
     # before storage, so pass the exact bytes whose quota we are testing.
+    # A plain payload keeps the 21-argument balanced path native: test/log
+    # shapes decline to Python where the balanced adaptive cap applies.
+    plain = "".join(
+        f"worker line {index} sample output with enough text to compress\n"
+        for index in range(1200)
+    )
     result = subprocess.run(["node", "-e", script, str(MODULE), str(tmp_path)],
-                            input=LOG.encode(), capture_output=True, check=False)
+                            input=plain.encode(), capture_output=True, check=False)
     assert result.returncode == 0, result.stderr.decode(errors="replace")
     assert len(list(tmp_path.glob("su_*.txt"))) == 1
 

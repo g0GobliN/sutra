@@ -617,7 +617,7 @@ def test_python_and_rust_store_crypto_cross_compat(tmp_path):
     key_file = Path(str(directory) + ".key")
     store = Store(_config(directory))
     text = "".join(
-        f"2026-01-01T00:00:00Z worker {i % 7} line {i} some log text here\n"
+        f"worker line {i % 7} record {i} some payload text here\n"
         for i in range(700))
     # Rust writes an encrypted entry; Python reads it byte for byte.
     reply = _node_store_call(text, directory, key_file)
@@ -634,7 +634,7 @@ def test_python_and_rust_store_crypto_cross_compat(tmp_path):
 
     # Python writes an entry; Rust reuses and verifies it without rewriting.
     other = "".join(
-        f"2026-01-02T00:00:00Z python {i % 5} line {i} some payload text here\n"
+        f"python worker {i % 5} record {i} some payload text here\n"
         for i in range(700))
     other_id = _entry_id(other)
     written = store.put(other, entry_id=other_id)

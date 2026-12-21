@@ -124,6 +124,12 @@ fn strip_ansi<'a>(p: &P, text: &'a str) -> Cow<'a, str> {
     p.ansi.replace_all(text, "")
 }
 
+/// Strip ANSI escapes with the same pattern the scanner uses for detection.
+#[cfg(feature = "pipeline")]
+pub(crate) fn strip_ansi_text(text: &str) -> Cow<'_, str> {
+    strip_ansi(patterns(), text)
+}
+
 fn py_strip(s: &str) -> &str {
     let mut start = s.len();
     for (i, c) in s.char_indices() {
