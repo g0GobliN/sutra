@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="public/logo/sutra-logo.png" alt="SUTRA logo — the winged stone guard on a navy field." width="200">
+  <img src="public/logo/sutra-logo.png" alt="SUTRA logo — the blue-winged Gatewarden: a stone-faced guardian in cobalt armor holding a spear before a glowing stone gate, on a rounded ink-navy tile." width="200">
 </p>
 
 <h1 align="center">Cut your coding agent's token costs by 60–90%</h1>
