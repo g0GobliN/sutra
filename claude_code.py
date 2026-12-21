@@ -266,9 +266,11 @@ MCP_ENV = {"SUTRA_RESTORE_UNSCOPED": "1"}
 
 
 def _mcp_add_args(python: str) -> list[str]:
+    # Newer Claude CLIs parse -e as variadic; the server name must come first
+    # or it is rejected as an environment pair.
     return ["mcp", "add", "--scope", "user", "--transport", "stdio",
-            "-e", "SUTRA_RESTORE_UNSCOPED=1",
-            SERVER_NAME, "--", python, "-m", "sutra.mcp"]
+            SERVER_NAME, "-e", "SUTRA_RESTORE_UNSCOPED=1",
+            "--", python, "-m", "sutra.mcp"]
 
 
 def _mcp_get() -> tuple[bool, str]:

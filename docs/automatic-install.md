@@ -122,7 +122,10 @@ Claude Code's own CLI:
   when the variable is unset;
 - one `PostToolUse` group containing
   `{type: "command", command: "<python>", args: ["-m", "sutra.hook"], timeout: 60}`;
-- MCP: `claude mcp add --scope user --transport stdio sutra -- <python> -m sutra.mcp`.
+- MCP: `claude mcp add --scope user --transport stdio sutra -e SUTRA_RESTORE_UNSCOPED=1 -- <python> -m sutra.mcp`.
+  The server name comes before `-e`: Claude Code 2.1.330 parses `-e` as a
+  variadic option and rejects a name placed after it with
+  `Invalid environment variable format: sutra`.
 
 Existing hooks, other settings, and other MCP servers are preserved. The
 settings write is atomic, uses a timestamped `.bak-*` backup, and a second
@@ -197,8 +200,8 @@ billing measurement.
 
 - The hook uses `python -m sutra.hook`; the interpreter that installed SUTRA must
   still exist. `sutra uninstall` uses the same command to find its entry.
-- The `args` form of a hook handler is verified on 2.1.268, the version tested
-  here. Older releases may use a different handler schema; the installer does
+- The `args` form of a hook handler is verified on 2.1.268 and 2.1.330.
+  Older releases may use a different handler schema; the installer does
   not edit project-scope settings, and no claim is made for unexercised versions.
 - Windows CI covers the core, CLI, wheel and OpenCode adapter; this live Claude
   probe remains Linux-only. `O_NOFOLLOW` is omitted where the platform lacks it,
