@@ -102,6 +102,49 @@ def test_a_malformed_hooks_shape_is_refused_not_overwritten():
     assert document == {"hooks": {"PostToolUse": "not-an-array"}}
 
 
+def test_mcp_add_args_put_the_server_name_before_the_variadic_env_option():
+    args = claude_code._mcp_add_args("/venv/python")
+    assert args == ["mcp", "add", "--scope", "user", "--transport", "stdio",
+                    "sutra", "-e", "SUTRA_RESTORE_UNSCOPED=1",
+                    "--", "/venv/python", "-m", "sutra.mcp"]
+    assert args.index("sutra") < args.index("-e")
+    assert args.index("--") > args.index("-e")
+
+
+def test_install_orders_mcp_add_for_a_cli_that_parses_env_as_variadic(
+        isolated, monkeypatch, capsys):
+    path = claude_code.settings_path()
+    _settings(path, {})
+    calls = []
+
+    def fake_run(args, timeout=60):
+        calls.append(args)
+        if args[:2] == ["mcp", "get"]:
+            if any(call[:2] == ["mcp", "add"] for call in calls):
+                return _completed(stdout="Command: /venv/python\nArgs: -m sutra.mcp\n"
+                                          "Status: \u2714 Connected\n")
+            return _completed(returncode=1, stdout='No MCP server named "sutra".\n')
+        if args[:2] == ["mcp", "add"]:
+            # Claude Code 2.1.330 reads -e values until an option or `--` and
+            # rejects anything without `=`, such as a swallowed server name.
+            env_start = args.index("-e") + 1
+            env_end = next(index for index in range(env_start, len(args))
+                           if args[index].startswith("-") or args[index] == "--")
+            for value in args[env_start:env_end]:
+                if "=" not in value:
+                    return _completed(returncode=1, stderr=(
+                        f"Invalid environment variable format: {value}, "
+                        "environment variables should be added as: -e KEY1=value1"))
+            assert args.index("sutra") < env_start
+            return _completed(stdout="Added stdio MCP server sutra\n")
+        raise AssertionError(args)
+
+    _fake_runner(monkeypatch, fake_run)
+    monkeypatch.setattr(claude_code, "doctor", lambda **_: {"ok": True})
+    assert claude_code.install(python="/venv/python") == 0
+    assert "registered the sutra MCP server" in capsys.readouterr().out
+
+
 def test_install_writes_the_hook_and_registers_mcp(isolated, monkeypatch, capsys):
     path = claude_code.settings_path()
     _settings(path, {"theme": "dark"})

@@ -74,8 +74,12 @@ think it does.
    not.
 3. Copy the id and run `sutra restore --id <id>`. The output must be byte-identical to
    the original command output; `sutra stats` must show the entry.
-4. Repeat with compression off (`SUTRA_MODE=off` or the host's own switch): the
-   result must be untouched.
+4. Repeat with the integration disabled (`SUTRA_ENABLED=0`, or disable or
+   remove the host integration): the result must be untouched. `SUTRA_MODE=off`
+   is not a full disable — it keeps base head/tail compression and recovery
+   active (see [modes.md](modes.md)); in the 0.1.1 host runs it still reduced
+   the 43,719-byte fixture to 18,552 bytes on OpenCode and 18,551 bytes on
+   Claude Code.
 
 If step 2 shows no marker where you expected one, check `sutra stats` first: a
 payload that was already small, already compressed, or marked as protected is
@@ -96,7 +100,9 @@ OpenClaw 0.1.0) recorded in [integrations.md](integrations.md) and
 [automatic-install.md](automatic-install.md). Each record covers only the host
 and version named in it. Two hosts were also driven end to end on a live
 installation rather than through a fake seam, using the same 43,719-byte,
-700-line log as the tool result.
+700-line log as the tool result. A multi-host run on 0.1.1 (`ac4f57e`) added
+2026-12-22 evidence for every host below, recorded under
+[Multi-host run on 0.1.1 (2026-12-22)](#multi-host-run-on-011-2026-12-22).
 
 ### DeepSeek Harness
 
@@ -118,6 +124,54 @@ installation rather than through a fake seam, using the same 43,719-byte,
   lines retained
 * paging the restore against `~/.hermes/cache/sutra-store` recovered 43,719
   bytes, identical to the original
+
+### Multi-host run on 0.1.1 (2026-12-22)
+
+Fixture: a 43,719-byte, 700-line synthetic log with a planted clue at line 350
+and two failure lines at lines 351–352. Each host ran in an isolated home and
+config directory against a local scripted provider and a real tool call; no
+paid model call was made. Tested at `main` commit `ac4f57e` (`sutra 0.1.1`).
+
+- **OpenCode 1.19.6** — balanced 43,719 → 3,251 B, aggressive and beast →
+  1,202 B; `SUTRA_ENABLED=0` left all 43,719 B unchanged and marker-free;
+  `sutra_restore` recovered the clue and paged MCP restore returned 43,719
+  bytes identical to the original.
+- **Claude Code 2.1.330** — balanced 43,719 → 3,250 B, aggressive and beast →
+  1,201 B; MCP `sutra_restore` restored 43,719 bytes identical to the original.
+  `sutra install --client claude`, `sutra doctor --client claude` and
+  `sutra uninstall --client claude` complete end to end; the installer places
+  the server name before `-e` because 2.1.330 parses `-e` as variadic and
+  rejects the older order with `Invalid environment variable format: sutra`.
+  MCP tools are deferred behind `ToolSearch`.
+- **Codex CLI 0.179.0** — Codex truncates the tool result to 10,108 B before
+  the hook, so SUTRA only receives that text. Of the 10,108 B: balanced →
+  3,294 B, aggressive and beast → 1,244 B; restore returned 10,108 bytes
+  identical to the pre-hook payload. The clue line was already discarded by
+  Codex before the hook. The hook requires trust: the vetted local hook was run
+  with `--dangerously-bypass-hook-trust`, and the interactive `/hooks` review
+  was not exercised.
+- **DeepSeek Harness 0.2.2-rc.5** — balanced 43,719 → 3,251 B, aggressive and
+  beast → 1,202 B; `SUTRA_ENABLED=0` left 43,719 B unchanged. `sutra doctor`
+  reported `preset=missing`, which did not block headless trimming; the
+  headless profile exposes no host MCP tool, so recovery was proven through the
+  store and MCP server (43,719 bytes identical).
+- **Hermes Agent 1.0.8** — balanced 43,719 → 3,383 model-facing bytes,
+  aggressive and beast → 1,302 B; `SUTRA_MODE=off` → 18,931 B and
+  `SUTRA_ENABLED=0` left the 44,462-byte tool-result envelope unchanged.
+  `SUTRA_MODE` in `$HERMES_HOME/.env` took effect, while shell `SUTRA_MODE` was
+  not forwarded to the long-lived gateway process; a stale gateway process
+  cached a disabled state until it was restarted. Field restore of `/output`
+  returned 43,718 bytes identical to the terminal output (which had no trailing
+  newline); the repository E2E harness also passed (`ok: true`, 22,597 B, clue
+  recovered through `tool_search` → `sutra_restore`).
+- **OpenClaw 2026.12.4** — the plugin loads and `openclaw plugins list` shows it
+  enabled, but a real `agent exec` turn still showed no SUTRA marker or trim
+  (the host's own ~32 KB cap returned 31,965 B with the clue visible).
+  Trimming on this version remains unproven.
+- **OpenThunder 0.5.8** — its CLI and its own MCP server were exercised, but it
+  is not an MCP client for external servers (its `mcp` commands only emit
+  configuration for its own server), so SUTRA MCP cannot be attached to it in
+  this version.
 
 ### Other recorded host evidence
 
