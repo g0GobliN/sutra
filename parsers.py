@@ -507,6 +507,16 @@ def _might_be_new_parser_input(text: str) -> bool:
             # delimiter is enough to let the strict Python detector decide.
             if any(delimiter in line for line in lines[1:4]):
                 return True
+    # A pipe table may follow a short command echo and a blank line, so its
+    # header is not the first line. A separator row with a pipe-bearing
+    # neighbour is enough to route the payload to the strict Python detector.
+    window = lines[:16]
+    for index, line in enumerate(window):
+        if _TABLE_SEPARATOR_RE.fullmatch(line) and (
+                "|" in line or "+" in line):
+            if ((index > 0 and "|" in window[index - 1])
+                    or (index + 1 < len(window) and "|" in window[index + 1])):
+                return True
     return False
 
 

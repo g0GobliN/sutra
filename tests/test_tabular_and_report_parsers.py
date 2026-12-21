@@ -415,6 +415,7 @@ def test_psql_table_with_command_and_footer_preserves_context_and_restores(
     shape = parsers._parse_tabular_table(text, allow_marker=False, min_rows=8)
     assert shape is not None and shape.header_index == 2
     assert parsers.TabularParser().detect(text) is True
+    assert parsers._might_be_new_parser_input(text) is True
 
     outcome = core.process_text(text, cfg=cfg, tool_name="bash",
                                  session_id="psql-context")
