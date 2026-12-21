@@ -25,14 +25,45 @@ visible panels and `8` or `?` opens Help.
 
 | Panel | Shows |
 |---|---|
-| **Dashboard** | Enabled state, resolved mode and source, policy level, request-stage state and floor, optimizer passes and plans, reuse, adaptive cap, enhanced parsers, store state, savings totals, host count and a next-step hint |
+| **Dashboard** | A "Savings at a glance" hero first: measured saved bytes, percent smaller, block bar, before-to-after scale, rewrite counts, request-stage savings and a labelled rough token estimate; then a dynamic "Next steps" guidance block, followed by enabled state, resolved mode and source, policy level, request-stage state and floor, optimizer passes and plans, reuse, adaptive cap, enhanced parsers, store state, host count and savings/log/path totals |
 | **Hosts** | One line per supported host from the integration status rows: binary, hook, plugin, MCP, automatic processing and trust state, plus manual MCP-only clients when detected |
-| **Savings** | Durable tool-result savings: rewrites, bytes before/after, saved percentage, latency p50/p95, first/last timestamps, by-rule and by-tool rows; request-stage rewrites and by-mode rows; rotated log and unreadable-line reporting |
+| **Savings** | The combined measured story ("You saved X (Y%) across N rewrites"), block bars for before/after/smaller, top rule and top tool, by-rule and by-tool rows with proportional bars and share percentages, a request-stage headline with before/after bars and per-mode bars, and a get-started empty state; rotated-log, unreadable, partial, fail-open, latency and span details stay at the bottom |
 | **Store** | Recovery store enabled state, entry count and bytes, quota and TTL bounds, redacted path, and the newest entry metadata (never original contents) |
 | **Modes** | Current mode and source, environment-override notice, and the full mode table with plans, passes, reuse, request-stage caps and savings floor, adaptive cap, policy level and enhanced parsers; `off`, `balanced`, `aggressive` and `beast` are selectable rows |
 | **Settings** | The resolved configuration fields with environment-variable hints and home-redacted paths; the telemetry endpoint value is never shown, only that it is configured; rows are selectable and Mode can be changed through the picker |
 | **Doctor** | The live `sutra doctor` output, run on demand; plain mode prints the command to run instead |
-| **Help** | Every key and the data source behind each panel |
+| **Help** | Every key, the Dashboard/Savings display summary and the data source and limits behind each panel |
+
+## Savings at a glance and Next steps
+
+The Dashboard opens with a Savings at a glance hero built only from the
+durable local logs. It shows the measured bytes saved, the percent smaller
+with a block bar, the before-to-after totals, tool-result and request-stage
+rewrite counts, request-stage bytes removed, and a rough token estimate that is
+explicitly labelled as a 4 B/token heuristic (not billing). The source line
+states that the numbers are local measured log bytes, not provider billing.
+The Savings panel tells the same story in more detail, with proportional bars
+and share percentages for each rule, tool and mode, plus the top rule and top
+tool by saved bytes.
+
+The "Next steps" block is derived from the observed state, never invented. In
+priority order it reports:
+
+- the savings log could not be read, with the `sutra stats` check;
+- `SUTRA_ENABLED=0` disables optimization, and how to re-enable it;
+- no host is configured, suggesting `sutra setup` or `sutra install --all`;
+- hosts exist but no records yet, pointing at a configured agent and `sutra logs`;
+- unreadable log lines or partial/fail-open record notes to check;
+- the recovery store is unavailable, disabled with `SUTRA_STORE=0`, or near its
+  entry/byte quota, with the limit or TTL setting to inspect;
+- balanced mode is below 50% combined measured savings, suggesting `m` to try
+  aggressive or beast (deeper, slower);
+- otherwise "All good — your next rewrite will show here."
+
+A final line always shows the quick keys: `r` refresh, `m` modes, `d` doctor.
+When the Savings logs are empty, the Savings panel explains that before/after
+sizes and rule/tool/mode breakdowns will appear after rewrites and lists the
+steps: `sutra setup`, use a configured agent, and `sutra logs`.
 
 ## Keys
 
@@ -101,7 +132,10 @@ Windows and `termios` elsewhere; it does not import or require `curses`. On
 Windows it enables virtual-terminal processing and switches the console code
 page to UTF-8 only when needed, restoring the previous code page on exit. The
 alternate screen and cursor are restored on the way out. The minimum frame is
-40×12 columns and every line is exactly the terminal width.
+40×12 columns and every line is exactly the terminal width. Below 52 columns
+the panel list is hidden so the content pane keeps the width; from 52 to 95
+columns the list is 14 columns wide, and 20 columns at 96 and above. Section
+headings (`◆`) and block bars use the brass accent when colour is enabled.
 
 ## Data sources and limits
 
@@ -121,7 +155,16 @@ show the doctor command to run.
 - **Savings** — `metrics.read_savings_log` and `metrics.read_request_log` over
   the configured JSONL logs (including the `.1` rotated companion). A missing
   log shows a no-records message; malformed lines are counted as unreadable.
-  Records hold sizes, rule, tool and recovery id, never tool output.
+  Records hold sizes, rule, tool and recovery id, never tool output. The
+  combined Dashboard/Savings figures add the two durable logs: saved bytes are
+  tool-result `saved_bytes` plus request-stage `saved`, and the combined
+  percent is that sum over the combined measured before bytes, so it is a
+  weighted mix of the two stages rather than a provider bill. The request
+  stage's before bytes cover the whole request. By-rule/by-tool/by-mode
+  percentages are each row's share of that section's saved bytes. The rough
+  token estimate is `round(saved_bytes / 4)` and is labelled as a heuristic,
+  not measured provider tokens or billing; no prices or session costs are
+  invented.
 - **Store** — `store.store_from_env().usage()` for entry count and bytes, and
   a bounded read of entry metadata files only. Original data files and their
   contents are never read or displayed. Store failures are shown as
@@ -142,6 +185,9 @@ key bytes or original payloads.
 
 ## Limitations
 
+- Durable logs record bytes, rule, tool and mode; they do not record provider
+  billing, token prices or session costs. The token estimate is a labelled
+  4 B/token heuristic and must not be read as measured provider tokens.
 - Process-local counters in a host process (restores, observed provider usage)
   are not on disk and are not shown; the Savings panel covers the durable logs.
 - Original tool output is deliberately never shown. Use `sutra restore` for a

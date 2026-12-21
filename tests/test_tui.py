@@ -405,6 +405,352 @@ def test_savings_empty_and_unreadable_log_are_readable(offline, tmp_path,
     assert "Could not read:" in body
 
 
+def _seed_logs(tmp_path, monkeypatch, *, records=None, request_records=None):
+    """Write durable-savings-shaped logs under a temporary home and point TUI there."""
+    home = tmp_path / "home"
+    (home / ".sutra").mkdir(parents=True, exist_ok=True)
+    if records is None:
+        records = [
+            {"at": "2026-12-20T09:12:00Z", "tool": "terminal", "rule": "elide",
+             "changed": True, "original_bytes": 12000, "compressed_bytes": 2400,
+             "saved_bytes": 9600, "duration_ms": 4.2},
+            {"at": "2026-12-21T08:30:00Z", "tool": "read_file", "rule": "format",
+             "changed": True, "original_bytes": 8500, "compressed_bytes": 2100,
+             "saved_bytes": 6400, "duration_ms": 1.8},
+        ]
+    if request_records is None:
+        request_records = [
+            {"at": "2026-12-21T09:20:00Z", "mode": "balanced", "session": "s1",
+             "before": 120000, "after": 96000, "saved": 24000},
+            {"at": "2026-12-21T10:05:00Z", "mode": "aggressive", "session": "s2",
+             "before": 90000, "after": 66000, "saved": 24000},
+        ]
+    stats = home / ".sutra" / "stats.jsonl"
+    stats.write_text(
+        "".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+    request = home / ".sutra" / "stats-request.jsonl"
+    request.write_text(
+        "".join(json.dumps(record) + "\n" for record in request_records),
+        encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("HERMES_HOME", str(home / ".hermes"))
+    monkeypatch.setenv("SUTRA_STATS_FILE", str(stats))
+    monkeypatch.setenv("SUTRA_STORE_DIR", str(home / ".sutra" / "store"))
+    monkeypatch.setenv("SUTRA_MODE_FILE", str(home / ".sutra" / "mode"))
+    monkeypatch.setenv("SUTRA_STORE", "1")
+    tui.clear_cache()
+    return home, stats, request
+
+
+def test_savings_summary_math_percentages_and_token_estimate():
+    summary = tui.savings_summary(
+        {"records": 3, "original_bytes": 4000, "compressed_bytes": 1000,
+         "saved_bytes": 3000, "saved_pct": 75.0},
+        {"records": 2, "before": 10000, "after": 8000, "saved": 2000,
+         "saved_pct": 20.0},
+    )
+    assert summary["records"] == 5
+    assert summary["before"] == 14000
+    assert summary["after"] == 9000
+    assert summary["saved"] == 5000
+    assert summary["saved_pct"] == 35.7
+    assert summary["tool_pct"] == 75.0
+    assert summary["request_pct"] == 20.0
+    assert summary["tool_after_pct"] == 25.0
+    assert summary["request_after_pct"] == 80.0
+    assert summary["token_estimate"] == 1250
+    assert summary["available"] is True
+    empty = tui.savings_summary()
+    assert empty["records"] == 0 and empty["saved_pct"] == 0.0
+    assert empty["token_estimate"] == 0
+    errored = tui.savings_summary(error="OSError: nope")
+    assert errored["available"] is False and errored["error"] == "OSError: nope"
+
+
+@pytest.mark.parametrize("pct,width,expected", [
+    (0, 10, "░" * 10),
+    (100, 10, "█" * 10),
+    (50, 10, "█" * 5 + "░" * 5),
+    (81, 10, "█" * 8 + "░" * 2),
+    (-5, 4, "░" * 4),
+    (150, 4, "█" * 4),
+    ("bad", 6, "░" * 6),
+    (None, 3, "░" * 3),
+    (float("nan"), 5, "░" * 5),
+])
+def test_progress_bar_is_exact_and_clamped(pct, width, expected):
+    bar = tui.progress_bar(pct, width)
+    assert bar == expected
+    assert len(bar) == width
+
+
+def test_dashboard_hero_and_next_steps_show_measured_savings(
+        offline, tmp_path, monkeypatch):
+    home, _stats, _request = _seed_logs(
+        tmp_path, monkeypatch,
+        records=[{"at": "2026-12-21T08:30:00Z", "tool": "terminal",
+                  "rule": "elide", "changed": True, "original_bytes": 4000,
+                  "compressed_bytes": 1000, "saved_bytes": 3000,
+                  "duration_ms": 2.0}],
+        request_records=[{"at": "2026-12-21T09:20:00Z", "mode": "aggressive",
+                          "session": "s1", "before": 5000, "after": 4000,
+                          "saved": 1000}])
+    monkeypatch.setenv("SUTRA_MODE", "aggressive")
+    offline.setattr(tui, "raw_host_rows", lambda: [
+        {"client": "opencode", "binary": True, "plugin": "installed",
+         "mcp": "configured", "automatic": True}])
+    tui.clear_cache()
+    lines = tui.dashboard_lines()
+    assert lines[0] == (
+        "SUTRA — cut your coding agent's token costs by 60–90% on measured workloads")
+    body = "\n".join(lines)
+    assert "◆ Savings at a glance" in body
+    assert f"[{tui.progress_bar(44.4)}] 44.4% smaller" in body
+    assert "saved 4,000 B (44.4%): 9,000 B before → 5,000 B after" in body
+    assert "rewrites 2 (1 tool-result + 1 request-stage)" in body
+    assert "request stage 1,000 B removed (20.0%), 1 rewrite" in body
+    assert "token estimate ~1,000 (4 B/token heuristic; not billing)" in body
+    assert "source: local measured log bytes, not provider billing" in body
+    assert "◆ Next steps" in body
+    assert "All good — your next rewrite will show here." in body
+    assert "Quick keys: r refresh · m modes · d doctor" in body
+    assert "1 configured" in body
+    assert str(home) not in body
+    assert len(lines) <= tui.visible_rows(60)
+
+
+def test_savings_panel_story_bars_shares_and_request_stage(
+        offline, tmp_path, monkeypatch):
+    home, _stats, _request = _seed_logs(tmp_path, monkeypatch)
+    tui.clear_cache()
+    body = "\n".join(tui.savings_lines())
+    assert "◆ Savings at a glance" in body
+    assert f"[{tui.progress_bar(27.8)}] 27.8% smaller" in body
+    assert "You saved 64,000 B (27.8%) across 4 rewrites" in body
+    assert "64,000 B kept out of model context" in body
+    assert "before → after: 230,500 B → 166,500 B" in body
+    assert "tool results:  16,000 B saved (78.0%) across 2 rewrites" in body
+    assert "request stage: 48,000 B removed (22.9%) across 2 rewrites" in body
+    assert "token estimate ~16,000 (4 B/token heuristic; not billing)" in body
+    assert "not provider billing" in body
+    assert "◆ Tool-result savings" in body
+    assert f"before  [{tui.progress_bar(100.0, 12)}]" in body
+    assert f"after   [{tui.progress_bar(21.6, 12)}]" in body
+    assert f"smaller [{tui.progress_bar(78.0, 12)}] 78.0%" in body
+    assert "top rule     elide — 9,600 B (60.0% of saved)" in body
+    assert "top tool     terminal — 9,600 B (60.0% of saved)" in body
+    assert "By rule (share of saved bytes)" in body
+    assert "By tool (share of saved bytes)" in body
+    elide_row = next(line for line in body.splitlines() if "elide" in line
+                     and "top rule" not in line)
+    assert "60.0%" in elide_row and "9,600 B" in elide_row
+    assert "1 rewrite" in elide_row
+    assert "◆ Request stage — 48,000 B (22.9%) removed" in body
+    assert "By mode (share of removed bytes)" in body
+    balanced_row = next(line for line in body.splitlines()
+                        if "mode balanced" in line)
+    assert "50.0%" in balanced_row and "24,000 B removed" in balanced_row
+    assert "█" in balanced_row and "░" in balanced_row
+    assert "mode aggressive" in body
+    assert "◆ Logs and notes" in body
+    assert "p50 1.8 ms" in body and "p95 4.2 ms" in body
+    assert "log          ~/.sutra/stats.jsonl" in body.replace("\\", "/")
+    assert str(home) not in body
+
+
+def test_savings_empty_state_explains_what_appears_and_how_to_start(
+        offline, tmp_path, monkeypatch):
+    _seed_logs(tmp_path, monkeypatch, records=[], request_records=[])
+    tui.clear_cache()
+    body = "\n".join(tui.savings_lines())
+    assert "◆ Savings — nothing recorded yet" in body
+    assert "No tool-result records yet." in body
+    assert "no request-stage rewrites recorded yet." in body
+    assert "before → after sizes, percent smaller" in body
+    assert "sutra setup" in body
+    assert "Use a configured agent" in body
+    assert "sutra logs" in body
+    assert "█" not in body and "░" not in body
+
+
+def test_dashboard_empty_hero_is_honest(offline, tmp_path, monkeypatch):
+    _seed_logs(tmp_path, monkeypatch, records=[], request_records=[])
+    tui.clear_cache()
+    body = "\n".join(tui.dashboard_lines())
+    assert "◆ Savings at a glance" in body
+    assert f"[{tui.progress_bar(0.0)}] 0.0% smaller" in body
+    assert "No measured savings yet" in body
+    assert "source: local measured log bytes, not provider billing" in body
+    assert "█" not in body
+
+
+def test_next_steps_cover_each_state():
+    def config(enabled=True, mode="aggressive"):
+        return type("Config", (), {"enabled": enabled, "mode": mode})()
+
+    host = [{"configured": True}]
+    info = {"enabled": True, "entries": 0, "max_entries": 2000,
+            "bytes": 0, "max_bytes": 1024}
+    record = {"records": 1, "original_bytes": 1000, "compressed_bytes": 200,
+              "saved_bytes": 800, "saved_pct": 80.0}
+
+    def hints(cfg=None, report=None, request=None, hosts=None, store=None,
+              error=""):
+        return "\n".join(tui.next_steps_lines(
+            cfg or config(),
+            record if report is None else report,
+            request or {},
+            host if hosts is None else hosts,
+            info if store is None else store,
+            error))
+
+    healthy = hints()
+    assert "All good — your next rewrite will show here." in healthy
+    assert "Quick keys: r refresh · m modes · d doctor" in healthy
+    normal = healthy.count("  • ")
+    assert 2 <= normal <= 4
+
+    disabled = hints(cfg=config(enabled=False, mode="balanced"))
+    assert "SUTRA_ENABLED=0 disables optimization." in disabled
+    assert "Unset it or set it to 1 to process results." in disabled
+
+    no_hosts = hints(hosts=[])
+    assert "Next: run `sutra setup` or `sutra install --all`" in no_hosts
+
+    no_records = hints(report={}, request={})
+    assert "Next: use an agent with SUTRA installed" in no_records
+    assert "`sutra logs` shows records once a result is rewritten." in no_records
+
+    unreadable = hints(report={**record, "unreadable": 2})
+    assert "2 unreadable log line(s) skipped" in unreadable
+    assert "check the stats files." in unreadable
+
+    notes = hints(report={**record, "partial": 1, "fail_open": 2})
+    assert "partial=1" in notes and "fail_open=2" in notes
+
+    broken_log = hints(error="OSError: nope")
+    assert "Savings log could not be read" in broken_log
+    assert "Run `sutra stats` to check the stats file." in broken_log
+
+    store_off = hints(store={**info, "enabled": False})
+    assert "Store is off (SUTRA_STORE=0): restores are unavailable." in store_off
+    store_error = hints(store={**info, "error": "OSError: denied"})
+    assert "Recovery store is unavailable" in store_error
+    near_entries = hints(store={**info, "entries": 1900})
+    assert "Store nearly full (1,900/2,000 entries)" in near_entries
+    near_bytes = hints(store={**info, "bytes": 1000})
+    assert "Store nearly full" in near_bytes
+
+    low = {"records": 1, "original_bytes": 1000, "compressed_bytes": 700,
+           "saved_bytes": 300, "saved_pct": 30.0}
+    balanced_low = hints(cfg=config(mode="balanced"), report=low, request={})
+    assert "Balanced is saving 30.0% so far." in balanced_low
+    assert "Press m to try aggressive or beast (deeper, slower)." in balanced_low
+    assert "All good" not in balanced_low
+
+    balanced_ok = hints(cfg=config(mode="balanced"), report=record, request={})
+    assert "All good — your next rewrite will show here." in balanced_ok
+    assert "Press m" not in balanced_ok
+    for text in (healthy, disabled, no_hosts, no_records, unreadable,
+                 notes, broken_log, store_off, store_error, near_entries,
+                 near_bytes, balanced_low, balanced_ok):
+        assert 2 <= len(text.splitlines()) <= 4
+        assert "Quick keys: r refresh · m modes · d doctor" in text
+
+
+def test_dashboard_guidance_wiring_for_disabled_and_low_savings(
+        offline, tmp_path, monkeypatch):
+    monkeypatch.setenv("SUTRA_ENABLED", "0")
+    tui.clear_cache()
+    body = "\n".join(tui.dashboard_lines())
+    assert "SUTRA_ENABLED=0 disables optimization." in body
+    assert "Unset it or set it to 1 to process results." in body
+
+    monkeypatch.delenv("SUTRA_ENABLED")
+    _seed_logs(
+        tmp_path, monkeypatch,
+        records=[{"at": "2026-12-21T08:30:00Z", "tool": "terminal",
+                  "rule": "elide", "changed": True, "original_bytes": 1000,
+                  "compressed_bytes": 700, "saved_bytes": 300,
+                  "duration_ms": 1.0}],
+        request_records=[])
+    monkeypatch.setenv("SUTRA_MODE", "balanced")
+    offline.setattr(tui, "raw_host_rows", lambda: [
+        {"client": "opencode", "binary": True, "plugin": "installed",
+         "mcp": "configured", "automatic": True}])
+    tui.clear_cache()
+    body = "\n".join(tui.dashboard_lines())
+    assert "Balanced is saving 30.0% so far." in body
+    assert "Press m to try aggressive or beast (deeper, slower)." in body
+
+    monkeypatch.setenv("SUTRA_STORE", "0")
+    tui.clear_cache()
+    body = "\n".join(tui.dashboard_lines())
+    assert "Store is off (SUTRA_STORE=0): restores are unavailable." in body
+
+
+@pytest.mark.parametrize("width,height", [(40, 12), (80, 24), (120, 30)])
+@pytest.mark.parametrize("colour", [False, True])
+def test_rendered_frame_with_savings_content_is_exact(
+        offline, tmp_path, monkeypatch, width, height, colour):
+    home, _stats, _request = _seed_logs(tmp_path, monkeypatch)
+    monkeypatch.setenv("SUTRA_MODE", "aggressive")
+    offline.setattr(tui, "raw_host_rows", lambda: [
+        {"client": "opencode", "binary": True, "plugin": "installed",
+         "mcp": "configured", "automatic": True}])
+    tui.clear_cache()
+    for key in ("1", "3"):
+        view = tui.apply_key(tui.view_of(), key)
+        text = tui.render(view, width, height, colour=colour)
+        plain = plain_text(text)
+        lines = plain.split("\r\n")
+        assert len(lines) == height
+        for line in lines:
+            assert len(line) == width, repr(line)
+        if colour:
+            assert "38;" in text and "48;" in text
+        else:
+            assert "38;" not in text and "48;" not in text
+        assert str(home) not in plain
+        assert "Savings at a glance" in plain
+        assert "smaller" in plain
+        if width < tui.NARROW_WIDTH:
+            assert "PANELS" not in plain
+        else:
+            assert "PANELS" in plain
+
+
+def test_plain_and_json_with_savings_keep_redaction(
+        offline, tmp_path, monkeypatch, capsys):
+    home, _stats, _request = _seed_logs(tmp_path, monkeypatch)
+    offline.setattr(tui, "raw_host_rows", lambda: [
+        {"client": "opencode", "binary": True, "plugin": "installed",
+         "mcp": "configured", "automatic": True}])
+    secret = "sk-live-secret-token-value"
+    monkeypatch.setenv(
+        "SUTRA_TELEMETRY_ENDPOINT",
+        f"https://user:{secret}@example.com/v1/metrics")
+    tui.clear_cache()
+    assert tui.main(["--plain"]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b[" not in out
+    assert "== Dashboard ==" in out and "== Savings ==" in out
+    assert "Savings at a glance" in out
+    assert "You saved 64,000 B (27.8%) across 4 rewrites" in out
+    assert "4 B/token heuristic; not billing" in out
+    assert "not provider billing" in out
+    assert str(home) not in out
+    assert secret not in out and "example.com" not in out
+    assert tui.main(["--json"]) == 0
+    raw = capsys.readouterr().out
+    data = json.loads(raw)
+    assert data["savings"]["tool_results"]["records"] == 2
+    assert data["savings"]["request_stage"]["records"] == 2
+    assert str(home) not in raw
+    assert secret not in raw and "example.com" not in raw
+
+
 # ------------------------------------------------------------------- store
 
 def test_store_panel_shows_usage_without_reading_contents(tmp_path,

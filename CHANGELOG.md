@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- `sutra-tui` now opens with a **Savings at a glance** hero on the Dashboard showing measured saved bytes, percent smaller, before-to-after totals, rewrite counts, request-stage savings, a block bar and a clearly labelled 4 B/token estimate (not provider billing), followed by a dynamic **Next steps** block derived from real state (disabled, no hosts, no records, unreadable logs, store off or near quota, balanced mode with low savings, or all good with quick keys). The Savings panel presents the combined story with before/after bars, top rule and top tool, by-rule and by-tool share percentages, a request-stage headline with per-mode bars, and a get-started empty state while keeping log notes, latency and span details subordinate. Narrow terminals hide the panel list below 52 columns and use a 14-column list below 96 columns; section headings and bars use the brass accent, and the status line includes measured savings. Palette constants, panels, keys, exact width/height guarantees, redaction and `--plain`/`--json`/`--no-color`/`--dry-run` contracts are unchanged; `docs/tui.md` and the Help panel describe the views, guidance rules and honest data-source limits.
+
 ## 0.1.1 - 2026-12-21
 
 ### Changed
