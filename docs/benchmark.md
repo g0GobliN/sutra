@@ -281,6 +281,10 @@ payload size.
 | 8,000-item JSON array | 103,002 | 103,002 | 0.0% |
 | **total** | **585,977** | **244,852** | **58.2%** |
 
+The two protected fixtures account for 223,041 of the 244,852 remaining tokens.
+Excluding them, the six compressible fixtures drop from 362,936 to 21,811
+`o200k_base` tokens (94.0%) and from 987,524 to 54,980 bytes (94.4%).
+
 These are tokenizer counts of the text, not a provider bill: prompt caching,
 host truncation and the model's own choices all change what is actually re-sent.
 

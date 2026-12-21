@@ -192,6 +192,7 @@ The system and catalog columns are from one measured run; opaque keyed marker id
 | **Total** | | **1,626,501 B** | **693,957 B** | **57.3%** |
 
 - `o200k_base` tokenizer count: **585,977 → 244,852 (−58.2%)**
+- Excluding the two intentionally preserved payloads, the six compressible fixtures save **94.4% of bytes** and **94.0% of `o200k_base` tokens**.
 - Planted clues visible or recovered: **8/8**
 - The patch and JSON-array zeros are intentional protection results, not failed compression. Offline deterministic fixture measurements are not live-agent or provider-billing measurements.
 
