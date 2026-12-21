@@ -433,6 +433,7 @@ def _seed_logs(tmp_path, monkeypatch, *, records=None, request_records=None):
         "".join(json.dumps(record) + "\n" for record in request_records),
         encoding="utf-8")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("HERMES_HOME", str(home / ".hermes"))
     monkeypatch.setenv("SUTRA_STATS_FILE", str(stats))
     monkeypatch.setenv("SUTRA_STORE_DIR", str(home / ".sutra" / "store"))
