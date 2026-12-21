@@ -143,6 +143,16 @@ def test_node_absence_is_skipped_not_a_failure(installed):
         assert checks["host"]["status"] == "skip"
 
 
+def test_doctor_reports_a_missing_manifest(installed):
+    _root, config_dir, _home = installed
+    openclaw.manifest_path(config_dir).unlink()
+    report = openclaw.doctor(node=shutil.which("node"))
+    checks = _checks(report)
+    assert report["ok"] is False
+    assert checks["manifest"]["status"] == "fail"
+    assert "missing" in checks["manifest"]["detail"]
+
+
 def test_cli_doctor_passes_openclaw_only(installed, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(claude_code, "binary", lambda: None)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-empty"))
@@ -195,7 +205,8 @@ def test_an_entry_whose_register_throws_is_reported(tmp_path):
         pytest.skip("node is not installed")
     plugin = tmp_path / "sutra.js"
     plugin.write_text(
-        openclaw.MARKER + "\nmodule.exports = { id: 'sutra', contracts: { tools: true },"
+        openclaw.MARKER + "\nmodule.exports = { id: 'sutra', contracts: { tools: ['sutra_restore'],"
+        " agentToolResultMiddleware: ['openclaw'] },"
         " register() { throw new Error('no context') } }\n",
         encoding="utf-8")
 
@@ -212,7 +223,8 @@ def test_an_entry_that_registers_nothing_is_reported(tmp_path):
         pytest.skip("node is not installed")
     plugin = tmp_path / "sutra.js"
     plugin.write_text(
-        openclaw.MARKER + "\nmodule.exports = { id: 'sutra', contracts: { tools: true },"
+        openclaw.MARKER + "\nmodule.exports = { id: 'sutra', contracts: { tools: ['sutra_restore'],"
+        " agentToolResultMiddleware: ['openclaw'] },"
         " register() {} }\n",
         encoding="utf-8")
 
