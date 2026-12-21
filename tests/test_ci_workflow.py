@@ -140,3 +140,21 @@ def test_dependency_review_only_runs_when_dependency_manifests_change():
 def test_the_lint_workflow_checks_markdown_relative_links():
     docs = _job_blocks(WORKFLOWS / "lint.yml")["docs"]
     assert "python3 scripts/check_markdown_links.py" in docs
+
+
+def test_benchmark_workflow_only_uploads_artifacts():
+    path = WORKFLOWS / "benchmark.yml"
+    text = path.read_text(encoding="utf-8")
+    assert re.search(r"(?m)^permissions:\n  contents: read$", text)
+    assert not re.search(r"(?m)^\s+[a-z-]+: write$", text), (
+        "the benchmark workflow publishes nothing, so it must stay read-only")
+    assert "gh-pages" not in text
+    assert "peaceiris" not in text
+    blocks = _job_blocks(path)
+    assert set(blocks) == {"changes", "benchmark"}
+    benchmark = blocks["benchmark"]
+    assert "permissions:" not in benchmark
+    assert "actions/upload-artifact@" in benchmark
+    assert "benchmark-results-${{ matrix.python }}" in benchmark
+    assert "bench/run_benchmarks.md" in benchmark
+    assert "bench/run_benchmarks.json" in benchmark

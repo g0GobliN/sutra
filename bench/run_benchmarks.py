@@ -6,7 +6,7 @@ in the repository. It measures compression ratio, latency (ms), and token saving
 for SUTRA adaptive compression (with/without parser) compared to gzip and zstd.
 
 The script loads the committed corpus from benchmarks/fixtures/ and generates the required metrics
-for CI (Linux) and publishes results as GitHub Pages or artifact.
+for CI (Linux), where the workflow uploads them as artifacts.
 
 Usage:
     python3 bench/run_benchmarks.py          # Run full benchmark suite

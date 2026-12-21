@@ -21,7 +21,7 @@ GitHub state changes outside this repository.
 | `.github/workflows/dependency-review.yml` | pull request that changes a dependency manifest or lock file | fails a pull request that introduces a high or critical advisory; requires the repository dependency graph to compare manifests |
 | `.github/workflows/release.yml` | manual dispatch only | tests the tagged commit, builds once, publishes checksums, rehearses on TestPyPI, then promotes the same artifact to PyPI behind the `pypi` environment |
 | `.github/workflows/prebuild.yml` | `v*` tag, manual | builds the five Node binding triples and uploads workflow artifacts; publishes nothing |
-| `.github/workflows/benchmark.yml` | pull request, push to `main`, manual | path-classified: code changes measure the fixtures on 3.11–3.14; the results page publishes only from `main` |
+| `.github/workflows/benchmark.yml` | pull request, push to `main`, manual | path-classified: code changes measure the fixtures on 3.11–3.14 and upload benchmark artifacts |
 | `.github/workflows/stale.yml` | weekly | marks inactive issues after 180 days, closes after 45 more, and exempts assigned, milestone, security and pinned items |
 | `.github/dependabot.yml` | weekly | grouped action and telemetry updates |
 | `.github/CODEOWNERS` | every pull request | names the owner of each area |
@@ -84,15 +84,15 @@ guarantees.
 
 | Environment | Protection |
 | --- | --- |
-| `github-pages` | custom branch policy; administrators may bypass |
 | `pypi` | no protection rules or deployment branch policy; administrators may bypass (created 2026-12-18) |
 | `testpypi` | no protection rules or deployment branch policy; administrators may bypass (created 2026-12-18) |
 
-At inspection GitHub listed all three environments. The `pypi` and `testpypi`
-environments were created by the release workflow on 2026-12-18 and Trusted
-Publishing is registered for both (the 0.1.0 release published successfully),
-but neither environment has protection rules or a deployment branch policy yet.
-See [release.md](release.md).
+GitHub lists only the `pypi` and `testpypi` environments. The unused
+`github-pages` environment and `gh-pages` branch from the retired benchmark page
+were removed on 2026-12-21. The `pypi` and `testpypi` environments were created
+by the release workflow on 2026-12-18 and Trusted Publishing is registered for
+both (the 0.1.0 release published successfully), but neither environment has
+protection rules or a deployment branch policy yet. See [release.md](release.md).
 
 ### Repository metadata
 

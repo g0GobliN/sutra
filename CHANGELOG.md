@@ -5,6 +5,7 @@
 ### Changed
 
 - The TUI dashboard headline now reads `SUTRA — cut your coding agent's token costs by 60–90% on measured workloads`, replacing the retired `Less output. More signal.` tagline. The header and dashboard summary use the same qualified wording.
+- The benchmark workflow uploads results as workflow artifacts instead of deploying a `gh-pages` branch; the orphaned benchmark page template and branch are removed.
 
 ### Fixed
 
