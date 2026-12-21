@@ -523,7 +523,9 @@ const api = {{
 plugin.register({{ api, logger: {{ warn() {{}} }} }})
 assert.equal(typeof factory, "function")
 const tool = factory({{ sessionId: "sess-7", sessionKey: "sess-key" }})
-const answer = await tool.execute({{
+assert.equal(typeof tool.parameters, "object",
+  "OpenClaw requires a parameters schema, not inputSchema")
+const answer = await tool.execute("call-7", {{
   id: "su_" + "a".repeat(32), mode: "full", session_id: "model-supplied",
 }})
 const body = JSON.parse(answer.content[0].text)
@@ -543,7 +545,7 @@ console.log("openclaw restore record ok")
     restore = [argv for argv in calls if "restore" in argv]
     assert len(restore) == 1, calls
     argv = restore[0]
-    assert argv[argv.index("--session-id") + 1] == "sess-7"
+    assert argv[argv.index("--session-id") + 1] == "sess-key"
     assert "model-supplied" not in argv
 
 
@@ -593,6 +595,217 @@ assert.equal(
     result = _run_plugin_script(
         tmp_path, home, body, {"plugin": str(plugin), "notes": str(notes)})
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_tool_result_persist_rewrites_the_host_message_synchronously(
+        paths, tmp_path, monkeypatch):
+    """OpenClaw 2026.12.x persists a toolResult through a sync hook.
+
+    The hook must return `{message}` synchronously, keep every non-text field,
+    leave the input message untouched, and use the same sessionKey that
+    after_tool_call records and sutra_restore later asks for.
+    """
+    home = tmp_path / "home"
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    monkeypatch.chdir(tmp_path)
+    notes = tmp_path / "log.txt"
+    notes.write_text("log\n", encoding="utf-8")
+    plugin = tmp_path / "sutra-plugin.cjs"
+    plugin.write_text(
+        openclaw.render(python=sys.executable, home=home), encoding="utf-8")
+    script = tmp_path / "persist-hook.mjs"
+    script.write_text(f"""
+import assert from "node:assert/strict"
+import {{ createRequire }} from "node:module"
+const require = createRequire(import.meta.url)
+const plugin = require({json.dumps(str(plugin))})
+assert.deepEqual(plugin.contracts.tools, ["sutra_restore"])
+const hooks = {{}}
+let factory = null
+plugin.register({{
+  api: {{
+    on(name, fn) {{ hooks[name] = fn }},
+    registerTool(make) {{ factory = make }},
+  }},
+  logger: {{ warn() {{}} }},
+}})
+assert.equal(typeof hooks["tool_result_persist"], "function")
+assert.equal(typeof factory, "function")
+
+const clue = "openclaw-persist-token-5Z"
+let text = ""
+for (let i = 0; i < 4000; i += 1) {{
+  text += i === 2000
+    ? "CLUE: " + clue + "\\n"
+    : "log line " + i + "   with    padding\\n"
+}}
+const ctx = {{
+  agentId: "main",
+  sessionKey: "agent:main:explicit:session-1",
+  toolName: "read_file",
+  toolCallId: "call-1",
+}}
+const message = {{
+  role: "toolResult",
+  toolCallId: "call-1",
+  toolName: "read_file",
+  content: [{{ type: "text", text }}],
+  details: {{ status: "ok" }},
+  isError: false,
+  timestamp: 123,
+  __openclaw: {{ keep: true }},
+}}
+const event = {{
+  toolName: "read_file",
+  toolCallId: "call-1",
+  message,
+  isSynthetic: false,
+}}
+// after_tool_call is observation-only on 2026.12.x, but it still supplies the
+// call's params; the persist hook must pick them up by toolCallId.
+await hooks["after_tool_call"](
+  {{ toolName: "read_file", toolCallId: "call-1",
+     params: {{ path: {json.dumps(str(notes))} }},
+     result: {{ content: [{{ type: "text", text: "preview" }}] }} }},
+  {{ sessionKey: ctx.sessionKey }})
+const answer = hooks["tool_result_persist"](event, ctx)
+assert.ok(answer && typeof answer.then !== "function",
+  "tool_result_persist must return synchronously")
+const rewritten = answer.message
+assert.equal(rewritten.role, "toolResult")
+assert.equal(rewritten.toolCallId, "call-1")
+assert.equal(rewritten.toolName, "read_file")
+assert.equal(rewritten.isError, false)
+assert.equal(rewritten.timestamp, 123)
+assert.deepEqual(rewritten.details, {{ status: "ok" }})
+assert.deepEqual(rewritten.__openclaw, {{ keep: true }})
+assert.equal(message.content[0].text, text, "input message must not mutate")
+const body = rewritten.content[0].text
+assert.match(body, /\\[sutra:/)
+assert.ok(!body.includes(clue), "the large middle must be omitted")
+const match = body.match(/id=(su_[0-9a-f]{{32}})/)
+assert.ok(match, "marker must carry an id")
+
+const tool = factory({{ sessionKey: ctx.sessionKey }})
+assert.equal(tool.name, "sutra_restore")
+assert.equal(typeof tool.parameters, "object")
+assert.equal(tool.inputSchema, undefined)
+const restored = await tool.execute("call-restore-1", {{
+  id: match[1], mode: "search", query: clue, context: 1,
+}})
+const restoredBody = JSON.parse(restored.content[0].text)
+assert.equal(restoredBody.status, "ok")
+assert.ok(restoredBody.content.includes(clue))
+const other = factory({{ sessionKey: "agent:main:explicit:other" }})
+const denied = await other.execute("call-restore-2", {{
+  id: match[1], mode: "search", query: clue, context: 1,
+}})
+assert.equal(JSON.parse(denied.content[0].text).status, "denied")
+
+const blocked = await hooks["before_tool_call"](
+  {{ toolName: "read_file", toolCallId: "call-3",
+     params: {{ path: {json.dumps(str(notes))} }} }},
+  {{ sessionKey: ctx.sessionKey }})
+assert.equal(blocked?.block, true, "the recorded call must be denied on repeat")
+assert.ok(blocked.blockReason.includes(match[1]))
+console.log("openclaw persist hook ok")
+""", encoding="utf-8")
+    library = tmp_path / "lib"
+    expose_package(library / "sutra")
+    env = dict(os.environ, PYTHONPATH=str(library), HERMES_HOME=str(home))
+    result = subprocess.run(
+        [_node_for_plugin_hooks(), str(script)], capture_output=True, text=True,
+        timeout=90, cwd=str(tmp_path), env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "openclaw persist hook ok" in result.stdout
+
+
+def test_agent_tool_result_middleware_compresses_before_the_model_sees_it(
+        paths, tmp_path, monkeypatch):
+    """OpenClaw 2026.12.x feeds the model through agentToolResultMiddleware."""
+    home = tmp_path / "home"
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    monkeypatch.chdir(tmp_path)
+    notes = tmp_path / "log.txt"
+    notes.write_text("log\n", encoding="utf-8")
+    plugin = tmp_path / "sutra-plugin.cjs"
+    plugin.write_text(
+        openclaw.render(python=sys.executable, home=home), encoding="utf-8")
+    script = tmp_path / "middleware.mjs"
+    script.write_text(f"""
+import assert from "node:assert/strict"
+import {{ createRequire }} from "node:module"
+const require = createRequire(import.meta.url)
+const plugin = require({json.dumps(str(plugin))})
+let middleware = null
+let options = null
+let factory = null
+plugin.register({{
+  api: {{
+    on() {{}},
+    registerTool(make) {{ factory = make }},
+    registerAgentToolResultMiddleware(fn, opts) {{ middleware = fn; options = opts }},
+  }},
+  logger: {{ warn() {{}} }},
+}})
+assert.equal(typeof middleware, "function")
+assert.deepEqual(options, {{ runtimes: ["openclaw"] }})
+
+const clue = "openclaw-middleware-token-8R"
+let text = ""
+for (let i = 0; i < 4000; i += 1) {{
+  text += i === 2000 ? "CLUE: " + clue + "\\n" : "log line " + i + "  padding\\n"
+}}
+const result = {{
+  content: [{{ type: "text", text }}],
+  details: {{ status: "ok" }},
+}}
+const event = {{
+  toolName: "exec",
+  toolCallId: "call-1",
+  args: {{ command: "cat log" }},
+  isError: false,
+  result,
+}}
+const ctx = {{
+  runtime: "openclaw",
+  agentId: "main",
+  sessionKey: "agent:main:explicit:middleware-1",
+}}
+const answer = await middleware(event, ctx)
+assert.ok(answer && answer.result && Array.isArray(answer.result.content),
+  "middleware returns {{result}} with the replacement content")
+assert.equal(result.content[0].text, text, "input result must not mutate")
+const body = answer.result.content[0].text
+assert.match(body, /\\[sutra:/)
+assert.ok(!body.includes(clue), "the large middle must be omitted")
+assert.deepEqual(answer.result.details, {{ status: "ok" }})
+const match = body.match(/id=(su_[0-9a-f]{{32}})/)
+assert.ok(match, "the marker must carry an id")
+
+const tool = factory({{ sessionKey: ctx.sessionKey }})
+const restored = await tool.execute("call-restore", {{
+  id: match[1], mode: "search", query: clue, context: 1,
+}})
+const restoredBody = JSON.parse(restored.content[0].text)
+assert.equal(restoredBody.status, "ok")
+assert.ok(restoredBody.content.includes(clue))
+
+const small = await middleware({{
+  toolName: "exec", toolCallId: "call-2", args: {{}},
+  result: {{ content: [{{ type: "text", text: "short" }}] }},
+}}, ctx)
+assert.equal(small, undefined, "small results stay untouched")
+console.log("openclaw middleware ok")
+""", encoding="utf-8")
+    library = tmp_path / "lib"
+    expose_package(library / "sutra")
+    env = dict(os.environ, PYTHONPATH=str(library), HERMES_HOME=str(home))
+    result = subprocess.run(
+        [_node_for_plugin_hooks(), str(script)], capture_output=True, text=True,
+        timeout=90, cwd=str(tmp_path), env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "openclaw middleware ok" in result.stdout
 
 
 def test_plugin_serves_the_content_and_string_message_shapes(paths, tmp_path,
@@ -652,6 +865,12 @@ def test_rendered_plugin_wires_the_pre_call_hook(paths, tmp_path):
     assert '"--session-id"' in source
     assert '"--arguments"' in source
     assert 'api.on("after_tool_call", async (event, hookCtx)' in source
+    # OpenClaw 2026.12.x persists tool results through this synchronous hook;
+    # after_tool_call is observation-only there.
+    assert 'api.on("tool_result_persist", (event, hookCtx)' in source
+    assert 'tools: ["sutra_restore"]' in source
+    assert 'agentToolResultMiddleware: ["openclaw"]' in source
+    assert 'registerAgentToolResultMiddleware' in source
 
 
 def test_plugin_hook_allows_a_slow_but_successful_compression(paths, tmp_path):
@@ -1298,7 +1517,39 @@ def test_the_entry_declares_the_host_contract_and_hides_the_wrapper(paths):
     assert "Sutra" not in seen["keys"]
     assert seen["id"] == "sutra"
     assert seen["register"] == "function"
-    assert seen["tools"] is True
+    assert seen["tools"] == ["sutra_restore"]
+
+
+def test_install_writes_the_host_manifest_contracts_and_uninstall_removes_it(
+        paths):
+    """OpenClaw 2026.12.x reads contracts from openclaw.plugin.json."""
+    root, config_dir, _config = paths
+    path = openclaw.plugin_path(config_dir)
+    manifest = openclaw.manifest_path(config_dir)
+    assert openclaw.install(python="/opt/python", home=root / "home",
+                            config_path=config_dir) == 0
+    assert manifest.is_file()
+    value = json.loads(manifest.read_text(encoding="utf-8"))
+    assert value["id"] == "sutra"
+    assert value["contracts"]["tools"] == ["sutra_restore"]
+    assert value["contracts"]["agentToolResultMiddleware"] == ["openclaw"]
+    assert "coding" in value["toolMetadata"]["sutra_restore"]["profiles"]
+    assert manifest.parent == path.parent
+    assert openclaw.uninstall(config_path=config_dir) == 0
+    assert not path.exists()
+    assert not manifest.exists()
+
+
+def test_a_foreign_manifest_is_refused_not_overwritten(paths, tmp_path, capsys):
+    root, config_dir, config = paths
+    manifest = openclaw.manifest_path(config_dir)
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text('{"id": "other"}\n', encoding="utf-8")
+    assert openclaw.install(python="/opt/python", home=root / "home",
+                            config_path=config_dir) == 1
+    assert manifest.read_text(encoding="utf-8") == '{"id": "other"}\n'
+    assert not openclaw.plugin_path(config_dir).exists()
+    assert "refusing" in capsys.readouterr().err
 
 
 def test_a_rewrite_keeps_a_copy_of_the_config_it_replaced(paths, capsys):
