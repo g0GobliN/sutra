@@ -176,13 +176,13 @@ median of 0.2–0.8 ms per conversation. Every run reported `recovered=yes` and
 |---|---|---|---:|---:|
 | 12,000-line command output | `head-tail` | 60.9 kB | 18.6 kB | 69.5% |
 | JSON tool envelope | `json-fields` | 85.9 kB | 19.2 kB | 77.7% |
-| test run, 2,000 cases | `head-tail` | 99.8 kB | 18.6 kB | 81.4% |
+| test run, 2,000 cases | `head-tail` | 99.8 kB | 3.2 kB | 96.8% |
 | 3,000-frame traceback | `traceback` | 359.4 kB | 10.3 kB | 97.1% |
 | 432 kB patch | `diff-kept` | 432.1 kB | 432.1 kB | 0.0% |
-| 900-row SQL result | `head-tail` | 46.6 kB | 18.5 kB | 60.2% |
-| 8,000-line build log | `head-tail` | 334.9 kB | 18.6 kB | 94.5% |
+| 900-row SQL result | `parser:tabular` | 46.6 kB | 469 B | 99.0% |
+| 8,000-line build log | `head-tail` | 334.9 kB | 3.2 kB | 99.0% |
 | 8,000-item JSON array | `json-kept` | 206.9 kB | 206.9 kB | 0.0% |
-| **total** | | **1,626,501 B** | **742,727 B** | **54.3%** |
+| **total** | | **1,626,501 B** | **693,957 B** | **57.3%** |
 
 ### Recovery
 
@@ -190,17 +190,41 @@ median of 0.2–0.8 ms per conversation. Every run reported `recovered=yes` and
 |---|---|---:|---:|---:|---|
 | 12,000-line command output | 18.7 kB | 1 | 554 B | 19.2 kB | yes |
 | JSON tool envelope | 19.3 kB | 1 | 8.9 kB | 28.2 kB | yes |
-| test run, 2,000 cases | 18.6 kB | 1 | 711 B | 19.3 kB | yes |
+| test run, 2,000 cases | 3.3 kB | 1 | 711 B | 4.0 kB | yes |
 | 3,000-frame traceback | 10.4 kB | 0 | — | 10.4 kB | yes (error end kept) |
 | 432 kB patch | 432.1 kB | 0 | — | 432.1 kB | yes (untouched) |
-| 900-row SQL result | 18.6 kB | 1 | 716 B | 19.3 kB | yes |
-| 8,000-line build log | 18.6 kB | 1 | 712 B | 19.4 kB | yes |
+| 900-row SQL result | 574 B | 1 | 716 B | 1.3 kB | yes |
+| 8,000-line build log | 3.3 kB | 0 | — | 3.3 kB | yes (error line kept) |
 | 8,000-item JSON array | 206.9 kB | 0 | — | 206.9 kB | yes (untouched) |
 
-Five cases needed one call; three were already visible. The JSON envelope pays
+Four cases needed one call; four were already visible. The JSON envelope pays
 the most (8.9 kB) because its whole payload is one 86 kB line and the search has
 to return a clipped window around the match; everything with normal line breaks
-costs about 700 bytes. The median response was 712 B.
+costs about 700 bytes.
+
+### Measurement matrix
+
+Each harness answers a different slice of the savings question; run them from
+the repository root and keep offline tokenizer counts separate from
+provider-reported prompt tokens and billing.
+
+| Harness | Command | Measures | Network |
+|---|---|---|---|
+| Fixture bytes and recovery | `python3 bench/benchmark.py --timing off` | Eight deterministic fixture payloads: rule, byte savings, recovery calls, clue recovery | none |
+| Fixture tokens | `python3 bench/tokens.py` | `o200k_base` counts for the same eight payloads (needs `bench/requirements.txt`) | none |
+| Request-wide hybrid stack | `python3 bench/hybrid_stack.py --json` | One synthetic request with instructions, tool schemas, old history/tool results, memory and protected task: bytes, tokens, layers, schema/user/fence checks, exact marker restores | none |
+| Mode table | `python3 bench/modes.py` | Fixtures and generated synthetic payloads across `off`/`balanced`/`aggressive`/`beast` with restore status | none |
+| Marginal passes | `python3 bench/passes.py` | Whether extra optimizer passes or a second run save more | none |
+| Request-stage caps | `python3 bench/request_stage.py --json` | Request-stage trimming latency, allocation and bytes removed per mode | none |
+| Recorded requests | `python3 bench/replay_requests.py --source ~/.hermes/sessions --json` | Recorded request bodies from a local host: bytes removed, recoverable/untouched checks | none |
+| Session stores | `python3 bench/replay_sessions.py --limit 200 --min-messages 6 --json` | Local host session conversations: bytes removed per mode, restore/identity checks, latency | none |
+| Hermes workload replay | `python3 eval/replay.py` | Eight fixed tool-call workloads: baseline/output/balanced/aggressive context tokens, clue visibility, exact restores | none |
+| Three-condition eval | `python3 eval/run_harness.py run --reps 1` then `compare` | A/B/C conditions across `eval/tasks/` with per-task metrics and checks | none |
+| Native path timing | `python3 scripts/bench_rust_paths.py --runs 3 --json` | Native vs Python engine paths; reports missing extensions as unavailable | none |
+
+Live provider checks are separate bounded runs on one model and record
+provider-reported prompt tokens and the published list-cost basis; they are not
+part of the offline commands above.
 
 ### Cost
 
@@ -249,13 +273,17 @@ payload size.
 |---|---:|---:|---:|
 | 12,000-line command output | 35,000 | 10,149 | 71.0% |
 | JSON tool envelope | 26,012 | 5,670 | 78.2% |
-| test run, 2,000 cases | 29,998 | 5,529 | 81.6% |
+| test run, 2,000 cases | 29,998 | 975 | 96.7% |
 | 3,000-frame traceback | 126,015 | 3,680 | 97.1% |
 | 432 kB patch | 120,039 | 120,039 | 0.0% |
-| 900-row SQL result | 18,906 | 7,543 | 60.1% |
-| 8,000-line build log | 127,005 | 6,905 | 94.6% |
+| 900-row SQL result | 18,906 | 172 | 99.1% |
+| 8,000-line build log | 127,005 | 1,165 | 99.1% |
 | 8,000-item JSON array | 103,002 | 103,002 | 0.0% |
-| **total** | **585,977** | **262,517** | **55.2%** |
+| **total** | **585,977** | **244,852** | **58.2%** |
+
+The two protected fixtures account for 223,041 of the 244,852 remaining tokens.
+Excluding them, the six compressible fixtures drop from 362,936 to 21,811
+`o200k_base` tokens (94.0%) and from 987,524 to 54,980 bytes (94.4%).
 
 These are tokenizer counts of the text, not a provider bill: prompt caching,
 host truncation and the model's own choices all change what is actually re-sent.

@@ -6,7 +6,7 @@ the process. Defaults are a disk and context commitment, not just tuning knobs.
 | Variable | Default | Meaning |
 |---|---|---|
 | `SUTRA_ENABLED` | `1` | `0` disables compression entirely, and retention with it |
-| `SUTRA_MAX_BYTES` | `24576` | results at or below this are untouched; larger results are rewritten to fit. In `aggressive`/`beast`, test- and log-shaped text uses the mode's lower adaptive cap (`2048`) described below |
+| `SUTRA_MAX_BYTES` | `24576` | results at or below this are untouched; larger results are rewritten to fit. Test- and log-shaped text uses the mode's adaptive cap (`4096` in `balanced`, `2048` in `aggressive`/`beast`) described below |
 | `SUTRA_PROMPT_MAX_BYTES` | unset | optional pre-filter in the OpenCode transform; when unset, every non-empty tool result is sent to the request stage and the Python policy's `SUTRA_PROMPT_MIN_MESSAGE_BYTES` decides eligibility, so the prompt stage never inherits the tool-stage `SUTRA_MAX_BYTES` floor |
 | `SUTRA_HEAD_BYTES` | `12288` | bytes kept from the start |
 | `SUTRA_TAIL_BYTES` | `6144` | bytes kept from the end (scaled down proportionally if head and tail exceed the cap) |
@@ -87,9 +87,9 @@ loses frozen-prefix replay and cache-hit accounting and can cold-rewrite the
 prefix, while recovery stays exact. See
 [cache.md](cache.md#cache-aware-request-state-in-memory).
 
-The result stage follows the same ladder for test- and log-shaped text: in
-`aggressive` and `beast` its effective cap is `2048` bytes, while `off` and
-`balanced` keep `SUTRA_MAX_BYTES` unchanged. JSON documents,
+The result stage follows the same ladder for test- and log-shaped text: its
+effective cap is `4096` bytes in `balanced` and `2048` bytes in `aggressive`
+and `beast`, while `off` keeps `SUTRA_MAX_BYTES` unchanged. JSON documents,
 patches and tracebacks never take this path. Every trim still carries the
 head/tail preview and recovery marker, so omitted bytes restore by id; an
 explicit `SUTRA_MAX_BYTES` below the adaptive cap still wins.

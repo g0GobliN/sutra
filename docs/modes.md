@@ -47,19 +47,20 @@ rejected and nothing is written.
 
 All active modes keep the base compression path: a result larger than
 `SUTRA_MAX_BYTES` is rewritten to a head and tail with a recovery marker. That
-path is not an optimization engine and is not disabled by `off`. In
-`aggressive` and `beast`, test- and log-shaped text (not JSON, diffs or
-tracebacks) uses a lower adaptive cap of `2048` bytes, so smaller test and log
-results still get a recoverable preview and marker;
-`balanced` and `off` keep the configured `SUTRA_MAX_BYTES` threshold. The
-tabular (CSV, TSV, Markdown, SQL-style rows) and structured test-report (JUnit
-XML, pytest JSON, Jest JSON) parsers run in the active modes on every host
-automatically; `off` skips them and keeps the earlier parser set byte-for-byte.
+path is not an optimization engine and is not disabled by `off`. Test- and
+log-shaped text (not JSON, diffs or tracebacks) uses an adaptive cap lower than
+the configured threshold: `4096` bytes in `balanced` and `2048` bytes in
+`aggressive` and `beast`, so smaller test and log results still get a
+recoverable preview and marker; `off` keeps the configured `SUTRA_MAX_BYTES`
+threshold. The tabular (CSV, TSV, Markdown, SQL-style rows) and structured
+test-report (JUnit XML, pytest JSON, Jest JSON) parsers run in the active modes
+on every host automatically; `off` skips them and keeps the earlier parser set
+byte-for-byte.
 
 | Mode | Optimization plans | Passes | Reuse policy | Approx. search bound | Request stage | Adaptive cap | Agent policy |
 |---|---|---:|---|---:|---|---:|---|
 | `off` | none | 0 | off | none | off | none | off (empty prompt section) |
-| `balanced` | formatting, wording | 2 | `SAFE_TO_REUSE` only | 50 ms nominal | on, 25% savings floor | none | balanced |
+| `balanced` | formatting, wording | 2 | `SAFE_TO_REUSE` only | 50 ms nominal | on, 25% savings floor | 4096 B | balanced |
 | `aggressive` | formatting, wording, formatting+wording | 4, pair combinations | `SAFE_TO_REUSE` and `REQUIRES_REVALIDATION` | 150 ms nominal | on, 10% savings floor | 2048 B | aggressive |
 | `beast` | same as aggressive | 8, pair and triple combinations | same as aggressive | 400 ms nominal | on, 0% savings floor | 2048 B | aggressive |
 

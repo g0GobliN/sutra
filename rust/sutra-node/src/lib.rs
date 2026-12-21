@@ -68,11 +68,13 @@ pub fn processResultArity() -> u32 {
 /// a single deterministic elision + formatting + wording pass. It declines
 /// (`None`) for any mode the Python seam resolves differently
 /// (aggressive/beast run combination/triple search the native path does not
-/// model) and when a token budget would alter the byte budget (native does not
-/// model `max_tokens`). `policy_mode` is prompt guidance assembled in Python,
-/// so it does not affect the compressed bytes and is accepted in active modes.
-/// Declining is always correct: the caller falls back to the Python seam and
-/// the host still gets the right answer.
+/// model), when a token budget would alter the byte budget (native does not
+/// model `max_tokens`), and for balanced test/log-shaped payloads that take
+/// the mode's adaptive result cap in Python (the binding has no adaptive-cap
+/// argument). `policy_mode` is prompt guidance assembled in Python, so it does
+/// not affect the compressed bytes and is accepted in active modes. Declining
+/// is always correct: the caller falls back to the Python seam and the host
+/// still gets the right answer.
 #[napi]
 pub fn process_result(
     text: String,
@@ -117,8 +119,9 @@ pub fn process_result(
     // budget that shrinks the byte budget. Decline anything it cannot match
     // exactly; the caller then uses the Python seam and the host still gets the
     // right answer.
+    let mode_value = mode.as_deref();
     if !pipeline::configuration_is_reproducible(
-        mode.as_deref(),
+        mode_value,
         policy_mode.as_deref(),
         search_mode.as_deref(),
         search_passes,
@@ -128,6 +131,13 @@ pub fn process_result(
         reuse,
         max_tokens,
     ) {
+        return None;
+    }
+    // Balanced mode applies a lower adaptive cap to test/log-shaped payloads
+    // in Python. The binding receives only the configured `max_bytes` and has
+    // no adaptive-cap argument, so decline those shapes to the Python seam
+    // instead of returning a larger rewrite than the seam would.
+    if mode_value == Some("balanced") && pipeline::adaptive_result_possible(&text) {
         return None;
     }
     let store_path = store

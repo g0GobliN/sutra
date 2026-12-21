@@ -10,8 +10,10 @@ these tests pin both directions:
 * a payload a parser recognises still goes to Python, because the per-document
   parser limits are not modelled in Rust.
 
-A numeric build progress prefix does not identify a parser. Verify that the
-scanner actually recognizes the fallback fixture before testing delegation.
+A numeric build progress prefix does not identify a parser, but it is
+test/log-shaped, so the balanced adaptive cap makes the native binding decline
+it to the Python seam. Verify that the scanner actually recognizes the fallback
+fixture before testing delegation.
 """
 
 import json
@@ -51,12 +53,15 @@ probe.readSeamLimits().then((limits) => {
   assert.ok(reply, "the native path must answer for prose")
   assert.equal(reply.changed, true)
   assert.equal(typeof reply.text, "string")
-  // Numeric progress prefixes are ordinary text, not JSON arrays.
+  // A bracketed numeric progress log is test/log-shaped; Python applies the
+  // balanced adaptive cap to it, so the native binding declines it and the
+  // host falls back to the Python seam rather than emitting a larger rewrite.
   const build = Array.from({ length: 1200 },
     (_, i) => `[${String(i).padStart(5, "0")}/08000] Compiling src/module_${i}.c`).join("\\n")
   return probe.nativeCompress("bash", "native-probe", build)
 }).then((progress) => {
-  assert.ok(progress?.changed, "progress output should be handled natively")
+  assert.equal(progress, undefined,
+               "adaptive progress logs must fall back to the subprocess")
   const ansible = Array.from({ length: 1200 },
     (_, i) => "host-" + i + ' | SUCCESS => {"changed": false}').join("\\n")
   assert.ok(core.find(ansible).some(([name]) => name === "ansible"))
