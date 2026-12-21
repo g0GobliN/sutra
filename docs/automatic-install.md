@@ -49,7 +49,7 @@ or `dsh plugin add`) remain the host's.
 | **Claude Code** | **Yes** — native `PostToolUse` hook replacing `updatedToolOutput` | **Yes** — user settings + user-scope MCP entry, then a doctor probe | Live Claude Code 2.1.268 with a scripted provider; real Bash tool execution; marker seen by the model; retained original restored through MCP |
 | **Hermes Agent** | **Yes** — native `tool_execution` middleware | **Yes** — copies the plugin, runs `hermes plugins validate`, then `hermes plugins enable sutra` | Real gateway E2E on 0.22.5 (2026-10-31): 38,925 B → 22,597 B, marker present, clue hidden, deferred `tool_search` found `sutra_restore`, and the bridge restored `ok: true`; optional live test covers plugin validate/enable |
 | **OpenCode** | **Yes** — generated plugin replaces `tool.execute.after` output | **Yes** — plugin + MCP recovery entry when a config exists | Live OpenCode 1.19.5 with a scripted provider; real Bash tool; 48,436 B → 18,649 B model-facing; clue restored through the plugin's `sutra_restore` |
-| **OpenClaw** | **Yes** — generated plugin replaces results in `after_tool_call` and compresses outbound strings in `message_sending` (plus a `before_tool_call` pre-execute deny); the legacy `Sutra` factory keeps `tool.execute.after` | **Yes** — writes `<config>/plugins/sutra.js` and names it in the host config; no host needed to install | Live OpenClaw 0.1.0 with a scripted provider; real Bash tool; 48,436 B → 18,649 B model-facing; clue restored through the MCP server |
+| **OpenClaw** | **Yes** — generated plugin compresses tool results in `agentToolResultMiddleware` (async pre-model transform), with a synchronous `tool_result_persist` fallback, compresses outbound strings in `message_sending`, and blocks a recorded repeat in `before_tool_call`; the legacy `Sutra` factory keeps `tool.execute.after` | **Yes** — writes `<config>/plugins/sutra.js` and sibling `openclaw.plugin.json`, and names the plugin in the host config; no host needed to install | Isolated live OpenClaw 2026.12.4 run with a scripted provider and real `exec` tool on a 43,718 B result: balanced 3,250 B (92.57% saved), aggressive and beast 1,202 B (97.25%), marker + id, clue recovered through host `sutra_restore` (781 B); `SUTRA_ENABLED=0` and plugin-disabled controls stayed 31,965 B; paged MCP restore byte-identical. Earlier: OpenClaw 0.1.0, 48,436 B → 18,649 B, clue restored through MCP |
 | **Codex CLI** | **Yes** — `PostToolUse` feedback replacement (`continue: false`) | **Yes** — writes `$CODEX_HOME/hooks.json` and registers MCP with `codex mcp add` | Codex 0.166.0 with a scripted Responses provider and a real Bash call: 10,110 B → 4,837 B model-visible, marker present, omitted middle line restored; Codex logged `hook: PostToolUse Stopped`; trust is a one-time `/hooks` review |
 | **DeepSeek Harness** | **Yes** — host bundle on `tools/post-execute` replaces changed text blocks, with a `tools/pre-execute` deny and `mcpManager` recovery | **Yes** — copies `$DSH_HOME/sutra-host`, runs `dsh plugin --profile <profile> add`, and places the bundle inside the profile's agent preset | Offline seam runs and a running session trim (53,890 B → 18,340 B with a restore id); `sutra doctor --client dsh` reads the seam's saved-bytes log |
 | **Cursor** | **No** — `postToolUse` replaces MCP tool output only | Not auto-configured | Official hooks and MCP documentation read; no host run |
@@ -87,7 +87,7 @@ itself when set, otherwise `<config>/openclaw.json`.
 | Hermes Agent | `automatic` | native `tool_execution` middleware |
 | Claude Code | `automatic` | `PostToolUse` replacement + MCP recovery |
 | OpenCode | `automatic` | generated `tool.execute.after` plugin + `sutra_restore` |
-| OpenClaw | `automatic` | generated `after_tool_call`/`message_sending` plugin + `sutra_restore` |
+| OpenClaw | `automatic` | generated `agentToolResultMiddleware`/`tool_result_persist`/`message_sending` plugin + `sutra_restore` |
 | Cursor | `mcp-only` | MCP server; built-in output cannot be replaced |
 | Codex CLI | `automatic` when the SUTRA hook is installed, otherwise `mcp-only` | `PostToolUse` feedback replacement + MCP recovery |
 | DeepSeek Harness | `automatic` | host bundle (`tools/pre-execute`, `tools/post-execute`) + MCP recovery |
@@ -270,8 +270,16 @@ and the CLI contract, not a live OpenCode model session.
 ### OpenClaw
 
 `sutra install --client openclaw` generates
-`<config>/plugins/sutra.js`. The config directory defaults to `~/.openclaw`, can
-be redirected with `SUTRA_OPENCLAW_CONFIG`, and otherwise follows the parent of
+`<config>/plugins/sutra.js` and its sibling `<config>/openclaw.plugin.json`
+manifest. OpenClaw 2026.12.x reads static contracts from the manifest, not from
+the JavaScript entry: it declares `id: "sutra"`, `contracts.tools:
+["sutra_restore"]`, `contracts.agentToolResultMiddleware: ["openclaw"]` and
+direct-catalog `toolMetadata` profiles (`coding`, `messaging`, `full`). Without
+it the host rejects the tool registration and cannot attach the tool-result
+middleware. An existing manifest that is not valid JSON or whose `id` is not
+`sutra` is refused and left untouched; a reinstall updates only a SUTRA-owned
+manifest. The config directory defaults to `~/.openclaw`, can be redirected
+with `SUTRA_OPENCLAW_CONFIG`, and otherwise follows the parent of
 `OPENCLAW_CONFIG_PATH`. That variable names the config file the host reads
 whenever it is set, even when the directory came from `SUTRA_OPENCLAW_CONFIG`,
 because only the host knows which file it opens; the entry therefore lands where
@@ -305,19 +313,48 @@ that and leaves the file alone instead of overwriting it, and treats it as done
 when that file already names the plugin. A plugin file this run wrote stays in
 place when the config write fails, because the two writes are separate and a
 re-run will register it: a plugin whose text is already current is only
-reported as "nothing to do" when the config names it. No host process is needed
-to write the plugin, so it can be installed before OpenClaw and is picked up
-when OpenClaw starts. The generated file embeds the configuring interpreter
-and the dedicated store home; a reinstall updates only a SUTRA-generated file
-and leaves a backup, while a foreign `sutra.js` is refused. `sutra uninstall
---client openclaw` removes only that generated file and its load path; it leaves
-`plugins.allow` alone, because the id is a permission rather than a loader and a
-second tree may rely on it.
+reported as "nothing to do" when the config names it and the manifest declares
+the contracts. No host process is needed to write the plugin, so it can be
+installed before OpenClaw and is picked up when OpenClaw starts. The generated
+file embeds the configuring interpreter and the dedicated store home; a
+reinstall updates only a SUTRA-generated file and leaves a backup, while a
+foreign `sutra.js` is refused. `sutra uninstall --client openclaw` removes the
+generated `sutra.js`, its SUTRA-owned `openclaw.plugin.json` manifest and the
+load path from the host config; it leaves a foreign manifest and `plugins.allow`
+alone, because the id is a permission rather than a loader and a second tree may
+rely on it.
+
+The generated plugin registers these hooks and the recovery tool:
+
+- `agentToolResultMiddleware`: OpenClaw's async pre-model transform, run before
+  the host bounds a tool result for the model, so the full output is retained
+  and the model receives the compressed text. It requires the
+  `openclaw.plugin.json` middleware contract.
+- `tool_result_persist`: the synchronous fallback for hosts without the
+  middleware contract, using the compiled N-API binding or `spawnSync` because
+  the host ignores promises from this hook.
+- `before_tool_call`: asks `sutra pre-execute` and blocks only an exact
+  recorded read repeat; every other answer or error lets the call run.
+- `message_sending`: compresses large outbound message content and returns
+  `{content}` when it shrank.
+- `after_tool_call`: observation-only in OpenClaw 2026.12.4 and limited to a
+  truncated preview; the plugin uses it to record call arguments for the
+  pre-call seam and keeps the legacy in-place rewrite for older hosts.
+- `sutra_restore`: a directly callable factory tool (`catalogMode:
+  "direct-only"`) with a `parameters` schema and the host's
+  `execute(toolCallId, params, signal, onUpdate)` signature, backed by
+  `sutra restore --id … --session-id …`; the session comes from the host tool
+  context, never from model arguments.
 
 `test_openclaw_adapter.py` covers replacement, recovery through the real MCP
-server, pass-through, idempotence, fail-open and uninstall;
-`test_openclaw_doctor.py` covers the live Node probe and verdicts. Tested on
-OpenClaw 0.1.0; Windows is not covered by the live-host run.
+server, pass-through, idempotence, fail-open, uninstall, the middleware and
+synchronous persist hooks, and manifest install, foreign-manifest refusal and
+removal; `test_openclaw_doctor.py` covers the live Node probe, the manifest
+check and verdicts. Tested on OpenClaw 2026.12.4 (isolated scripted-provider
+run with the real `exec` tool: 43,718 B → 3,250 B balanced, 1,202 B aggressive
+and beast; host `sutra_restore` and paged MCP restore verified) and earlier on
+OpenClaw 0.1.0 (48,436 B → 18,649 B); Windows is not covered by the live-host
+run.
 
 ### Codex CLI
 

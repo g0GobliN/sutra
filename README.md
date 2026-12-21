@@ -354,7 +354,7 @@ sutra mode off --clear     # clear the saved mode selection
 | Claude Code | `PostToolUse` hook + MCP recovery | Automatic result replacement when installed; hook and MCP server must share a store. Tool-result stage only; route through the proxy for request-wide layers |
 | Codex CLI | Trusted `PostToolUse` feedback hook + MCP recovery | Automatic after the one-time `/hooks` trust review; tool-result stage only; use the proxy for request-wide layers |
 | DeepSeek Harness | Host bundle on `tools/post-execute` + MCP recovery | Automatic once `sutra install --client dsh` attaches the bundle inside the profile's agent preset and the harness restarts; tool-result stage only; use the proxy for request-wide layers |
-| OpenClaw | Generated plugin + MCP recovery | Automatic result processing and pre-call reuse checks; host limitations are documented in the integration matrix |
+| OpenClaw | Generated plugin + `sutra_restore` tool | Automatic result processing (`agentToolResultMiddleware` before the host caps the result for the model), pre-call reuse checks, and `sutra_restore`; host limitations are documented in the integration matrix |
 | Other MCP clients | MCP server | Explicit `sutra_compress` and `sutra_restore` calls; MCP registration alone does not intercept other tools |
 | Cursor / Windsurf | Manual MCP configuration only | No automatic built-in tool-result replacement adapter; use MCP tools or the proxy explicitly |
 

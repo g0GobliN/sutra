@@ -278,9 +278,9 @@ one immutable baseline rather than treating each surface independently.
 - **Configuration**: `sutra install --client codex`
 
 #### OpenClaw:
-- **Mechanism**: Generated CommonJS plugin with `before_tool_call` (`sutra pre-execute`), `after_tool_call` and `message_sending` (compatible native binding first, then `sutra compress`), plus a `sutra_restore` tool/MCP recovery
+- **Mechanism**: Generated CommonJS plugin plus sibling `openclaw.plugin.json` manifest, with `agentToolResultMiddleware` (async pre-model tool-result transform), synchronous `tool_result_persist` fallback, `before_tool_call` (`sutra pre-execute`), `after_tool_call`, `message_sending` (compatible native binding first, then `sutra compress`), and a direct-only `sutra_restore` tool
 - **Configuration**: `sutra install --client openclaw`
-- **Verification**: OpenClaw 0.1.0 scripted-provider host run; 2026.11.6 plugin loads but end-to-end trim is unproven
+- **Verification**: Isolated OpenClaw 2026.12.4 scripted-provider run with real `exec` tool: 43,718 B → 3,250 B balanced, 1,202 B aggressive/beast; host `sutra_restore` and byte-identical MCP restore; earlier OpenClaw 0.1.0 run 48,436 B → 18,649 B
 
 #### DeepSeek Harness:
 - **Mechanism**: Host bundle on `tools/pre-execute` (`python -m sutra pre-execute`) and `tools/post-execute` (`python -m sutra process-result`, or the optional native binding), plus an `mcpManager` registration for `sutra_restore`
@@ -306,7 +306,7 @@ one immutable baseline rather than treating each surface independently.
 | Hermes Agent | Yes | Native `tool_execution` and `llm_request` middleware; full-request hybrid layers |
 | Claude Code | Yes | `PostToolUse` hook verified; MCP recovery; tool-result stage only (use proxy for request-wide layers) |
 | OpenCode | Yes | Generated plugin (tool stage and request transform; opt-in spoken-text hybrid layers) |
-| OpenClaw | Yes | Generated plugin (live trim on 2026.11.6 unverified); post-call stage only |
+| OpenClaw | Yes | Generated plugin plus manifest (live on 2026.12.4); tool-result stage only |
 | Codex CLI | Yes | Trusted hook after one-time `/hooks` trust review; post-call stage only |
 | DeepSeek Harness | Yes | Host bundle once attached, loaded and restarted; post-call stage only |
 | HTTP proxy | Optional | Separate loopback boundary for full-request optimization when a host exposes no request hook |

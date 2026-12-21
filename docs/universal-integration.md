@@ -78,38 +78,49 @@ outputs, evidence tools, and fail-open errors (`opencode_plugin.js`,
 ### OpenClaw
 
 OpenClaw loads a config-tree plugin with CommonJS `require()`, so the generated
-plugin is CommonJS and declares `contracts.tools: true` before registering the
-recovery tool. `sutra install --client openclaw` writes
-`<config>/plugins/sutra.js` and adds the path to `plugins.load.paths` and the
-plugin id to `plugins.allow`; a file that is not named and allowed there is
-not loaded. The plugin wires three hooks and one tool:
+plugin is CommonJS. OpenClaw 2026.12.x reads static contracts from the sibling
+`openclaw.plugin.json` manifest, so `sutra install --client openclaw` writes
+`<config>/plugins/sutra.js` and `<config>/openclaw.plugin.json` (declaring
+`contracts.tools: ["sutra_restore"]` and
+`contracts.agentToolResultMiddleware: ["openclaw"]`), and adds the plugin path
+to `plugins.load.paths` and the plugin id to `plugins.allow`; a file that is
+not named and allowed there is not loaded. The plugin wires these hooks and the
+recovery tool:
 
+- `agentToolResultMiddleware`: the async pre-model transform that compresses
+  large text blocks of a tool result before the host bounds it for the model,
+  retaining the full output; it registers only when the manifest declares the
+  middleware contract and the host exposes `registerAgentToolResultMiddleware`.
+- `tool_result_persist(event, ctx)`: the synchronous fallback for hosts without
+  the middleware contract, rewriting the persisted `toolResult` message through
+  the compiled N-API binding or `spawnSync` because the host ignores promises
+  from this hook.
 - `before_tool_call(event, ctx)`: forwards the host session, tool name and
   arguments to `sutra pre-execute`. Only an explicit `decision: "deny"` from
   the seam blocks an exact recorded read repeat and quotes its recovery id;
   allow, timeout, malformed output, missing interpreter or any error lets the
   call run.
-- `after_tool_call(event, ctx)`: reads `event.result` (a string or an object
-  whose `output`/`result.output`/`content` is text), compresses oversized text
-  with the compatible native binding first and `sutra compress --tool …
-  --session-id … --arguments …` second, and replaces the result text only when
-  a real replacement was produced. Forwarding the session and arguments keeps
-  the recorded call identity aligned with `pre-execute`.
+- `after_tool_call(event, ctx)`: observation-only in 2026.12.4 with a truncated
+  preview; it records call arguments for the pre-call seam and keeps the legacy
+  in-place rewrite for older hosts.
 - `message_sending(event, ctx)`: compresses large outbound string content and
   returns `{content}` when it shrank. There is no request-stage hook for
   assembled conversation arrays.
-- `sutra_restore`: registered through `api.registerTool` and backed by
-  `sutra restore --id … --session-id …`; the session comes from the host tool
-  context, never from model arguments.
+- `sutra_restore`: registered through `api.registerTool` as a direct-only
+  factory tool (`parameters` schema, `execute(toolCallId, params, signal,
+  onUpdate)`), backed by `sutra restore --id … --session-id …`; the session
+  comes from the host tool context, never from model arguments.
 
-The generated contract is covered by `tests/test_openclaw_adapter.py` and
-`tests/test_openclaw_doctor.py`. Recorded live evidence exists for OpenClaw
-0.1.0 with a scripted provider (48,436 B → 18,649 B model-facing, clue restored
-through MCP). On OpenClaw 2026.11.6 the installed plugin loads and is enabled,
-but end-to-end trim is not yet proven: a 36 KB `exec` result reached the next
-request at 32,000 B with no marker. The hook argument order and documented
-`(event, ctx)` shape are corrected in the current plugin; a local 2026.11.6
-rerun remains the proof that the host invokes the post-call hook on that path.
+`test_openclaw_adapter.py` and `test_openclaw_doctor.py` cover the generated
+contract, the middleware and persist hooks, and the manifest. Recorded live
+evidence exists for OpenClaw 0.1.0 with a scripted provider (48,436 B → 18,649 B
+model-facing, clue restored through MCP). On OpenClaw 2026.12.4, after the fix
+in `07f0685`, an isolated scripted-provider run with the real `exec` tool on a
+43,719-byte log compressed 43,718 B to 3,250 B model-facing in balanced (92.57%
+saved) and 1,202 B in aggressive and beast (97.25%); the marker and id were
+present, the clue was hidden, host `sutra_restore` returned 781 B
+(`status: ok`), and a paged MCP restore was byte-identical. `SUTRA_ENABLED=0` and
+plugin-disabled controls stayed at 31,965 B with no marker.
 
 ### Codex CLI
 
@@ -285,8 +296,9 @@ trajectory noise. Live-model evidence is recorded for Hermes, DeepSeek Harness
 and OpenCode (the last as a 1.19.6 tool-loop record and the README live
 provider-token table; see [integrations.md](integrations.md)); scripted-provider host
 proofs for Claude Code, Codex and OpenClaw 0.1.0 prove the host path and bytes,
-not general model behaviour. OpenClaw 2026.11.6 end-to-end trim and OpenCode's
-request-stage hook remain unverified live. OpenCode's scripted-provider loop
+not general model behaviour. OpenClaw 2026.12.4 end-to-end trim is recorded in
+[host-validation.md](host-validation.md); OpenCode's request-stage hook remains
+unverified live. OpenCode's scripted-provider loop
 above proves the plugin, tool execution and bytes the host submitted, and says
 nothing about how a real model behaves.
 
@@ -319,9 +331,8 @@ the same way from `SUTRA_STATS_FILE` at that host's default path.
 - Codex output restoration beyond the text Codex itself supplies to the hook.
 - Cursor or Windsurf automatic replacement — no supported generic result hook.
 - Compression of MCP tool results through OpenCode's after-hook in 1.19.5.
-- OpenClaw 2026.11.6 end-to-end trim and OpenCode's request-stage hook as live
-  model-verified paths; their current statuses are recorded above and in
-  [integrations.md](integrations.md).
+- OpenCode's request-stage hook as a live model-verified path; its current
+  status is recorded above and in [integrations.md](integrations.md).
 - A quality advantage outside the planted-frame fixture, or an invoice-level
   saving: the paired trial above ran two seeds per arm.
 - Windows live-host verification. Windows has functional full-suite CI coverage,
