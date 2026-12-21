@@ -14,7 +14,7 @@ their source trees and published measurements, not only their READMEs.
 - **Ponytail** — <https://github.com/DietrichGebert/ponytail>, commit
   `c01848810e995f356b91dfcf5d1d24fa8c5dda67`, release `v5.4.0`. Licensed under
   the MIT License (`LICENSE`, Copyright (c) 2026 DietrichGebert).
-- **SUTRA** — <https://github.com/g0GobliN/sutra>, MIT License.
+- **SUTRA** — <https://github.com/g0GobliN/sutra>, Apache License 2.0.
 
 Any idea adopted from this comparison is a clean-room reimplementation against
 SUTRA's own contract, marker grammar and naming. No upstream source code was
@@ -499,7 +499,7 @@ claims backed by recorded usage rather than inferred ratios.
   `__init__.py`, `scripts/check-rule-copies.js`, `benchmarks/*`,
   `benchmarks/agentic/*`, `benchmarks/results/*`, `docs/agent-portability.md`,
   `tests/map.test.js`, `tests/activation-map.test.js`.
-- SUTRA repository: <https://github.com/g0GobliN/sutra> (MIT):
+- SUTRA repository: <https://github.com/g0GobliN/sutra> (Apache-2.0):
   `engine.py`, `core.py`, `parsers.py`, `store.py`, `recovery.py`, `prompt.py`,
   `hybrid.py`, `prose.py`, `mode_policy.py`, `policy.py`, `repomap.py`,
   `reuse.py`, `replay.py`, `calls.py`, `redundancy.py`, `context.py`,

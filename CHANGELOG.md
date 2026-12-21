@@ -4,6 +4,7 @@
 
 ### Changed
 
+- SUTRA is now released under the Apache License, Version 2.0, replacing the MIT License. The repository `LICENSE` and `NOTICE`, package metadata, Rust crate manifests, packaging checks and public documentation now declare `Apache-2.0`.
 - `balanced` now applies a 4,096-byte adaptive result cap to test- and log-shaped text, so a log or test transcript between 4 KiB and the configured `SUTRA_MAX_BYTES` threshold is shortened with the same recoverable head/tail preview and marker as the deeper modes. `aggressive` and `beast` keep their 2,048-byte cap, `off` and legacy `SUTRA_SEARCH` installs keep their historical thresholds, and JSON, diffs, tracebacks and ordinary prose are unaffected. On the deterministic fixture set this lifts test-run byte savings from 81.4% to 96.8% and build-log from 94.5% to 99.0% (`o200k_base` total 585,977 -> 244,852, -58.2%); a bounded single-turn live deploy-log check on `opencode-go/deepseek-v4.1-flash` cut provider prompt tokens 17,267 -> 1,680 (-90.3%) with 1/1 correct in both arms, exact log restore and all required facts visible.
 - The TUI dashboard headline now reads `SUTRA — cut your coding agent's token costs by 60–90% on measured workloads`, replacing the retired `Less output. More signal.` tagline. The header and dashboard summary use the same qualified wording.
 - The benchmark workflow uploads results as workflow artifacts instead of deploying a `gh-pages` branch; the orphaned benchmark page template and branch are removed.

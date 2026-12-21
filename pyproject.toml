@@ -10,8 +10,8 @@ dynamic = ["version"]
 description = "Cut your coding agent's token costs by 60–90% — local deterministic optimizer with exact recovery."
 readme = "README.md"
 requires-python = ">=3.11"
-license = "MIT"
-license-files = ["LICENSE"]
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "Vishal Gurung" }]
 keywords = ["ai-agents", "context-compression", "cost-optimization", "llm", "mcp", "prompt-optimization", "agent-tools", "tool-output", "prompt-caching"]
 classifiers = [

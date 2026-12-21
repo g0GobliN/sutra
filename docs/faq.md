@@ -287,7 +287,7 @@ aggregate counters locally in `SUTRA_IMPACT_DIR/impact.db` (default
 
 ## 15. Is SUTRA open source, and how do I report a problem?
 
-Yes — SUTRA is released under the [MIT License](../LICENSE). For bugs, missing
+Yes — SUTRA is released under the [Apache License 2.0](../LICENSE). For bugs, missing
 documentation or feature proposals, use the GitHub issue templates (the beta
 feedback form is for beta reports). For anything that could expose stored
 output, escape the store directory or corrupt protected content, use the
