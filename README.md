@@ -32,9 +32,9 @@
 <sub>4-turn coding task · list cost, not billing</sub>
 </td>
 <td align="center" width="50%">
-<h3>64.2–70.4%</h3>
+<h3>70.8–76.1%</h3>
 <strong>fewer content tokens across six multi-turn coding workloads</strong><br>
-<sub>Python, Go, TypeScript, Rust, SQL, YAML · offline tokenizer · 8 local Hermes sessions: 64.6–66.8% rich</sub>
+<sub>Python, Go, TypeScript, Rust, SQL, YAML · offline tokenizer · 8 local Hermes sessions: 70.3–71.9% content, 66.1–67.6% rich</sub>
 </td>
 </tr>
 <tr>
@@ -137,7 +137,7 @@ sutra-tui
 
 ## Results
 
-<p><strong>Does it save money? Yes — on the measured workloads below, with the basis stated beside each number.</strong> The headline tiles above come from these tables: live list cost on a synthetic four-turn coding task, the offline six-workload multi-turn coding matrix, the offline full-prompt aggregate over eight local Hermes sessions, the offline request-wide fixture, and the exact-recovery checks. Patches and a large JSON array are intentionally protected and show 0% by design; that protection caps the eight-fixture totals, and the TypeScript workload is the one matrix case below 60% because its large JSON object and array must stay shape-valid.</p>
+<p><strong>Does it save money? Yes — on the measured workloads below, with the basis stated beside each number.</strong> The headline tiles above come from these tables: live list cost on a synthetic four-turn coding task, the offline six-workload multi-turn coding matrix, the offline full-prompt aggregate over eight local Hermes sessions, the offline request-wide fixture, and the exact-recovery checks. Patches and a large JSON array are intentionally protected and show 0% by design; that protection caps the eight-fixture totals, and the TypeScript workload is the lowest matrix case (63.78% balanced, 66.85% aggressive, 68.61% beast) because its large JSON object and array must stay shape-valid.</p>
 
 <p><sub>Unless marked live, figures below are deterministic offline measurements using <code>o200k_base</code> token counts over serialized payloads. They are not provider bills or live task-quality evidence. Live figures are bounded provider-reported checks on one model, not billing forecasts.</sub></p>
 
@@ -163,13 +163,13 @@ sutra-tui
 | Mode | Content-only saved | Rich saved | System tokens after | Catalog tokens after |
 |---|---:|---:|---:|---:|
 | `off` | 0.00% | 0.00% | 58,499 | 52,786 |
-| `balanced` | 68.74% | 64.61% | 702 | 15,036 |
-| `aggressive` | 70.15% | 65.93% | 690 | 15,036 |
-| `beast` | 71.11% | 66.83% | 363 | 15,036 |
+| `balanced` | 70.34% | 66.10% | 690 | 15,036 |
+| `aggressive` | 71.59% | 67.29% | 704 | 15,036 |
+| `beast` | 71.89% | 67.57% | 365 | 15,036 |
 
 The system and catalog columns are from one measured run; opaque keyed marker ids shift system-prompt tokens between runs, while all active modes land on the same catalog count because they apply the same 16/8-byte description caps.
 
-- **Fresh preview restore bytes verified against the stored original:** 325/325 `balanced`, 331/331 `aggressive`, 336/336 `beast` — 0 mismatches, 0 missing.
+- **Fresh preview restore bytes verified against the stored original:** 336/336 `balanced`, 342/342 `aggressive`, 349/349 `beast` — 0 mismatches, 0 missing.
 - **Instruction preview restore exact:** 8/8 in each active mode; 0 mismatches, 0 missing.
 - **Idempotent:** a second pass changed 0/8 sessions in every active mode, and `off` changed 0/8.
 - **Untouched:** user messages changed 0; protected `keep_last` tail changed 0; protocol metadata changed 0; schema structure and key order unchanged across modes.
@@ -185,15 +185,15 @@ The system and catalog columns are from one measured run; opaque keyed marker id
 | 8,000-line build log | `head-tail` | 334.9 kB | 3.2 kB | 99.0% |
 | test run, 2,000 cases | `head-tail` | 99.8 kB | 3.2 kB | 96.8% |
 | JSON tool envelope | `json-fields` | 85.9 kB | 19.2 kB | 77.7% |
-| 12,000-line command output | `head-tail` | 60.9 kB | 18.6 kB | 69.5% |
+| 12,000-line command output | `head-tail` | 60.9 kB | 9.4 kB | 84.6% |
 | 900-row SQL result | `parser:tabular` | 46.6 kB | 469 B | 99.0% |
 | 432 kB patch | `diff-kept` | 432.1 kB | 432.1 kB | 0.0% |
 | 8,000-item JSON array | `json-kept` | 206.9 kB | 206.9 kB | 0.0% |
-| **Total** | | **1,626,501 B** | **693,957 B** | **57.3%** |
+| **Total** | | **1,626,501 B** | **684,740 B** | **57.9%** |
 
-- `o200k_base` tokenizer count: **585,977 → 244,852 (−58.2%)**
-- Excluding the two intentionally preserved payloads, the six compressible fixtures save **94.4% of bytes** and **94.0% of `o200k_base` tokens**.
-- The protected patch and JSON array account for **638,977 of 1,626,501 input bytes** and **223,041 of 585,977 input tokens**; even reducing every other fixture to zero would cap the eight-fixture total at **60.7% of bytes / 61.9% of tokens**. The measured 57.3% / 58.2% is that protected-content floor with useful previews still kept, not a failed compression.
+- `o200k_base` tokenizer count: **585,977 → 239,629 (−59.1%)**
+- Excluding the two intentionally preserved payloads, the six compressible fixtures save **95.4% of bytes** and **95.4% of `o200k_base` tokens**.
+- The protected patch and JSON array account for **638,977 of 1,626,501 input bytes** and **223,041 of 585,977 input tokens**; even reducing every other fixture to zero would cap the eight-fixture total at **60.7% of bytes / 61.9% of tokens**. The measured 57.9% / 59.1% is that protected-content floor with useful previews still kept, not a failed compression.
 - Planted clues visible or recovered: **8/8**
 - The patch and JSON-array zeros are intentional protection results, not failed compression. Offline deterministic fixture measurements are not live-agent or provider-billing measurements.
 
@@ -204,21 +204,21 @@ The system and catalog columns are from one measured run; opaque keyed marker id
 | Mode | Content tokens saved vs off | Rich tokens saved vs off | Exact marker restores | Facts recoverable | Prefix exact |
 |---|---:|---:|---:|---:|---:|
 | `off` | 0.00% | 0.00% | 0/0 | 62/62 | 18/18 |
-| `balanced` | 64.17% | 63.94% | 67/67 | 62/62 | 18/18 |
-| `aggressive` | 64.69% | 64.46% | 67/67 | 62/62 | 18/18 |
-| `beast` | 70.39% | 70.14% | 127/127 | 62/62 | 18/18 |
+| `balanced` | 70.75% | 70.49% | 96/96 | 62/62 | 18/18 |
+| `aggressive` | 74.16% | 73.89% | 115/115 | 62/62 | 18/18 |
+| `beast` | 76.08% | 75.81% | 127/127 | 62/62 | 18/18 |
 
 | Task (content tokens saved vs off) | `balanced` | `aggressive` | `beast` |
 |---|---:|---:|---:|
-| Python/pytest | 69.32% | 69.34% | 75.13% |
-| Go tests | 69.47% | 69.48% | 75.43% |
-| TypeScript/JSON config | 58.26% | 58.28% | 63.52% |
-| Rust cargo | 64.46% | 64.44% | 71.74% |
-| SQL migration/deploy log | 63.10% | 63.60% | 68.79% |
-| YAML incident log | 61.57% | 63.86% | 69.03% |
+| Python/pytest | 76.27% | 79.23% | 81.22% |
+| Go tests | 76.71% | 79.68% | 81.71% |
+| TypeScript/JSON config | 63.78% | 66.85% | 68.61% |
+| Rust cargo | 72.69% | 76.03% | 78.35% |
+| SQL migration/deploy log | 68.91% | 72.02% | 73.81% |
+| YAML incident log | 67.81% | 72.67% | 74.45% |
 
-- **Protected residual:** TypeScript is 58.26% in `balanced` and 58.28% in `aggressive` because its 50.9 kB JSON object (`json-kept`) and compacted 24.1 kB JSON array must stay shape-valid and recur in later frozen-prefix turns; `beast` reaches 63.52% through tighter history previews. This is the protected-content floor, not a compression failure.
-- **Checks:** 62/62 facts recoverable in every mode (57/62 directly visible in `balanced`, 56/62 in `aggressive` and `beast`); 0 structural violations; 18/18 consecutive-turn prefixes exact; 6/6 non-frozen turns idempotent per mode; stored entries are AES-GCM v2 with 0 plaintext sentinel hits (52/52 in `balanced` and `aggressive`, 64/64 in `beast`).
+- **Protected residual:** TypeScript is 63.78% in `balanced`, 66.85% in `aggressive` and 68.61% in `beast` because its 50.9 kB JSON object (`json-kept`) and compacted 24.1 kB JSON array must stay shape-valid and recur in later frozen-prefix turns. This is the protected-content floor, not a compression failure.
+- **Checks:** 62/62 facts recoverable in every mode (54/62 directly visible in `balanced`, 49/62 in `aggressive` and `beast`; the hidden mid-file lines restore byte-exactly by marker, with 0 unrecoverable facts); 0 structural violations; 18/18 consecutive-turn prefixes exact; 6/6 non-frozen turns idempotent per mode; stored entries are AES-GCM v2 with 0 plaintext sentinel hits (63/63 in `balanced`, 64/64 in `aggressive` and `beast`). Reproduce with `python3 bench/six_workload_eval.py --out /tmp/six-workloads` after installing `bench/requirements.txt`.
 
 ### Bounded live balanced-log check
 
@@ -311,7 +311,7 @@ The system and catalog columns are from one measured run; opaque keyed marker id
 | `aggressive` | 32 / 16 | 24 / 768 B | 64 / 256 / 24 / 12 | 384 / 64; on, 192 B budget | 256 B / 16 / 8 |
 | `beast` | 24 / 12 | 32 / 512 B | 64 / 256 / 16 / 8 | 96 / 48; off, 0 B budget | 256 B / 16 / 8 |
 
-<p>Additional active-mode profiles: request-stage <code>keep_last</code> 6/5/4, <code>min_message_bytes</code> 8192/1024/512, <code>min_request_bytes</code> 65536/8192/4096, <code>max_messages</code> 8/32/64, request-stage preview head/tail 1536/768, 512/256, 384/192, and hybrid <code>min_layer_ratio</code>/<code>min_layer_bytes</code> 5%/64 B, 2%/32 B, 0%/16 B, with hybrid <code>history_min_bytes</code> 64 B and <code>max_history_messages</code> 128 in every active mode, for balanced/aggressive/beast. `off` and legacy `SUTRA_SEARCH` installs keep the hybrid controller disabled.</p>
+<p>Additional active-mode profiles: request-stage <code>keep_last</code> 4/3/2, <code>min_message_bytes</code> 8192/1024/512, <code>min_request_bytes</code> 65536/8192/4096, <code>max_messages</code> 8/32/64, request-stage preview head/tail 1536/768, 512/256, 384/192, and hybrid <code>min_layer_ratio</code>/<code>min_layer_bytes</code> 5%/64 B, 2%/32 B, 0%/16 B, with hybrid <code>history_min_bytes</code> 64 B and <code>max_history_messages</code> 128 in every active mode, for balanced/aggressive/beast. Default plain-text result elision previews are 6144/3072 bytes in <code>balanced</code>, 4096/2048 in <code>aggressive</code> and 3072/1536 in <code>beast</code> (<code>off</code> keeps 12288/6144); explicit <code>SUTRA_HEAD_BYTES</code>/<code>SUTRA_TAIL_BYTES</code> override them. `off` and legacy `SUTRA_SEARCH` installs keep the hybrid controller disabled.</p>
 
 ```bash
 sutra mode                 # show the resolved mode and its source
@@ -373,6 +373,7 @@ sutra mode off --clear     # clear the saved mode selection
 | `SUTRA_MODE` | `balanced` | Selects `off`, `balanced`, `aggressive` or `beast`: plans, request stage, hybrid budgets, enhanced parsers, guidance and policy level |
 | `SUTRA_ENABLED` | `1` | Disables compression and retention when set to `0` |
 | `SUTRA_MAX_BYTES` | `24576` | Results at or below this size are left untouched (active modes may use a lower adaptive cap for test/log-shaped results) |
+| `SUTRA_HEAD_BYTES` / `SUTRA_TAIL_BYTES` | by mode | Bytes kept from the start/end of an elided plain-text result: `12288`/`6144` in `off`, `6144`/`3072` balanced, `4096`/`2048` aggressive, `3072`/`1536` beast; explicit values override |
 | `SUTRA_STORE` | `1` | Set to `0` to stop retaining originals and disable recoverable previews |
 | `SUTRA_STORE_TTL_HOURS` | `168` | Original retention lifetime |
 | `SUTRA_STORE_KEY_FILE` | `<store_dir>.key` | Local keyring file for encryption at rest (POSIX 0600, sibling of the store directory by default; Windows relies on user-profile ACLs) |

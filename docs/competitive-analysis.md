@@ -328,8 +328,8 @@ and host lifecycle adapters.
 
 ### Performance
 
-- **SUTRA**'s deterministic eight-fixture benchmark records 57.3% payload-byte
-  reduction and 58.2% `o200k_base` token reduction offline, with stage-separated
+- **SUTRA**'s deterministic eight-fixture benchmark records 57.9% payload-byte
+  reduction and 59.1% `o200k_base` token reduction offline, with stage-separated
   timing, load policy, heap and RSS reported separately, and a request-stage
   replay on recorded and stored conversations; a separate offline whole-request
   hybrid-stack benchmark reports bytes, tokens, per-layer deltas and exact

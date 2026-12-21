@@ -138,9 +138,14 @@ def _read_entry(store_dir: Path, entry_id: str) -> bytes:
     return reader.read_bytes(found.entry)
 
 
-def _node_process(text: str, store: Path, *, max_bytes: int = 24_576,
-                  head: int = 12_288, tail: int = 6_144, ttl: int = 0,
+def _node_process(text: str, store: Path, *, max_bytes: int | None = None,
+                  head: int | None = None, tail: int | None = None, ttl: int = 0,
                   tool: str = "bash", session: str = "s1"):
+    if max_bytes is None or head is None or tail is None:
+        resolved = config.resolve()
+        max_bytes = resolved.max_bytes if max_bytes is None else max_bytes
+        head = resolved.head_bytes if head is None else head
+        tail = resolved.tail_bytes if tail is None else tail
     script = (
         "const b = require(process.argv[1]);"
         "const args = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));"
@@ -733,7 +738,9 @@ def test_python_and_node_use_the_same_balanced_candidate(text, tmp_path):
     binding = getattr(engine._RUST_PATCH, "plan_balanced", None)
     if binding is None:
         pytest.skip("engine_rs with the shared planner is not built")
-    candidate = binding(text, 24_576, 12_288, 6_144, 168)
+    resolved = config.resolve()
+    candidate = binding(text, resolved.max_bytes, resolved.head_bytes,
+                        resolved.tail_bytes, 168)
     native = _node_process(text, tmp_path / "store", ttl=168)
     if text in ("short", PAYLOADS[1]):
         assert candidate is None and native is None

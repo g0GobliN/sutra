@@ -536,7 +536,8 @@ class Config:
             policy_level = _mode_policy.POLICY_FROM_MODE.get(self.mode, "off")
         if not active:
             policy_level = "off"
-        return replace(profile, request=request, policy_level=policy_level)
+        return replace(profile, request=request, policy_level=policy_level,
+                       head_bytes=self.head_bytes, tail_bytes=self.tail_bytes)
 
     @property
     def adaptive_result_cap(self) -> int | None:
@@ -594,8 +595,8 @@ def resolve() -> Config:
     return Config(
         enabled=enabled,
         max_bytes=_int("SUTRA_MAX_BYTES", DEFAULT_MAX_BYTES),
-        head_bytes=_int("SUTRA_HEAD_BYTES", DEFAULT_HEAD_BYTES, minimum=0),
-        tail_bytes=_int("SUTRA_TAIL_BYTES", DEFAULT_TAIL_BYTES, minimum=0),
+        head_bytes=_int("SUTRA_HEAD_BYTES", profile.head_bytes, minimum=0),
+        tail_bytes=_int("SUTRA_TAIL_BYTES", profile.tail_bytes, minimum=0),
         json_items=_int("SUTRA_JSON_ITEMS", DEFAULT_JSON_ITEMS, minimum=0),
         stats_path=os.path.abspath(os.path.expanduser(
             os.environ.get("SUTRA_STATS_FILE")

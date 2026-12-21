@@ -61,8 +61,8 @@ FILLER = (
 def _node_process(text: str, store: Path, *, mode: str, search_mode: str,
                   search_passes: int | None = None,
                   search_budget_ms: int | None = None,
-                  max_bytes: int = 24_576, head: int = 12_288,
-                  tail: int = 6_144, ttl: int = 168,
+                  max_bytes: int | None = None, head: int | None = None,
+                  tail: int | None = None, ttl: int = 168,
                   tool: str = "bash", session: str = "s1",
                   max_tokens=None, reuse=True, json_items=0,
                   search_overhead="nominal", policy_mode="balanced"):
@@ -73,6 +73,12 @@ def _node_process(text: str, store: Path, *, mode: str, search_mode: str,
     The payload is written to a temp file so large documents do not hit the OS
     argv length limit.
     """
+    if max_bytes is None:
+        max_bytes = config.resolve().max_bytes
+    if head is None or tail is None:
+        resolved = config.resolve()
+        head = resolved.head_bytes if head is None else head
+        tail = resolved.tail_bytes if tail is None else tail
     script = (
         "const b = require(process.argv[1]);"
         "const fs = require('fs');"
@@ -191,8 +197,9 @@ def test_default_fast_path_answers_natively(tmp_path):
         search_mode=resolved.search_mode, search_passes=resolved.search_passes,
         search_budget_ms=resolved.search_budget_ms,
         search_overhead=resolved.search_overhead, json_items=resolved.json_items,
-        reuse=resolved.reuse, max_tokens=resolved.max_tokens, ttl=0,
-        session="fast",
+        reuse=resolved.reuse, max_tokens=resolved.max_tokens,
+        max_bytes=resolved.max_bytes, head=resolved.head_bytes,
+        tail=resolved.tail_bytes, ttl=0, session="fast",
     )
 
     assert native is not None, "default fast path must be answered natively"
@@ -225,6 +232,7 @@ def test_balanced_native_parity_for_every_active_policy_mode(tmp_path, policy_mo
         FILLER, store, mode="balanced", policy_mode=policy_mode,
         search_mode="off", search_passes=4, search_budget_ms=50,
         search_overhead="nominal", json_items=0, reuse=True, max_tokens=None,
+        max_bytes=cfg.max_bytes, head=cfg.head_bytes, tail=cfg.tail_bytes,
         ttl=0, session=f"policy-{policy_mode}",
     )
     assert native is not None, (

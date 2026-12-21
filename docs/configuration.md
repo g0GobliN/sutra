@@ -8,8 +8,8 @@ the process. Defaults are a disk and context commitment, not just tuning knobs.
 | `SUTRA_ENABLED` | `1` | `0` disables compression entirely, and retention with it |
 | `SUTRA_MAX_BYTES` | `24576` | results at or below this are untouched; larger results are rewritten to fit. Test- and log-shaped text uses the mode's adaptive cap (`4096` in `balanced`, `2048` in `aggressive`/`beast`) described below |
 | `SUTRA_PROMPT_MAX_BYTES` | unset | optional pre-filter in the OpenCode transform; when unset, every non-empty tool result is sent to the request stage and the Python policy's `SUTRA_PROMPT_MIN_MESSAGE_BYTES` decides eligibility, so the prompt stage never inherits the tool-stage `SUTRA_MAX_BYTES` floor |
-| `SUTRA_HEAD_BYTES` | `12288` | bytes kept from the start |
-| `SUTRA_TAIL_BYTES` | `6144` | bytes kept from the end (scaled down proportionally if head and tail exceed the cap) |
+| `SUTRA_HEAD_BYTES` | by mode | bytes kept from the start: `12288` in `off`, `6144` in `balanced`, `4096` in `aggressive`, `3072` in `beast`; explicit values override the mode default |
+| `SUTRA_TAIL_BYTES` | by mode | bytes kept from the end: `6144` in `off`, `3072` in `balanced`, `2048` in `aggressive`, `1536` in `beast`; scaled down proportionally if head and tail exceed the cap; explicit values override the mode default |
 | `SUTRA_STATS_FILE` | `$HERMES_HOME/cache/sutra-stats.jsonl` | where savings are recorded |
 | `SUTRA_STATS_MAX_BYTES` | `5242880` | rotate the log at this size (one `.1` file is kept) |
 | `SUTRA_STORE` | `1` | `0` stops retaining originals; content-eliding rewrites are then returned unchanged |
@@ -40,7 +40,7 @@ the process. Defaults are a disk and context commitment, not just tuning knobs.
 | `SUTRA_REPLAY_MAX_ENTRIES` | `64` | most recorded reads kept; the oldest are evicted |
 | `SUTRA_REPLAY_MAX_RESULT_BYTES` | `262144` | largest result worth storing (256 KiB) |
 | `SUTRA_PROMPT` | by mode | trim older recoverable tool results out of the outbound request (Hermes `llm_request` stage and the OpenCode `shorten-results` seam): on in `balanced`/`aggressive`/`beast`, off in `off` mode and in the legacy `SUTRA_SEARCH` path; `0` explicitly disables it in an active mode. See [integrations.md](integrations.md) |
-| `SUTRA_PROMPT_KEEP_LAST` | by mode | how many of the newest messages are never touched: `6` in `balanced`, `5` in `aggressive`, `4` in `beast` |
+| `SUTRA_PROMPT_KEEP_LAST` | by mode | how many of the newest messages are never touched: `4` in `balanced`, `3` in `aggressive`, `2` in `beast` |
 | `SUTRA_PROMPT_MIN_MESSAGE_BYTES` | by mode | a tool result smaller than this is not worth trimming: `8192` in `balanced`, `1024` in `aggressive`, `512` in `beast` |
 | `SUTRA_PROMPT_MIN_REQUEST_BYTES` | by mode | a request smaller than this is left alone entirely: `65536` in `balanced`, `8192` in `aggressive`, `4096` in `beast` |
 | `SUTRA_PROMPT_MIN_SAVING_PERCENT` | by mode | refuse a rewrite that would remove less than this share of the request: `25` in `balanced`, `10` in `aggressive`, `0` in `beast` (and `0` on the legacy opt-in path), because a small trim still moves the cached prefix. Explicit values override the mode. See [ab-benchmark.md](ab-benchmark.md#the-cost-of-the-request-stage) |
@@ -99,11 +99,13 @@ explicit `SUTRA_MAX_BYTES` below the adaptive cap still wins.
 `SUTRA_MODE` is the normal switch: `balanced` (default), `off`, `aggressive` or
 `beast`. A normal installation needs no other optimization variable; the plans,
 passes, combination order, reuse policy, search bound, request-stage trimming,
-adaptive result cap, agent-policy level and enhanced-parser gate are all
-derived from the mode through the single `ModePolicy` table in
-`mode_policy.py`. It selects which deterministic plans run, how many passes they
-get and which repeated calls Ponytail may reuse. The base head/tail compression
-and its recovery path run in every mode, including `off`.
+adaptive result cap, default result head/tail preview budgets, agent-policy
+level and enhanced-parser gate are all derived from the mode through the single
+`ModePolicy` table in `mode_policy.py`. It selects which deterministic plans
+run, how many passes they get and which repeated calls Ponytail may reuse. The
+base head/tail compression and its recovery path run in every mode, including
+`off`, which keeps the historical `12288`/`6144` byte preview; explicit
+`SUTRA_HEAD_BYTES`/`SUTRA_TAIL_BYTES` override the mode default.
 
 Set it in the environment for one process:
 

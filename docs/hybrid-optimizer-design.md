@@ -79,7 +79,7 @@ cost more prompt tokens than it saved; the mode floors are 25% / 10% / 0%.
 | `prose.py` | Deterministic terse-prose compaction. Reuses `language.py` wording rules, protects code fences, inline code, markers, quotes and templates, requires `preserve.preservation_ok`, never calls a model, and returns the original when no validated smaller candidate exists. |
 | `hybrid.py` | The request-wide controller: layer evaluators, weighted cost, bounded greedy selection, report and fail-open wrapper. |
 | `mode_policy.py` | Frozen `HybridPolicy` dataclass nested in `ModePolicy`, included in `as_dict()`, disabled for `off` and `legacy_policy()`. |
-| `config.py` | Resolves `HybridPolicy` from the mode; existing config defaults stay unchanged. |
+| `config.py` | Resolves `HybridPolicy` from the mode and applies each active mode's default result head/tail preview budget; explicit `SUTRA_*` overrides stay unchanged. |
 | `cost.py` | Price authority: caller-supplied `Pricing`, no built-in price table, explicit cache-write rate required for cache writes. |
 | `language.py` | Deterministic wording engine reused by `prose.py` and `language.compress_tool_description`. |
 
@@ -167,9 +167,12 @@ so existing `SUTRA_SEARCH` installations keep historical output.
 profiles set `policy_inject=false`; the policy layer still requires
 `--inject-policy` or explicit expected-output benefit inputs to be evaluated.
 Tool-result trimming remains controlled by `RequestStagePolicy`; its caps for
-balanced/aggressive/beast remain keep_last 6/5/4, min_message_bytes
+balanced/aggressive/beast are keep_last 4/3/2, min_message_bytes
 8192/1024/512, min_request_bytes 65536/8192/4096, max_messages 8/32/64, preview
-1536/768, 512/256, 384/192, and savings floor 25/10/0%.
+1536/768, 512/256, 384/192, and savings floor 25/10/0%. The base result stage
+uses mode-default head/tail preview budgets of 6144/3072 bytes in balanced,
+4096/2048 in aggressive and 3072/1536 in beast (off and legacy off keep
+12288/6144); explicit `SUTRA_HEAD_BYTES`/`SUTRA_TAIL_BYTES` override them.
 
 ## 5. Layers, allowed mutations and protection
 
@@ -598,10 +601,14 @@ and CHANGELOG rather than duplicated here.
   should be evaluated on real workloads. Retained instruction previews are
   byte-recoverable; prose fallback, description compaction and memory compaction
   are lossy by design and carry no recovery id.
-- **Tighter preview budgets reduce visible context.** Smaller head/tail budgets,
-  cited-line caps, closed-fence caps and description caps trade visible context
-  for token savings; cited tokens and existing marker lines remain visible, and
-  `beast` keeps no directive lines in its instruction preview. Bounded live
+- **Tighter preview budgets reduce visible context.** Smaller head/tail budgets
+  (including the mode-default plain-text result previews of 6/3 KiB in
+  balanced, 4/2 KiB in aggressive and 3/1.5 KiB in beast), cited-line caps,
+  closed-fence caps and description caps trade visible context for token
+  savings; cited tokens, protected diffs/JSON shapes and existing marker lines
+  remain intact, and `beast` keeps no directive lines in its instruction
+  preview. Mid-file facts omitted by smaller result previews are byte-exact
+  recoverable through `sutra_restore`. Bounded live
   checks on one model — a single-turn A/B on three small synthetic tasks and a
   realistic four-turn pipeline A/B — found lower provider prompt tokens and list
   cost, though one `aggressive` turn returned empty content and broad

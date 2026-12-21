@@ -343,7 +343,7 @@ def test_pipeline_combined_preview_header_restores_small_result(
 def test_pipeline_keeps_cited_failure_facts_and_frozen_prefix(
         mode, tmp_path, monkeypatch):
     cfg = _configure(monkeypatch, tmp_path, mode)
-    assert cfg.prompt_keep_last == {"balanced": 6, "aggressive": 5, "beast": 4}[mode]
+    assert cfg.prompt_keep_last == {"balanced": 4, "aggressive": 3, "beast": 2}[mode]
     session_id = f"pipeline-{mode}"
     handle = store_module.Store(store_module.StoreConfig.from_config(cfg))
     retain = prompt.host_retainer(store=handle, session_id=session_id)

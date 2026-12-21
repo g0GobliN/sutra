@@ -221,7 +221,7 @@ one immutable baseline rather than treating each surface independently.
 
 #### Resolution Process:
 1. Parse environment variables and resolve the mode and source (`SUTRA_MODE`, then mode file, legacy `SUTRA_SEARCH`, then `balanced`)
-2. Select the immutable `ModePolicy` profile from `mode_policy.py`
+2. Select the immutable `ModePolicy` profile from `mode_policy.py`, including mode-default result head/tail preview budgets (`12288`/`6144` off, `6144`/`3072` balanced, `4096`/`2048` aggressive, `3072`/`1536` beast)
 3. Apply explicit advanced `SUTRA_*` overrides, validation and fallback defaults
 4. Return a validated `Config` object, including `mode_features` in JSON output
 
@@ -233,9 +233,10 @@ one immutable baseline rather than treating each surface independently.
   touched. `prompt.prepare` remains the tool-result stage used inside the
   hybrid controller and standalone callers. Active modes enable it through
   `ModePolicy.request`: `balanced` (default) requires a 25% savings floor,
-  `aggressive` 10% and `beast` 0%; `off` disables it. `SUTRA_PROMPT=0` is an
-  explicit override in active modes, and the legacy `SUTRA_SEARCH` path keeps
-  its opt-in `SUTRA_PROMPT=1` behavior. Hermes uses `llm_request` and the proxy
+  `aggressive` 10% and `beast` 0%; `off` disables it, and the default
+  `keep_last` window is 4/3/2 messages in balanced/aggressive/beast. `SUTRA_PROMPT=0`
+  is an explicit override in active modes, and the legacy `SUTRA_SEARCH` path
+  keeps its opt-in `SUTRA_PROMPT=1` behavior and historical request caps. Hermes uses `llm_request` and the proxy
   its rewrite boundary; the OpenCode plugin uses
   `experimental.chat.messages.transform` (`sutra shorten-results`), with the
   additive `spoken_texts` extension opt-in for hybrid spoken-text compaction.
@@ -405,7 +406,7 @@ Input size  →  Core compress  →  Store write  →  Marker generation
 
 | Payload | Before | After | Saved |
 |---------|--------|-------|-------|
-| 12,000-line command output | 60.9 kB | 18.6 kB | 69.5% |
+| 12,000-line command output | 60.9 kB | 9.4 kB | 84.6% |
 | JSON tool envelope | 85.9 kB | 19.2 kB | 77.7% |
 | Test run, 2,000 cases | 99.8 kB | 3.2 kB | 96.8% |
 | 3,000-frame traceback | 359.4 kB | 10.3 kB | 97.1% |
@@ -414,7 +415,7 @@ Input size  →  Core compress  →  Store write  →  Marker generation
 | 8,000-line build log | 334.9 kB | 3.2 kB | 99.0% |
 | 8,000-item JSON array | 206.9 kB | 206.9 kB | 0.0% |
 
-**Total**: 1.63 MB → 694.0 kB (57.3%)
+**Total**: 1.63 MB → 684.7 kB (57.9%)
 
 These are tool-result fixture measurements. Whole-request hybrid measurements
 are reproduced by `bench/hybrid_stack.py` and documented in

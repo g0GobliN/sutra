@@ -46,10 +46,13 @@ rejected and nothing is written.
 ## What each mode enables
 
 All active modes keep the base compression path: a result larger than
-`SUTRA_MAX_BYTES` is rewritten to a head and tail with a recovery marker. That
-path is not an optimization engine and is not disabled by `off`. Test- and
-log-shaped text (not JSON, diffs or tracebacks) uses an adaptive cap lower than
-the configured threshold: `4096` bytes in `balanced` and `2048` bytes in
+`SUTRA_MAX_BYTES` is rewritten to a head and tail with a recovery marker, using
+mode-default preview budgets of `6144`/`3072` bytes in `balanced`, `4096`/`2048`
+in `aggressive` and `3072`/`1536` in `beast` (`off` keeps `12288`/`6144`;
+explicit `SUTRA_HEAD_BYTES`/`SUTRA_TAIL_BYTES` override them). That path is
+not an optimization engine and is not disabled by `off`. Test- and log-shaped
+text (not JSON, diffs or tracebacks) uses an adaptive cap lower than the
+configured threshold: `4096` bytes in `balanced` and `2048` bytes in
 `aggressive` and `beast`, so smaller test and log results still get a
 recoverable preview and marker; `off` keeps the configured `SUTRA_MAX_BYTES`
 threshold. The tabular (CSV, TSV, Markdown, SQL-style rows) and structured
@@ -219,8 +222,9 @@ remove `SUTRA_SEARCH` when you want the mode alone to describe the policy. The
 legacy path keeps its historical compression policies and its opt-in request
 stage with a zero savings floor; explicit, file-selected or default `balanced`
 mode gets the default-on request trimming, mode savings floor and enhanced
-parsers. Mode-gated policy guidance, enhanced parsers and the adaptive result
-cap follow the resolved active mode as before.
+parsers. Mode-gated policy guidance, enhanced parsers, the adaptive result cap
+and default result head/tail preview budgets follow the resolved active mode as
+before; the legacy request stage keeps its historical caps and opt-in default.
 
 `SUTRA_LANGUAGE=1` no longer gates wording in `balanced`, `aggressive` or
 `beast`; those modes enable it as part of their policy. It still gates wording
@@ -250,16 +254,17 @@ disables the optimization engines and the search, not the plugin's own
 recoverable content omission — so the `off` column is not a raw-passthrough
 baseline.
 
-The recorded run over the eleven workloads (830,619 input bytes, this host,
-commit `6468e15` plus the local wording change) measured 570,668 bytes in `off`
-and 569,837 in each active mode. The 831-byte difference is the wording pass:
-22.07% on `verbose-instructions`, 4.53% on `compiler-errors`, 1.79% on
-`repeated-test-output`. `aggressive` and `beast` returned the same bytes as
-`balanced` on this corpus while spending far more time (summed medians: 0.82 s
-balanced, 4.81 s aggressive, 21.06 s beast), because none of these fixtures has
-a second applicable transformation for the extra combinations to find. That is a
+The recorded run over the eleven workloads (830,619 input bytes, this host)
+measured 570,668 bytes in `off` and 569,834 in each active mode. The 834-byte
+difference is the wording pass: 22.07% on `verbose-instructions`, 4.53% on
+`compiler-errors`, 1.79% on `repeated-test-output`, 21.23% on `synthetic-prose`
+and 3.41% on `synthetic-log`. `aggressive` and `beast` returned the same bytes
+as `balanced` on this corpus because none of these fixtures has a second
+applicable transformation for the extra combinations to find. That is a
 statement about the corpus, not a guarantee that deeper search never helps: the
 modes differ in plans evaluated and passes run, and the recorded trace shows it.
+Elapsed medians depend on the host and load and are reported without treating
+them as a mode ranking.
 
 The same run counts tokens as well as bytes, with the `o200k_base` tokenizer
 applied to the text the model would read. Bytes and tokens are reported
@@ -267,19 +272,18 @@ separately because they are different measurements and do not move together:
 
 | Mode | Bytes out | Byte cut | Tokens out | Token cut | Summed median |
 |---|---:|---:|---:|---:|---:|
-| off | 570,668 | 31.30% | 157,889 | 33.15% | 0.64 s |
-| balanced | 569,837 | 31.40% | 157,756 | 33.20% | 0.82 s |
-| aggressive | 569,837 | 31.40% | 157,746 | 33.21% | 4.81 s |
-| beast | 569,837 | 31.40% | 157,778 | 33.19% | 21.06 s |
+| off | 570,668 | 31.30% | 157,879 | 33.15% | 0.17 s |
+| balanced | 569,834 | 31.40% | 157,778 | 33.19% | 0.21 s |
+| aggressive | 569,834 | 31.40% | 157,778 | 33.19% | 0.24 s |
+| beast | 569,834 | 31.40% | 157,778 | 33.19% | 0.24 s |
 
 Two things follow from that table and neither is a rounding artefact. The token
 cut is not the byte cut: `verbose-instructions` loses 22.07% of its bytes and
 24.17% of its tokens, while `synthetic-log` loses 90.02% of its bytes and
-89.46% of its tokens, because a saved byte is not a fixed fraction of a token.
-And `beast` returning the fewest tokens is noise, not an achievement — the
-differences across the three active modes (157,746 to 157,778, a spread of
-0.02%) are the wording pass landing on the same text with different search
-order, so no mode ranking should be read into them.
+89.48% of its tokens, because a saved byte is not a fixed fraction of a token.
+All three active modes returned the same token count on this corpus because the
+wording pass is the only transformation triggered; the timing spread is host
+noise, so no mode ranking should be read into it.
 
 `bench/modes.json` is the raw record: it names the commit and host it measured.
 Re-running `python3 bench/modes.py` regenerates it for the current checkout,
@@ -343,7 +347,7 @@ and optimizes only newly appended messages, even as older messages leave
 frozen prefix is replayed as-is because it already passed the floor and its
 bytes are unchanged; a cold miss, TTL expiry, new session/model/provider,
 config/mode change or raw-prefix mismatch allows one full optimization pass and
-freezes the new output. The default `keep_last` windows (6/5/4) still govern how much new
+freezes the new output. The default `keep_last` windows (4/3/2) still govern how much new
 content is compressed on first send; lowering `SUTRA_PROMPT_KEEP_LAST` (for
 example to `0`) is an explicit opt-in trade-off and is not the default without
 quality evaluation. See [cache.md](cache.md#cache-aware-request-state-in-memory).
