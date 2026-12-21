@@ -64,6 +64,7 @@ struct P {
     vitest_head: Regex,
     cargo_test_line: Regex,
     go_ok: Regex,
+    go_pass: Regex,
     go_fail: Regex,
     mypy_error: Regex,
     mypy_found: Regex,
@@ -99,6 +100,7 @@ fn patterns() -> &'static P {
             vitest_head: re(format!(r"(?m)^{s}*FAIL{s}")),
             cargo_test_line: re(format!(r"(?m)^test .*\.\.\. (?:ok|FAILED){s}*$")),
             go_ok: re(format!(r"(?m)^ok{s}+{n}+{s}+{ND}")),
+            go_pass: re(format!(r"(?m)^PASS{s}*$")),
             go_fail: re(format!(r"(?m)^FAIL{s}")),
             mypy_error: re(format!(r":{s}*error:")),
             mypy_found: re(format!(r"Found {ND}+ errors?")),
@@ -489,6 +491,9 @@ fn detect(text: &str) -> Option<&'static str> {
         if p.go_ok.is_match(clean) {
             score += 1;
         }
+        if p.go_pass.is_match(clean) {
+            score += 1;
+        }
         if p.go_fail.is_match(clean) {
             score += 2;
         }
@@ -546,7 +551,7 @@ fn detect(text: &str) -> Option<&'static str> {
         if has_eslint_severity(clean) {
             score += 1;
         }
-        if score >= 3 {
+        if score >= 4 {
             return Some("eslint");
         }
     }
@@ -683,6 +688,24 @@ mod detection_tests {
         assert_eq!(detect(qualified), Some("tsc"));
         let bare_twice = "error TS2451: duplicate\nerror TS2452: duplicate\n";
         assert_eq!(detect(bare_twice), Some("tsc"));
+    }
+
+    #[test]
+    fn eslint_detection_ignores_source_with_disable_comment() {
+        let source = "// Configuration loader.\n/* eslint-disable no-unused-vars */\n\
+                      export function load(name) { return name.trim(); } // error TS2345 path\n";
+        assert_eq!(detect(source), None);
+        let report = "./src/main.js\n  3:5  error  missing semicolon  semi\n\
+                      7:10  warning  unused variable 'x'  no-unused-vars\n\
+                      1 problem (1 error, 1 warning)\n";
+        assert_eq!(detect(report), Some("eslint"));
+    }
+
+    #[test]
+    fn go_test_detection_accepts_passing_run() {
+        let report = "$ go test ./... -v\n=== RUN   TestA\n--- PASS: TestA (0.00s)\n\
+                      PASS\nok  \texample.com/math\t0.12s\n";
+        assert_eq!(detect(report), Some("go-test"));
     }
 }
 

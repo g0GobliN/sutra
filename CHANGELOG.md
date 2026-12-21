@@ -9,6 +9,8 @@
 
 ### Fixed
 
+- Tool-stage compression now covers more real log and table shapes without changing the recovery contract: verbose passing `go test` runs are summarized by the Go test parser, the ESLint detector ignores source files that merely mention a rule id and error text (such as an `eslint-disable` comment), and the tabular parser preserves a leading shell command and trailing footer lines around a psql-style pipe table while compressing only its rows.
+
 - `sutra status` prints a `dsh:` row using DeepSeek Harness fields (`status`, `profile`, `copy`, `attached`, `preset`) instead of formatting it as an OpenCode row, and counts a passing DeepSeek Harness check as configured.
 - `sutra mode <name> --json` and `sutra mode --clear --json` emit one JSON document instead of plain text, with the resolved state plus `action` and the `written` or `cleared` path; `sutra mode --json` keeps its existing payload.
 - `sutra uninstall --client claude` removes SUTRA's `sutra` user-scope MCP entry from `.claude.json` directly when `claude` is absent or `claude mcp remove` fails, preserving unrelated config and writing a timestamped backup.
