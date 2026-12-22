@@ -33,9 +33,10 @@ __all__ = ["detect_clients", "install", "opencode_config", "opencode_configured"
 
 # Clients with a verified configuration path. ``hermes`` is native middleware;
 # ``claude`` is the native PostToolUse hook; ``opencode`` gets a generated
-# plugin; ``openclaw`` gets the generated OpenClaw plugin; ``codex`` gets a
-# PostToolUse feedback hook plus MCP recovery.
-CLIENTS = ("hermes", "claude", "opencode", "openclaw", "codex", "dsh")
+# plugin; ``openchamber`` shares OpenCode's config tree and adapter; ``openclaw``
+# gets the generated OpenClaw plugin; ``codex`` gets a PostToolUse feedback hook
+# plus MCP recovery.
+CLIENTS = ("hermes", "claude", "opencode", "openchamber", "openclaw", "codex", "dsh")
 
 
 def opencode_config(explicit: str | None = None) -> pathlib.Path:
@@ -74,6 +75,12 @@ def detect_clients() -> list[str]:
         pass
     if shutil.which("opencode") or opencode_config().is_file():
         found.append("opencode")
+    try:
+        from . import opencode
+        if opencode.openchamber_evidence():
+            found.append("openchamber")
+    except Exception:  # a detection failure must not make install unusable
+        pass
     try:
         from . import codex
         if codex.binary() or codex.config_path().exists():

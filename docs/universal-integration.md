@@ -1,8 +1,9 @@
 # Universal automatic integration
 
 SUTRA has one deterministic core and six automatic host adapters — Hermes,
-Claude Code, OpenCode, OpenClaw, Codex CLI and DeepSeek Harness — plus the
-explicit MCP server and CLI and the opt-in forwarding proxy. This page records
+Claude Code, OpenCode (also used by OpenChamber's bundled OpenCode v2 server),
+OpenClaw, Codex CLI and DeepSeek Harness — plus the explicit MCP server and CLI
+and the opt-in forwarding proxy. This page records
 the host-API evidence behind those integrations, what `sutra install`
 configures, and how each claim is verified. It deliberately separates a host
 capability from a SUTRA integration: a binary on `PATH` does not prove that
@@ -51,8 +52,14 @@ type, symlink, and session-tree checks pass. Official references:
 ### OpenCode
 
 OpenCode 1.19.5 and 1.19.6 call `tool.execute.after` with a mutable `output`
-object and use that same object after the hook returns. SUTRA mutates only
-`output.output`. The generated plugin tries the optional compiled native
+object and use that same object after the hook returns; OpenCode v2 (2.6.6,
+including the server bundled with OpenChamber 2.11.1) calls
+`ctx.tool.hook("execute.after", event)` with `event.result.output` /
+`event.result.content[]` and `ctx.session.hook("context", event)` with AI
+messages, and hides custom tools behind Code Mode unless they declare
+`options: { codemode: false }`. SUTRA mutates only the result text; on v2 it
+handles both result shapes, registers the V2 hooks and exposes `sutra_restore`
+directly. The generated plugin tries the optional compiled native
 binding first when it is present and compatible with the full settings
 configuration; the binding answers only the balanced default and declines
 anything else to `sutra compress` in a short-lived Python subprocess. It
@@ -286,6 +293,7 @@ with the numbers, so a claim can be traced to a session:
 | OpenCode, Codex, OpenClaw installed packages | installed with SUTRA (`opencode 1.19.6`, `codex-cli 0.171.0`, `OpenClaw 2026.11.6`; plugins written, Codex hook awaiting `/hooks` trust) | **no live model turn in that run**: Codex token refresh failed, the stored OpenCode Go tokens returned 403, and no provider key was configured. Later recorded evidence is in [integrations.md](integrations.md) and the rows below |
 | Claude Code and Codex scripted-provider host proofs | isolated config, real Bash tool, local scripted provider (recorded in [integrations.md](integrations.md) and [automatic-install.md](automatic-install.md)) | Claude Code 2.1.268: 70,888 B → 18,645 B model-facing, restored through MCP; Codex 0.166.0: 10,110 B → 4,837 B, omitted line restored |
 | OpenCode 1.19.6 real-model tool loop and provider-token check | recorded in [integrations.md](integrations.md) and [README.md](../README.md) | tool results 36,001 B → 18,671 B and 55,687 B → 18,585 B; the model answered the buried key from compressed text. The README live provider-token table reports one large-result task per host on `opencode-go/deepseek-v4.1-flash` (OpenCode Python core 28,479 → 23,702 prompt tokens; not a billing forecast) |
+| OpenChamber 2.11.1 / OpenCode v2 2.6.6 isolated host run | recorded in [automatic-install.md](automatic-install.md#openchamber), [integrations.md](integrations.md) and [host-validation.md](host-validation.md) | 43,719 B fixture with real `shell` tool: balanced 3,251 B (92.56%), aggressive/beast 1,202 B (97.25%), direct `sutra_restore` 781 B `status: ok` with clue, exact restore SHA-256 matched, V2 `context` request stage 2,978 B, `SUTRA_ENABLED=0` unchanged |
 | OpenCode host loop, scripted provider | `scripts/ab/mock_provider.py` (OpenAI-shaped SSE asking for one `bash` call), `opencode run` with `XDG_DATA_HOME` isolated to a fresh database | the host executed the command (36,001 bytes) and its next request carried the tool message at **18,671 bytes with `[sutra: partial … id=su_…]`**; `sutra_restore` was in the advertised tool list and the original was on disk under `~/.sutra/cache/sutra-store/` |
 | `sutra proxy` | unit tests only | **no live pair** |
 

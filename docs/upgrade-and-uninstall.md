@@ -120,8 +120,9 @@ sutra uninstall --client opencode --dry-run  # preview; write nothing
 sutra uninstall --json                       # machine-readable result
 ```
 
-Supported client names are `hermes`, `claude`, `opencode`, `openclaw`, `codex`
-and `dsh`. `cursor` and `windsurf` are accepted by `--client` as MCP-only
+Supported client names are `hermes`, `claude`, `opencode`, `openchamber`,
+`openclaw`, `codex` and `dsh`. `cursor` and `windsurf` are accepted by
+`--client` as MCP-only
 clients and print that SUTRA never installs into them (remove any hand-written
 `sutra` MCP entry yourself).
 
@@ -132,7 +133,7 @@ What each adapter removes, and what it leaves:
 | Hermes Agent | Disables the `sutra` plugin via `hermes plugins disable sutra` and removes the generated plugin directory `$HERMES_HOME/plugins/sutra` (default `~/.hermes/plugins/sutra`) | Refuses a directory it did not generate; leaves store and stats. If `hermes` is absent the directory is still removed; remove any remaining `sutra` entry from the host configuration by hand |
 | Claude Code | Removes the SUTRA `PostToolUse` hook from `$CLAUDE_CONFIG_DIR/settings.json` (default `~/.claude/settings.json`) and removes the `sutra` user-scope MCP entry via `claude mcp remove` when `claude` is on `PATH`, or directly from `.claude.json` when `claude` is absent or `claude mcp remove` fails | Preserves other hooks, settings and MCP servers; timestamped `.bak-*` backups remain; store and stats are untouched |
 | Codex CLI | Removes only the SUTRA `PostToolUse` handler from `$CODEX_HOME/hooks.json` and the `sutra` MCP entry (including directly editing `config.toml` when `codex` is absent) | Preserves unrelated hooks, comments and settings; backups remain; store and stats are untouched |
-| OpenCode | Removes the generated plugin `$XDG_CONFIG_HOME/opencode/plugins/sutra.js` (default `~/.config/opencode/plugins/sutra.js`), a copied identical native binding, and the SUTRA MCP entry from the OpenCode config when present | Refuses a foreign plugin file; preserves other config; backups remain; store and stats are untouched |
+| OpenCode / OpenChamber | Removes the generated plugin `$XDG_CONFIG_HOME/opencode/plugins/sutra.js` (default `~/.config/opencode/plugins/sutra.js`), a copied identical native binding, and the SUTRA MCP entry from the shared OpenCode config when present | Refuses a foreign plugin file; preserves other config including comments and existing `plugins` entries; backups remain; store and stats are untouched |
 | OpenClaw | Removes the generated plugin `<config>/plugins/sutra.js`, its SUTRA-owned `openclaw.plugin.json` manifest and its load path from `openclaw.json` | Refuses a foreign plugin or manifest; leaves `plugins.allow` alone (it is a permission, not a loader); config backups (`openclaw.json.<digest>.sutra-bak`) remain; store and stats are untouched |
 | DeepSeek Harness | Runs `dsh plugin --profile <profile> remove dsh-sutra-host` when `dsh` is present, removes `$DSH_HOME/sutra-host`, the profile dependency and the profile preset entry directly when it is absent | Preserves other dependencies and preset plugins; backups remain in the profile and bundle directory; store and stats are untouched |
 | Cursor / Windsurf | Nothing — SUTRA never installed into them | Remove the hand-written `sutra` MCP entry from the client config yourself |

@@ -22,13 +22,14 @@ import re
 import shutil
 import subprocess
 
-CLIENTS = ("hermes", "claude", "opencode", "openclaw", "cursor", "codex",
-           "dsh", "windsurf")
+CLIENTS = ("hermes", "claude", "opencode", "openchamber", "openclaw",
+           "cursor", "codex", "dsh", "windsurf")
 
 _AUTOMATIC = {
     "hermes": "native tool_execution middleware",
     "claude": "PostToolUse hook (updatedToolOutput) + MCP recovery",
     "opencode": "generated tool.execute.after plugin + sutra_restore",
+    "openchamber": "generated OpenCode plugin on OpenChamber's managed OpenCode v2 server + sutra_restore",
     "openclaw": "generated after_tool_call/message_sending plugin + sutra_restore",
     "dsh": "host bundle (tools/pre-execute, tools/post-execute) + MCP recovery",
 }
@@ -135,6 +136,23 @@ def _opencode_config() -> pathlib.Path | None:
         return None
 
 
+def _openchamber_config() -> pathlib.Path | None:
+    try:
+        from . import opencode
+        plugin = opencode.plugin_path()
+        if plugin.is_file():
+            return plugin
+        base = opencode.openchamber_config_dir()
+        for name in ("preferences.json", "openchamber.sqlite",
+                     "plugin-switches.json"):
+            candidate = base / name
+            if candidate.is_file():
+                return candidate
+    except Exception:
+        return None
+    return None
+
+
 def _cursor_config() -> pathlib.Path | None:
     return _first_file(_home() / ".cursor" / "mcp.json",
                        _config_home() / "cursor" / "mcp.json")
@@ -213,6 +231,9 @@ def _spec(name: str) -> tuple[tuple[str, ...], pathlib.Path | None, str, str]:
     if name == "opencode":
         return (("opencode",), _opencode_config(), "automatic",
                 _AUTOMATIC["opencode"])
+    if name == "openchamber":
+        return (("openchamber",), _openchamber_config(), "automatic",
+                _AUTOMATIC["openchamber"])
     if name == "openclaw":
         return (("openclaw",), _openclaw_config(), "automatic",
                 _AUTOMATIC["openclaw"])
@@ -235,7 +256,7 @@ def _row(name: str) -> dict:
     names, config, tier, mechanism = _spec(name)
     executable = _executable(*names)
     version = version_error = None
-    if executable:
+    if executable and name != "openchamber":
         version, version_error = _probe_version(executable)
     installed = bool(executable or config)
     evidence: list[str] = []
