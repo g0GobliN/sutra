@@ -452,9 +452,14 @@ def install(*, dry_run: bool = False, python: str | None = None,
     elif wired == "present":
         print_info("sutra: the profile's agent preset already lists the bundle")
     elif wired == "no-preset":
-        if profile_presets(name, home_dir) in ("none", "unknown"):
+        presets = profile_presets(name, home_dir)
+        if presets == "none":
             print_info(f"sutra: the {profile(name)} profile declares no agent presets; "
                        "the bundle is attached at profile level")
+        elif presets == "unknown":
+            print_warning(f"sutra: could not determine whether the {profile(name)} profile uses "
+                          "agent presets; the bundle is attached at profile level, and if this "
+                          "profile uses presets add it to one by hand")
         else:
             print_warning(f"sutra: the {profile(name)} profile declares agent presets, but none "
                           "could be edited in its cordis.patch.yml; add the bundle to a preset by hand")
@@ -617,8 +622,10 @@ def doctor(*, name: str | None = None, home_dir: str | pathlib.Path | None = Non
     presets = profile_presets(name, home_dir)
     if _bundle_in_patch(name, home_dir):
         in_preset = "wired"
-    elif presets in ("none", "unknown"):
+    elif presets == "none":
         in_preset = "profile-level" if attached else "not-required"
+    elif presets == "unknown":
+        in_preset = "unknown"
     else:
         in_preset = "missing"
     cli = binary()
@@ -630,6 +637,8 @@ def doctor(*, name: str | None = None, home_dir: str | pathlib.Path | None = Non
         problems.append("the profile does not list dsh-sutra-host")
     if in_preset == "missing":
         problems.append("no agent preset composes dsh-sutra-host, so model tool calls never reach it")
+    elif in_preset == "unknown":
+        problems.append("could not determine whether the profile uses agent presets; inspect its package.json and cordis.patch.yml")
     if not saves["rewrites"]:
         problems.append("no tool result has been trimmed in this harness yet")
     if cli is None:

@@ -557,8 +557,8 @@ def test_bundle_preset_detection_rejects_path_escape_and_accepts_registry(tmp_pa
     assert dsh.profile_presets("custom", home) == "declared"
 
 
-def test_doctor_accepts_a_profile_without_preset_markers_or_bundles_list(
-        tmp_path, monkeypatch):
+def test_doctor_reports_unknown_for_a_profile_without_bundle_metadata(
+        tmp_path, monkeypatch, capsys, fake_cli):
     home = tmp_path / "dsh"
     _copy_bundle(home)
     profile = home / "profiles" / "sutra-qa"
@@ -572,8 +572,17 @@ def test_doctor_accepts_a_profile_without_preset_markers_or_bundles_list(
 
     report = dsh.doctor(home_dir=home, name="sutra-qa")
     assert report["presets"] == "unknown"
-    assert report["preset"] == "profile-level"
-    assert report["status"] == "pass"
+    assert report["preset"] == "unknown"
+    assert report["status"] == "partial"
+    assert any("could not determine whether the profile uses agent presets" in problem
+               for problem in report["problems"])
+    assert "preset=unknown" in dsh.format_doctor(report)
+
+    cli, _ = fake_cli
+    assert dsh.install(python=sys.executable, home_dir=home,
+                       name="sutra-qa", cli=cli) == 0
+    captured = capsys.readouterr()
+    assert "could not determine whether" in captured.out + captured.err
 
 
 def test_doctor_accepts_a_headless_profile_with_saved_stats(tmp_path, monkeypatch):
