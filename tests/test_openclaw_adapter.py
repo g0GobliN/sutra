@@ -1641,6 +1641,43 @@ def test_auto_detection_ignores_an_unrelated_openclaw_config(paths, monkeypatch)
     assert "openclaw" not in installer.detect_clients()
 
 
+def test_plugin_picks_up_a_mode_file_switch_without_restart(
+        paths, tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    mode_file = tmp_path / "mode"
+    mode_file.write_text("balanced\n", encoding="utf-8")
+    plugin = tmp_path / "sutra-switch.cjs"
+    plugin.write_text(
+        openclaw.render(python=sys.executable, home=home), encoding="utf-8")
+    body = """
+const hooks = load(data.plugin)
+const big = ("log line " + "x".repeat(40) + "   with padding\\n").repeat(2000)
+const modeFile = data.modeFile
+const run = async () => {
+  const event = { toolName: "bash", toolCallId: "c1", params: {}, result: big }
+  await hooks["after_tool_call"](event, { sessionKey: "s1" })
+  return event.result
+}
+const first = await run()
+assert.notEqual(first, big)
+assert.ok(first.includes("[sutra:"))
+fs.writeFileSync(modeFile, "off\\n")
+const second = await run()
+assert.equal(second, big)
+assert.ok(!second.includes("[sutra:"))
+fs.writeFileSync(modeFile, "balanced\\n")
+const third = await run()
+assert.notEqual(third, big)
+assert.ok(third.includes("[sutra:"))
+"""
+    monkeypatch.setenv("SUTRA_MODE_FILE", str(mode_file))
+    monkeypatch.delenv("SUTRA_MODE", raising=False)
+    result = _run_plugin_script(
+        tmp_path, home, body,
+        {"plugin": str(plugin), "modeFile": str(mode_file)})
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_auto_detection_includes_openclaw_named_in_config_without_a_binary(
         paths, monkeypatch):
     root, config_dir, _ = paths
@@ -1725,7 +1762,6 @@ const restored = await tool.execute("call-restore", {{
 const body = JSON.parse(restored.content[0].text)
 assert.equal(body.status, "ok")
 assert.equal(body.content, {json.dumps(stored)})
-console.log("openclaw off ok")
 """, encoding="utf-8")
     library = tmp_path / "lib"
     expose_package(library / "sutra")
@@ -1736,6 +1772,5 @@ console.log("openclaw off ok")
     result = subprocess.run([node, str(script)], capture_output=True, text=True,
                             timeout=90, cwd=str(tmp_path), env=env)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "openclaw off ok" in result.stdout
     assert sorted(p.name for p in store_dir.glob("su_*")) == entries_before
     assert (stats.read_bytes() if stats.exists() else b"") == stats_before

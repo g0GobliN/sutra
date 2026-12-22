@@ -56,6 +56,52 @@ function thresholdBytes() {
   return Number.isFinite(configured) && configured > 0 ? configured : 24576
 }
 
+const OFF_VALUES = new Set(["0", "false", "off", "no"])
+const MODE_ALIASES = {
+  "0": "off", "false": "off", "no": "off", "disabled": "off", "none": "off",
+  "1": "balanced", "true": "balanced", "on": "balanced", "safe": "balanced",
+  "maximum": "aggressive", "max": "aggressive",
+}
+const MODE_NAMES = new Set(["off", "balanced", "aggressive", "beast"])
+
+function normalizedMode(value) {
+  const raw = String(value ?? "").trim().toLowerCase()
+  if (!raw) return undefined
+  const mode = MODE_ALIASES[raw] || raw
+  return MODE_NAMES.has(mode) ? mode : undefined
+}
+
+function modeFileMode() {
+  try {
+    const { readFileSync } = require("node:fs")
+    const raw = process.env.SUTRA_MODE_FILE
+    const target = expandHome(raw && raw.trim() ? raw : "~/.sutra/mode")
+    if (!target) return undefined
+    const first = readFileSync(target, "utf8").split(/\r?\n/, 1)[0]
+    return normalizedMode(first)
+  } catch {
+    return undefined
+  }
+}
+
+// Resolve the full-off switch fresh on each call, matching config.resolve()
+// (SUTRA_ENABLED, explicit SUTRA_MODE, then the mode file; legacy
+// SUTRA_SEARCH=off stays enabled). A failed read fails open.
+function seamEnabled() {
+  const rawEnabled = process.env.SUTRA_ENABLED
+  if (rawEnabled !== undefined && String(rawEnabled).trim() !== "") {
+    if (OFF_VALUES.has(String(rawEnabled).trim().toLowerCase())) return false
+  }
+  const rawMode = process.env.SUTRA_MODE
+  if (rawMode !== undefined && String(rawMode).trim() !== "") {
+    const mode = normalizedMode(rawMode)
+    if (mode !== undefined) return mode !== "off"
+  }
+  const fileMode = modeFileMode()
+  if (fileMode !== undefined) return fileMode !== "off"
+  return true
+}
+
 // --- the compiled core, when it is installed -------------------------------
 //
 // Spawning Python costs ~214 ms per call on a 1,400-line tool result; the same
@@ -253,19 +299,6 @@ function readSeamConfig() {
   return pending
 }
 
-// `SUTRA_MODE=off` (env or mode file) resolves to `enabled: false`, identical
-// to `SUTRA_ENABLED=0`; hooks then skip their probe and compression work.
-let seamEnabled
-function readSeamEnabled() {
-  if (seamEnabled !== undefined) return Promise.resolve(seamEnabled)
-  const pending = readSeamConfig().then(
-    (parsed) => !(parsed && parsed.enabled === false),
-  )
-  seamEnabled = pending
-  pending.then((value) => { seamEnabled = value })
-  return pending
-}
-
 let seamConfigSync
 function readSeamConfigSync() {
   if (seamConfigSync !== undefined) return seamConfigSync
@@ -279,18 +312,6 @@ function readSeamConfigSync() {
     seamConfigSync = undefined
   }
   return seamConfigSync
-}
-
-let seamEnabledSync
-function readSeamEnabledSync() {
-  if (seamEnabledSync !== undefined) return seamEnabledSync
-  if (seamEnabled && typeof seamEnabled.then !== "function") {
-    seamEnabledSync = seamEnabled
-    return seamEnabledSync
-  }
-  const parsed = readSeamConfigSync()
-  seamEnabledSync = !(parsed && parsed.enabled === false)
-  return seamEnabledSync
 }
 
 // The limits the seam would use, read once per process.
@@ -484,7 +505,7 @@ function nativeCompressSync(toolName, sessionId, text) {
 // Both paths return the same shape, so the callers do not branch. Any native
 // failure is a fallback, never an error.
 async function compressOnce(toolName, sessionId, argumentsValue, text) {
-  if (!(await readSeamEnabled())) {
+  if (!seamEnabled()) {
     return { output: text, changed: false, id: null }
   }
   const native = nativeResult(await nativeCompress(toolName, sessionId, text), text)
@@ -495,7 +516,7 @@ async function compressOnce(toolName, sessionId, argumentsValue, text) {
 // The synchronous compression `tool_result_persist` requires: its handler
 // must return the replacement message without a Promise.
 function compressOnceSync(toolName, sessionId, argumentsValue, text) {
-  if (!readSeamEnabledSync()) {
+  if (!seamEnabled()) {
     return { output: text, changed: false, id: null }
   }
   const native = nativeResult(nativeCompressSync(toolName, sessionId, text), text)
@@ -872,7 +893,7 @@ const Sutra = async () => ({
     const tool = typeof input?.tool === "string" ? input.tool : ""
     if (tool.includes("sutra_restore") || tool.includes("sutra_compress")) return
     try {
-      if (!(await readSeamEnabled())) return
+      if (!seamEnabled()) return
       const result = parse(await run(["compress", "--tool", tool.slice(0, 64)], output.output))
       if (result.changed === true && typeof result.output === "string"
           && result.output !== output.output) {
@@ -913,7 +934,7 @@ const entry = {
       // would only be spent to learn nothing.
       if (!payload.session_id || !payload.tool_name || !payload.arguments) return
       try {
-        if (!(await readSeamEnabled())) return
+        if (!seamEnabled()) return
         const answer = parse(await run(["pre-execute"], JSON.stringify(payload)))
         return blockFor(answer, payload.tool_name)
       } catch {
@@ -987,7 +1008,7 @@ const entry = {
               ? event.args
               : undefined
           try {
-            if (!(await readSeamEnabled())) return
+            if (!seamEnabled()) return
             let changed = false
             const content = []
             for (const block of result.content) {

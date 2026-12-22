@@ -370,6 +370,39 @@ def test_environment_and_mode_file_resolve_live_without_a_baked_mode(tmp_path):
         "off mode must leave the full payload untouched")
 
 
+def test_plugin_picks_up_a_mode_file_switch_without_restart(tmp_path):
+    mode_file = tmp_path / "mode"
+    mode_file.write_text("balanced\n", encoding="utf-8")
+    prose = _prose_payload()
+    home = tmp_path / "home"
+    body = (
+        "const fs = await import('node:fs')\n"
+        f"const modeFile = {json.dumps(str(mode_file))}\n"
+        f"const prose = {json.dumps(prose)}\n"
+        "const run = async () => {\n"
+        "  const exec = { name: 'read_file', arguments: { path: 'notes.txt' },"
+        " agent: { session: { id: 'switch' } } }\n"
+        "  const kept = { kind: 'accept', content: [{ type: 'text', text: prose }] }\n"
+        "  const answer = await handlers['tools/post-execute'](\n"
+        "    exec, { content: [{ type: 'text', text: prose }] }, async () => kept)\n"
+        "  return answer.content[0].text\n"
+        "}\n"
+        "const first = await run()\n"
+        "if (first === prose || !first.includes('[sutra:')) throw new Error('first')\n"
+        "fs.writeFileSync(modeFile, 'off\\n')\n"
+        "const second = await run()\n"
+        "if (second !== prose) throw new Error('second')\n"
+        "fs.writeFileSync(modeFile, 'balanced\\n')\n"
+        "const third = await run()\n"
+        "if (third === prose || !third.includes('[sutra:')) throw new Error('third')\n"
+        "say({ ok: true })\n"
+    )
+    finished = _run(tmp_path, home, body, mode=None,
+                    env_extra={"SUTRA_MODE_FILE": str(mode_file)})
+    assert finished.returncode == 0, finished.stdout + finished.stderr
+    assert json.loads(finished.stdout.strip().splitlines()[-1]) == {"ok": True}
+
+
 def test_explicit_bundle_mode_wins_over_environment_and_mode_file(tmp_path):
     mode_file = tmp_path / "mode"
     mode_file.write_text("off\n", encoding="utf-8")
