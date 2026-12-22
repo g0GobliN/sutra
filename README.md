@@ -348,7 +348,8 @@ sutra mode off --clear     # clear the saved mode selection
 | Client | Integration | Behaviour |
 |---|---|---|
 | Hermes Agent | Native `tool_execution` and `llm_request` middleware | Automatic result processing plus full-request hybrid layers; enable the `sutra` toolset for recovery |
-| OpenCode | `tool.execute.after` plugin + MCP recovery; `experimental.chat.messages.transform` request stage | Automatic replacement of supported string results; request stage shortens older results; opt-in `SUTRA_OPENCODE_SPOKEN_TEXT=1` adds writable system/developer/assistant spoken text. Top-level system prompt and tool catalog are outside that hook — use the proxy for those layers |
+| OpenCode | `tool.execute.after` (V1) / `execute.after` (V2) plugin + `sutra_restore` + MCP recovery; `context` / `experimental.chat.messages.transform` request stage | Automatic replacement of supported string results; request stage shortens older results; opt-in `SUTRA_OPENCODE_SPOKEN_TEXT=1` adds writable system/developer/assistant spoken text. Top-level system prompt and tool catalog are outside that hook — use the proxy for those layers |
+| OpenChamber | Same OpenCode plugin loaded by OpenChamber's bundled OpenCode v2 server; direct `sutra_restore` | `sutra install --client openchamber` (or `--client opencode`) writes the shared OpenCode config tree; live-tested on OpenChamber 2.11.1 / OpenCode 2.6.6 |
 | HTTP proxy | `sutra proxy` loopback boundary | Full-request hybrid layers on `/v1/messages` and `/chat/completions`; preserves credentials, paths and responses, and forwards the original bytes on any failure or non-shrinking candidate |
 | CLI | `sutra optimize-request` (full request JSON on stdin) and `sutra shorten-results` | Full-request optimization with a JSON report for custom pipelines, plus the request-stage batch command |
 | Claude Code | `PostToolUse` hook + MCP recovery | Automatic result replacement when installed; hook and MCP server must share a store. Tool-result stage only; route through the proxy for request-wide layers |
@@ -360,7 +361,7 @@ sutra mode off --clear     # clear the saved mode selection
 
 </div>
 
-<p>The exact mechanisms, tested versions, installation details and host-specific limitations are maintained in the <a href="docs/integrations.md">integration matrix</a>. To install one client only, use <code>sutra install --client hermes|claude|opencode|openclaw|codex|dsh</code>.</p>
+<p>The exact mechanisms, tested versions, installation details and host-specific limitations are maintained in the <a href="docs/integrations.md">integration matrix</a>. To install one client only, use <code>sutra install --client hermes|claude|opencode|openchamber|openclaw|codex|dsh</code>.</p>
 
 ## Configuration
 

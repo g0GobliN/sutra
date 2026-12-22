@@ -268,8 +268,8 @@ one immutable baseline rather than treating each surface independently.
 
 #### OpenCode:
 - **Mechanism**: Generated plugin using `tool.execute.after`, `experimental.chat.messages.transform` for the mode-enabled request stage, and a `sutra_restore` tool; the compatible native binding answers the balanced default first, then the plugin falls back to `sutra compress`
-- **Configuration**: `sutra install --client opencode`
-- **Verification**: OpenCode 1.19.5/1.19.6 scripted-provider host runs with a real Bash tool; real-model tool loop recorded; request-stage hook plugin-contract tested
+- **Configuration**: `sutra install --client opencode` (or `--client openchamber` for OpenChamber)
+- **Verification**: OpenCode 1.19.5/1.19.6 scripted-provider host runs with a real Bash tool; real-model tool loop recorded; OpenChamber 2.11.1 bundled OpenCode 2.6.6 host run (tool stage and V2 request stage) with exact restore; V1 request-stage hook plugin-contract tested
 
 #### Codex CLI:
 - **Mechanism**: Trusted `PostToolUse` feedback hook (`continue: false`) + MCP recovery

@@ -880,6 +880,9 @@ const SutraPluginDefinition = {
             name: "sutra_restore",
             description: RESTORE_DESCRIPTION,
             input: RESTORE_SCHEMA,
+            // V2 defaults a tool without explicit options to Code Mode only;
+            // keep the recovery tool directly callable like the built-ins.
+            options: { codemode: false },
             execute: async (args, context) => ({
               content: await restoreExecute(args, context),
             }),

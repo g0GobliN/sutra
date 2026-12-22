@@ -59,15 +59,15 @@ MANUAL_CLIENTS = ("cursor", "windsurf")
 USAGE = """sutra {version}
 
 usage:
-  sutra install [--client hermes|claude|opencode|openclaw|codex|dsh]... [--all] [--config PATH] [--dry-run] [--json]
-  sutra uninstall [--client hermes|claude|opencode|openclaw|codex|dsh]... [--all] [--config PATH] [--dry-run] [--json]
+  sutra install [--client hermes|claude|opencode|openchamber|openclaw|codex|dsh]... [--all] [--config PATH] [--dry-run] [--json]
+  sutra uninstall [--client hermes|claude|opencode|openchamber|openclaw|codex|dsh]... [--all] [--config PATH] [--dry-run] [--json]
   sutra detect [--client NAME]... [--json]   (read-only client discovery)
   sutra status [--json]
-  sutra setup [--client hermes|claude|opencode|openclaw|codex|dsh]... [--all] [--yes] [--config PATH] [--mode off|balanced|aggressive|beast] [--dry-run] [--json]
+  sutra setup [--client hermes|claude|opencode|openchamber|openclaw|codex|dsh]... [--all] [--yes] [--config PATH] [--mode off|balanced|aggressive|beast] [--dry-run] [--json]
         (guided install: detect supported hosts, install each adapter, verify
          with `sutra doctor`, and persist the chosen optimization mode; never
          interactive when stdin is not a TTY)
-  sutra doctor [--client hermes|claude|opencode|openclaw|codex|dsh]... [--json]  (prove integrations)
+  sutra doctor [--client hermes|claude|opencode|openchamber|openclaw|codex|dsh]... [--json]  (prove integrations)
   sutra compress [--tool NAME] [--file PATH]   (stdin otherwise)
   sutra restore --id ID [--session-id ID] [--unscoped] [--mode bytes|lines|search|full] ...
   sutra config show [--json]   (the resolved configuration, paths redacted)
@@ -306,8 +306,8 @@ def _apply(action: str, args) -> int:
     clients = _selected(args)
     if not clients:
         message = ("no supported client detected; name one with --client "
-                   "(hermes, claude, opencode, openclaw, codex, dsh); cursor and "
-                   "windsurf are MCP-only and configured by hand")
+                   "(hermes, claude, opencode, openchamber, openclaw, codex, dsh); "
+                   "cursor and windsurf are MCP-only and configured by hand")
         json_mode = getattr(args, "json", False) or _json_env()
         if json_mode:
             emit_json(status="fail", message=message,
@@ -497,13 +497,13 @@ def _install_summary(clients: list[str], results: dict[str, int], dry_run: bool,
                 labels.append("hermes=installed, not enabled")
             else:
                 labels.append("hermes=not configured")
-        elif client == "opencode":
+        elif client in ("opencode", "openchamber"):
             if row.get("plugin") == "installed" and row.get("mcp") == "configured":
-                labels.append("opencode=configured")
+                labels.append(f"{client}=configured")
             elif row.get("plugin") == "installed":
-                labels.append("opencode=configured, MCP skipped")
+                labels.append(f"{client}=configured, MCP skipped")
             else:
-                labels.append("opencode=not configured")
+                labels.append(f"{client}=not configured")
         elif client == "openclaw":
             if row.get("plugin") == "installed":
                 labels.append("openclaw=configured")
@@ -553,7 +553,7 @@ def _rows(config_path: str | None = None) -> list[dict]:
     from . import opencode
     opencode_path = installer.opencode_config(config_path)
     installed_plugin = opencode.configured(config_path)
-    rows.append({
+    opencode_row = {
         "client": "opencode",
         "binary": shutil.which("opencode"),
         "config": str(opencode_path),
@@ -561,6 +561,13 @@ def _rows(config_path: str | None = None) -> list[dict]:
         "plugin": "installed" if installed_plugin else "not installed",
         "automatic": installed_plugin,
         "home": str(opencode.default_home()),
+    }
+    rows.append(opencode_row)
+    rows.append({
+        **opencode_row,
+        "client": "openchamber",
+        "binary": shutil.which("openchamber"),
+        "evidence": getattr(opencode, "openchamber_evidence", lambda: None)(),
     })
     try:
         from . import openclaw
@@ -668,8 +675,8 @@ def _status(as_json: bool = False) -> int:
                   f"copy={row.get('copy')} "
                   f"attached={'yes' if row.get('attached') else 'no'} "
                   f"preset={row.get('preset')}")
-        elif row["client"] == "opencode":
-            print(f"opencode: binary={'yes' if row.get('binary') else 'no'} "
+        elif row["client"] in ("opencode", "openchamber"):
+            print(f"{row['client']}: binary={'yes' if row.get('binary') else 'no'} "
                   f"plugin={row.get('plugin')} mcp={row.get('mcp')} "
                   f"automatic={'yes' if row.get('automatic') else 'no'} "
                   f"config={row.get('config')}")
@@ -760,7 +767,8 @@ def _doctor(as_json: bool = False, clients: list[str] | None = None,
 
     from . import claude_code, codex, dsh, hermes, opencode, openclaw
 
-    selected = clients or ["claude", "opencode", "hermes", "codex", "openclaw", "dsh"]
+    selected = clients or ["claude", "opencode", "openchamber", "hermes",
+                           "codex", "openclaw", "dsh"]
     reports = []
     for client in selected:
         try:
@@ -774,6 +782,13 @@ def _doctor(as_json: bool = False, clients: list[str] | None = None,
                 reports.append(opencode.doctor() if (
                     shutil.which("opencode") or opencode.plugin_path().exists())
                     else _not_installed(client))
+            elif client == "openchamber":
+                evidence = getattr(opencode, "openchamber_evidence", lambda: None)()
+                report = opencode.doctor(client="openchamber") if (
+                    evidence or opencode.plugin_path().exists()) \
+                    else _not_installed(client)
+                report["client"] = "openchamber"
+                reports.append(report)
             elif client == "hermes":
                 reports.append(hermes.doctor() if (
                     hermes.binary() or hermes.plugin_dir().exists()
@@ -833,7 +848,7 @@ def _doctor(as_json: bool = False, clients: list[str] | None = None,
             continue
         if client == "claude":
             formatter = claude_code.format_doctor
-        elif client == "opencode":
+        elif client in ("opencode", "openchamber"):
             formatter = opencode.format_doctor
         elif client == "hermes":
             formatter = hermes.format_doctor
@@ -929,8 +944,8 @@ def _setup(argv: list[str]) -> int:
 
     if not selected:
         message = ("no supported client detected; name one with --client "
-                   "(hermes, claude, opencode, openclaw, codex, dsh); cursor and "
-                   "windsurf are MCP-only and configured by hand")
+                   "(hermes, claude, opencode, openchamber, openclaw, codex, dsh); "
+                   "cursor and windsurf are MCP-only and configured by hand")
         if json_mode:
             emit_json(status="fail", message=message,
                       error={"category": "no-clients", "message": message})
