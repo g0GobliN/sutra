@@ -442,3 +442,203 @@ def test_failed_plugin_add_keeps_an_unchanged_existing_bundle(tmp_path, fake_cli
              for path in (home / "sutra-host").iterdir()}
     assert after == before
     assert "dsh plugin add failed" in capsys.readouterr().err
+
+
+def _copy_bundle(home):
+    target = home / "sutra-host"
+    target.mkdir(parents=True, exist_ok=True)
+    for filename in dsh.BUNDLE_FILES:
+        (target / filename).write_text("placeholder\n", encoding="utf-8")
+    return target
+
+
+def _headless_profile(home, name="sutra-qa"):
+    profile = home / "profiles" / name
+    profile.mkdir(parents=True, exist_ok=True)
+    (profile / "package.json").write_text(json.dumps({
+        "name": f"dsh-profile-{name}",
+        "private": True,
+        "dependencies": {dsh.BUNDLE_NAME: f"link:{home / 'sutra-host'}"},
+        "dsh": {"profile": {"bundles": [
+            "@deepseek-ai/dsh-base",
+            "@deepseek-ai/dsh-headless",
+            dsh.BUNDLE_NAME,
+        ]}},
+    }, indent=2) + "\n", encoding="utf-8")
+    (profile / "cordis.patch.yml").write_text(
+        "# QA profile patch layer\n- id: llm-pi-ai\n  config: {}\n",
+        encoding="utf-8")
+    return profile
+
+
+def _save_stats(home, saved_bytes=43719):
+    log = home / "sutra" / "stats.jsonl"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text(
+        json.dumps({"at": "2026-11-23T09:40:00+0900", "saved_bytes": saved_bytes}) + "\n",
+        encoding="utf-8")
+
+
+def test_home_honors_dsh_home_tilde_trailing_slash_and_fallback(
+        tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("DSH_HOME", str(tmp_path / "custom") + "/")
+    assert dsh.home() == tmp_path / "custom"
+    assert dsh.bundle_dir() == tmp_path / "custom" / "sutra-host"
+
+    monkeypatch.setenv("DSH_HOME", "~/alt-dsh/")
+    assert dsh.home() == tmp_path / "home" / "alt-dsh"
+
+    monkeypatch.setenv("DSH_HOME", "")
+    assert dsh.home() == tmp_path / "home" / ".dsh"
+    monkeypatch.delenv("DSH_HOME", raising=False)
+    assert dsh.home() == tmp_path / "home" / ".dsh"
+
+
+def test_last_saves_reads_stats_from_dsh_home(tmp_path, monkeypatch):
+    monkeypatch.setenv("DSH_HOME", str(tmp_path / "custom-dsh"))
+    _save_stats(tmp_path / "custom-dsh", 1234)
+    saves = dsh.last_saves()
+    assert saves["rewrites"] == 1
+    assert saves["saved_bytes"] == 1234
+
+
+def test_profile_presets_distinguishes_headless_preset_and_web_profiles(tmp_path):
+    home = tmp_path / "dsh"
+    _headless_profile(home, "sutra-qa")
+    assert dsh.profile_presets("sutra-qa", home) == "none"
+
+    web = home / "profiles" / "web"
+    web.mkdir(parents=True)
+    (web / "package.json").write_text(json.dumps({
+        "dsh": {"profile": {"bundles": [
+            "@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"]}}
+    }), encoding="utf-8")
+    (web / "cordis.patch.yml").write_text("[]\n", encoding="utf-8")
+    assert dsh.profile_presets("web", home) == "declared"
+
+    preset = home / "profiles" / "desktop"
+    preset.mkdir(parents=True)
+    (preset / "cordis.patch.yml").write_text(
+        "- id: preset-custom\n  plugins: []\n", encoding="utf-8")
+    assert dsh.profile_presets("desktop", home) == "declared"
+
+    assert dsh.profile_presets("absent", home) == "unknown"
+
+
+def test_doctor_accepts_a_headless_profile_with_saved_stats(tmp_path, monkeypatch):
+    home = tmp_path / "dsh"
+    _copy_bundle(home)
+    _headless_profile(home)
+    _save_stats(home)
+    monkeypatch.setattr(dsh, "binary", lambda: "/usr/bin/dsh")
+
+    report = dsh.doctor(home_dir=home, name="sutra-qa")
+    assert report["preset"] == "profile-level"
+    assert report["presets"] == "none"
+    assert report["stage"] == "saved"
+    assert report["status"] == "pass"
+    assert report["problems"] == []
+    line = dsh.format_doctor(report)
+    assert "preset=profile-level" in line
+    assert "stage=saved" in line
+
+    (home / "sutra" / "stats.jsonl").write_text("", encoding="utf-8")
+    idle = dsh.doctor(home_dir=home, name="sutra-qa")
+    assert idle["preset"] == "profile-level"
+    assert idle["status"] == "partial"
+    assert any("no tool result has been trimmed" in problem
+               for problem in idle["problems"])
+    assert not any("no agent preset composes" in problem
+                   for problem in idle["problems"])
+
+
+def test_doctor_still_requires_a_preset_entry_for_preset_profiles(
+        tmp_path, monkeypatch):
+    home = tmp_path / "dsh"
+    _copy_bundle(home)
+    patch = _profile_with_preset(tmp_path)
+    manifest = home / "profiles" / "desktop" / "package.json"
+    manifest.write_text(json.dumps({
+        "dependencies": {dsh.BUNDLE_NAME: f"link:{home / 'sutra-host'}"},
+        "dsh": {"profile": {"bundles": [
+            "@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", dsh.BUNDLE_NAME]}},
+    }), encoding="utf-8")
+    _save_stats(home)
+    monkeypatch.setattr(dsh, "binary", lambda: "/usr/bin/dsh")
+
+    missing = dsh.doctor(home_dir=home, name="desktop")
+    assert missing["preset"] == "missing"
+    assert missing["status"] == "partial"
+    assert any("no agent preset composes dsh-sutra-host" in problem
+               for problem in missing["problems"])
+    assert "preset=missing" in dsh.format_doctor(missing)
+
+    assert dsh.wire_preset(sys.executable, "/opt/lib", name="desktop",
+                           home_dir=home) == "wired"
+    wired = dsh.doctor(home_dir=home, name="desktop")
+    assert wired["preset"] == "wired"
+    assert wired["status"] == "pass"
+    assert patch.read_text(encoding="utf-8").count(f"- id: {dsh.BUNDLE_NAME}") == 1
+
+
+def test_install_accepts_headless_profile_level_wiring_without_preset_warning(
+        tmp_path, fake_cli, capsys):
+    home = tmp_path / "dsh"
+    cli, _ = fake_cli
+    _headless_profile(home)
+    patch = home / "profiles" / "sutra-qa" / "cordis.patch.yml"
+    before = patch.read_text(encoding="utf-8")
+
+    assert dsh.install(python=sys.executable, home_dir=home,
+                       name="sutra-qa", cli=cli) == 0
+
+    captured = capsys.readouterr()
+    output = captured.out + captured.err
+    assert "attached at profile level" in output
+    assert "add the bundle to a preset by hand" not in output
+    assert "the profile declares no agent preset;" not in output
+    assert patch.read_text(encoding="utf-8") == before
+
+
+def test_install_warns_when_a_preset_profile_has_no_editable_preset(
+        tmp_path, fake_cli, capsys):
+    home = tmp_path / "dsh"
+    cli, _ = fake_cli
+    profile = home / "profiles" / "web"
+    profile.mkdir(parents=True)
+    (profile / "package.json").write_text(json.dumps({
+        "dsh": {"profile": {"bundles": [
+            "@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"]}}
+    }), encoding="utf-8")
+    (profile / "cordis.patch.yml").write_text("[]\n", encoding="utf-8")
+
+    assert dsh.install(python=sys.executable, home_dir=home,
+                       name="web", cli=cli) == 0
+
+    captured = capsys.readouterr()
+    output = captured.out + captured.err
+    assert "declares agent presets" in output
+    assert "add the bundle to a preset by hand" in output
+
+
+def test_profile_level_preset_counts_as_configured_and_summary(tmp_path, monkeypatch,
+                                                               capsys):
+    from conftest import plugin_module
+    cli = plugin_module("cli")
+    assert cli._row_configured({
+        "client": "dsh", "status": "partial", "attached": True,
+        "preset": "profile-level",
+    }) is True
+    assert cli._row_configured({
+        "client": "dsh", "status": "partial", "attached": True,
+        "preset": "missing",
+    }) is False
+    monkeypatch.setattr(cli, "_rows", lambda *_a, **_k: [{
+        "client": "dsh", "status": "partial", "files": list(dsh.BUNDLE_FILES),
+        "attached": True, "preset": "profile-level",
+    }])
+    cli._install_summary(["dsh"], {"dsh": 0}, False)
+    output = capsys.readouterr().out
+    assert "dsh=installed, restart needed" in output
+    assert "preset not wired" not in output

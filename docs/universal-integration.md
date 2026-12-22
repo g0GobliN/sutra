@@ -150,11 +150,14 @@ what can be compressed and restored. Official references:
 DeepSeek Harness has no third-party settings file; a host capability arrives as
 a bundle package carrying a `dsh.bundle.patch`. `sutra install --client dsh`
 copies the bundle to `$DSH_HOME/sutra-host`, fills in the interpreter and
-module path, runs `dsh plugin --profile <profile> add <bundle>`, and places the
-bundle inside the profile's agent preset. The preset step matters because the
-harness scopes `tools/post-execute` to the calling agent's scope chain; a copy
-attached only at profile level loads and reports healthy but never sees a
-model tool call (`dsh.py`, `docs/integrations.md`).
+module path, runs `dsh plugin --profile <profile> add <bundle>`, and composes
+the bundle inside a preset when the profile declares agent presets. The preset
+step matters there because the harness scopes `tools/post-execute` to the
+calling agent's scope chain; headless and preset-free profiles declare no
+presets, so the profile-level bundle is active and trims real headless tool
+calls. `sutra doctor --client dsh` reports `preset=wired`, `preset=missing` or
+`preset=profile-level` accordingly, and reads store/stats from
+`$DSH_HOME/sutra` (`dsh.py`, `docs/integrations.md`).
 
 The bundle (`dsh_host_index.js`) wires the stages the harness exposes:
 
@@ -216,8 +219,10 @@ integrated merely because its config file exists:
 - Codex is automatic only after the `PostToolUse` hook is installed and Codex
   has recorded the one-time `/hooks` trust review; before that it is MCP-only;
 - DeepSeek Harness is automatic only after the bundle is copied, attached to
-  the profile and composed inside the profile's agent preset, and the harness
-  has been restarted.
+  the profile and wired where that profile composes agents (inside an agent
+  preset, or at profile level for headless/preset-free profiles), and the
+  harness has been restarted; `sutra doctor --client dsh` passes with
+  `stage=saved` once a tool result has been trimmed.
 
 ## Restart and uninstall behavior
 

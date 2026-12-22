@@ -515,7 +515,7 @@ def _install_summary(clients: list[str], results: dict[str, int], dry_run: bool,
             if row.get("status") == "pass":
                 labels.append("dsh=configured")
             elif row.get("files"):
-                if row.get("preset") == "wired":
+                if row.get("preset") in ("wired", "profile-level"):
                     labels.append("dsh=installed, restart needed")
                 else:
                     labels.append("dsh=installed, preset not wired")
@@ -622,7 +622,8 @@ def _row_configured(row: dict) -> bool:
     """True when a status row shows a client as configured/active."""
     if row.get("client") == "dsh":
         return (row.get("status") == "pass"
-                or bool(row.get("attached") and row.get("preset") == "wired"))
+                or bool(row.get("attached")
+                        and row.get("preset") in ("wired", "profile-level")))
     return (
         row.get("hook") in (True, "installed")
         or row.get("installed") is True

@@ -129,7 +129,7 @@ def _bundle(tmp_path):
 
 
 def _run(tmp_path, home, body, *, python=None, native=False, mode="balanced",
-         env_extra=None):
+         env_extra=None, omit_home=False):
     """Load the bundle under a stub host and run one scenario in it."""
     node = shutil.which("node")
     bundle = _bundle(tmp_path)
@@ -141,6 +141,7 @@ def _run(tmp_path, home, body, *, python=None, native=False, mode="balanced",
     library = _library(tmp_path)
     script = tmp_path / "scenario.mjs"
     mode_line = f"  mode: {json.dumps(mode)},\n" if mode is not None else ""
+    home_line = "" if omit_home else f"  home: {json.dumps(str(home))},\n"
     script.write_text(
         "import { pathToFileURL } from 'node:url'\n"
         "const { apply } = await import(pathToFileURL(process.env.SUTRA_BUNDLE).href)\n"
@@ -156,7 +157,7 @@ def _run(tmp_path, home, body, *, python=None, native=False, mode="balanced",
         "apply(context, {\n"
         f"  python: {json.dumps(python or sys.executable)},\n"
         f"  pythonPath: {json.dumps(str(library))},\n"
-        f"  home: {json.dumps(str(home))},\n"
+        + home_line
         + mode_line +
         f"  native: {json.dumps(native)},\n"
         "  minTextBytes: 8,\n"
@@ -172,13 +173,17 @@ def _run(tmp_path, home, body, *, python=None, native=False, mode="balanced",
         + body,
         encoding="utf-8")
     env = dict(os.environ)
-    for name in ("SUTRA_MODE", "SUTRA_MODE_FILE", "SUTRA_SEARCH"):
+    for name in ("SUTRA_MODE", "SUTRA_MODE_FILE", "SUTRA_SEARCH", "DSH_HOME"):
         env.pop(name, None)
     env.update(PYTHONPATH=str(library),
                SUTRA_BUNDLE=str(bundle / "index.js"),
                SUTRA_STORE_DIR=str(home / "store"))
     if env_extra:
-        env.update(env_extra)
+        for name, value in env_extra.items():
+            if value is None:
+                env.pop(name, None)
+            else:
+                env[name] = value
     return subprocess.run([node, str(script)], capture_output=True, text=True,
                           timeout=180, cwd=str(tmp_path), env=env)
 
@@ -435,3 +440,77 @@ def test_invalid_or_missing_mode_config_falls_back_safely(tmp_path):
     expected = _normalized(baseline["out"])
     assert _normalized(bad_file["out"]) == expected
     assert _normalized(bad_config["out"]) == expected
+
+def _home_scenario_body():
+    return (
+        "say({ registrations: mcpRegistrations })\n"
+    )
+
+
+def test_default_home_follows_dsh_home_and_keeps_store_and_stats_together(
+        tmp_path):
+    """A non-default DSH_HOME must place the store and stats where doctor reads."""
+    real_home = tmp_path / "home"
+    dsh_home = tmp_path / "custom-dsh"
+    payload = _payload()
+    body = (
+        "const exec = { name: 'read_file', arguments: { path: 'rows.jsonl' },"
+        " agent: { session: { id: 's-dsh-home' } } }\n"
+        f"const text = {json.dumps(payload)}\n"
+        "const kept = { kind: 'accept', content: [{ type: 'text', text }] }\n"
+        "const answer = await handlers['tools/post-execute'](\n"
+        "  exec, { content: [{ type: 'text', text }] }, async () => kept)\n"
+        "const rewritten = answer.content[0].text\n"
+        "const match = rewritten.match(/id=(su_[0-9a-f]{32})/)\n"
+        "say({ registrations: mcpRegistrations, id: match ? match[1] : '' })\n"
+    )
+    finished = _run(tmp_path, tmp_path / "unused-home", body, omit_home=True,
+                    env_extra={"HOME": str(real_home),
+                               "DSH_HOME": str(dsh_home)})
+    assert finished.returncode == 0, finished.stdout + finished.stderr
+    report = json.loads(finished.stdout.strip().splitlines()[-1])
+    assert report["id"]
+
+    expected_home = dsh_home / "sutra"
+    assert (expected_home / "store" / f"{report['id']}.txt").is_file()
+    assert (expected_home / "stats.jsonl").is_file()
+    assert not (real_home / ".dsh" / "sutra").exists()
+    registration = report["registrations"][0]["options"]
+    assert registration["env"]["SUTRA_STORE_DIR"] == str(expected_home / "store")
+    assert registration["env"]["SUTRA_STATS_FILE"] == str(expected_home / "stats.jsonl")
+    keeper = store_from_home(expected_home)
+    found = keeper.get(report["id"])
+    assert found.status == "ok" and found.entry is not None
+    assert keeper.read_bytes(found.entry).decode("utf-8") == payload
+
+
+@pytest.mark.parametrize("dsh_home,expected", [
+    ("~/custom-dsh/", "custom-dsh"),
+    ("", ".dsh"),
+    (None, ".dsh"),
+])
+def test_default_home_expands_tilde_trailing_slash_and_falls_back(
+        tmp_path, dsh_home, expected):
+    home = tmp_path / "home"
+    finished = _run(tmp_path, tmp_path / "unused-home", _home_scenario_body(),
+                    omit_home=True,
+                    env_extra={"HOME": str(home), "DSH_HOME": dsh_home})
+    assert finished.returncode == 0, finished.stdout + finished.stderr
+    report = json.loads(finished.stdout.strip().splitlines()[-1])
+    base = home / expected / "sutra"
+    env = report["registrations"][0]["options"]["env"]
+    assert env["SUTRA_STORE_DIR"] == str(base / "store")
+    assert env["SUTRA_STATS_FILE"] == str(base / "stats.jsonl")
+
+
+def test_explicit_bundle_home_wins_over_dsh_home(tmp_path):
+    explicit = tmp_path / "explicit"
+    finished = _run(tmp_path, explicit, _home_scenario_body(),
+                    env_extra={"HOME": str(tmp_path / "home"),
+                               "DSH_HOME": str(tmp_path / "other-dsh")})
+    assert finished.returncode == 0, finished.stdout + finished.stderr
+    report = json.loads(finished.stdout.strip().splitlines()[-1])
+    env = report["registrations"][0]["options"]["env"]
+    assert env["SUTRA_STORE_DIR"] == str(explicit / "store")
+    assert env["SUTRA_STATS_FILE"] == str(explicit / "stats.jsonl")
+
