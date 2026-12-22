@@ -55,7 +55,9 @@ untouched.
 The four modes `off`, `balanced` (default), `aggressive` and `beast` replace
 the old `SUTRA_SEARCH` effort switch. `SUTRA_MODE`, then the mode file
 (`~/.sutra/mode`, written by `sutra mode <name>`), then legacy `SUTRA_SEARCH`,
-then `balanced` are consulted in that order.
+then `balanced` are consulted in that order. `SUTRA_MODE=off` or a persisted
+off mode is a full disable identical to `SUTRA_ENABLED=0`; only the legacy
+`SUTRA_SEARCH=off` value means "no search" while keeping base compression.
 
 - Adopt a mode explicitly with `sutra mode balanced` (or `SUTRA_MODE=...`).
 - `SUTRA_SEARCH` and `SUTRA_LANGUAGE` remain honored when `SUTRA_MODE` is unset;
@@ -128,9 +130,12 @@ A/B protocol scorers without model calls.
 
 ## Emergency disable
 
-- Disable all optimization without uninstalling: `SUTRA_ENABLED=0` (compression
-  and retention stop) or `SUTRA_MODE=off` (base compression and recovery remain,
-  request stage and policy guidance stop).
+- Disable SUTRA completely without uninstalling: `SUTRA_ENABLED=0` or
+  `SUTRA_MODE=off` (both stop compression, markers, store writes, stats and
+  request edits; `sutra restore`, `sutra stats`, `sutra doctor`, `sutra mode`
+  and setup keep working, and previously stored entries still restore). An
+  explicit legacy `SUTRA_SEARCH=off` only disables the search layer and keeps
+  base compression and recovery.
 - Disable only request trimming in an active mode: `SUTRA_PROMPT=0`.
 - Disable exact-duplicate reuse: `SUTRA_REUSE=0`.
 - Turn the mode off: `sutra mode off` (or `sutra mode off --clear` to remove the

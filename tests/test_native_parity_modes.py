@@ -48,7 +48,7 @@ DECLINES = {
 # Filler prose where the wording/search layer demonstrably changes output:
 # wording compresses "In order to" / "it is important to note that", and
 # search strips filler. Python's balanced/search-off compresses this far below
-# max_bytes, while off/search-off keeps it. Repeated 300x so the payload
+# max_bytes, while the engine-level off profile used here keeps it. Repeated 300x so the payload
 # exceeds the 24,576 byte budget and the elision path fires.
 FILLER = (
     "In order to do the thing, it is important to note that this is due to the fact that "

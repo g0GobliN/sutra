@@ -7,13 +7,14 @@ must survive the same exact preservation check before it can replace a byte.
 
 `balanced` is the installed default: an installation that sets nothing gets
 formatting, wording, safe reuse, agent policy guidance, mode-enabled request
-trimming and the enhanced parsers. `off` is the explicit opt-out that keeps the
-base compression and recovery path without running an optimization plan, leaves
-the agent prompt byte-identical (no policy section) and disables the request
-stage and enhanced parsers. Existing
+trimming and the enhanced parsers. `off` is the explicit full disable, identical
+to `SUTRA_ENABLED=0`: no compression, no marker, no store write, no stats
+record and no request edit, plus an empty policy section that leaves the prompt
+byte-identical; restore, stats, doctor, mode and setup keep working. Existing
 installations remain compatible: the legacy `SUTRA_SEARCH` and `SUTRA_LANGUAGE`
-variables are still honored when `SUTRA_MODE` is unset, and public APIs,
-markers and adapters are unchanged.
+variables are still honored when `SUTRA_MODE` is unset, and an explicit legacy
+`SUTRA_SEARCH=off` still only means "no search" and keeps base compression.
+Public APIs, markers and adapters are unchanged.
 
 ## Set a mode
 
@@ -45,24 +46,24 @@ rejected and nothing is written.
 
 ## What each mode enables
 
-All active modes keep the base compression path: a result larger than
-`SUTRA_MAX_BYTES` is rewritten to a head and tail with a recovery marker, using
-mode-default preview budgets of `6144`/`3072` bytes in `balanced`, `4096`/`2048`
-in `aggressive` and `3072`/`1536` in `beast` (`off` keeps `12288`/`6144`;
-explicit `SUTRA_HEAD_BYTES`/`SUTRA_TAIL_BYTES` override them). That path is
-not an optimization engine and is not disabled by `off`. Test- and log-shaped
-text (not JSON, diffs or tracebacks) uses an adaptive cap lower than the
-configured threshold: `4096` bytes in `balanced` and `2048` bytes in
-`aggressive` and `beast`, so smaller test and log results still get a
-recoverable preview and marker; `off` keeps the configured `SUTRA_MAX_BYTES`
-threshold. The tabular (CSV, TSV, Markdown, SQL-style rows) and structured
-test-report (JUnit XML, pytest JSON, Jest JSON) parsers run in the active modes
-on every host automatically; `off` skips them and keeps the earlier parser set
-byte-for-byte.
+`balanced`, `aggressive` and `beast` keep the base compression path: a result
+larger than `SUTRA_MAX_BYTES` is rewritten to a head and tail with a recovery
+marker, using mode-default preview budgets of `6144`/`3072` bytes in `balanced`,
+`4096`/`2048` in `aggressive` and `3072`/`1536` in `beast` (explicit
+`SUTRA_HEAD_BYTES`/`SUTRA_TAIL_BYTES` override them). `off` performs no
+compression at all, so the `12288`/`6144` values in the mode table are inert.
+Test- and log-shaped text (not JSON, diffs or tracebacks) uses an adaptive cap
+lower than the configured threshold: `4096` bytes in `balanced` and `2048`
+bytes in `aggressive` and `beast`, so smaller test and log results still get a
+recoverable preview and marker. The tabular (CSV, TSV, Markdown, SQL-style
+rows) and structured test-report (JUnit XML, pytest JSON, Jest JSON) parsers
+run in the active modes on every host automatically; `off` skips all
+compression (and legacy `SUTRA_SEARCH=off` keeps the earlier parser set
+byte-for-byte).
 
 | Mode | Optimization plans | Passes | Reuse policy | Approx. search bound | Request stage | Adaptive cap | Agent policy |
 |---|---|---:|---|---:|---|---:|---|
-| `off` | none | 0 | off | none | off | none | off (empty prompt section) |
+| `off` | none (full disable, same as `SUTRA_ENABLED=0`) | 0 | off | none | off | none | off (empty prompt section) |
 | `balanced` | formatting, wording | 2 | `SAFE_TO_REUSE` only | 50 ms nominal | on, 25% savings floor | 4096 B | balanced |
 | `aggressive` | formatting, wording, formatting+wording | 4, pair combinations | `SAFE_TO_REUSE` and `REQUIRES_REVALIDATION` | 150 ms nominal | on, 10% savings floor | 2048 B | aggressive |
 | `beast` | same as aggressive | 8, pair and triple combinations | same as aggressive | 400 ms nominal | on, 0% savings floor | 2048 B | aggressive |
@@ -218,13 +219,16 @@ JSON document invalid in exchange for a few bytes.
 | `aggressive` | `SUTRA_SEARCH_PASSES` passes with pair combinations; wording only when `SUTRA_LANGUAGE=1` |
 
 Setting `SUTRA_MODE` takes precedence over `SUTRA_SEARCH` but does not erase it:
-remove `SUTRA_SEARCH` when you want the mode alone to describe the policy. The
-legacy path keeps its historical compression policies and its opt-in request
-stage with a zero savings floor; explicit, file-selected or default `balanced`
-mode gets the default-on request trimming, mode savings floor and enhanced
-parsers. Mode-gated policy guidance, enhanced parsers, the adaptive result cap
-and default result head/tail preview budgets follow the resolved active mode as
-before; the legacy request stage keeps its historical caps and opt-in default.
+remove `SUTRA_SEARCH` when you want the mode alone to describe the policy. An
+explicit `SUTRA_MODE=off` or persisted `sutra mode off` is the full disable
+described above; only the legacy `SUTRA_SEARCH=off` value is the search-only
+opt-out. The legacy path keeps its historical compression policies and its
+opt-in request stage with a zero savings floor; explicit, file-selected or
+default `balanced` mode gets the default-on request trimming, mode savings floor
+and enhanced parsers. Mode-gated policy guidance, enhanced parsers, the adaptive
+result cap and default result head/tail preview budgets follow the resolved
+active mode as before; the legacy request stage keeps its historical caps and
+opt-in default.
 
 `SUTRA_LANGUAGE=1` no longer gates wording in `balanced`, `aggressive` or
 `beast`; those modes enable it as part of their policy. It still gates wording
@@ -233,9 +237,10 @@ in the legacy `balanced` and `aggressive` paths.
 ## Reuse in `off`
 
 Exact-duplicate reuse is disabled when `off` is selected explicitly through
-`SUTRA_MODE` or the mode file. It remains enabled for the legacy
-`SUTRA_SEARCH=off` path, where `off` only means "no search", so an existing
-installation that uses the old variables keeps its previous behavior.
+`SUTRA_MODE` or the mode file, because that is a full disable: no compression
+or reuse runs and existing entries stay restorable. It remains enabled for the
+legacy `SUTRA_SEARCH=off` path, where `off` only means "no search", so an
+existing installation that uses the old variables keeps its previous behavior.
 `SUTRA_REUSE=0` disables it in every case.
 
 ## Measured behavior
@@ -249,22 +254,23 @@ column is a tokenizer measurement of the payload, not a billed-usage figure.
 
 Every committed fixture is smaller than the default `SUTRA_MAX_BYTES`, so none
 exercises head/tail elision on its own, while the generated large payloads are
-dominated by it. That base elision runs in every mode, `off` included — `off`
-disables the optimization engines and the search, not the plugin's own
-recoverable content omission — so the `off` column is not a raw-passthrough
-baseline.
+dominated by it. `off` is a full disable (identical to `SUTRA_ENABLED=0`), so
+the `off` column is a true raw-passthrough baseline: every input is returned
+byte-for-byte with no marker, store write, stats record or request edit.
 
-The recorded run over the eleven workloads (830,619 input bytes, this host)
-measured 570,668 bytes in `off` and 569,834 in each active mode. The 834-byte
-difference is the wording pass: 22.07% on `verbose-instructions`, 4.53% on
-`compiler-errors`, 1.79% on `repeated-test-output`, 21.23% on `synthetic-prose`
-and 3.41% on `synthetic-log`. `aggressive` and `beast` returned the same bytes
-as `balanced` on this corpus because none of these fixtures has a second
-applicable transformation for the extra combinations to find. That is a
-statement about the corpus, not a guarantee that deeper search never helps: the
-modes differ in plans evaluated and passes run, and the recorded trace shows it.
-Elapsed medians depend on the host and load and are reported without treating
-them as a mode ranking.
+The recorded run over the eleven workloads (830,619 input bytes, 236,175 tokens
+on this host) measured 830,619 bytes in `off` and 569,834 in each active mode.
+The 260,785-byte difference is the base head/tail/JSON elision on the large
+generated payloads plus the wording pass on prose: `synthetic-prose` 98.91%,
+`synthetic-log` 90.02%, `synthetic-json` 89.90%, `verbose-instructions` 22.07%,
+`compiler-errors` 4.53% and `repeated-test-output` 1.79% smaller than `off`.
+`aggressive` and `beast` returned the same bytes as `balanced` on this corpus
+because none of these fixtures has a second applicable transformation for the
+extra combinations to find. That is a statement about the corpus, not a
+guarantee that deeper search never helps: the modes differ in plans evaluated
+and passes run, and the recorded trace shows it. Elapsed medians depend on the
+host, load and whether native extensions are built, and are reported without
+treating them as a mode ranking.
 
 The same run counts tokens as well as bytes, with the `o200k_base` tokenizer
 applied to the text the model would read. Bytes and tokens are reported
@@ -272,9 +278,9 @@ separately because they are different measurements and do not move together:
 
 | Mode | Bytes out | Byte cut | Tokens out | Token cut | Summed median |
 |---|---:|---:|---:|---:|---:|
-| off | 570,668 | 31.30% | 157,879 | 33.15% | 0.17 s |
-| balanced | 569,834 | 31.40% | 157,778 | 33.19% | 0.21 s |
-| aggressive | 569,834 | 31.40% | 157,778 | 33.19% | 0.24 s |
+| off | 830,619 | 0.00% | 236,175 | 0.00% | 0.21 s |
+| balanced | 569,834 | 31.40% | 157,778 | 33.19% | 0.26 s |
+| aggressive | 569,834 | 31.40% | 157,778 | 33.19% | 0.26 s |
 | beast | 569,834 | 31.40% | 157,778 | 33.19% | 0.24 s |
 
 Two things follow from that table and neither is a rounding artefact. The token
@@ -282,8 +288,8 @@ cut is not the byte cut: `verbose-instructions` loses 22.07% of its bytes and
 24.17% of its tokens, while `synthetic-log` loses 90.02% of its bytes and
 89.48% of its tokens, because a saved byte is not a fixed fraction of a token.
 All three active modes returned the same token count on this corpus because the
-wording pass is the only transformation triggered; the timing spread is host
-noise, so no mode ranking should be read into it.
+same base elision and wording pass are the only transformations triggered; the
+timing spread is host noise, so no mode ranking should be read into it.
 
 `bench/modes.json` is the raw record: it names the commit and host it measured.
 Re-running `python3 bench/modes.py` regenerates it for the current checkout,

@@ -39,56 +39,56 @@
       "id": "mode-off",
       "name": "mode off",
       "group": "Modes",
-      "what_full": "No optimization engine runs; base head/tail compression with recovery still works; exact-duplicate reuse off (explicit opt-out).",
+      "what_full": "Full disable identical to SUTRA_ENABLED=0: no compression, marker, store write, stats record or request edit; restore, stats, doctor, mode and setup keep working and previous entries still restore. Legacy SUTRA_SEARCH=off keeps base compression and skips only search.",
       "surfaces": {
         "engine": {
           "status": "full",
-          "evidence": "mode_policy.py:262 MODE_POLICIES[\"off\"].passes=0; engine.py:1650 compress -> _compress_impl:1345 skips the search when policy.passes<=0; config.py:564 resolve honors SUTRA_MODE=off",
-          "note": "off is an explicit mode source; legacy SUTRA_SEARCH=off also resolves to off (config.py:_resolve_mode)"
+          "evidence": "config.py:resolve sets enabled=False when SUTRA_MODE=off or the persisted mode file is off; engine.py:compress returns the input with rule disabled and core.process_text/process_result take the disabled path before reuse, store or stats",
+          "note": "config.py:_resolve_mode keeps legacy SUTRA_SEARCH=off as mode off/source legacy with enabled true"
         },
         "cli": {
           "status": "full",
-          "evidence": "scripts/sutra-cli.py:90 cmd_compress -> sutra.core.process_text which resolves mode per call (config.py:564); off skips the search layer",
+          "evidence": "scripts/sutra-cli.py:90 cmd_compress -> sutra.core.process_text which resolves mode per call; off returns {changed:false, output:input, marker:false, id:null}; process-result/shorten-results/optimize-request/pre-execute are gated the same way",
           "note": "CLI has no mode flag of its own; it inherits the resolved config"
         },
         "mcp": {
           "status": "full",
-          "evidence": "scripts/sutra-mcp-server.py:97 sutra_compress -> sutra.core.process_text; mode resolved by the seam (config.py:564)",
+          "evidence": "scripts/sutra-mcp-server.py:97 sutra_compress -> sutra.core.process_text; off returns the input unchanged; sutra_restore keeps reading existing entries",
           "note": "same seam as CLI"
         },
         "hermes": {
           "status": "full",
-          "evidence": "__init__.py:195 tool_execution -> sutra.core.process_result; off mode (passes=0) skips search (mode_policy.py:262)",
+          "evidence": "__init__.py tool_execution -> sutra.core.process_result returns the input object; request_middleware returns None; policy returns an empty section; replay.store_for returns None",
           "note": "SUTRA_MODE read per call via config.resolve()"
         },
         "claude_code": {
           "status": "full",
-          "evidence": "scripts/sutra-claude-code-hook.py:138 -> sutra.core.process_result; off skips search",
+          "evidence": "scripts/sutra-claude-code-hook.py checks sutra.configuration().enabled and returns {}; core.process_result is also disabled",
           "note": "hook inherits resolved mode"
         },
         "openclaw": {
           "status": "partial",
-          "evidence": "openclaw_plugin.js:433 compressOnce tries the compatible native binding first (declines off to Python), then :636 compressArgs runs `sutra compress`, which resolves SUTRA_MODE in the seam; :864 after_tool_call and :914 agentToolResultMiddleware",
-          "note": "same engine answer as every host; the plugin has no mode logic of its own because it delegates to the engine seam"
+          "evidence": "openclaw_plugin.js reads `sutra config --json` once per process and skips the native binding, pre-execute, after_tool_call, agentToolResultMiddleware, tool_result_persist and message_sending when enabled is false; restore still runs",
+          "note": "same engine answer as every host; the plugin gates its stages on the resolved config"
         },
         "opencode": {
           "status": "partial",
-          "evidence": "opencode_plugin.js:400 compressOnce tries the compatible native binding first (declines off to Python), then `sutra compress` runs; :859 tool.execute.after; seam resolves mode",
-          "note": "same engine answer as every host; the plugin has no mode logic of its own"
+          "evidence": "opencode_plugin.js reads `sutra config --json` once per process and skips tool.execute.after and messages.transform/`sutra shorten-results` when enabled is false; restore still runs",
+          "note": "same engine answer as every host; the plugin gates its stages on the resolved config"
         },
         "codex": {
           "status": "full",
-          "evidence": "scripts/sutra-codex-hook.py:97 -> sutra.core.process_text; off skips search",
+          "evidence": "scripts/sutra-codex-hook.py checks sutra.configuration().enabled and returns {}; core.process_text is also disabled",
           "note": "hook inherits resolved mode"
         },
         "dsh": {
           "status": "partial",
-          "evidence": "post-execute runs `python -m sutra process-result` (dsh_host_index.js:435-485); off mode resolves to passes=0 and the seam keeps the original, so the host receives the engine's off-mode answer (engine.py:1650 compress -> _compress_impl:1345 skips search when passes=0)",
-          "note": "delegates to the CLI seam (dsh_host_index.js:435-485 `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
+          "evidence": "post-execute and pre-execute read `config --json` once per process and skip the native binding and Python seams when enabled is false; the Python seam itself also returns the input unchanged",
+          "note": "delegates to the CLI seam (dsh_host_index.js `python -m sutra process-result`), so the host receives the engine's answer; the surface does not implement it in process"
         },
         "napi": {
           "status": "partial",
-          "evidence": "rust/sutra-node/src/lib.rs:77 process_result takes mode, policy_mode, search_mode, search_passes, search_budget_ms, search_overhead, json_items, reuse, max_tokens and quota settings; pipeline.rs configuration_is_reproducible accepts only the balanced default and declines any other mode or a max_tokens budget",
+          "evidence": "rust/sutra-node/src/lib.rs:77 process_result takes mode, policy_mode, search_mode, search_passes, search_budget_ms, search_overhead, json_items, reuse, max_tokens and quota settings; pipeline.rs configuration_is_reproducible accepts only the balanced default and declines any other mode or a max_tokens budget; the plugins skip the native path when config enabled is false",
           "note": "answers balanced mode exactly; declines off/aggressive/beast so the Python seam answers instead \u2014 mode behavior is preserved through the fallback"
         }
       }
@@ -798,7 +798,7 @@
         "engine": {
           "status": "full",
           "evidence": "parsers.py PARSER_REGISTRY (30 registered, verified); engine.py _compress_impl calls PARSER_REGISTRY.find(text, mode_active=...) for TEXT payloads and find_json_report(text) before JSON handling; parser.compress",
-          "note": "parser registry frozen after registration; off mode skips the four active-mode-only parsers"
+          "note": "parser registry frozen after registration; off is a full disable and legacy SUTRA_SEARCH=off skips the four active-mode-only parsers"
         },
         "cli": {
           "status": "full",

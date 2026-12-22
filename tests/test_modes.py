@@ -187,9 +187,74 @@ def test_off_never_invokes_an_engine(monkeypatch):
     text = fillers * 60
     cfg = _cfg(monkeypatch, SUTRA_MODE="off")
     out, stats = engine.compress(text, cfg=cfg)
+    assert out == text
+    assert stats.changed is False
+    assert stats.rule == "disabled"
     assert stats.search_applied == ""
-    assert "in order to" in out  # no wording rewrite in off mode
     assert "language" not in stats.search_applied
+
+
+@pytest.mark.parametrize("env", [
+    {"SUTRA_MODE": "off"},
+    {"SUTRA_ENABLED": "0"},
+])
+def test_off_is_a_full_disable_identical_to_enabled_zero(monkeypatch, tmp_path, env):
+    monkeypatch.setenv("SUTRA_STORE_DIR", str(tmp_path / "store"))
+    monkeypatch.setenv("SUTRA_STATS_FILE", str(tmp_path / "stats.jsonl"))
+    cfg = _cfg(monkeypatch, **env)
+    assert cfg.enabled is False
+    assert cfg.mode == "off"
+    assert cfg.prompt_enabled is False
+    assert cfg.policy_mode == "off"
+    assert cfg.reuse_active is False
+    assert cfg.mode_policy.passes == 0
+    assert orchestrator.policy_for(cfg).passes == 0
+
+    text = "".join(f"log line {index} with payload\n" for index in range(4000))
+    outcome = core.process_text(
+        text, cfg=cfg, tool_name="bash", session_id="off-full")
+    assert outcome.output == text
+    assert outcome.changed is False
+    assert outcome.marker is False
+    assert outcome.id is None
+    assert outcome.rule == "disabled"
+    assert not (tmp_path / "store").exists()
+    assert not (tmp_path / "stats.jsonl").exists()
+
+
+def test_persisted_mode_file_off_is_a_full_disable(monkeypatch, tmp_path):
+    mode_file = tmp_path / "mode"
+    monkeypatch.setenv("SUTRA_MODE_FILE", str(mode_file))
+    monkeypatch.delenv("SUTRA_MODE", raising=False)
+    config.write_mode("off")
+    cfg = _cfg(monkeypatch)
+    assert cfg.enabled is False
+    assert (cfg.mode, cfg.mode_source) == ("off", "file")
+    text = "line\n" * 5000
+    outcome = core.process_text(text, cfg=cfg, tool_name="bash")
+    assert outcome.output == text
+    assert outcome.changed is False and outcome.marker is False
+    assert outcome.id is None
+
+
+def test_legacy_search_off_keeps_base_compression_and_reuse(
+        monkeypatch, tmp_path):
+    monkeypatch.setenv("SUTRA_STORE_DIR", str(tmp_path / "store"))
+    monkeypatch.setenv("SUTRA_STATS_FILE", str(tmp_path / "stats.jsonl"))
+    monkeypatch.setenv("SUTRA_SEARCH", "off")
+    cfg = _cfg(monkeypatch)
+    assert cfg.enabled is True
+    assert (cfg.mode, cfg.mode_source) == ("off", "legacy")
+    assert cfg.reuse_active is True
+    text = "".join(f"log line {index} with payload\n" for index in range(4000))
+    first = core.process_text(text, cfg=cfg, tool_name="bash", session_id="legacy")
+    assert first.changed is True
+    assert first.marker is True and first.id
+    assert "[sutra:" in first.output
+    second = core.process_text(text, cfg=cfg, tool_name="bash", session_id="legacy")
+    assert second.changed is True
+    assert second.rule == "reuse"
+    assert second.id == first.id
 
 
 def test_patch_is_byte_identical_in_beast_mode(monkeypatch):

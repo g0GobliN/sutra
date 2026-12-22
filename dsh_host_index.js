@@ -293,7 +293,7 @@ async function nativeProcess(config, exec, text, session, limits) {
   const core = config.native ? loadNativeCore() : null
   if (!core || typeof core.processResult !== 'function' || typeof core.processResultArity !== 'function') return null
   if (Buffer.byteLength(text, 'utf8') > MAX_NATIVE_INPUT_BYTES) return null
-  if (!limits || limits.store_enabled !== true || !limits.store_dir) return null
+  if (!limits || limits.enabled === false || limits.store_enabled !== true || !limits.store_dir) return null
   const storeKeyFile = typeof limits.store_key_file === 'string' && limits.store_key_file
     ? expandHome(limits.store_key_file)
     : join(config.home, 'store') + '.key'
@@ -414,6 +414,8 @@ export function apply(ctx, rawConfig) {
     try {
       const sessionId = sessionOf(exec)
       if (sessionId && exec.arguments !== undefined) {
+        const settings = await readSettings()
+        if (settings && settings.enabled === false) return next()
         const reply = await seam(
           config,
           ['-m', 'sutra', 'pre-execute'],
@@ -443,6 +445,8 @@ export function apply(ctx, rawConfig) {
       const big = blocks.filter(({ block }) => block.text.length >= config.minTextBytes)
       if (big.length === 0) return decision
       const sessionId = sessionOf(exec)
+      const limits = await readSettings()
+      if (limits && limits.enabled === false) return decision
       // The compiled core answers the whole rewrite in one call. It is asked
       // only for a single text block: several blocks share one call identity
       // and the Python seam knows which of them may be recorded. The limits
@@ -450,7 +454,6 @@ export function apply(ctx, rawConfig) {
       // way; before that answer exists the seam keeps the stage.
       if (blocks.length === 1 && config.native && loadNativeCore()
           && Buffer.byteLength(big[0].block.text, 'utf8') <= MAX_NATIVE_INPUT_BYTES) {
-        const limits = await readSettings()
         const native = limits ? await nativeProcess(config, exec, big[0].block.text, sessionId, limits) : null
         if (native !== null) {
           const content = source.slice()

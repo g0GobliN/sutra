@@ -3,9 +3,9 @@
 A document with several medium string fields pays for a marker per rewritten
 field, so each field's threshold must be evaluated against its per-field share
 rather than the whole-document cap. Active modes use a four-byte-per-character
-worst-case bound; off mode keeps the historical threshold and byte-identical
-output. Documents whose ideal rewrite could not fit the cap skip the field pass
-without walking every field through the text compressor.
+worst-case bound; off mode is a full disable and returns the document unchanged.
+Documents whose ideal rewrite could not fit the cap skip the field pass without
+walking every field through the text compressor.
 """
 
 import json
@@ -66,17 +66,18 @@ def test_multi_field_documents_compress_in_balanced(sutra, name):
 
 
 @pytest.mark.parametrize("name", sorted(FIXTURES))
-def test_off_mode_keeps_historical_json_output(sutra, name, monkeypatch):
+def test_off_mode_returns_json_inputs_unchanged(sutra, name, monkeypatch):
     monkeypatch.setenv("SUTRA_MODE", "off")
     cfg = sutra.config.resolve()
     assert cfg.mode == "off"
+    assert cfg.enabled is False
     payload = FIXTURES[name]
     ref = sutra.engine.Ref("su_" + "d" * 32, 168)
 
     out, stats = compress(sutra, payload, ref=ref, cfg=cfg)
 
     assert out == payload
-    assert stats["rule"] == "json-kept"
+    assert stats["rule"] == "disabled"
     assert stats["changed"] is False
     assert stats["omitted_bytes"] == 0
 

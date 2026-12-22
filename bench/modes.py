@@ -116,7 +116,7 @@ def _cfg(mode: str, directory: pathlib.Path):
         mode, mode_policy.MODE_POLICIES[config.DEFAULT_MODE])
     return dataclasses.replace(
         base,
-        enabled=True,
+        enabled=mode != "off",
         mode=mode,
         mode_source="explicit",
         head_bytes=policy.head_bytes,

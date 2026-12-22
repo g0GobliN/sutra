@@ -1282,7 +1282,7 @@ def _doctor_runtime(python: str, home: pathlib.Path, node: str | None,
             probe_home.mkdir()
             env = dict(os.environ)
             env.update({
-                "SUTRA_ENABLED": "1", "SUTRA_STORE": "1",
+                "SUTRA_ENABLED": "1", "SUTRA_MODE": "balanced", "SUTRA_STORE": "1",
                 "SUTRA_STORE_DIR": str(root / "store"),
                 "HERMES_HOME": str(probe_home),
                 "SUTRA_STATS_FILE": str(root / "stats.jsonl"),

@@ -607,10 +607,17 @@ def test_report_and_tabular_parsers_work_in_every_active_mode(
         assert again_stats.changed is False
 
 
-def test_off_mode_keeps_historical_output_for_new_parser_inputs(
+def test_legacy_search_off_keeps_historical_output_for_new_parser_inputs(
         tmp_path, monkeypatch):
-    """The off-mode bytes match the pre-parser output for these inputs."""
-    cfg = _cfg(monkeypatch, "off", tmp_path)
+    """The legacy search-off bytes match the pre-parser output for these inputs."""
+    monkeypatch.delenv("SUTRA_MODE", raising=False)
+    monkeypatch.setenv("SUTRA_SEARCH", "off")
+    monkeypatch.setenv("SUTRA_MAX_BYTES", "4096")
+    monkeypatch.setenv("SUTRA_STORE_DIR", str(tmp_path / "store"))
+    monkeypatch.setenv("SUTRA_STATS_FILE", str(tmp_path / "stats.jsonl"))
+    cfg = config.resolve()
+    assert cfg.enabled is True
+    assert (cfg.mode, cfg.mode_source) == ("off", "legacy")
     expected_hashes = {
         _tsv: "9867bb7a40b617bc1af36ad0fc53313400df2e63ff1dd7265f890dd7fa039e6c",
         _csv: "3dfb00736afde8693dbd579a04c24f5262a3b930ab808c4fe6dba502f6a176f3",
@@ -635,6 +642,23 @@ def test_off_mode_keeps_historical_output_for_new_parser_inputs(
             json.loads(out)  # historical JSON path remains valid JSON
         else:
             assert len(out.encode()) <= len(text.encode())
+
+
+def test_off_mode_returns_new_parser_inputs_unchanged(
+        tmp_path, monkeypatch):
+    """`SUTRA_MODE=off` is a full disable, so these inputs stay byte-identical."""
+    cfg = _cfg(monkeypatch, "off", tmp_path)
+    assert cfg.enabled is False
+    for builder in (_tsv, _csv, _markdown_table, _junit, _pytest_json, _jest_json):
+        text = builder(300)
+        out, stats = engine.compress(
+            text, ref=engine.Ref("su_" + "8" * 32, 168), cfg=cfg)
+        assert out == text, builder.__name__
+        assert stats.changed is False
+        assert stats.rule == "disabled"
+        assert not stats.rule.startswith("parser:")
+    assert not (tmp_path / "store").exists()
+    assert not (tmp_path / "stats.jsonl").exists()
 
 
 def test_new_parsers_are_in_registry_and_exported():

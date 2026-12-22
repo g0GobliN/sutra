@@ -78,7 +78,11 @@ def _rewrite_prose(tmp_path, text, *, mode=None, env_extra=None):
     )
     finished = _run(root, home, body, mode=mode, env_extra=env_extra)
     assert finished.returncode == 0, finished.stdout + finished.stderr
-    return json.loads(finished.stdout.strip().splitlines()[-1])
+    report = json.loads(finished.stdout.strip().splitlines()[-1])
+    store = home / "store"
+    report["store_entries"] = (
+        len(list(store.glob("su_*.txt"))) if store.exists() else 0)
+    return report
 
 
 def _payload() -> str:
@@ -350,14 +354,20 @@ def test_environment_and_mode_file_resolve_live_without_a_baked_mode(tmp_path):
         tmp_path, prose,
         env_extra={"SUTRA_MODE_FILE": str(missing)})
 
-    for report in (env_off, file_off, default):
-        assert report["changed"] is True
-        assert report["marker"] is True
-        assert report["id"]
+    assert default["changed"] is True
+    assert default["marker"] is True
+    assert default["id"]
+    assert default["store_entries"] > 0
+    for report in (env_off, file_off):
+        assert report["changed"] is False
+        assert report["marker"] is False
+        assert report["id"] == ""
+        assert report["out"] == prose
+        assert report["store_entries"] == 0
     assert _normalized(env_off["out"]) == _normalized(file_off["out"]), (
         "the mode file must resolve to the same output as the equivalent env")
     assert len(env_off["out"]) > len(default["out"]) * 2, (
-        "off mode must keep more bytes than the balanced default")
+        "off mode must leave the full payload untouched")
 
 
 def test_explicit_bundle_mode_wins_over_environment_and_mode_file(tmp_path):

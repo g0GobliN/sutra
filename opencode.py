@@ -63,6 +63,7 @@ def _limits_from_config(parsed: dict, home: pathlib.Path) -> dict:
             "beast": "aggressive",
         }.get(mode, "off")
     return {
+        "enabled": parsed.get("enabled", True),
         "store_enabled": parsed.get("store_enabled", True),
         "max_bytes": parsed.get("max_bytes", 24576),
         "head_bytes": parsed.get("head_bytes", 12288),
@@ -585,7 +586,7 @@ def doctor(*, path: str | pathlib.Path | None = None, node: str | None = None) -
         probe_home.mkdir()
         env = dict(os.environ)
         env.update({
-            "SUTRA_ENABLED": "1", "SUTRA_STORE": "1",
+            "SUTRA_ENABLED": "1", "SUTRA_MODE": "balanced", "SUTRA_STORE": "1",
             "SUTRA_STORE_DIR": str(store),
             "HERMES_HOME": str(probe_home),
             "SUTRA_STATS_FILE": str(root / "stats.jsonl"),

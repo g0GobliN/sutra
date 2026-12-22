@@ -577,8 +577,13 @@ process.stdout.write(JSON.stringify({{ output: output.output }}))
                             encoding="utf-8", timeout=90, cwd=str(tmp_path), env=env)
     assert result.returncode == 0, result.stdout + result.stderr
     output = json.loads(result.stdout.strip().splitlines()[-1])["output"]
-    assert output != prose
-    assert "[sutra:" in output
+    if source == "default":
+        assert output != prose
+        assert "[sutra:" in output
+    else:
+        assert output == prose
+        assert "[sutra:" not in output
+        assert not list((home / "cache" / "sutra-store").glob("su_*"))
 
     cli_result = subprocess.run(
         [sys.executable, "-m", "sutra.cli", "compress", "--tool", "bash"],
@@ -685,10 +690,12 @@ const readRecords = () => {{
   }} catch {{ return [] }}
 }}
 delete process.env.SUTRA_OPENCODE_SPOKEN_TEXT
+const shortenRecords = () => readRecords().filter((record) =>
+  record.argv.includes("shorten-results"))
 const defaultMessages = makeMessages()
 await hooks["experimental.chat.messages.transform"](
   {{ sessionID: "s1" }}, {{ messages: defaultMessages }})
-const defaultRecords = readRecords()
+const defaultRecords = shortenRecords()
 assert.equal(defaultRecords.length, 1)
 const defaultPayload = defaultRecords[0].payload
 assert.ok(!("spoken_texts" in defaultPayload))
@@ -700,7 +707,7 @@ process.env.SUTRA_OPENCODE_SPOKEN_TEXT = "1"
 const enabledMessages = makeMessages()
 await hooks["experimental.chat.messages.transform"](
   {{ sessionID: "s1" }}, {{ messages: enabledMessages }})
-const enabledRecords = readRecords()
+const enabledRecords = shortenRecords()
 assert.equal(enabledRecords.length, 2)
 const enabledPayload = enabledRecords[1].payload
 assert.deepEqual(enabledPayload.spoken_texts, [assistantText])

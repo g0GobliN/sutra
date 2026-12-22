@@ -158,6 +158,15 @@ def test_timestamped_deploy_failures_survive_and_restore_exact(
 
     outcome = core.process_text(
         payload, cfg=cfg, tool_name="bash", session_id=session_id)
+    if mode == "off":
+        assert outcome.output == payload
+        assert outcome.changed is False
+        assert outcome.marker is False
+        assert outcome.id is None
+        assert not (tmp_path / "store").exists()
+        assert not (tmp_path / "stats.jsonl").exists()
+        return
+
     assert outcome.changed
     assert outcome.id and outcome.id in outcome.output
     assert TIMESTAMPED_ERROR in outcome.output

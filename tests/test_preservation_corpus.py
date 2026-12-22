@@ -312,9 +312,41 @@ def _cfg_for_mode(monkeypatch, mode: str, tmp_path=None) -> config.Config:
     return config.resolve()
 
 
-def test_off_mode_reproduces_the_historical_output(monkeypatch):
-    """`SUTRA_MODE=off` promises the previous byte-identical output."""
-    cfg = _cfg_for_mode(monkeypatch, "off")
+def test_off_mode_returns_the_historical_payloads_unchanged(monkeypatch, tmp_path):
+    """`SUTRA_MODE=off` is a full disable: every byte is left untouched."""
+    cfg = _cfg_for_mode(monkeypatch, "off", tmp_path)
+    assert cfg.enabled is False
+    log_payload = _off_mode_log()
+    assert len(log_payload.encode()) == 26_776
+    log_out, log_stats = engine.compress(log_payload, cfg=cfg)
+    assert log_out == log_payload
+    assert log_stats.changed is False
+    assert log_stats.rule == "disabled"
+    assert engine.MARKER_PREFIX not in log_out
+
+    pytest_payload = _off_mode_pytest()
+    assert len(pytest_payload.encode()) == 37_166
+    pytest_out, pytest_stats = engine.compress(pytest_payload, cfg=cfg)
+    assert pytest_out == pytest_payload
+    assert pytest_stats.changed is False
+    assert pytest_stats.rule == "disabled"
+    assert "test_boom" in pytest_out
+    outcome = core.process_text(pytest_payload, cfg=cfg, tool_name="bash",
+                                session_id="off-corpus")
+    assert outcome.output == pytest_payload
+    assert outcome.changed is False and outcome.marker is False
+    assert outcome.id is None
+    assert not (tmp_path / "store").exists()
+    assert not (tmp_path / "stats.jsonl").exists()
+
+
+def test_legacy_search_off_keeps_the_historical_output(monkeypatch):
+    """Explicit legacy `SUTRA_SEARCH=off` still only skips the search layer."""
+    monkeypatch.delenv("SUTRA_MODE", raising=False)
+    monkeypatch.setenv("SUTRA_SEARCH", "off")
+    cfg = config.resolve()
+    assert cfg.enabled is True
+    assert (cfg.mode, cfg.mode_source) == ("off", "legacy")
     log_payload = _off_mode_log()
     assert len(log_payload.encode()) == 26_776
     log_out, log_stats = engine.compress(log_payload, cfg=cfg)

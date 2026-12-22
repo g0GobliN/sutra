@@ -256,6 +256,7 @@ function limitsFromConfig(parsed) {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     return undefined
   }
+  if (parsed.enabled === false) return null
   if (parsed.store_enabled === false) return null
   const limits = {
     maxBytes: parsed.max_bytes,
@@ -304,6 +305,44 @@ function embeddedSeamLimits() {
   return limits === undefined ? null : limits
 }
 
+// The resolved configuration, read once per process from the same source as
+// the CLI. `undefined` means the probe failed; callers fail open.
+let seamConfig
+function readSeamConfig() {
+  if (seamConfig !== undefined) return Promise.resolve(seamConfig)
+  const pending = run(["config", "--json"], "").then(
+    (reply) => {
+      try {
+        const parsed = JSON.parse(reply)
+        return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+          ? parsed
+          : undefined
+      } catch {
+        return undefined
+      }
+    },
+    () => undefined,
+  )
+  seamConfig = pending
+  pending.then((value) => { seamConfig = value })
+  return pending
+}
+
+// `SUTRA_MODE=off` (env or mode file) resolves to `enabled: false`, the same
+// full disable as `SUTRA_ENABLED=0`, so the hooks can skip their probe and
+// compression work entirely. A failed probe stays enabled and lets the seam
+// decide.
+let seamEnabled
+function readSeamEnabled() {
+  if (seamEnabled !== undefined) return Promise.resolve(seamEnabled)
+  const pending = readSeamConfig().then(
+    (parsed) => !(parsed && parsed.enabled === false),
+  )
+  seamEnabled = pending
+  pending.then((value) => { seamEnabled = value })
+  return pending
+}
+
 // The limits the seam would use, read once per process.
 let seamLimits
 function readSeamLimits() {
@@ -312,24 +351,13 @@ function readSeamLimits() {
     seamLimits = null
     return Promise.resolve(null)
   }
-  const pending = run(["config", "--json"], "").then(
-    (reply) => {
-      let live
-      try {
-        live = limitsFromConfig(JSON.parse(reply))
-      } catch {
-        live = undefined
-      }
-      // An unavailable or unusable probe keeps the install-time snapshot;
-      // an explicit disabled-retention answer (null) is respected.
-      seamLimits = live === undefined ? embeddedSeamLimits() : live
-      return seamLimits
-    },
-    () => {
-      seamLimits = embeddedSeamLimits()
-      return seamLimits
-    },
-  )
+  const pending = readSeamConfig().then((parsed) => {
+    const live = parsed === undefined ? undefined : limitsFromConfig(parsed)
+    // An unavailable or unusable probe keeps the install-time snapshot;
+    // an explicit disabled-retention answer (null) is respected.
+    seamLimits = live === undefined ? embeddedSeamLimits() : live
+    return seamLimits
+  })
   // Cache the promise itself: a burst of hook calls on a cold process would
   // otherwise each spawn `sutra config`.
   seamLimits = pending
@@ -398,6 +426,9 @@ function compressArgs(toolName, sessionId, argumentsValue) {
 // `{output, changed, ...}`; the callers read `output`, so the mapping happens
 // here. `undefined` from the native path means "let the subprocess answer".
 async function compressOnce(toolName, sessionId, argumentsValue, text) {
+  if (!(await readSeamEnabled())) {
+    return { output: text, changed: false, id: null }
+  }
   const native = await nativeCompress(toolName, sessionId, text)
   if (native !== undefined) {
     // A native answer is only usable when it names a real replacement:
@@ -720,6 +751,7 @@ function collectRequestTargets(messages) {
 
 async function shortenMessages(messages, sessionId) {
   if (!Array.isArray(messages)) return
+  if (!(await readSeamEnabled())) return
   const spokenEnabled = process.env.SUTRA_OPENCODE_SPOKEN_TEXT === "1"
   const { targets, spokenTargets, descriptors } = collectRequestTargets(messages)
   if (targets.length === 0 && (!spokenEnabled || spokenTargets.length === 0)) return

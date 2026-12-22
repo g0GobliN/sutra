@@ -228,6 +228,71 @@ function callNativeWorker(bindingPath, args, timeoutMs) {
   })
 }
 
+function parseConfigReply(reply) {
+  try {
+    const parsed = JSON.parse(reply)
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// The resolved configuration, read once per process from the same source as
+// the CLI. `undefined` means the probe failed; callers fail open.
+let seamConfig
+function readSeamConfig() {
+  if (seamConfig !== undefined) return Promise.resolve(seamConfig)
+  const pending = run(["config", "--json"], "").then(
+    (reply) => parseConfigReply(reply),
+    () => undefined,
+  )
+  seamConfig = pending
+  pending.then((value) => { seamConfig = value })
+  return pending
+}
+
+// `SUTRA_MODE=off` (env or mode file) resolves to `enabled: false`, identical
+// to `SUTRA_ENABLED=0`; hooks then skip their probe and compression work.
+let seamEnabled
+function readSeamEnabled() {
+  if (seamEnabled !== undefined) return Promise.resolve(seamEnabled)
+  const pending = readSeamConfig().then(
+    (parsed) => !(parsed && parsed.enabled === false),
+  )
+  seamEnabled = pending
+  pending.then((value) => { seamEnabled = value })
+  return pending
+}
+
+let seamConfigSync
+function readSeamConfigSync() {
+  if (seamConfigSync !== undefined) return seamConfigSync
+  if (seamConfig && typeof seamConfig.then !== "function") {
+    seamConfigSync = seamConfig
+    return seamConfigSync
+  }
+  try {
+    seamConfigSync = parseConfigReply(runSync(["config", "--json"], ""))
+  } catch {
+    seamConfigSync = undefined
+  }
+  return seamConfigSync
+}
+
+let seamEnabledSync
+function readSeamEnabledSync() {
+  if (seamEnabledSync !== undefined) return seamEnabledSync
+  if (seamEnabled && typeof seamEnabled.then !== "function") {
+    seamEnabledSync = seamEnabled
+    return seamEnabledSync
+  }
+  const parsed = readSeamConfigSync()
+  seamEnabledSync = !(parsed && parsed.enabled === false)
+  return seamEnabledSync
+}
+
 // The limits the seam would use, read once per process.
 //
 // The compiled path must rewrite a payload the same way the subprocess would,
@@ -238,6 +303,7 @@ function callNativeWorker(bindingPath, args, timeoutMs) {
 let seamLimits
 function parseSeamLimits(parsed) {
   try {
+    if (parsed.enabled === false) return null
     const limits = {
       maxBytes: parsed.max_bytes,
       headBytes: parsed.head_bytes,
@@ -284,20 +350,10 @@ function readSeamLimits() {
     seamLimits = null
     return Promise.resolve(null)
   }
-  const pending = run(["config", "--json"], "").then(
-    (reply) => {
-      try {
-        seamLimits = parseSeamLimits(JSON.parse(reply))
-      } catch {
-        seamLimits = null
-      }
-      return seamLimits
-    },
-    () => {
-      seamLimits = null
-      return null
-    },
-  )
+  const pending = readSeamConfig().then((parsed) => {
+    seamLimits = parsed === undefined ? null : parseSeamLimits(parsed)
+    return seamLimits
+  })
   // Cache the promise itself: a burst of hook calls on a cold process would
   // otherwise each spawn `sutra config`.
   seamLimits = pending
@@ -319,11 +375,8 @@ function readSeamLimitsSync() {
     seamLimitsSync = seamLimits
     return seamLimitsSync
   }
-  try {
-    seamLimitsSync = parseSeamLimits(JSON.parse(runSync(["config", "--json"], "")))
-  } catch {
-    seamLimitsSync = null
-  }
+  const parsed = readSeamConfigSync()
+  seamLimitsSync = parsed === undefined ? null : parseSeamLimits(parsed)
   return seamLimitsSync
 }
 
@@ -431,6 +484,9 @@ function nativeCompressSync(toolName, sessionId, text) {
 // Both paths return the same shape, so the callers do not branch. Any native
 // failure is a fallback, never an error.
 async function compressOnce(toolName, sessionId, argumentsValue, text) {
+  if (!(await readSeamEnabled())) {
+    return { output: text, changed: false, id: null }
+  }
   const native = nativeResult(await nativeCompress(toolName, sessionId, text), text)
   if (native !== undefined) return native
   return parse(await run(compressArgs(toolName, sessionId, argumentsValue), text))
@@ -439,6 +495,9 @@ async function compressOnce(toolName, sessionId, argumentsValue, text) {
 // The synchronous compression `tool_result_persist` requires: its handler
 // must return the replacement message without a Promise.
 function compressOnceSync(toolName, sessionId, argumentsValue, text) {
+  if (!readSeamEnabledSync()) {
+    return { output: text, changed: false, id: null }
+  }
   const native = nativeResult(nativeCompressSync(toolName, sessionId, text), text)
   if (native !== undefined) return native
   return parse(runSync(compressArgs(toolName, sessionId, argumentsValue), text))
@@ -813,6 +872,7 @@ const Sutra = async () => ({
     const tool = typeof input?.tool === "string" ? input.tool : ""
     if (tool.includes("sutra_restore") || tool.includes("sutra_compress")) return
     try {
+      if (!(await readSeamEnabled())) return
       const result = parse(await run(["compress", "--tool", tool.slice(0, 64)], output.output))
       if (result.changed === true && typeof result.output === "string"
           && result.output !== output.output) {
@@ -853,6 +913,7 @@ const entry = {
       // would only be spent to learn nothing.
       if (!payload.session_id || !payload.tool_name || !payload.arguments) return
       try {
+        if (!(await readSeamEnabled())) return
         const answer = parse(await run(["pre-execute"], JSON.stringify(payload)))
         return blockFor(answer, payload.tool_name)
       } catch {
@@ -926,6 +987,7 @@ const entry = {
               ? event.args
               : undefined
           try {
+            if (!(await readSeamEnabled())) return
             let changed = false
             const content = []
             for (const block of result.content) {

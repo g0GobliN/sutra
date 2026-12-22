@@ -97,7 +97,7 @@ Configuration is resolved on each call through `config.resolve()`:
 1. **Environment variables**: `SUTRA_STORE_DIR`, `SUTRA_STORE`, `SUTRA_STORE_TTL_HOURS`, `SUTRA_STORE_MAX_BYTES`, `SUTRA_STORE_MAX_ENTRY_BYTES`, `SUTRA_STORE_MAX_ENTRIES` and `SUTRA_STORE_KEY_FILE`.
 2. **Defaults**: hardcoded values when a variable is unset. There is no application configuration file that overrides the environment; a value that fails validation logs one warning per process and falls back to the default.
 
-The unified mode has its own precedence: `SUTRA_MODE`, then the persisted mode file, then legacy `SUTRA_SEARCH`, then `balanced`. Set `SUTRA_MODE=off` or `SUTRA_ENABLED=0` to disable optimization.
+The unified mode has its own precedence: `SUTRA_MODE`, then the persisted mode file, then legacy `SUTRA_SEARCH`, then `balanced`. Set `SUTRA_MODE=off` or `SUTRA_ENABLED=0` to disable SUTRA completely: no compression, markers, new store entries, stats or request edits, while `sutra restore` keeps reading existing entries.
 
 ### Default Values
 

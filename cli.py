@@ -68,8 +68,10 @@ usage:
          with `sutra doctor`, and persist the chosen optimization mode; never
          interactive when stdin is not a TTY)
   sutra doctor [--client hermes|claude|opencode|openclaw|codex|dsh]... [--json]  (prove integrations)
-  sutra compress [--tool NAME] [--file PATH]   (stdin otherwise)
+  sutra compress [--tool NAME] [--file PATH]   (stdin otherwise; unchanged when off)
   sutra restore --id ID [--session-id ID] [--unscoped] [--mode bytes|lines|search|full] ...
+  sutra mode [off|balanced|aggressive|beast] [--clear] [--json]
+        (off disables SUTRA completely, identical to SUTRA_ENABLED=0)
   sutra config show [--json]   (the resolved configuration, paths redacted)
   sutra integrations list [--json]
         (supported hosts, which are detected, and how each adapter runs)
@@ -1537,7 +1539,7 @@ def _optimize_request(argv: list[str]) -> int:
         return 1
     try:
         cfg = _config.resolve()
-        if not cfg.prompt_enabled or cfg.mode == "off":
+        if not cfg.enabled or not cfg.prompt_enabled or cfg.mode == "off":
             print(json.dumps(_optimize_request_report(
                 request,
                 types.SimpleNamespace(
@@ -1731,7 +1733,7 @@ def _shorten_results(argv: list[str]) -> int:
     texts = payload["texts"]
     spoken_texts = payload.get("spoken_texts")
     cfg = _config.resolve()
-    if not cfg.prompt_enabled or cfg.mode == "off":
+    if not cfg.enabled or not cfg.prompt_enabled or cfg.mode == "off":
         if isinstance(spoken_texts, list):
             print(json.dumps({"texts": texts, "spoken_texts": spoken_texts,
                               "changed": 0}))
@@ -2712,7 +2714,8 @@ def _mode(argv: list[str]) -> int:
         prog="sutra mode",
         description="Show or set SUTRA's optimization mode. The choice is "
                     "persisted for future processes; running hosts resolve it "
-                    "on their next tool result.")
+                    "on their next tool result. off disables SUTRA completely, "
+                    "identical to SUTRA_ENABLED=0.")
     parser.add_argument("name", nargs="?", default=None,
                         choices=list(_config.MODES),
                         help="mode to persist")

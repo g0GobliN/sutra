@@ -83,6 +83,15 @@ def test_doctor_passes_roundtrip_and_protected_output(installed):
     assert not (home / "store").exists()
 
 
+def test_doctor_still_verifies_while_the_user_mode_is_off(installed, monkeypatch):
+    monkeypatch.setenv("SUTRA_MODE", "off")
+    report = openclaw.doctor(node=shutil.which("node"))
+    checks = _checks(report)
+    assert report["ok"] is True, report
+    assert checks["cli_roundtrip"]["status"] == "pass"
+    assert checks["protected_output"]["status"] == "pass"
+
+
 def test_doctor_reports_a_missing_plugin_without_running_anything(tmp_path, monkeypatch):
     monkeypatch.setenv("SUTRA_OPENCLAW_CONFIG", str(tmp_path / "empty"))
     report = openclaw.doctor(path=tmp_path / "missing.js")

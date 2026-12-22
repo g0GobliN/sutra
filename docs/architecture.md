@@ -40,8 +40,9 @@ In active modes, `ModePolicy.enhanced_parsers` enables the newer recoverable
 tabular parsers (CSV/TSV/Markdown/SQL-style rows) and structured test-report
 parsers (JUnit XML, pytest JSON, Jest JSON) on every host. They emit bounded
 marker rows or summaries with exact byte/line recovery, preserve every
-failure, and fail open on malformed or non-report input. `off` skips them so
-its output stays byte-identical to the earlier parser set.
+failure, and fail open on malformed or non-report input. `off` is a full
+disable and returns the input unchanged; legacy `SUTRA_SEARCH=off` skips these
+parsers so its output stays byte-identical to the earlier parser set.
 
 ### 2. Host Adapter Seam (`core.py`)
 
@@ -113,7 +114,7 @@ if tool_name in ["sutra_restore", "sutra_compress"]:
 
 ![SUTRA optimization flow: request anatomy and tool-result compression with an exact recovery marker; diffs stay byte-identical, JSON keeps its shape and tracebacks keep failure lines and stack tail](assets/optimization-flow.png)
 
-**Purpose**: active-by-default mode-driven second stage that may only accept smaller, validated text; `off` disables the optimization plans while base compression and recovery remain active
+**Purpose**: active-by-default mode-driven second stage that may only accept smaller, validated text; `SUTRA_MODE=off` (or `SUTRA_ENABLED=0`) is a full disable, so no compression, markers, store writes, stats or request edits run; legacy `SUTRA_SEARCH=off` keeps base compression and skips only the optimization plans
 
 #### Key Features:
 - **One feature and mode owner**: `mode_policy.py` owns the immutable
@@ -220,8 +221,8 @@ one immutable baseline rather than treating each surface independently.
 - **Mode and policy settings**: `SUTRA_MODE`, `SUTRA_MODE_FILE`, `SUTRA_POLICY`, `SUTRA_PROMPT`, `SUTRA_REUSE`, `SUTRA_REUSE_MIN_BYTES`
 
 #### Resolution Process:
-1. Parse environment variables and resolve the mode and source (`SUTRA_MODE`, then mode file, legacy `SUTRA_SEARCH`, then `balanced`)
-2. Select the immutable `ModePolicy` profile from `mode_policy.py`, including mode-default result head/tail preview budgets (`12288`/`6144` off, `6144`/`3072` balanced, `4096`/`2048` aggressive, `3072`/`1536` beast)
+1. Parse environment variables and resolve the mode and source (`SUTRA_MODE`, then mode file, legacy `SUTRA_SEARCH`, then `balanced`); explicit `SUTRA_MODE=off` or a persisted off mode resolves `enabled: false` exactly like `SUTRA_ENABLED=0`
+2. Select the immutable `ModePolicy` profile from `mode_policy.py`, including mode-default result head/tail preview budgets (`6144`/`3072` balanced, `4096`/`2048` aggressive, `3072`/`1536` beast; the `off` table values are inert because off performs no compression)
 3. Apply explicit advanced `SUTRA_*` overrides, validation and fallback defaults
 4. Return a validated `Config` object, including `mode_features` in JSON output
 
