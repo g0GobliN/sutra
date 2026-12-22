@@ -566,8 +566,8 @@ def _rows(config_path: str | None = None) -> list[dict]:
     rows.append({
         **opencode_row,
         "client": "openchamber",
-        "binary": (shutil.which("openchamber")
-                   or getattr(opencode, "openchamber_evidence", lambda: None)()),
+        "binary": shutil.which("openchamber"),
+        "evidence": getattr(opencode, "openchamber_evidence", lambda: None)(),
     })
     try:
         from . import openclaw

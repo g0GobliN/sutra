@@ -535,7 +535,6 @@ if (toolHookMap["execute.after"] && sessionHookMap.context && restoreTool) {
   }
   await sessionHookMap.context(v2Messages)
   assert.match(v2Messages.messages[0].content[1].result.value, /\[sutra: request copy/)
-  console.log("opencode doctor v2 hooks ok")
 }
 '''
         script = (script

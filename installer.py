@@ -7,6 +7,7 @@ CLI calls. Every write names a backup first, and a dry run writes nothing.
 
 from __future__ import annotations
 
+import logging
 import os
 import pathlib
 import shutil
@@ -30,6 +31,8 @@ except ImportError:
 
 __all__ = ["detect_clients", "install", "opencode_config", "opencode_configured",
            "preflight", "uninstall"]
+
+LOGGER = logging.getLogger(__name__)
 
 # Clients with a verified configuration path. ``hermes`` is native middleware;
 # ``claude`` is the native PostToolUse hook; ``opencode`` gets a generated
@@ -77,10 +80,10 @@ def detect_clients() -> list[str]:
         found.append("opencode")
     try:
         from . import opencode
-        if opencode.openchamber_evidence():
+        if getattr(opencode, "openchamber_evidence", lambda: None)():
             found.append("openchamber")
-    except Exception:  # a detection failure must not make install unusable
-        pass
+    except (ImportError, OSError) as exc:
+        LOGGER.debug("sutra: could not probe OpenChamber: %s", exc)
     try:
         from . import codex
         if codex.binary() or codex.config_path().exists():
