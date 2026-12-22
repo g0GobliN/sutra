@@ -52,7 +52,7 @@ or `dsh plugin add`) remain the host's.
 | **OpenChamber** | **Yes** — the bundled OpenCode v2 server loads the same generated plugin | **Yes** — `sutra install --client openchamber` (or `--client opencode`) writes the shared OpenCode plugin and MCP entry | Live OpenChamber 2.11.1 with its bundled OpenCode 2.6.6 server, isolated HOME/XDG, managed config and real shell tool: balanced 92.56% saved, aggressive and beast 97.25%, marker + id, direct `sutra_restore` recovered the clue, exact 43,719-byte restore, `SUTRA_ENABLED=0` unchanged |
 | **OpenClaw** | **Yes** — generated plugin compresses tool results in `agentToolResultMiddleware` (async pre-model transform), with a synchronous `tool_result_persist` fallback, compresses outbound strings in `message_sending`, and blocks a recorded repeat in `before_tool_call`; the legacy `Sutra` factory keeps `tool.execute.after` | **Yes** — writes `<config>/plugins/sutra.js` and sibling `openclaw.plugin.json`, and names the plugin in the host config; no host needed to install | Isolated live OpenClaw 2026.12.4 run with a scripted provider and real `exec` tool on a 43,718 B result: balanced 3,250 B (92.57% saved), aggressive and beast 1,202 B (97.25%), marker + id, clue recovered through host `sutra_restore` (781 B); `SUTRA_ENABLED=0` and plugin-disabled controls stayed 31,965 B; paged MCP restore byte-identical. Earlier: OpenClaw 0.1.0, 48,436 B → 18,649 B, clue restored through MCP |
 | **Codex CLI** | **Yes** — `PostToolUse` feedback replacement (`continue: false`) | **Yes** — writes `$CODEX_HOME/hooks.json` and registers MCP with `codex mcp add` | Codex 0.166.0 with a scripted Responses provider and a real Bash call: 10,110 B → 4,837 B model-visible, marker present, omitted middle line restored; Codex logged `hook: PostToolUse Stopped`; trust is a one-time `/hooks` review |
-| **DeepSeek Harness** | **Yes** — host bundle on `tools/post-execute` replaces changed text blocks, with a `tools/pre-execute` deny and `mcpManager` recovery | **Yes** — copies `$DSH_HOME/sutra-host`, runs `dsh plugin --profile <profile> add`, and places the bundle inside the profile's agent preset | Offline seam runs and a running session trim (53,890 B → 18,340 B with a restore id); `sutra doctor --client dsh` reads the seam's saved-bytes log |
+| **DeepSeek Harness** | **Yes** — host bundle on `tools/post-execute` replaces changed text blocks, with a `tools/pre-execute` deny and `mcpManager` recovery | **Yes** — copies `$DSH_HOME/sutra-host`, runs `dsh plugin --profile <profile> add`, and composes the bundle inside the profile's agent preset when the profile declares presets; headless/preset-free profiles use the profile-level bundle | Offline seam runs and a running session trim (53,890 B → 18,340 B with a restore id); `sutra doctor --client dsh` reads the seam's saved-bytes log |
 | **Cursor** | **No** — `postToolUse` replaces MCP tool output only | Not auto-configured | Official hooks and MCP documentation read; no host run |
 | **Windsurf / Cascade** | **No** — no documented output-replacement hook | Not auto-configured | Official MCP documentation read; no host run |
 
@@ -449,6 +449,29 @@ Installation edits are idempotent, preserve other hooks and settings, write a
 timestamped backup, refuse malformed JSON, and support `--dry-run`. Uninstall
 removes only the SUTRA handler and MCP entry, and preserves unrelated hooks.
 
+### DeepSeek Harness
+
+`sutra install --client dsh` copies the host bundle to `$DSH_HOME/sutra-host`
+and attaches it to the selected profile (`DSH_PROFILE`, default `desktop`) with
+`dsh plugin --profile <profile> add`. The profile's shape decides the rest:
+
+- Profiles that declare agent presets (`cordis.yml`/`cordis.patch.yml` preset
+  entries, or a preset-declaring bundle such as `@deepseek-ai/dsh-web-app`)
+  need the bundle composed inside a preset. The installer inserts it into the
+  first preset block in `cordis.patch.yml`; if no block is editable, it warns
+  that the preset was not wired. `sutra doctor --client dsh` reports
+  `preset=missing` and fails while that preset entry is absent.
+- Headless and preset-free profiles (`--from-default-profile headless`, `acp`,
+  `sdk`) have no agent presets, so the profile-level bundle is active. Install
+  reports profile-level wiring instead of warning, and `sutra doctor --client
+  dsh` reports `preset=profile-level` and treats the wiring as complete.
+
+The bundle keeps its recovery store and `stats.jsonl` under `$DSH_HOME/sutra`
+(`~/.dsh/sutra` when `DSH_HOME` is unset), the same location `sutra doctor`
+reads, including custom `DSH_HOME` paths. `SUTRA_STATS_FILE` can point `sutra
+stats` at the same log. `sutra uninstall --client dsh` removes the bundle, the
+profile dependency and any preset entry without requiring the `dsh` binary.
+
 ### Cursor
 
 - Global MCP config is `~/.cursor/mcp.json`; project config is
@@ -512,9 +535,13 @@ reported as `skip`, not as a pass and not as a failure. For
 OpenChamber config evidence instead of the `opencode` CLI.
 
 For DeepSeek Harness it checks the copied bundle, the profile dependency, the
-preset entry in the profile's `cordis.patch.yml`, the `dsh` binary and the
-seam's `stats.jsonl`; a wired bundle that has not yet trimmed a result is
-reported as `partial` rather than `pass`.
+`dsh` binary, the seam's `$DSH_HOME/sutra/stats.jsonl` and the profile's wiring:
+`preset=wired` for a preset entry in `cordis.patch.yml`, `preset=profile-level`
+for a headless/preset-free profile with the bundle attached, and
+`preset=missing` when a profile that declares agent presets has no preset entry
+composing the bundle. A wired bundle that has not yet trimmed a result is
+reported as `partial` rather than `pass`; once a trim is logged the headless
+profile passes with `stage=saved`.
 
 Every check is reported as `pass`, `fail`, or `skip` with a reason. Codex is
 reported as `limited` with `automatic=no` when its MCP entry is valid; absent

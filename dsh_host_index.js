@@ -39,9 +39,16 @@ const DEFAULTS = {
   native: false,
   python: 'python3',
   pythonPath: '',
-  home: join(homedir(), '.dsh', 'sutra'),
   timeoutMs: 4000,
   minTextBytes: 2048,
+}
+
+// Same resolution as the Python adapter: DSH_HOME (or ~/.dsh), then sutra/.
+function defaultHome() {
+  const raw = process.env.DSH_HOME
+  const value = typeof raw === 'string' ? raw.trim() : ''
+  const base = value ? expandHome(value) : join(homedir(), '.dsh')
+  return join(base, 'sutra')
 }
 
 // Mode is resolved by the Python seam at runtime from SUTRA_MODE, the mode
@@ -436,7 +443,8 @@ function textBlocks(content) {
 
 export function apply(ctx, rawConfig) {
   const config = { ...DEFAULTS, ...(rawConfig ?? {}) }
-  config.home = resolve(config.home)
+  const configuredHome = typeof rawConfig?.home === 'string' ? rawConfig.home.trim() : ''
+  config.home = resolve(configuredHome ? expandHome(configuredHome) : defaultHome())
   config.mode = configuredMode(rawConfig)
   // An operator can turn the compiled core on without editing the config, the
   // same way the Python switches work; an explicit config value still wins.

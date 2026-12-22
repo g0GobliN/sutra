@@ -59,9 +59,9 @@ TEMPLATES = {
 
 def home(explicit: str | pathlib.Path | None = None) -> pathlib.Path:
     """Where the harness keeps its profiles and plugin packages."""
-    if explicit:
-        return pathlib.Path(explicit).expanduser()
-    return pathlib.Path(os.environ.get("DSH_HOME") or "~/.dsh").expanduser()
+    raw = explicit or os.environ.get("DSH_HOME")
+    text = str(raw).strip() if raw is not None else ""
+    return pathlib.Path(text or "~/.dsh").expanduser()
 
 
 def bundle_dir(explicit: str | pathlib.Path | None = None) -> pathlib.Path:
@@ -110,14 +110,100 @@ PRESET_BEGIN = "# sutra: begin preset entry"
 PRESET_END = "# sutra: end preset entry"
 
 
+def profile_dir(name: str | None = None,
+                home_dir: str | pathlib.Path | None = None) -> pathlib.Path:
+    return home(home_dir) / "profiles" / profile(name)
+
+
 def profile_patch(name: str | None = None, home_dir: str | pathlib.Path | None = None) -> pathlib.Path:
     """The patch file that composes one profile's presets and plugin entries."""
-    return home(home_dir) / "profiles" / profile(name) / "cordis.patch.yml"
+    return profile_dir(name, home_dir) / "cordis.patch.yml"
 
 
 def profile_manifest(name: str | None = None,
                      home_dir: str | pathlib.Path | None = None) -> pathlib.Path:
-    return home(home_dir) / "profiles" / profile(name) / "package.json"
+    return profile_dir(name, home_dir) / "package.json"
+
+
+_PRESET_MARKERS = ("- id: preset-", "- id: agent-preset-registry")
+PRESET_BUNDLES = ("@deepseek-ai/dsh-web-app",)
+
+
+def _safe_relative(base: pathlib.Path, relative: str) -> pathlib.Path | None:
+    """Join a package-relative path only when it stays inside ``base``."""
+    if not isinstance(relative, str) or not relative.strip():
+        return None
+    posix = pathlib.PurePosixPath(relative.replace("\\", "/"))
+    windows = pathlib.PureWindowsPath(relative)
+    if (posix.is_absolute() or windows.is_absolute() or windows.drive
+            or any(part in ("", ".", "..") for part in posix.parts)):
+        return None
+    return base / relative
+
+
+def _bundle_declares_presets(directory: pathlib.Path, bundle: str) -> bool:
+    """True when an installed bundle's patch declares an agent preset."""
+    parts = pathlib.PurePosixPath(bundle).parts
+    if not parts or any(part in ("", ".", "..") or part == "/" for part in parts):
+        return False
+    base = directory / "node_modules" / bundle
+    patch = base / "cordis.patch.yml"
+    try:
+        package = json.loads((base / "package.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        package = None
+    if isinstance(package, dict):
+        dsh_meta = package.get("dsh")
+        bundle_meta = dsh_meta.get("bundle") if isinstance(dsh_meta, dict) else None
+        relative = bundle_meta.get("patch") if isinstance(bundle_meta, dict) else None
+        if isinstance(relative, str):
+            safe = _safe_relative(base, relative)
+            if safe is not None:
+                patch = safe
+    try:
+        text = patch.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return any(line.lstrip().startswith(_PRESET_MARKERS) for line in text.splitlines())
+
+
+def profile_presets(name: str | None = None,
+                    home_dir: str | pathlib.Path | None = None) -> str:
+    """Whether this profile uses agent presets: 'declared', 'none', or 'unknown'."""
+    directory = profile_dir(name, home_dir)
+    for filename in ("cordis.patch.yml", "cordis.yml"):
+        try:
+            text = (directory / filename).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if any(line.lstrip().startswith(_PRESET_MARKERS) for line in text.splitlines()):
+            return "declared"
+    try:
+        package = json.loads(profile_manifest(name, home_dir).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "unknown"
+    if not isinstance(package, dict):
+        return "unknown"
+    dsh_meta = package.get("dsh")
+    profile_meta = dsh_meta.get("profile") if isinstance(dsh_meta, dict) else None
+    bundles = profile_meta.get("bundles") if isinstance(profile_meta, dict) else None
+    if not isinstance(bundles, list):
+        return "unknown"
+    for bundle in bundles:
+        if not isinstance(bundle, str) or not bundle:
+            continue
+        if bundle in PRESET_BUNDLES or _bundle_declares_presets(directory, bundle):
+            return "declared"
+    return "none"
+
+
+def _bundle_in_patch(name: str | None = None,
+                     home_dir: str | pathlib.Path | None = None) -> bool:
+    path = profile_patch(name, home_dir)
+    try:
+        return path.is_file() and BUNDLE_NAME in path.read_text(encoding="utf-8")
+    except OSError:
+        return False
 
 
 def _backup_file(path: pathlib.Path) -> pathlib.Path:
@@ -366,11 +452,25 @@ def install(*, dry_run: bool = False, python: str | None = None,
     elif wired == "present":
         print_info("sutra: the profile's agent preset already lists the bundle")
     elif wired == "no-preset":
-        print_warning("sutra: the profile declares no agent preset; add the bundle to a preset by hand")
+        presets = profile_presets(name, home_dir)
+        if presets == "none":
+            print_info(f"sutra: the {profile(name)} profile declares no agent presets; "
+                       "the bundle is attached at profile level")
+        elif presets == "unknown":
+            print_warning(f"sutra: could not determine whether the {profile(name)} profile uses "
+                          "agent presets; the bundle is attached at profile level, and if this "
+                          "profile uses presets add it to one by hand")
+        else:
+            print_warning(f"sutra: the {profile(name)} profile declares agent presets, but none "
+                          "could be edited in its cordis.patch.yml; add the bundle to a preset by hand")
     elif wired == "no-file":
-        print_warning(f"sutra: the {profile(name)} profile has no cordis.patch.yml, so the "
-                      "bundle was not added to an agent preset; model tool calls will not "
-                      "reach it until you add it to a preset by hand")
+        if profile_presets(name, home_dir) == "none":
+            print_info(f"sutra: the {profile(name)} profile declares no agent presets; "
+                       "the bundle is attached at profile level")
+        else:
+            print_warning(f"sutra: the {profile(name)} profile has no cordis.patch.yml, so the "
+                          "bundle was not added to an agent preset; model tool calls will not "
+                          "reach it until you add it to a preset by hand")
     print_warning("Restart DeepSeek Harness once so the bundle loads; `sutra doctor` reports dsh after that")
     return 0
 
@@ -452,7 +552,7 @@ def last_saves(home_dir: str | pathlib.Path | None = None, *, limit: int = 20_00
     stats log is the only evidence that the stage ran, so the doctor reports it
     instead of implying it.
     """
-    path = bundle_dir(home_dir).with_name("sutra") / "stats.jsonl"
+    path = home(home_dir) / "sutra" / "stats.jsonl"
     if not path.is_file():
         return {"rewrites": 0, "saved_bytes": 0, "last_at": ""}
     rewrites = 0
@@ -519,8 +619,15 @@ def doctor(*, name: str | None = None, home_dir: str | pathlib.Path | None = Non
     target = bundle_dir(home_dir)
     files = [filename for filename in BUNDLE_FILES if (target / filename).is_file()]
     attached = configured(home_dir, name)
-    in_preset = "wired" if (profile_patch(name, home_dir).is_file()
-                            and BUNDLE_NAME in profile_patch(name, home_dir).read_text(encoding="utf-8")) else "missing"
+    presets = profile_presets(name, home_dir)
+    if _bundle_in_patch(name, home_dir):
+        in_preset = "wired"
+    elif presets == "none":
+        in_preset = "profile-level" if attached else "not-required"
+    elif presets == "unknown":
+        in_preset = "unknown"
+    else:
+        in_preset = "missing"
     cli = binary()
     saves = last_saves(home_dir)
     problems = []
@@ -528,8 +635,10 @@ def doctor(*, name: str | None = None, home_dir: str | pathlib.Path | None = Non
         problems.append("the host bundle is not copied")
     if not attached:
         problems.append("the profile does not list dsh-sutra-host")
-    if in_preset != "wired":
+    if in_preset == "missing":
         problems.append("no agent preset composes dsh-sutra-host, so model tool calls never reach it")
+    elif in_preset == "unknown":
+        problems.append("could not determine whether the profile uses agent presets; inspect its package.json and cordis.patch.yml")
     if not saves["rewrites"]:
         problems.append("no tool result has been trimmed in this harness yet")
     if cli is None:
@@ -542,6 +651,7 @@ def doctor(*, name: str | None = None, home_dir: str | pathlib.Path | None = Non
         "profile": profile(name),
         "attached": attached,
         "preset": in_preset,
+        "presets": presets,
         "binary": cli or "",
         "problems": problems,
         "copy": "current" if len(files) == len(BUNDLE_FILES) else "stale",

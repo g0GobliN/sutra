@@ -523,7 +523,8 @@ def _host_configured(row: dict) -> bool:
         return False
     if row.get("client") == "dsh":
         return (row.get("status") == "pass"
-                or bool(row.get("attached") and row.get("preset") == "wired"))
+                or bool(row.get("attached")
+                        and row.get("preset") in ("wired", "profile-level")))
     return (
         row.get("hook") in (True, "installed")
         or row.get("installed") is True

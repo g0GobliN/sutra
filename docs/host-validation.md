@@ -119,6 +119,14 @@ installation rather than through a fake seam, using the same 43,719-byte,
   marker `su_ce183632f22f8432a5fb00d4c37dbbbd`, 18,628 bytes returned
 * paging `sutra restore --id … --mode bytes --start N` reassembled 43,719 bytes,
   identical to the original
+* headless profiles (`--from-default-profile headless`) declare no agent
+  presets, so the profile-level bundle is active and `sutra doctor --client
+  dsh` reports `preset=profile-level`; profiles that declare presets (for
+  example `web` or `desktop`) still require the bundle inside a preset
+  (`preset=wired`, otherwise `preset=missing`)
+* the bundle keeps its recovery store and `stats.jsonl` under `$DSH_HOME/sutra`
+  (`~/.dsh/sutra` when unset), matching `sutra doctor` for custom `DSH_HOME`
+  paths rather than always using `$HOME/.dsh/sutra`
 
 ### Hermes
 
@@ -171,10 +179,13 @@ with OpenClaw re-run after the 2026.12.4 fix at commit `07f0685`.
   with `--dangerously-bypass-hook-trust`, and the interactive `/hooks` review
   was not exercised.
 - **DeepSeek Harness 0.2.2-rc.5** — balanced 43,719 → 3,251 B, aggressive and
-  beast → 1,202 B; `SUTRA_ENABLED=0` left 43,719 B unchanged. `sutra doctor`
-  reported `preset=missing`, which did not block headless trimming; the
-  headless profile exposes no host MCP tool, so recovery was proven through the
-  store and MCP server (43,719 bytes identical).
+  beast → 1,202 B; `SUTRA_ENABLED=0` left 43,719 B unchanged. At that commit
+  `sutra doctor` reported `preset=missing`, which did not block headless
+  trimming; current installs report `preset=profile-level` for that headless
+  profile and pass `doctor` with `stage=saved` once the store and stats land
+  under `$DSH_HOME/sutra`. The headless profile exposes no host MCP tool, so
+  recovery was proven through the store and MCP server (43,719 bytes
+  identical).
 - **Hermes Agent 1.0.8** — balanced 43,719 → 3,383 model-facing bytes,
   aggressive and beast → 1,302 B; `SUTRA_MODE=off` → 18,931 B and
   `SUTRA_ENABLED=0` left the 44,462-byte tool-result envelope unchanged.
