@@ -30,7 +30,7 @@ _AUTOMATIC = {
     "claude": "PostToolUse hook (updatedToolOutput) + MCP recovery",
     "opencode": "generated tool.execute.after plugin + sutra_restore",
     "openchamber": "generated OpenCode plugin on OpenChamber's managed OpenCode v2 server + sutra_restore",
-    "openclaw": "generated after_tool_call/message_sending plugin + sutra_restore",
+    "openclaw": "generated agentToolResultMiddleware/tool_result_persist/message_sending plugin + manifest/contracts + sutra_restore",
     "dsh": "host bundle (tools/pre-execute, tools/post-execute) + MCP recovery",
 }
 _MCP_ONLY = {

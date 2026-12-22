@@ -315,6 +315,8 @@ def test_detect_accepts_dsh_on_the_cli(isolated, capsys):
 
 def test_openclaw_mechanism_names_the_hooks_it_registers(isolated):
     row = discovery.detect(["openclaw"])[0]
-    assert "after_tool_call" in discovery._AUTOMATIC["openclaw"]
-    assert "tool.execute.after" not in discovery._AUTOMATIC["openclaw"]
+    mechanism = discovery._AUTOMATIC["openclaw"]
+    assert "agentToolResultMiddleware" in mechanism
+    assert "manifest/contracts" in mechanism
+    assert "tool.execute.after" not in mechanism
     assert row["client"] == "openclaw"
