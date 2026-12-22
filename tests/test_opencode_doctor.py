@@ -146,6 +146,32 @@ def test_cli_doctor_passes_opencode_only(installed, tmp_path, monkeypatch, capsy
     assert reports[0]["ok"] is True
 
 
+def test_doctor_for_openchamber_reports_its_host_and_formatting(installed):
+    root, _, _ = installed
+    evidence = root / "openchamber" / "preferences.json"
+    evidence.parent.mkdir()
+    evidence.write_text("{}\n", encoding="utf-8")
+
+    report = opencode.doctor(client="openchamber")
+    checks = _checks(report)
+
+    assert report["ok"] is True, report
+    assert report["client"] == "openchamber"
+    assert checks["host"]["status"] == "pass"
+    assert str(evidence) in checks["host"]["detail"]
+    assert opencode.format_doctor(report).startswith("openchamber: ")
+
+
+def test_doctor_for_openchamber_without_host_evidence_is_partial(
+        installed, monkeypatch):
+    monkeypatch.setattr(opencode, "openchamber_evidence", lambda: None)
+    report = opencode.doctor(client="openchamber")
+    checks = _checks(report)
+    assert report["ok"] is True
+    assert report["status"] == "partial"
+    assert checks["host"]["status"] == "skip"
+
+
 def test_cli_doctor_returns_nonzero_for_a_real_failure(tmp_path, monkeypatch, capsys):
     config = tmp_path / "opencode" / "opencode.json"
     config.parent.mkdir(parents=True)

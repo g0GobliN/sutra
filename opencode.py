@@ -49,6 +49,32 @@ def plugin_path(config_path: str | pathlib.Path | None = None) -> pathlib.Path:
     ).parent / "plugins" / PLUGIN_NAME
 
 
+def openchamber_config_dir() -> pathlib.Path:
+    """OpenChamber's app directory; it shares OpenCode's config tree."""
+    override = os.environ.get("OPENCHAMBER_DATA_DIR") or os.environ.get(
+        "OPENCHAMBER_CONFIG_DIR")
+    if override:
+        return pathlib.Path(override).expanduser()
+    return pathlib.Path(
+        os.environ.get("XDG_CONFIG_HOME") or "~/.config").expanduser() / "openchamber"
+
+
+def openchamber_evidence() -> str | None:
+    """Concrete evidence that OpenChamber is installed on this machine."""
+    found = shutil.which("openchamber")
+    if found:
+        return found
+    base = openchamber_config_dir()
+    for name in ("preferences.json", "openchamber.sqlite", "plugin-switches.json"):
+        candidate = base / name
+        try:
+            if candidate.is_file():
+                return str(candidate)
+        except OSError:
+            continue
+    return None
+
+
 def _limits_from_config(parsed: dict, home: pathlib.Path) -> dict:
     """Narrow a resolved config mapping to the values a host seam needs."""
     store_dir = parsed.get("store_dir")
@@ -406,27 +432,40 @@ assert.ok(served && typeof served["tool.execute.after"] === "function",
   "default server() must return the hooks object")
 assert.ok(typeof definition.setup === "function" || typeof definition.effect === "function",
   "v2 default definition must have an effect or setup function")
+let added = []
+let restoreTool = null
+const toolHookMap = {}
+const sessionHookMap = {}
 if (typeof definition.setup === "function") {
-  const added = []
   const toolHooks = []
   const sessionHooks = []
   const ctx = {
     tool: {
       transform: async (cb) => { cb({ add: (tool) => added.push(tool) }); return { dispose() {} } },
-      hook: async (name, cb) => { toolHooks.push([name, cb]); return { dispose() {} } },
+      hook: async (name, cb) => {
+        toolHooks.push([name, cb])
+        toolHookMap[name] = cb
+        return { dispose() {} }
+      },
     },
     session: {
-      hook: async (name, cb) => { sessionHooks.push([name, cb]); return { dispose() {} } },
+      hook: async (name, cb) => {
+        sessionHooks.push([name, cb])
+        sessionHookMap[name] = cb
+        return { dispose() {} }
+      },
     },
   }
   const produced = await definition.setup(ctx)
   assert.ok(produced && typeof produced === "object",
     "v2 setup must return the hooks object")
-  const restore = added.find((tool) => tool.name === "sutra_restore")
-  assert.ok(restore && typeof restore.execute === "function")
+  restoreTool = added.find((tool) => tool.name === "sutra_restore")
+  assert.ok(restoreTool && typeof restoreTool.execute === "function")
   assert.ok(toolHooks.some(([name, cb]) => name === "execute.after" && typeof cb === "function"))
   assert.ok(sessionHooks.some(([name, cb]) => name === "context" && typeof cb === "function"))
-  const missing = await restore.execute({}, {})
+  assert.equal(restoreTool.options && restoreTool.options.codemode, false,
+    "v2 recovery tool must be directly callable, not Code Mode only")
+  const missing = await restoreTool.execute({}, {})
   assert.ok(missing && typeof missing.content === "string",
     "v2 restore tool must return a content string envelope")
   assert.match(missing.content, /missing id/)
@@ -435,6 +474,7 @@ console.log("opencode loader ok")
 const clue = __CLUE__
 const lines = Array.from({length: 3000}, (_, i) => "line " + i + " padding padding")
 lines[1500] = "CLUE: " + clue
+const big = lines.join("\n")
 const output = {title: "bash", output: lines.join("\n"), metadata: {exit: 0}}
 await hooks["tool.execute.after"]({tool: "bash"}, output)
 assert.match(output.output, /\[sutra:/)
@@ -456,6 +496,47 @@ await hooks["tool.execute.after"]({tool: "bash"}, protectedOutput)
 assert.equal(protectedOutput.output, diff)
 assert.ok(!protectedOutput.output.includes("[sutra:"))
 console.log("opencode doctor hook ok")
+if (toolHookMap["execute.after"] && sessionHookMap.context && restoreTool) {
+  const contentEvent = {
+    tool: "read", sessionID: "doctor-v2-session", status: "completed",
+    result: { content: [{ type: "text", text: big }] },
+  }
+  await toolHookMap["execute.after"](contentEvent)
+  assert.match(contentEvent.result.content[0].text, /\[sutra:/)
+  assert.ok(!contentEvent.result.content[0].text.includes(clue))
+  const contentId = contentEvent.result.content[0].text.match(/id=(su_[0-9a-f]{32})/)
+  assert.ok(contentId, "v2 content marker must carry an id")
+  const outputEvent = {
+    tool: "shell", sessionID: "doctor-v2-session", status: "completed",
+    result: { output: big },
+  }
+  await toolHookMap["execute.after"](outputEvent)
+  assert.match(outputEvent.result.output, /\[sutra:/)
+  assert.ok(!outputEvent.result.output.includes(clue))
+  const outputId = outputEvent.result.output.match(/id=(su_[0-9a-f]{32})/)
+  assert.ok(outputId, "v2 output marker must carry an id")
+  const v2Reply = await restoreTool.execute(
+    { id: contentId[1], mode: "search", query: clue, context: 1 },
+    { sessionID: "doctor-v2-session" })
+  assert.ok(v2Reply && typeof v2Reply.content === "string",
+    "v2 restore tool must return a content envelope")
+  const v2Restored = JSON.parse(v2Reply.content)
+  assert.equal(v2Restored.status, "ok")
+  assert.ok(v2Restored.content.includes(clue))
+  const v2Messages = {
+    sessionID: "doctor-v2-session",
+    messages: [
+      { role: "assistant", content: [
+        { type: "text", text: "reading the file" },
+        { type: "tool-result", id: "call_1", name: "read",
+          result: { type: "text", value: big } },
+      ] },
+      { role: "user", content: [{ type: "text", text: "continue" }] },
+    ],
+  }
+  await sessionHookMap.context(v2Messages)
+  assert.match(v2Messages.messages[0].content[1].result.value, /\[sutra: request copy/)
+}
 '''
         script = (script
                   .replace("__PLUGIN__", json.dumps(plugin.as_uri()))
@@ -485,9 +566,10 @@ console.log("opencode doctor hook ok")
     return [_check("loader", "pass",
                    "legacy and v2 export contracts present"),
             _check("plugin_hook", "pass",
-                   "hook replaced and restored through OpenCode contract")]
+                   "hook replaced and restored through OpenCode contract (v1 and v2 shapes)")]
 
-def doctor(*, path: str | pathlib.Path | None = None, node: str | None = None) -> dict:
+def doctor(*, path: str | pathlib.Path | None = None, node: str | None = None,
+           client: str = "opencode") -> dict:
     """Prove the installed OpenCode plugin and its Python path end to end.
 
     The installed file is only read. The protocol probe copies its text into a
@@ -496,7 +578,7 @@ def doctor(*, path: str | pathlib.Path | None = None, node: str | None = None) -
     """
     plugin = pathlib.Path(path) if path is not None else plugin_path()
     checks: list[dict] = []
-    report: dict = {"client": "opencode", "plugin": str(plugin),
+    report: dict = {"client": client, "plugin": str(plugin),
                     "checks": checks, "ok": False, "status": "fail"}
     try:
         text = plugin.read_text(encoding="utf-8")
@@ -525,9 +607,14 @@ def doctor(*, path: str | pathlib.Path | None = None, node: str | None = None) -
         report["probe"] = "foreign plugin; refusing to execute it"
         return report
     checks.append(_check("plugin", "pass", f"generated plugin at {plugin}"))
-    host = shutil.which("opencode")
-    checks.append(_check("host", "pass" if host else "skip",
-                         host or "the opencode executable is not on PATH"))
+    if client == "openchamber":
+        host = openchamber_evidence()
+        checks.append(_check("host", "pass" if host else "skip",
+                             host or "OpenChamber was not found (no openchamber executable or config directory)"))
+    else:
+        host = shutil.which("opencode")
+        checks.append(_check("host", "pass" if host else "skip",
+                             host or "the opencode executable is not on PATH"))
     try:
         python = _embedded(text, "PYTHON")
         home = pathlib.Path(_embedded(text, "SUTRA_HOME"))
@@ -586,10 +673,16 @@ def doctor(*, path: str | pathlib.Path | None = None, node: str | None = None) -
         probe_home.mkdir()
         env = dict(os.environ)
         env.update({
-            "SUTRA_ENABLED": "1", "SUTRA_MODE": "balanced", "SUTRA_STORE": "1",
+            "SUTRA_ENABLED": "1", "SUTRA_STORE": "1",
             "SUTRA_STORE_DIR": str(store),
             "HERMES_HOME": str(probe_home),
             "SUTRA_STATS_FILE": str(root / "stats.jsonl"),
+            "SUTRA_MODE": "balanced", "SUTRA_PROMPT": "1",
+            "SUTRA_PROMPT_KEEP_LAST": "0",
+            "SUTRA_PROMPT_MIN_MESSAGE_BYTES": "512",
+            "SUTRA_PROMPT_MIN_REQUEST_BYTES": "0",
+            "SUTRA_PROMPT_MIN_SAVING_PERCENT": "0",
+            "SUTRA_PROMPT_PREVIEW": "1",
         })
         checks.extend(_cli_probe(python, env))
         checks.extend(_node_probe(python, probe_home, env, node, text))
@@ -606,8 +699,9 @@ def doctor(*, path: str | pathlib.Path | None = None, node: str | None = None) -
 
 
 def format_doctor(report: dict) -> str:
+    client = report.get("client", "opencode")
     if "error" in report:
-        return f"opencode: error: {report['error']}"
+        return f"{client}: error: {report['error']}"
     checks = report.get("checks") or []
     summary = " ".join(f"{check['name']}={check['status']}" for check in checks)
     if not summary:
@@ -618,4 +712,4 @@ def format_doctor(report: dict) -> str:
     automatic = "yes" if status == "pass" else ("partial" if status == "partial" else "no")
     detail = failed or skipped
     suffix = f" detail={detail['detail']}" if detail else ""
-    return f"opencode: {summary} automatic={automatic}{suffix}"
+    return f"{client}: {summary} automatic={automatic}{suffix}"

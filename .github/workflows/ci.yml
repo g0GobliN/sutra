@@ -149,14 +149,14 @@ jobs:
           & .\venv\Scripts\sutra detect
           & .\venv\Scripts\sutra doctor --json | Set-Content -Encoding utf8 doctor.json
           if ($LASTEXITCODE -ne 0) { throw "doctor failed" }
-          .\venv\Scripts\python -c "import json; rows=json.load(open('doctor.json', encoding='utf-8-sig')); assert {r['client'] for r in rows} == {'hermes','claude','opencode','codex'}"
+          .\venv\Scripts\python -c "import json; rows=json.load(open('doctor.json', encoding='utf-8-sig')); assert {r['client'] for r in rows} == {'hermes','claude','opencode','openchamber','codex','openclaw','dsh'}"
           $Box = Join-Path $env:CLI_HOME "bin"
           New-Item -ItemType Directory -Force -Path $Box | Out-Null
-          foreach ($client in @("claude","codex","hermes","opencode")) {
+          foreach ($client in @("claude","codex","hermes","opencode","openchamber")) {
             Set-Content -Path (Join-Path $Box "$client.cmd") -Value "@echo off`r`nexit /b 0`r`n"
           }
           $env:PATH = "$Box;$env:PATH"
-          foreach ($client in @("claude","codex","hermes","opencode")) {
+          foreach ($client in @("claude","codex","hermes","opencode","openchamber")) {
             & .\venv\Scripts\sutra install --client $client --dry-run
             if ($LASTEXITCODE -ne 0) { throw "$client dry-run failed" }
             & .\venv\Scripts\sutra uninstall --client $client --dry-run
@@ -244,7 +244,7 @@ jobs:
           # these CLIs preinstalled; the contract below only tests SUTRA.
           export PATH="/usr/bin:/bin"
           ./venv/bin/sutra detect > "$CLI_OUT/detect.txt"
-          for client in hermes claude opencode openclaw codex dsh; do
+          for client in hermes claude opencode openchamber openclaw codex dsh; do
             grep -q "^$client " "$CLI_OUT/detect.txt"
           done
           ./venv/bin/sutra detect --client openclaw --json > "$CLI_OUT/openclaw-before.json"
@@ -257,7 +257,7 @@ jobs:
           ./venv/bin/python - "$CLI_OUT/doctor.json" <<'PY'
           import json, sys
           rows = json.load(open(sys.argv[1], encoding="utf-8"))
-          expected = {"hermes", "claude", "opencode", "codex", "openclaw", "dsh"}
+          expected = {"hermes", "claude", "opencode", "openchamber", "codex", "openclaw", "dsh"}
           assert {row["client"] for row in rows} == expected, rows
           assert all(row["status"] == "not-installed" for row in rows), rows
           assert all(row["automatic"] is False for row in rows), rows
@@ -265,7 +265,7 @@ jobs:
 
           # Fake executables make status report every adapter without
           # installing or invoking a real host. Dry runs must still write nothing.
-          for client in claude codex hermes opencode openclaw; do
+          for client in claude codex hermes opencode openchamber openclaw; do
             printf '#!/bin/sh\nexit 0\n' > "$CLI_OUT/bin/$client"
             chmod +x "$CLI_OUT/bin/$client"
           done
@@ -274,12 +274,12 @@ jobs:
           ./venv/bin/python - "$CLI_OUT/status.json" <<'PY'
           import json, sys
           rows = json.load(open(sys.argv[1], encoding="utf-8"))
-          expected = {"hermes", "claude", "opencode", "codex", "openclaw"}
+          expected = {"hermes", "claude", "opencode", "openchamber", "codex", "openclaw"}
           assert {row["client"] for row in rows} == expected, rows
           assert all(row["automatic"] is False for row in rows), rows
           PY
           before=$(find "$CLI_HOME" -type f -print0 | sort -z | xargs -0 -r sha256sum)
-          for client in claude codex hermes opencode openclaw dsh; do
+          for client in claude codex hermes opencode openchamber openclaw dsh; do
             ./venv/bin/sutra install --client "$client" --dry-run > "$CLI_OUT/install-$client.txt"
             grep -q "dry-run summary: $client=" "$CLI_OUT/install-$client.txt"
             ./venv/bin/sutra uninstall --client "$client" --dry-run > "$CLI_OUT/uninstall-$client.txt"
@@ -299,6 +299,10 @@ jobs:
           ./venv/bin/sutra install --client opencode > "$CLI_OUT/opencode-second-install.txt"
           test -f "$plugin"
           ./venv/bin/sutra uninstall --client opencode > /dev/null
+          ./venv/bin/sutra install --client openchamber > "$CLI_OUT/openchamber-install.txt"
+          test -f "$plugin"
+          ./venv/bin/sutra uninstall --client openchamber > "$CLI_OUT/openchamber-uninstall.txt"
+          test ! -e "$plugin"
 
           # OpenClaw also installs before its host exists: prove plugin
           # detection, idempotent reinstall and removal through the wheel.

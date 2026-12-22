@@ -38,7 +38,7 @@ def test_unfiltered_doctor_reports_every_supported_client_when_none_are_installe
     assert cli.main(["doctor", "--json"]) == 0
     reports = json.loads(capsys.readouterr().out)
     assert [report["client"] for report in reports] == [
-        "claude", "opencode", "hermes", "codex", "openclaw", "dsh"]
+        "claude", "opencode", "openchamber", "hermes", "codex", "openclaw", "dsh"]
     assert all(report["status"] == "not-installed" for report in reports)
     assert all(report["automatic"] is False for report in reports)
 

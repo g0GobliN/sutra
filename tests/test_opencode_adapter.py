@@ -23,6 +23,8 @@ from conftest import plugin_module
 
 opencode = plugin_module("opencode")
 cli = plugin_module("cli")
+installer = plugin_module("installer")
+discovery = plugin_module("discovery")
 
 
 @pytest.fixture()
@@ -257,6 +259,8 @@ const returned = await definition.setup(ctx)
 assert.ok(returned && returned.tool.sutra_restore)
 assert.deepEqual(added.map((tool) => tool.name), ["sutra_restore"])
 assert.equal(added[0].input.type, "object")
+assert.equal(added[0].options.codemode, false,
+  "v2 recovery tool must be directly callable, not Code Mode only")
 assert.ok(toolHooks.some(([name]) => name === "execute.after"))
 assert.ok(sessionHooks.some(([name]) => name === "context"))
 console.log("opencode loaders ok")
@@ -320,6 +324,16 @@ const restored = JSON.parse((await added[0].execute(
   {{ sessionID: "sess-v2" }})).content)
 assert.equal(restored.status, "ok")
 assert.ok(restored.content.includes("opencode-v2-tool-token-4R"))
+
+const outputEvent = {{
+  tool: "shell", sessionID: "sess-v2", status: "completed",
+  result: {{ output: big }},
+}}
+await toolHooks["execute.after"](outputEvent)
+assert.match(outputEvent.result.output, /\\[sutra:/)
+assert.ok(!outputEvent.result.output.includes("opencode-v2-tool-token-4R"))
+const outputMatch = outputEvent.result.output.match(/id=(su_[0-9a-f]{{32}})/)
+assert.ok(outputMatch, "output marker must carry an id")
 
 const oldText = "alpha result line of a read the model already saw\\n".repeat(600)
 const oldContent = "beta result line of a read the model already saw\\n".repeat(600)
@@ -774,6 +788,49 @@ console.log("opencode spoken opt-in ok")
                             env=env)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "opencode spoken opt-in ok" in result.stdout
+
+
+def test_openchamber_install_preserves_config_and_shares_the_opencode_adapter(
+        paths, capsys):
+    root, config = paths
+    config.write_text(
+        '{\n'
+        '  // keep this comment\n'
+        '  "theme": "dark",\n'
+        '  "plugins": ["opencode-mem@3.1.1"]\n'
+        '}\n', encoding="utf-8")
+
+    assert cli.main(["install", "--client", "openchamber"]) == 0
+    plugin = opencode.plugin_path(config)
+    assert plugin.is_file()
+    assert opencode.MARKER in plugin.read_text(encoding="utf-8")
+    assert installer.opencode_configured(config)
+    installed = config.read_text(encoding="utf-8")
+    assert "// keep this comment" in installed
+    assert '"opencode-mem@3.1.1"' in installed
+    assert '"sutra"' in installed
+    capsys.readouterr()
+    before = config.read_bytes()
+    assert cli.main(["install", "--client", "openchamber"]) == 0
+    assert config.read_bytes() == before
+    assert "nothing to do" in capsys.readouterr().out
+
+    evidence = root / "openchamber" / "preferences.json"
+    evidence.parent.mkdir()
+    evidence.write_text("{}\n", encoding="utf-8")
+    assert opencode.openchamber_evidence() == str(evidence)
+    assert "openchamber" in installer.detect_clients()
+    rows = discovery.detect(["openchamber"])
+    assert rows[0]["installed"] is True
+    assert rows[0]["tier"] == "automatic"
+
+    assert cli.main(["uninstall", "--client", "openchamber"]) == 0
+    assert not plugin.exists()
+    assert not installer.opencode_configured(config)
+    after = config.read_text(encoding="utf-8")
+    assert "// keep this comment" in after
+    assert '"opencode-mem@3.1.1"' in after
+    assert "sutra" not in after
 
 
 def test_cli_explicit_missing_config_fails_before_writing_the_plugin(

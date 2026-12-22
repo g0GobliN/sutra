@@ -48,7 +48,8 @@ or `dsh plugin add`) remain the host's.
 |---|---|---|---|
 | **Claude Code** | **Yes** — native `PostToolUse` hook replacing `updatedToolOutput` | **Yes** — user settings + user-scope MCP entry, then a doctor probe | Live Claude Code 2.1.268 with a scripted provider; real Bash tool execution; marker seen by the model; retained original restored through MCP |
 | **Hermes Agent** | **Yes** — native `tool_execution` middleware | **Yes** — copies the plugin, runs `hermes plugins validate`, then `hermes plugins enable sutra` | Real gateway E2E on 0.22.5 (2026-10-31): 38,925 B → 22,597 B, marker present, clue hidden, deferred `tool_search` found `sutra_restore`, and the bridge restored `ok: true`; optional live test covers plugin validate/enable |
-| **OpenCode** | **Yes** — generated plugin replaces `tool.execute.after` output | **Yes** — plugin + MCP recovery entry when a config exists | Live OpenCode 1.19.5 with a scripted provider; real Bash tool; 48,436 B → 18,649 B model-facing; clue restored through the plugin's `sutra_restore` |
+| **OpenCode** | **Yes** — generated plugin replaces `tool.execute.after` output (V1) or `execute.after` result (V2) | **Yes** — plugin + MCP recovery entry when a config exists | Live OpenCode 1.19.5/1.19.6 with a scripted provider; real Bash tool; 48,436 B → 18,649 B model-facing; clue restored through the plugin's `sutra_restore`. Live OpenCode v2 (2.6.6) via OpenChamber 2.11.1: 43,719 B → 3,251 B balanced / 1,202 B aggressive and beast, direct `sutra_restore` restored the clue, request stage 43,719 B → 2,978 B |
+| **OpenChamber** | **Yes** — the bundled OpenCode v2 server loads the same generated plugin | **Yes** — `sutra install --client openchamber` (or `--client opencode`) writes the shared OpenCode plugin and MCP entry | Live OpenChamber 2.11.1 with its bundled OpenCode 2.6.6 server, isolated HOME/XDG, managed config and real shell tool: balanced 92.56% saved, aggressive and beast 97.25%, marker + id, direct `sutra_restore` recovered the clue, exact 43,719-byte restore, `SUTRA_ENABLED=0` unchanged |
 | **OpenClaw** | **Yes** — generated plugin compresses tool results in `agentToolResultMiddleware` (async pre-model transform), with a synchronous `tool_result_persist` fallback, compresses outbound strings in `message_sending`, and blocks a recorded repeat in `before_tool_call`; the legacy `Sutra` factory keeps `tool.execute.after` | **Yes** — writes `<config>/plugins/sutra.js` and sibling `openclaw.plugin.json`, and names the plugin in the host config; no host needed to install | Isolated live OpenClaw 2026.12.4 run with a scripted provider and real `exec` tool on a 43,718 B result: balanced 3,250 B (92.57% saved), aggressive and beast 1,202 B (97.25%), marker + id, clue recovered through host `sutra_restore` (781 B); `SUTRA_ENABLED=0` and plugin-disabled controls stayed 31,965 B; paged MCP restore byte-identical. Earlier: OpenClaw 0.1.0, 48,436 B → 18,649 B, clue restored through MCP |
 | **Codex CLI** | **Yes** — `PostToolUse` feedback replacement (`continue: false`) | **Yes** — writes `$CODEX_HOME/hooks.json` and registers MCP with `codex mcp add` | Codex 0.166.0 with a scripted Responses provider and a real Bash call: 10,110 B → 4,837 B model-visible, marker present, omitted middle line restored; Codex logged `hook: PostToolUse Stopped`; trust is a one-time `/hooks` review |
 | **DeepSeek Harness** | **Yes** — host bundle on `tools/post-execute` replaces changed text blocks, with a `tools/pre-execute` deny and `mcpManager` recovery | **Yes** — copies `$DSH_HOME/sutra-host`, runs `dsh plugin --profile <profile> add`, and places the bundle inside the profile's agent preset | Offline seam runs and a running session trim (53,890 B → 18,340 B with a restore id); `sutra doctor --client dsh` reads the seam's saved-bytes log |
@@ -82,11 +83,20 @@ otherwise the parent of `OPENCLAW_CONFIG_PATH` when the host names its own
 config file, otherwise `~/.openclaw`; the config file is `OPENCLAW_CONFIG_PATH`
 itself when set, otherwise `<config>/openclaw.json`.
 
+OpenChamber shares OpenCode's global config tree, so its row is detected from
+the `openchamber` executable, an OpenChamber app config directory (`~/.config/openchamber`
+or `$XDG_CONFIG_HOME/openchamber`, overridable with `OPENCHAMBER_DATA_DIR` or
+`OPENCHAMBER_CONFIG_DIR`) carrying OpenChamber files, or the installed
+`<config>/opencode/plugins/sutra.js` plugin. `sutra detect --client openchamber`
+reports the same row on its own; `sutra doctor --client openchamber` names the
+OpenChamber evidence in its `host` check.
+
 | Client | Tier when installed | Mechanism |
 |---|---|---|
 | Hermes Agent | `automatic` | native `tool_execution` middleware |
 | Claude Code | `automatic` | `PostToolUse` replacement + MCP recovery |
-| OpenCode | `automatic` | generated `tool.execute.after` plugin + `sutra_restore` |
+| OpenCode | `automatic` | generated `tool.execute.after` (V1) / `execute.after` (V2) plugin + `sutra_restore` |
+| OpenChamber | `automatic` | generated OpenCode plugin on OpenChamber's managed OpenCode v2 server + `sutra_restore` |
 | OpenClaw | `automatic` | generated `agentToolResultMiddleware`/`tool_result_persist`/`message_sending` plugin + `sutra_restore` |
 | Cursor | `mcp-only` | MCP server; built-in output cannot be replaced |
 | Codex CLI | `automatic` when the SUTRA hook is installed, otherwise `mcp-only` | `PostToolUse` feedback replacement + MCP recovery |
@@ -232,11 +242,19 @@ older tool results with message order and roles to `sutra shorten-results`
 citation and duplicate policy as Hermes. The module exports a default definition
 with `id`, `server()` and `setup(ctx)`, plus the legacy named `Sutra` factory;
 helper functions stay internal so both the OpenCode 1.19.x loader and the V2
-loader accept the file. It does not run a daemon, open a port, or hold a token. The interpreter and a dedicated `~/.sutra` store home are
-baked into the generated file. If OpenCode's config already exists, the
-installer also adds the `sutra` MCP recovery entry; if it does not, the automatic
-plugin is still installed and the MCP entry is skipped (the plugin has its own
-`sutra_restore` tool).
+loader accept the file. In V2, `setup(ctx)` registers `sutra_restore` with
+`options: { codemode: false }` so the recovery tool is directly callable rather
+than hidden behind Code Mode, and its `execute.after` and `context` hooks accept
+the V2 result and AI-message shapes (`result.output`, `result.content[]` text
+blocks, `{type: "tool-result", result: {type: "text"|"content", value}}`). It
+does not run a daemon, open a port, or hold a token. The interpreter and a
+dedicated `~/.sutra` store home are baked into the generated file. If OpenCode's
+config already exists, the installer also adds the `sutra` MCP recovery entry;
+if it does not, the automatic plugin is still installed and the MCP entry is
+skipped (the plugin has its own `sutra_restore` tool). Only the SUTRA `mcp`
+entry is edited: comments, formatting, trailing commas and existing keys such
+as `plugins` (`opencode-mem@3.1.1`) survive, with a timestamped backup beside
+the config.
 
 An explicit `--config` path must exist and be a readable file, and a malformed
 JSONC config is refused before any plugin is written; a config write failure
@@ -258,14 +276,49 @@ lines. The session completed normally. The adapter's Node tests use the real
 Python CLI and cover install, idempotence, backup, foreign-file refusal,
 uninstall, and recovery; OpenCode itself is not run in CI.
 
-Limitations: the tool stage is tested on OpenCode 1.19.5 and 1.19.6; the
-module contract is checked against both loader shapes and the installed
-`opencode` binary loads the generated plugin, while the request hook itself has
-not been driven by a live OpenCode model session. A plugin process failure is
-fail-open (the original result reaches the model), so no compression is
-guaranteed if the interpreter disappears; the 2.5 s native timeout and the
-subprocess timeout bound each oversized result. Windows CI exercises install
-and the CLI contract, not a live OpenCode model session.
+Limitations: the tool stage is tested on OpenCode 1.19.5 and 1.19.6 and on
+OpenCode v2 2.6.6 through OpenChamber 2.11.1; the V1 request hook remains
+plugin-contract tested, while the V2 request hook was driven in a live session
+(the 2.6.6 run below). The module contract is checked against both loader
+shapes and the installed `opencode` binary loads the generated plugin. A plugin
+process failure is fail-open (the original result reaches the model), so no
+compression is guaranteed if the interpreter disappears; the 2.5 s native
+timeout and the subprocess timeout bound each oversized result. Windows CI
+exercises install and the CLI contract, not a live OpenCode model session.
+
+### OpenChamber
+
+OpenChamber 2.11.1 runs a bundled OpenCode v2 server (2.6.6) against the same
+global config tree, `~/.config/opencode`, and injects its own managed plugins
+with `OPENCODE_CONFIG`. The global `<config>/plugins/sutra.js` file is discovered
+by that server automatically, so the existing OpenCode installer already reaches
+it. `sutra install --client openchamber` is a first-class alias for the same
+adapter and writes the same plugin and MCP entry; `sutra uninstall --client
+openchamber` removes them. `sutra detect` has an `openchamber` row (executable,
+OpenChamber config directory, or the installed plugin), and
+`sutra doctor --client openchamber` reports the OpenChamber host evidence.
+
+Real-host evidence (2026-12-22, OpenChamber 2.11.1 bundled OpenCode 2.6.6): an
+isolated HOME/XDG tree loaded the generated plugin from
+`<config>/opencode/plugins/sutra.js` through the bundled server launched with
+`ELECTRON_RUN_AS_NODE=1` and the OpenChamber managed config
+(`OPENCODE_CLIENT=openchamber`, `OPENCODE_CONFIG=<instance>/opencode.managed.json`).
+A scripted loopback provider issued a real `shell` tool call on a 43,719-byte,
+700-line log fixture with a buried clue. The model-facing request carried 3,251
+bytes in balanced (92.56% saved) and 1,202 bytes in aggressive and beast (97.25%
+saved), with the marker and id and no clue; `sutra_restore` appeared directly in
+the tool list, returned `status: ok` and the clue in 781 bytes, and restoring the
+id returned all 43,719 bytes with a matching SHA-256. With `SUTRA_MAX_BYTES`
+raised above the fixture so only the V2 `context` hook acted, the tool result
+was shortened in the provider request to 2,978 bytes (93.19% saved) with a
+`request copy` marker and id, also restorable byte-identically.
+`SUTRA_ENABLED=0` left the model-facing result at 43,719 bytes with no marker
+and the clue visible. `sutra doctor --client openchamber` passed its plugin,
+host, interpreter, CLI, protected-output, loader and V1/V2 hook checks;
+`sutra detect --client openchamber` reported `automatic`. Install, idempotence
+and uninstall were verified on a JSONC config that kept its comment and its
+existing `opencode-mem@3.1.1` entry. The OpenChamber desktop UI itself was not
+driven; the managed OpenCode v2 server it launches is the process under test.
 
 ### OpenClaw
 
@@ -420,15 +473,17 @@ auto-configured.
 MCP is a tool protocol, not an interception layer. Registering `sutra` gives the
 model two tools; it does not make another server's results pass through SUTRA.
 Only a host hook that replaces the result before the model reads it is automatic.
-Hermes, Claude Code, OpenCode, OpenClaw, Codex and DeepSeek Harness each have
-such a path; the installer configures all six, and Codex's hook additionally
-needs the one-time `/hooks` trust review before Codex will run it.
+Hermes, Claude Code, OpenCode/OpenChamber, OpenClaw, Codex and DeepSeek Harness
+each have such a path; the installer configures all of them (OpenChamber shares
+the OpenCode adapter), and Codex's hook additionally needs the one-time `/hooks`
+trust review before Codex will run it.
 
 ## Diagnostic
 
 ```bash
-sutra doctor                         # all six automatic clients, including not-installed rows
+sutra doctor                         # all automatic clients, including not-installed rows
 sutra doctor --client opencode       # focus on one integration
+sutra doctor --client openchamber    # OpenChamber host + OpenCode v2 plugin checks
 sutra doctor --client codex          # hook probe, trust state and MCP
 sutra doctor --json                  # machine-readable list of reports
 ```
@@ -447,10 +502,14 @@ must replace an oversized synthetic result with a marker plus id, restore the
 buried clue through the shared core, and leave a diff byte-identical. When Node
 is available it additionally loads the installed plugin file, requires the
 legacy/V2 export shape (`id` with `server()`/`setup(ctx)`, one function plugin
-export, no helper function exports), checks the `tool.execute.after` contract,
-compresses and restores through the plugin's own `sutra_restore`, and repeats
-the protected-diff check. A missing Node is
-reported as `skip`, not as a pass and not as a failure.
+export, no helper function exports), checks the `tool.execute.after` contract
+and the V2 `execute.after` result (content-block and output-string) and
+`context` message shapes with a directly callable `sutra_restore`
+(`options.codemode: false`), compresses and restores through the plugin's own
+`sutra_restore`, and repeats the protected-diff check. A missing Node is
+reported as `skip`, not as a pass and not as a failure. For
+`--client openchamber`, the host check reports the openchamber executable or
+OpenChamber config evidence instead of the `opencode` CLI.
 
 For DeepSeek Harness it checks the copied bundle, the profile dependency, the
 preset entry in the profile's `cordis.patch.yml`, the `dsh` binary and the

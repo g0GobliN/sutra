@@ -24,7 +24,8 @@ rewrite or a host error all fall back to the original.
 | Hermes | `hermes.py` | native plugin hooks: `tool_execution` and `llm_request` middleware, plus a `sutra_restore` tool |
 | Claude Code | `claude_code.py`, `scripts/sutra-claude-code-hook.py` | `PostToolUse` hook replacing `updatedToolOutput`; MCP server for `sutra_restore` |
 | Codex | `codex.py`, `scripts/sutra-codex-hook.py` | `PostToolUse` feedback hook (`continue: false`) plus MCP recovery |
-| OpenCode | `opencode.py`, `opencode_plugin.js` | generated plugin: default `{ id, server(), setup(ctx) }` plus legacy named `Sutra`; `tool.execute.after` (compatible native binding first, then `sutra compress` subprocess), `experimental.chat.messages.transform` (`sutra shorten-results` with the shared request policy), and a `sutra_restore` tool |
+| OpenCode | `opencode.py`, `opencode_plugin.js` | generated plugin: default `{ id, server(), setup(ctx) }` plus legacy named `Sutra`; V1 `tool.execute.after` and `experimental.chat.messages.transform`; V2 `execute.after` and `context` hooks and a directly callable `sutra_restore` (`options.codemode: false`), backed by the compatible native binding first, then `sutra compress` / `sutra shorten-results` |
+| OpenChamber | `opencode.py`, `opencode_plugin.js` | same generated plugin loaded from the shared global OpenCode config tree by OpenChamber's bundled OpenCode v2 server; `sutra install --client openchamber`, `sutra detect` and `sutra doctor --client openchamber` report the OpenChamber host |
 | OpenClaw | `openclaw.py`, `openclaw_plugin.js` | generated CommonJS plugin plus sibling `openclaw.plugin.json` manifest: `before_tool_call` (`sutra pre-execute`), `agentToolResultMiddleware` (async pre-model transform of tool results) with a synchronous `tool_result_persist` fallback, `after_tool_call` (call-argument recording and legacy rewrite) and `message_sending` (compatible native binding first, then `sutra compress` subprocess), and a direct-only `sutra_restore` tool |
 | DeepSeek Harness | `dsh.py`, `dsh_host_index.js` | host bundle: `tools/pre-execute` (`python -m sutra pre-execute`), `tools/post-execute` (`python -m sutra process-result`, or optional native binding), and `mcpManager` registration for the recovery server |
 | MCP | `mcp.py` | stdio server exposing explicit `sutra_compress` and `sutra_restore` tools; it does not intercept other servers automatically |
@@ -98,7 +99,8 @@ the parity rules in this repository treat it as one.
 Live evidence in this repository has two forms: direct host runs described
 below, and host proofs captured from a real host process with a scripted local
 provider (Claude Code 2.1.268, Codex 0.166.0, OpenCode 1.19.5/1.19.6,
-OpenClaw 0.1.0 and OpenClaw 2026.12.4) recorded in
+OpenChamber 2.11.1 bundled OpenCode 2.6.6, OpenClaw 0.1.0 and OpenClaw
+2026.12.4) recorded in
 [integrations.md](integrations.md) and
 [automatic-install.md](automatic-install.md). Each record covers only the host
 and version named in it. Two hosts were also driven end to end on a live
@@ -140,6 +142,20 @@ with OpenClaw re-run after the 2026.12.4 fix at commit `07f0685`.
   1,202 B; `SUTRA_ENABLED=0` left all 43,719 B unchanged and marker-free;
   `sutra_restore` recovered the clue and paged MCP restore returned 43,719
   bytes identical to the original.
+- **OpenChamber 2.11.1 (bundled OpenCode 2.6.6 server)** — isolated HOME/XDG
+  and managed `OPENCODE_CONFIG`, scripted loopback provider and real `shell`
+  tool on the same 43,719-byte fixture: balanced 43,719 → 3,251 B (92.56%
+  saved), aggressive and beast → 1,202 B (97.25%), marker and id present, clue
+  hidden, direct `sutra_restore` tool returned 781 B `status: ok` with the clue,
+  and restoring the id returned all 43,719 bytes with matching SHA-256. With
+  the tool stage raised above the fixture, the V2 `context` hook shortened the
+  model request to 2,978 B (93.19%) with a `request copy` marker and id that
+  restored byte-identically. `SUTRA_ENABLED=0` left all 43,719 B unchanged and
+  marker-free. `sutra install --client openchamber`, idempotence, config
+  preservation (`opencode-mem@3.1.1` and a JSONC comment), `sutra detect
+  --client openchamber`, `sutra doctor --client openchamber` and
+  `sutra uninstall --client openchamber` were verified; the OpenChamber desktop
+  UI was not driven, only the bundled OpenCode v2 server it launches.
 - **Claude Code 2.1.330** — balanced 43,719 → 3,250 B, aggressive and beast →
   1,201 B; MCP `sutra_restore` restored 43,719 bytes identical to the original.
   `sutra install --client claude`, `sutra doctor --client claude` and
@@ -217,8 +233,10 @@ earlier behavior, when off still ran base head/tail compression.
   1.19.6 run against a real model compressed 36,001 B → 18,671 B and 55,687 B →
   18,585 B tool results and the model answered the buried key. The README's
   live provider-token table reports one large-result task per host on
-  `opencode-go/deepseek-v4.1-flash`; it is not a billing forecast. The
-  request-stage hook is plugin-contract tested, not live-session verified.
+  `opencode-go/deepseek-v4.1-flash`; it is not a billing forecast. The V2
+  request-stage hook is live-session verified (OpenChamber 2.11.1 bundled
+  OpenCode 2.6.6, 43,719 B → 2,978 B model-facing, exact restore); the V1
+  1.19.x request-stage hook remains plugin-contract tested.
 - **OpenClaw** — 0.1.0 with a scripted provider and real Bash tool: 48,436 B →
   18,649 B model-facing with the clue restored through MCP. On 2026.11.6 the
   plugin loads and is enabled, but end-to-end trim was not proven there; the

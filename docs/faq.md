@@ -86,7 +86,7 @@ a matching caller session is allowed, a mismatched supplied session is denied,
 and an owned entry with no caller session is denied unless the local operator
 uses `sutra restore --unscoped` or `SUTRA_RESTORE_UNSCOPED=1`. The raw stdio MCP
 server has no per-call session id; installers that register a local stdio MCP
-entry (Claude Code, Codex, OpenCode and DeepSeek Harness) configure it with
+entry (Claude Code, Codex, OpenCode/OpenChamber and DeepSeek Harness) configure it with
 `SUTRA_RESTORE_UNSCOPED=1` so hook-owned entries remain recoverable. Statuses
 are `ok`, `not_found`, `expired`, `too_large`,
 `unavailable`, `denied` and `error`.
@@ -106,12 +106,16 @@ are in [integrations.md](integrations.md) and
 [automatic-install.md](automatic-install.md).
 
 - **Automatic:** Hermes Agent (`sutra install --client hermes`), Claude Code
-  (`--client claude`), OpenCode (`--client opencode`), Codex CLI
-  (`--client codex`; one-time `/hooks` trust review required), DeepSeek Harness
-  (`--client dsh`; restart after install) and OpenClaw (`--client openclaw`;
-  live-tested on OpenClaw 2026.12.4, isolated scripted-provider run with a real
-  `exec` tool: 43,718 B → 3,250 B balanced, 1,202 B aggressive and beast, clue
-  recovered through host `sutra_restore`).
+  (`--client claude`), OpenCode (`--client opencode`) and OpenChamber
+  (`--client openchamber`, sharing the OpenCode config tree; live-tested on
+  OpenChamber 2.11.1 / OpenCode v2 2.6.6: 43,719 B → 3,251 B balanced, 1,202 B
+  aggressive and beast, clue recovered through direct `sutra_restore`, request
+  stage 2,978 B, `SUTRA_ENABLED=0` unchanged), Codex CLI (`--client codex`;
+  one-time `/hooks` trust review required), DeepSeek Harness (`--client dsh`;
+  restart after install) and OpenClaw (`--client openclaw`; live-tested on
+  OpenClaw 2026.12.4, isolated scripted-provider run with a real `exec` tool:
+  43,718 B → 3,250 B balanced, 1,202 B aggressive and beast, clue recovered
+  through host `sutra_restore`).
 - **Explicit / MCP:** Cursor and Windsurf/Cascade have no automatic adapter and
   are manual MCP configuration only; SUTRA never installs into them. Any other
   MCP client gets `sutra_compress` and `sutra_restore` tools that must be called
@@ -264,8 +268,8 @@ steps, per-client uninstall details and cleanup paths are in
 ## 13. How do I uninstall SUTRA, and what stays behind?
 
 Run `sutra uninstall` to remove SUTRA-owned entries for detected clients,
-`sutra uninstall --client <hermes|claude|opencode|openclaw|codex|dsh>` for one
-client, or `--all` for every supported client. Add `--dry-run` to preview the
+`sutra uninstall --client <hermes|claude|opencode|openchamber|openclaw|codex|dsh>`
+for one client, or `--all` for every supported client. Add `--dry-run` to preview the
 change or `--json` for machine-readable output. Uninstall removes only the
 generated plugin, hook or MCP entries SUTRA added and preserves unrelated host
 configuration; Cursor and Windsurf are MCP-only and nothing is installed into
@@ -276,8 +280,8 @@ with `python -m pip uninstall sutra-agent`; if you used the one-line installer,
 remove its virtual environment (`~/.sutra-venv` by default, or `SUTRA_VENV`).
 Retained originals and the key remain by default under
 `$HERMES_HOME/cache/sutra-store` and `$HERMES_HOME/cache/sutra-store.key`
-(OpenCode and OpenClaw default to a dedicated `~/.sutra` store home, overridden
-by `SUTRA_OPENCODE_HOME` / `SUTRA_OPENCLAW_HOME`); the savings log is
+(OpenCode, OpenChamber and OpenClaw default to a dedicated `~/.sutra` store
+home, overridden by `SUTRA_OPENCODE_HOME` / `SUTRA_OPENCLAW_HOME`); the savings log is
 `$HERMES_HOME/cache/sutra-stats.jsonl` and the mode file is `~/.sutra/mode`.
 Host config backups created by installers (`.bak-*` and
 `openclaw.json.<digest>.sutra-bak`) also remain unless you delete them. Deleting
