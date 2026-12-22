@@ -257,6 +257,18 @@ def test_doctor_is_limited_until_the_hook_is_trusted(isolated, monkeypatch):
     assert "automatic=no" in codex.format_doctor(report)
 
 
+def test_doctor_still_probes_the_hook_while_the_user_mode_is_off(
+        isolated, monkeypatch):
+    _fake_list(monkeypatch, [_entry(python=sys.executable)])
+    assert codex.install(python=sys.executable) == 0
+    _write_mcp()
+    monkeypatch.setenv("SUTRA_MODE", "off")
+    report = codex.doctor(python=sys.executable)
+    assert report["ok"] is True, report
+    assert report["status"] == "limited"
+    assert "hook compressed and restored" in report["probe"]
+
+
 def test_doctor_is_ok_once_codex_records_trust(isolated, monkeypatch):
     _fake_list(monkeypatch, [_entry(python=sys.executable)])
     assert codex.install(python=sys.executable) == 0

@@ -9,7 +9,7 @@
 // with no Python-side plugin still trims and still recovers.
 
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -54,13 +54,49 @@ const MODE_ALIASES = {
   maximum: 'aggressive', max: 'aggressive',
 }
 
+function normalizedMode(value) {
+  if (typeof value !== 'string' || value.trim() === '') return undefined
+  const raw = value.trim().toLowerCase()
+  const normalized = MODE_ALIASES[raw] || raw
+  return MODES.includes(normalized) ? normalized : undefined
+}
+
 function configuredMode(rawConfig) {
   if (!rawConfig || typeof rawConfig !== 'object') return undefined
-  const raw = rawConfig.mode
-  if (typeof raw !== 'string' || raw.trim() === '') return undefined
-  const value = raw.trim().toLowerCase()
-  const normalized = MODE_ALIASES[value] || value
-  return MODES.includes(normalized) ? normalized : undefined
+  return normalizedMode(rawConfig.mode)
+}
+
+const OFF_VALUES = new Set(['0', 'false', 'off', 'no'])
+
+function modeFileMode() {
+  try {
+    const raw = process.env.SUTRA_MODE_FILE
+    const target = expandHome(raw && raw.trim() ? raw : '~/.sutra/mode')
+    if (!target) return undefined
+    const first = readFileSync(target, 'utf8').split(/\r?\n/, 1)[0]
+    return normalizedMode(first)
+  } catch {
+    return undefined
+  }
+}
+
+// Resolve the full-off switch fresh on each stage call, matching the Python
+// resolver: SUTRA_ENABLED, an explicit bundle mode, SUTRA_MODE, then the mode
+// file (legacy SUTRA_SEARCH=off stays enabled). A failed read fails open.
+function seamEnabled(config) {
+  const rawEnabled = process.env.SUTRA_ENABLED
+  if (rawEnabled !== undefined && String(rawEnabled).trim() !== '') {
+    if (OFF_VALUES.has(String(rawEnabled).trim().toLowerCase())) return false
+  }
+  if (config && config.mode) return config.mode !== 'off'
+  const rawMode = process.env.SUTRA_MODE
+  if (rawMode !== undefined && String(rawMode).trim() !== '') {
+    const mode = normalizedMode(rawMode)
+    if (mode !== undefined) return mode !== 'off'
+  }
+  const fileMode = modeFileMode()
+  if (fileMode !== undefined) return fileMode !== 'off'
+  return true
 }
 
 function expandHome(value) {
@@ -293,7 +329,7 @@ async function nativeProcess(config, exec, text, session, limits) {
   const core = config.native ? loadNativeCore() : null
   if (!core || typeof core.processResult !== 'function' || typeof core.processResultArity !== 'function') return null
   if (Buffer.byteLength(text, 'utf8') > MAX_NATIVE_INPUT_BYTES) return null
-  if (!limits || limits.store_enabled !== true || !limits.store_dir) return null
+  if (!limits || limits.enabled === false || limits.store_enabled !== true || !limits.store_dir) return null
   const storeKeyFile = typeof limits.store_key_file === 'string' && limits.store_key_file
     ? expandHome(limits.store_key_file)
     : join(config.home, 'store') + '.key'
@@ -414,6 +450,7 @@ export function apply(ctx, rawConfig) {
     try {
       const sessionId = sessionOf(exec)
       if (sessionId && exec.arguments !== undefined) {
+        if (!seamEnabled(config)) return next()
         const reply = await seam(
           config,
           ['-m', 'sutra', 'pre-execute'],
@@ -442,6 +479,7 @@ export function apply(ctx, rawConfig) {
       const blocks = textBlocks(source)
       const big = blocks.filter(({ block }) => block.text.length >= config.minTextBytes)
       if (big.length === 0) return decision
+      if (!seamEnabled(config)) return decision
       const sessionId = sessionOf(exec)
       // The compiled core answers the whole rewrite in one call. It is asked
       // only for a single text block: several blocks share one call identity

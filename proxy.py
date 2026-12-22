@@ -245,7 +245,7 @@ def rewrite_body(body: bytes, cfg: Any, retain: Callable[[str], str | None],
     total on purpose: a proxy that can turn a working client into a broken one
     would cost more than it saves.
     """
-    if not body or not cfg.prompt_enabled or cfg.mode == "off":
+    if not body or not cfg.enabled or not cfg.prompt_enabled or cfg.mode == "off":
         return body, None
     try:
         request = json.loads(body)
@@ -427,7 +427,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         body = self._read_body() if read_body else b""
         rewritten = False
         path = urllib.parse.urlsplit(target).path
-        observe = _rewritable(path)
+        # Full off means no forwarding-side observation or ledger writes either;
+        # explicit mode off resolves to the same config as SUTRA_ENABLED=0.
+        observe = _rewritable(path) and bool(getattr(self.config, "enabled", True))
         self._cache_context = None
         session_id = _cache_state.session_from_headers(self.headers) if observe else ""
         provider = "anthropic" if path.endswith("/v1/messages") else "openai"

@@ -73,8 +73,10 @@ def _read_payload() -> object:
 def main() -> int:
     try:
         sutra = load_sutra()
-        sutra.impact.start_adapter("codex")
         payload = _read_payload()
+        if not sutra.configuration().enabled:
+            return _noop()
+        sutra.impact.start_adapter("codex")
         if not isinstance(payload, dict):
             return _noop()
         if payload.get("hook_event_name") not in (None, "PostToolUse"):

@@ -16,9 +16,12 @@ lookups.
 Every existing name and precedence rule is unchanged. The one deliberate
 default change is ``SUTRA_MODE``: ``balanced`` now applies when nothing is set,
 so a normal installation gets optimization without choosing individual
-features. ``SUTRA_MODE=off`` or an explicit legacy ``SUTRA_SEARCH=off`` keeps
-the previous no-optimization path. Parsing an invalid value logs one warning per
-problem per process and falls back to the documented default.
+features. ``SUTRA_MODE=off`` (or a persisted ``sutra mode off``) disables SUTRA
+completely, exactly like ``SUTRA_ENABLED=0``: no compression, markers, store
+writes, stats or request edits. An explicit legacy ``SUTRA_SEARCH=off`` remains
+the old search-layer opt-out and keeps base compression. Parsing an invalid
+value logs one warning per problem per process and falls back to the documented
+default.
 """
 
 from __future__ import annotations
@@ -501,7 +504,9 @@ class Config:
 
     @property
     def reuse_active(self) -> bool:
-        """Exact-duplicate reuse, disabled only by an explicit ``off`` mode."""
+        """Exact-duplicate reuse; off when SUTRA or an explicit mode is off."""
+        if not self.enabled:
+            return False
         if self.mode_explicit and self.mode == "off":
             return False
         return self.reuse
@@ -567,6 +572,11 @@ def resolve() -> Config:
     cache = cache_dir()
     enabled = _flag("SUTRA_ENABLED", True)
     mode, mode_source = _resolve_mode()
+    # An explicit SUTRA_MODE=off or the persisted mode file is a full disable,
+    # identical to SUTRA_ENABLED=0. Legacy SUTRA_SEARCH=off stays the search
+    # layer opt-out (mode "off" with enabled true and base compression).
+    if mode == "off" and mode_source != "legacy":
+        enabled = False
     if not enabled:
         # A disabled plugin must not advertise a mode that cannot act.
         mode, mode_source = "off", mode_source

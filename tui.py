@@ -1042,7 +1042,7 @@ def store_lines(config_obj=None) -> list[str]:
 
 
 MODE_DESCRIPTIONS = {
-    "off": "disable optimization plans and request trimming",
+    "off": "disable SUTRA completely: no compression, markers, store writes or request changes",
     "balanced": "essential format and wording plans; 25% request floor",
     "aggressive": "more passes and combinations; 10% request floor",
     "beast": "largest bounded search; triple combinations; 0% floor",

@@ -262,6 +262,37 @@ def test_off_mode_forwards_every_messages_body_untouched(tmp_path, pair):
     assert Upstream.seen[-1]["body"] == original
 
 
+def test_full_off_env_forwards_untouched_without_observing_usage(
+        tmp_path, monkeypatch):
+    Upstream.seen = []
+    upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+    thread = threading.Thread(target=upstream.serve_forever, daemon=True)
+    thread.start()
+    cfg = configure(monkeypatch, tmp_path, mode="off")
+    assert cfg.enabled is False
+    server = proxy.make_server(
+        host="127.0.0.1", port=0,
+        upstream=f"http://127.0.0.1:{upstream.server_address[1]}", cfg=cfg)
+    serving = threading.Thread(target=server.serve_forever, daemon=True)
+    serving.start()
+    provider_before = dict(metrics.snapshot()["provider"])
+    prompt_before = dict(metrics.snapshot()["prompt"]["by_mode"])
+    try:
+        original = json.dumps(conversation()).encode("utf-8")
+        status, headers, _ = send(server.server_address[1], "/v1/messages", original)
+    finally:
+        server.shutdown()
+        upstream.shutdown()
+        server.server_close()
+        upstream.server_close()
+    assert status == 200
+    assert "X-Sutra-Rewritten" not in headers
+    assert Upstream.seen[-1]["body"] == original
+    assert metrics.snapshot()["provider"] == provider_before
+    assert metrics.snapshot()["prompt"]["by_mode"] == prompt_before
+    assert not (tmp_path / "originals").exists()
+
+
 def test_a_dead_upstream_reports_a_proxy_error_without_the_url(tmp_path, monkeypatch):
     Upstream.seen = []
     cfg = configure(monkeypatch, tmp_path)

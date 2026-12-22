@@ -316,8 +316,9 @@ either way. Against the control the floor is not consistently cheaper — one
 seed lands 47 KB below it, the other 25 KB above — so with two seeds the honest
 claim is that the floor removes the request stage's net cost, not that it turns
 the stage into a saving. A host that wants the lowest bill disables the stage
-with `SUTRA_PROMPT=0` or `SUTRA_MODE=off`; the 25% balanced floor gives the
-default headroom without the net token cost measured above.
+with `SUTRA_PROMPT=0`; `SUTRA_MODE=off` disables SUTRA completely (no
+compression, markers, store writes, stats or request edits). The 25% balanced
+floor gives the default headroom without the net token cost measured above.
 
 `--dry-run` builds the fixtures and records without starting a session and
 without probing the host; it honors `--protocol` and writes 8 rows per arm for

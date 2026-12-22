@@ -89,6 +89,7 @@ def _limits_from_config(parsed: dict, home: pathlib.Path) -> dict:
             "beast": "aggressive",
         }.get(mode, "off")
     return {
+        "enabled": parsed.get("enabled", True),
         "store_enabled": parsed.get("store_enabled", True),
         "max_bytes": parsed.get("max_bytes", 24576),
         "head_bytes": parsed.get("head_bytes", 12288),

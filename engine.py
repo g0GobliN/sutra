@@ -1664,15 +1664,19 @@ def compress(text: str, *, max_bytes: int | None = None, head_bytes: int | None 
     quotes.
     """
     cfg = cfg or config.resolve()
-    telemetry = get_telemetry(cfg)
-    start_time = time.perf_counter()
-
     original_bytes = utf8_byte_length(text)
     if original_bytes is None:
         return text, CompressionStats(
             original_bytes=0, compressed_bytes=0, changed=False,
             rule="invalid-utf8-kept", omitted_bytes=0, partial=False,
         )
+    if not cfg.enabled:
+        return text, CompressionStats(
+            original_bytes=original_bytes, compressed_bytes=original_bytes,
+            changed=False, rule="disabled", omitted_bytes=0, partial=False,
+        )
+    telemetry = get_telemetry(cfg)
+    start_time = time.perf_counter()
     try:
         out, stats = _compress_impl(text, cfg=cfg, max_bytes=max_bytes, head_bytes=head_bytes,
                                     tail_bytes=tail_bytes, json_items=json_items, ref=ref,

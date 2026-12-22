@@ -78,7 +78,11 @@ def _rewrite_prose(tmp_path, text, *, mode=None, env_extra=None):
     )
     finished = _run(root, home, body, mode=mode, env_extra=env_extra)
     assert finished.returncode == 0, finished.stdout + finished.stderr
-    return json.loads(finished.stdout.strip().splitlines()[-1])
+    report = json.loads(finished.stdout.strip().splitlines()[-1])
+    store = home / "store"
+    report["store_entries"] = (
+        len(list(store.glob("su_*.txt"))) if store.exists() else 0)
+    return report
 
 
 def _payload() -> str:
@@ -350,14 +354,53 @@ def test_environment_and_mode_file_resolve_live_without_a_baked_mode(tmp_path):
         tmp_path, prose,
         env_extra={"SUTRA_MODE_FILE": str(missing)})
 
-    for report in (env_off, file_off, default):
-        assert report["changed"] is True
-        assert report["marker"] is True
-        assert report["id"]
+    assert default["changed"] is True
+    assert default["marker"] is True
+    assert default["id"]
+    assert default["store_entries"] > 0
+    for report in (env_off, file_off):
+        assert report["changed"] is False
+        assert report["marker"] is False
+        assert report["id"] == ""
+        assert report["out"] == prose
+        assert report["store_entries"] == 0
     assert _normalized(env_off["out"]) == _normalized(file_off["out"]), (
         "the mode file must resolve to the same output as the equivalent env")
     assert len(env_off["out"]) > len(default["out"]) * 2, (
-        "off mode must keep more bytes than the balanced default")
+        "off mode must leave the full payload untouched")
+
+
+def test_plugin_picks_up_a_mode_file_switch_without_restart(tmp_path):
+    mode_file = tmp_path / "mode"
+    mode_file.write_text("balanced\n", encoding="utf-8")
+    prose = _prose_payload()
+    home = tmp_path / "home"
+    body = (
+        "const fs = await import('node:fs')\n"
+        f"const modeFile = {json.dumps(str(mode_file))}\n"
+        f"const prose = {json.dumps(prose)}\n"
+        "const run = async () => {\n"
+        "  const exec = { name: 'read_file', arguments: { path: 'notes.txt' },"
+        " agent: { session: { id: 'switch' } } }\n"
+        "  const kept = { kind: 'accept', content: [{ type: 'text', text: prose }] }\n"
+        "  const answer = await handlers['tools/post-execute'](\n"
+        "    exec, { content: [{ type: 'text', text: prose }] }, async () => kept)\n"
+        "  return answer.content[0].text\n"
+        "}\n"
+        "const first = await run()\n"
+        "if (first === prose || !first.includes('[sutra:')) throw new Error('first')\n"
+        "fs.writeFileSync(modeFile, 'off\\n')\n"
+        "const second = await run()\n"
+        "if (second !== prose) throw new Error('second')\n"
+        "fs.writeFileSync(modeFile, 'balanced\\n')\n"
+        "const third = await run()\n"
+        "if (third === prose || !third.includes('[sutra:')) throw new Error('third')\n"
+        "say({ ok: true })\n"
+    )
+    finished = _run(tmp_path, home, body, mode=None,
+                    env_extra={"SUTRA_MODE_FILE": str(mode_file)})
+    assert finished.returncode == 0, finished.stdout + finished.stderr
+    assert json.loads(finished.stdout.strip().splitlines()[-1]) == {"ok": True}
 
 
 def test_explicit_bundle_mode_wins_over_environment_and_mode_file(tmp_path):

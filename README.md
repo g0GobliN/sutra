@@ -298,7 +298,7 @@ The system and catalog columns are from one measured run; opaque keyed marker id
 
 | Mode | Optimization effort | Request floor / adaptive cap | Hybrid controller |
 |---|---|---|---|
-| `off` | No plans, no request trimming, no enhanced parsers, no hybrid controller, no agent guidance; base compression and recovery remain active | off | disabled; requests stay byte-identical |
+| `off` | Full disable, identical to `SUTRA_ENABLED=0`: no compression, markers, store writes, stats, request edits, enhanced parsers or agent guidance; restore, stats, doctor, mode and setup keep working | off | disabled; bytes stay unchanged |
 | `balanced` | Default. Formatting and wording plans, safe exact reuse, enhanced parsers, balanced agent guidance | 25% floor; 4096 B adaptive cap | full six-layer pressure; balanced previews and caps |
 | `aggressive` | Formatting + wording + pair combinations, reuse requiring revalidation, deeper request trimming, stronger guidance | 10% floor; 2048 B adaptive cap | tighter history/tool previews, smaller description caps, more history/tool reach |
 | `beast` | Largest bounded search including triple combinations, deepest request trimming, aggressive guidance | 0% floor; 2048 B adaptive cap | tightest previews/caps, deepest budgets, no directive retention in instruction preview |
@@ -311,14 +311,14 @@ The system and catalog columns are from one measured run; opaque keyed marker id
 | `aggressive` | 32 / 16 | 24 / 768 B | 64 / 256 / 24 / 12 | 384 / 64; on, 192 B budget | 256 B / 16 / 8 |
 | `beast` | 24 / 12 | 32 / 512 B | 64 / 256 / 16 / 8 | 96 / 48; off, 0 B budget | 256 B / 16 / 8 |
 
-<p>Additional active-mode profiles: request-stage <code>keep_last</code> 4/3/2, <code>min_message_bytes</code> 8192/1024/512, <code>min_request_bytes</code> 65536/8192/4096, <code>max_messages</code> 8/32/64, request-stage preview head/tail 1536/768, 512/256, 384/192, and hybrid <code>min_layer_ratio</code>/<code>min_layer_bytes</code> 5%/64 B, 2%/32 B, 0%/16 B, with hybrid <code>history_min_bytes</code> 64 B and <code>max_history_messages</code> 128 in every active mode, for balanced/aggressive/beast. Default plain-text result elision previews are 6144/3072 bytes in <code>balanced</code>, 4096/2048 in <code>aggressive</code> and 3072/1536 in <code>beast</code> (<code>off</code> keeps 12288/6144); explicit <code>SUTRA_HEAD_BYTES</code>/<code>SUTRA_TAIL_BYTES</code> override them. `off` and legacy `SUTRA_SEARCH` installs keep the hybrid controller disabled.</p>
+<p>Additional active-mode profiles: request-stage <code>keep_last</code> 4/3/2, <code>min_message_bytes</code> 8192/1024/512, <code>min_request_bytes</code> 65536/8192/4096, <code>max_messages</code> 8/32/64, request-stage preview head/tail 1536/768, 512/256, 384/192, and hybrid <code>min_layer_ratio</code>/<code>min_layer_bytes</code> 5%/64 B, 2%/32 B, 0%/16 B, with hybrid <code>history_min_bytes</code> 64 B and <code>max_history_messages</code> 128 in every active mode, for balanced/aggressive/beast. Default plain-text result elision previews are 6144/3072 bytes in <code>balanced</code>, 4096/2048 in <code>aggressive</code> and 3072/1536 in <code>beast</code>; explicit <code>SUTRA_HEAD_BYTES</code>/<code>SUTRA_TAIL_BYTES</code> override them. <code>off</code> performs no compression, so the mode table's <code>off</code> values are unused, and both <code>off</code> and legacy <code>SUTRA_SEARCH</code> installs keep the hybrid controller disabled.</p>
 
 ```bash
 sutra mode                 # show the resolved mode and its source
 sutra mode balanced        # set balanced
 sutra mode aggressive      # explore more combinations and tighter budgets
 sutra mode beast           # use the largest bounded search
-sutra mode off             # disable optimization plans and hybrid/request stages
+sutra mode off             # disable SUTRA completely (same as SUTRA_ENABLED=0)
 sutra mode off --clear     # clear the saved mode selection
 ```
 
@@ -371,10 +371,10 @@ sutra mode off --clear     # clear the saved mode selection
 
 | Setting | Default | Purpose |
 |---|---|---|
-| `SUTRA_MODE` | `balanced` | Selects `off`, `balanced`, `aggressive` or `beast`: plans, request stage, hybrid budgets, enhanced parsers, guidance and policy level |
-| `SUTRA_ENABLED` | `1` | Disables compression and retention when set to `0` |
+| `SUTRA_MODE` | `balanced` | Selects `off`, `balanced`, `aggressive` or `beast`: plans, request stage, hybrid budgets, enhanced parsers, guidance and policy level; `off` is a full disable identical to `SUTRA_ENABLED=0` |
+| `SUTRA_ENABLED` | `1` | Disables SUTRA completely when set to `0` (same as `SUTRA_MODE=off`): no compression, markers, store writes, stats or request edits |
 | `SUTRA_MAX_BYTES` | `24576` | Results at or below this size are left untouched (active modes may use a lower adaptive cap for test/log-shaped results) |
-| `SUTRA_HEAD_BYTES` / `SUTRA_TAIL_BYTES` | by mode | Bytes kept from the start/end of an elided plain-text result: `12288`/`6144` in `off`, `6144`/`3072` balanced, `4096`/`2048` aggressive, `3072`/`1536` beast; explicit values override |
+| `SUTRA_HEAD_BYTES` / `SUTRA_TAIL_BYTES` | by mode | Bytes kept from the start/end of an elided plain-text result: `6144`/`3072` balanced, `4096`/`2048` aggressive, `3072`/`1536` beast; `off` writes nothing so its table values are unused; explicit values override in active modes |
 | `SUTRA_STORE` | `1` | Set to `0` to stop retaining originals and disable recoverable previews |
 | `SUTRA_STORE_TTL_HOURS` | `168` | Original retention lifetime |
 | `SUTRA_STORE_KEY_FILE` | `<store_dir>.key` | Local keyring file for encryption at rest (POSIX 0600, sibling of the store directory by default; Windows relies on user-profile ACLs) |
@@ -385,7 +385,7 @@ sutra mode off --clear     # clear the saved mode selection
 
 </div>
 
-<p><code>SUTRA_MODE</code> controls the full engine: optimizer plans, request-stage trimming, hybrid controller budgets, enhanced parsers and Hermes session guidance. <code>balanced</code> (the default) enables standard guidance and a 25% request-stage savings floor; <code>aggressive</code> and <code>beast</code> enable stronger guidance and deeper trimming. <code>off</code> leaves the prompt byte-identical with an empty policy section and disables request trimming and the hybrid controller. <code>SUTRA_POLICY</code> and <code>SUTRA_PROMPT=0</code> remain advanced explicit overrides in active modes. Policy guidance is bounded, never overrides host or repository instructions, and never tells an agent to skip required work.</p>
+<p><code>SUTRA_MODE</code> controls the full engine: optimizer plans, request-stage trimming, hybrid controller budgets, enhanced parsers and Hermes session guidance. <code>balanced</code> (the default) enables standard guidance and a 25% request-stage savings floor; <code>aggressive</code> and <code>beast</code> enable stronger guidance and deeper trimming. <code>off</code> is a full disable identical to <code>SUTRA_ENABLED=0</code>: no compression, markers, store writes, stats or request edits, and an empty policy section that leaves the prompt byte-identical; restore, stats, doctor, mode and setup keep working. <code>SUTRA_POLICY</code> and <code>SUTRA_PROMPT=0</code> remain advanced explicit overrides in active modes. Policy guidance is bounded, never overrides host or repository instructions, and never tells an agent to skip required work.</p>
 
 <p>See <a href="docs/configuration.md">all configuration options</a> and <a href="docs/agent-policy.md">agent policy details</a>.</p>
 

@@ -591,8 +591,13 @@ process.stdout.write(JSON.stringify({{ output: output.output }}))
                             encoding="utf-8", timeout=90, cwd=str(tmp_path), env=env)
     assert result.returncode == 0, result.stdout + result.stderr
     output = json.loads(result.stdout.strip().splitlines()[-1])["output"]
-    assert output != prose
-    assert "[sutra:" in output
+    if source == "default":
+        assert output != prose
+        assert "[sutra:" in output
+    else:
+        assert output == prose
+        assert "[sutra:" not in output
+        assert not list((home / "cache" / "sutra-store").glob("su_*"))
 
     cli_result = subprocess.run(
         [sys.executable, "-m", "sutra.cli", "compress", "--tool", "bash"],
@@ -605,6 +610,58 @@ process.stdout.write(JSON.stringify({{ output: output.output }}))
 
     assert normalize(output) == normalize(expected), (
         f"{source}: plugin output diverged from the live CLI configuration")
+
+
+def test_plugin_picks_up_a_mode_file_switch_without_restart(paths, tmp_path):
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    _, config = paths
+    home = tmp_path / "home"
+    mode_file = tmp_path / "mode"
+    mode_file.write_text("balanced\n", encoding="utf-8")
+    plugin = tmp_path / "switch-plugin.mjs"
+    plugin.write_text(opencode.render(python=sys.executable, home=home),
+                      encoding="utf-8")
+    prose = (
+        "Note that this is due to the fact that it is cold. "
+        "In order to make the change, you must first run the build. "
+        "The build is slow and it takes a long time. "
+    ) * 700
+    script = tmp_path / "switch-hook.mjs"
+    script.write_text(f"""
+import assert from "node:assert/strict"
+import fs from "node:fs"
+const plugin = await import({json.dumps(plugin.as_uri())})
+const hooks = await plugin.Sutra({{}})
+const prose = {json.dumps(prose)}
+const modeFile = {json.dumps(str(mode_file))}
+const run = async () => {{
+  const output = {{ title: "bash", output: prose, metadata: {{ exit: 0 }} }}
+  await hooks["tool.execute.after"]({{ tool: "bash" }}, output)
+  return output.output
+}}
+const first = await run()
+assert.notEqual(first, prose)
+assert.match(first, /\\[sutra:/)
+fs.writeFileSync(modeFile, "off\\n")
+const second = await run()
+assert.equal(second, prose)
+assert.ok(!second.includes("[sutra:"))
+fs.writeFileSync(modeFile, "balanced\\n")
+const third = await run()
+assert.notEqual(third, prose)
+assert.match(third, /\\[sutra:/)
+""", encoding="utf-8")
+    library = tmp_path / "lib"
+    expose_package(library / "sutra")
+    env = dict(os.environ, PYTHONPATH=str(library), HERMES_HOME=str(home),
+               SUTRA_MODE_FILE=str(mode_file))
+    env.pop("SUTRA_MODE", None)
+    env.pop("SUTRA_PROJECT_ROOT", None)
+    result = subprocess.run([node, str(script)], capture_output=True, text=True,
+                            encoding="utf-8", timeout=90, cwd=str(tmp_path), env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_plugin_hook_allows_a_slow_but_successful_compression(paths, tmp_path):
@@ -699,10 +756,12 @@ const readRecords = () => {{
   }} catch {{ return [] }}
 }}
 delete process.env.SUTRA_OPENCODE_SPOKEN_TEXT
+const shortenRecords = () => readRecords().filter((record) =>
+  record.argv.includes("shorten-results"))
 const defaultMessages = makeMessages()
 await hooks["experimental.chat.messages.transform"](
   {{ sessionID: "s1" }}, {{ messages: defaultMessages }})
-const defaultRecords = readRecords()
+const defaultRecords = shortenRecords()
 assert.equal(defaultRecords.length, 1)
 const defaultPayload = defaultRecords[0].payload
 assert.ok(!("spoken_texts" in defaultPayload))
@@ -714,7 +773,7 @@ process.env.SUTRA_OPENCODE_SPOKEN_TEXT = "1"
 const enabledMessages = makeMessages()
 await hooks["experimental.chat.messages.transform"](
   {{ sessionID: "s1" }}, {{ messages: enabledMessages }})
-const enabledRecords = readRecords()
+const enabledRecords = shortenRecords()
 assert.equal(enabledRecords.length, 2)
 const enabledPayload = enabledRecords[1].payload
 assert.deepEqual(enabledPayload.spoken_texts, [assistantText])

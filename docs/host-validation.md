@@ -75,12 +75,14 @@ think it does.
    not.
 3. Copy the id and run `sutra restore --id <id>`. The output must be byte-identical to
    the original command output; `sutra stats` must show the entry.
-4. Repeat with the integration disabled (`SUTRA_ENABLED=0`, or disable or
-   remove the host integration): the result must be untouched. `SUTRA_MODE=off`
-   is not a full disable — it keeps base head/tail compression and recovery
-   active (see [modes.md](modes.md)); in the 0.1.1 host runs it still reduced
-   the 43,719-byte fixture to 18,552 bytes on OpenCode and 18,551 bytes on
-   Claude Code.
+4. Repeat with SUTRA disabled (`SUTRA_ENABLED=0` or `SUTRA_MODE=off`, or disable
+   or remove the host integration): the result must be untouched — no marker,
+   store entry, stats record or request change. Both switches are a full
+   disable (see [modes.md](modes.md)). Earlier 0.1.1 host runs kept base
+   head/tail compression under `SUTRA_MODE=off` (43,719 bytes to 18,552 on
+   OpenCode and 18,551 on Claude Code); the fix below supersedes that behavior.
+   An explicit legacy `SUTRA_SEARCH=off` is different: it still only disables
+   the search layer.
 
 If step 2 shows no marker where you expected one, check `sutra stats` first: a
 payload that was already small, already compressed, or marked as protected is
@@ -206,6 +208,14 @@ with OpenClaw re-run after the 2026.12.4 fix at commit `07f0685`.
   is not an MCP client for external servers (its `mcp` commands only emit
   configuration for its own server), so SUTRA MCP cannot be attached to it in
   this version.
+
+**Note (2026-12-22, after the runs above):** `SUTRA_MODE=off` and the persisted
+`sutra mode off` are now a full disable identical to `SUTRA_ENABLED=0`: every
+host seam returns the tool result unchanged with no marker, store write, stats
+record or request edit, while `sutra restore`, `sutra stats`, `sutra doctor` and
+`sutra mode` keep working and previously stored entries still restore. The
+Hermes `SUTRA_MODE=off` → 18,931 B row in the 0.1.1 run above records the
+earlier behavior, when off still ran base head/tail compression.
 
 ### Other recorded host evidence
 

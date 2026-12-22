@@ -523,6 +523,22 @@ def test_doctor_proves_the_real_hook_compresses_and_restores(isolated, monkeypat
     assert "compressed and restored" in claude_code.format_doctor(report)
 
 
+def test_doctor_still_proves_the_hook_while_the_user_mode_is_off(
+        isolated, monkeypatch):
+    command, args = sys.executable, [str(ROOT / "scripts" / "sutra-claude-code-hook.py")]
+    document = {}
+    assert claude_code.add_hook(document, command, args) is True
+    _settings(claude_code.settings_path(), document)
+    _mcp_config(sys.executable, [str(ROOT / "scripts" / "sutra-mcp-server.py")])
+    monkeypatch.setenv("SUTRA_MODE", "off")
+    monkeypatch.setattr(claude_code, "_run", lambda *a, **k: (_ for _ in ()).throw(
+        AssertionError("doctor must not invoke the Claude CLI")))
+    report = claude_code.doctor(hook=(command, args))
+    assert report["ok"] is True, report
+    assert report["recovered"] is True
+    assert report["mcp"] == "verified"
+
+
 def test_status_and_doctor_do_not_invoke_claude_or_write_its_config(
         isolated, monkeypatch):
     _settings(claude_code.settings_path(), {})

@@ -665,7 +665,8 @@ def _probe(command: str, python: str) -> tuple[bool, str]:
         root = pathlib.Path(temporary)
         store = root / "store"
         env = dict(os.environ)
-        env.update({"SUTRA_ENABLED": "1", "SUTRA_STORE": "1",
+        env.update({"SUTRA_ENABLED": "1", "SUTRA_MODE": "balanced",
+                    "SUTRA_STORE": "1",
                     "SUTRA_STORE_DIR": str(store),
                     "HERMES_HOME": str(root),
                     "SUTRA_STATS_FILE": str(root / "stats.jsonl")})

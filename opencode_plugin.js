@@ -21,9 +21,11 @@
 // `title` and `metadata` are untouched; the Python process is spawned without
 // a shell and with a dedicated HERMES_HOME, never the user's Hermes profile.
 // The evidence tools are skipped so a second pass cannot re-compress them.
-// Mode, limits and storage settings are read once per process from the same
-// configuration source as the CLI; the install-time snapshot is used only
-// when that probe is unavailable.
+// The disable switch is resolved fresh per call from the environment and mode
+// file, so `sutra mode off` takes effect without restarting the host. Limits
+// and storage settings are read once per process from the same configuration
+// source as the CLI; the install-time snapshot is used only when that probe is
+// unavailable.
 
 import { spawn } from "node:child_process"
 import { createRequire } from "node:module"
@@ -50,6 +52,52 @@ const MAX_NATIVE_INPUT_BYTES = 64 * 1024 * 1024
 function thresholdBytes() {
   const configured = Number(process.env.SUTRA_MAX_BYTES)
   return Number.isFinite(configured) && configured > 0 ? configured : 24576
+}
+
+const OFF_VALUES = new Set(["0", "false", "off", "no"])
+const MODE_ALIASES = {
+  "0": "off", "false": "off", "no": "off", "disabled": "off", "none": "off",
+  "1": "balanced", "true": "balanced", "on": "balanced", "safe": "balanced",
+  "maximum": "aggressive", "max": "aggressive",
+}
+const MODE_NAMES = new Set(["off", "balanced", "aggressive", "beast"])
+
+function normalizedMode(value) {
+  const raw = String(value ?? "").trim().toLowerCase()
+  if (!raw) return undefined
+  const mode = MODE_ALIASES[raw] || raw
+  return MODE_NAMES.has(mode) ? mode : undefined
+}
+
+function modeFileMode() {
+  try {
+    const fs = requireFromHere("node:fs")
+    const raw = process.env.SUTRA_MODE_FILE
+    const target = expandHome(raw && raw.trim() ? raw : "~/.sutra/mode")
+    if (!target) return undefined
+    const first = fs.readFileSync(target, "utf8").split(/\r?\n/, 1)[0]
+    return normalizedMode(first)
+  } catch {
+    return undefined
+  }
+}
+
+// Resolve the full-off switch the way config.resolve() does (SUTRA_ENABLED,
+// then explicit SUTRA_MODE, then the mode file, with legacy SUTRA_SEARCH=off
+// staying enabled). Re-read on every call; a failed read fails open.
+function seamEnabled() {
+  const rawEnabled = process.env.SUTRA_ENABLED
+  if (rawEnabled !== undefined && String(rawEnabled).trim() !== "") {
+    if (OFF_VALUES.has(String(rawEnabled).trim().toLowerCase())) return false
+  }
+  const rawMode = process.env.SUTRA_MODE
+  if (rawMode !== undefined && String(rawMode).trim() !== "") {
+    const mode = normalizedMode(rawMode)
+    if (mode !== undefined) return mode !== "off"
+  }
+  const fileMode = modeFileMode()
+  if (fileMode !== undefined) return fileMode !== "off"
+  return true
 }
 
 // --- the compiled core, when it is installed -------------------------------
@@ -256,6 +304,7 @@ function limitsFromConfig(parsed) {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     return undefined
   }
+  if (parsed.enabled === false) return null
   if (parsed.store_enabled === false) return null
   const limits = {
     maxBytes: parsed.max_bytes,
@@ -304,6 +353,29 @@ function embeddedSeamLimits() {
   return limits === undefined ? null : limits
 }
 
+// The resolved configuration, read once per process from the same source as
+// the CLI. `undefined` means the probe failed; callers fail open.
+let seamConfig
+function readSeamConfig() {
+  if (seamConfig !== undefined) return Promise.resolve(seamConfig)
+  const pending = run(["config", "--json"], "").then(
+    (reply) => {
+      try {
+        const parsed = JSON.parse(reply)
+        return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+          ? parsed
+          : undefined
+      } catch {
+        return undefined
+      }
+    },
+    () => undefined,
+  )
+  seamConfig = pending
+  pending.then((value) => { seamConfig = value })
+  return pending
+}
+
 // The limits the seam would use, read once per process.
 let seamLimits
 function readSeamLimits() {
@@ -312,24 +384,13 @@ function readSeamLimits() {
     seamLimits = null
     return Promise.resolve(null)
   }
-  const pending = run(["config", "--json"], "").then(
-    (reply) => {
-      let live
-      try {
-        live = limitsFromConfig(JSON.parse(reply))
-      } catch {
-        live = undefined
-      }
-      // An unavailable or unusable probe keeps the install-time snapshot;
-      // an explicit disabled-retention answer (null) is respected.
-      seamLimits = live === undefined ? embeddedSeamLimits() : live
-      return seamLimits
-    },
-    () => {
-      seamLimits = embeddedSeamLimits()
-      return seamLimits
-    },
-  )
+  const pending = readSeamConfig().then((parsed) => {
+    const live = parsed === undefined ? undefined : limitsFromConfig(parsed)
+    // An unavailable or unusable probe keeps the install-time snapshot;
+    // an explicit disabled-retention answer (null) is respected.
+    seamLimits = live === undefined ? embeddedSeamLimits() : live
+    return seamLimits
+  })
   // Cache the promise itself: a burst of hook calls on a cold process would
   // otherwise each spawn `sutra config`.
   seamLimits = pending
@@ -398,6 +459,9 @@ function compressArgs(toolName, sessionId, argumentsValue) {
 // `{output, changed, ...}`; the callers read `output`, so the mapping happens
 // here. `undefined` from the native path means "let the subprocess answer".
 async function compressOnce(toolName, sessionId, argumentsValue, text) {
+  if (!seamEnabled()) {
+    return { output: text, changed: false, id: null }
+  }
   const native = await nativeCompress(toolName, sessionId, text)
   if (native !== undefined) {
     // A native answer is only usable when it names a real replacement:
@@ -720,6 +784,7 @@ function collectRequestTargets(messages) {
 
 async function shortenMessages(messages, sessionId) {
   if (!Array.isArray(messages)) return
+  if (!seamEnabled()) return
   const spokenEnabled = process.env.SUTRA_OPENCODE_SPOKEN_TEXT === "1"
   const { targets, spokenTargets, descriptors } = collectRequestTargets(messages)
   if (targets.length === 0 && (!spokenEnabled || spokenTargets.length === 0)) return

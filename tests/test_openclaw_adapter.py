@@ -1641,6 +1641,43 @@ def test_auto_detection_ignores_an_unrelated_openclaw_config(paths, monkeypatch)
     assert "openclaw" not in installer.detect_clients()
 
 
+def test_plugin_picks_up_a_mode_file_switch_without_restart(
+        paths, tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    mode_file = tmp_path / "mode"
+    mode_file.write_text("balanced\n", encoding="utf-8")
+    plugin = tmp_path / "sutra-switch.cjs"
+    plugin.write_text(
+        openclaw.render(python=sys.executable, home=home), encoding="utf-8")
+    body = """
+const hooks = load(data.plugin)
+const big = ("log line " + "x".repeat(40) + "   with padding\\n").repeat(2000)
+const modeFile = data.modeFile
+const run = async () => {
+  const event = { toolName: "bash", toolCallId: "c1", params: {}, result: big }
+  await hooks["after_tool_call"](event, { sessionKey: "s1" })
+  return event.result
+}
+const first = await run()
+assert.notEqual(first, big)
+assert.ok(first.includes("[sutra:"))
+fs.writeFileSync(modeFile, "off\\n")
+const second = await run()
+assert.equal(second, big)
+assert.ok(!second.includes("[sutra:"))
+fs.writeFileSync(modeFile, "balanced\\n")
+const third = await run()
+assert.notEqual(third, big)
+assert.ok(third.includes("[sutra:"))
+"""
+    monkeypatch.setenv("SUTRA_MODE_FILE", str(mode_file))
+    monkeypatch.delenv("SUTRA_MODE", raising=False)
+    result = _run_plugin_script(
+        tmp_path, home, body,
+        {"plugin": str(plugin), "modeFile": str(mode_file)})
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_auto_detection_includes_openclaw_named_in_config_without_a_binary(
         paths, monkeypatch):
     root, config_dir, _ = paths
@@ -1648,3 +1685,92 @@ def test_auto_detection_includes_openclaw_named_in_config_without_a_binary(
     assert openclaw.install(python="/opt/python", home=root / "home",
                             config_path=config_dir) == 0
     assert "openclaw" in installer.detect_clients()
+
+
+def test_off_mode_leaves_hook_payloads_untouched_and_restore_still_works(
+        paths, tmp_path, monkeypatch):
+    """`SUTRA_MODE=off` disables every OpenClaw plugin stage and keeps restore."""
+    node = _node_for_plugin_hooks()
+    home = tmp_path / "home"
+    store_dir = home / "cache" / "sutra-store"
+    stats = home / "cache" / "sutra-stats.jsonl"
+    notes = tmp_path / "notes.txt"
+    notes.write_text("original bytes\n", encoding="utf-8")
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    monkeypatch.setenv("SUTRA_STORE_DIR", str(store_dir))
+    monkeypatch.setenv("SUTRA_STATS_FILE", str(stats))
+
+    store_module = plugin_module("store")
+    calls_module = plugin_module("calls")
+    stored = "SEEDED ORIGINAL CONTENT\n" * 80
+    handle = store_module.store_from_env()
+    entry = handle.put(stored, tool_name="read_file", session_id="session-1")
+    assert entry is not None
+    assert calls_module.remember(
+        "session-1", "read_file", {"path": str(notes)}, entry.id) is True
+    entries_before = sorted(p.name for p in store_dir.glob("su_*"))
+    stats_before = stats.read_bytes() if stats.exists() else b""
+
+    plugin = tmp_path / "sutra-off.cjs"
+    plugin.write_text(
+        openclaw.render(python=sys.executable, home=home), encoding="utf-8")
+    script = tmp_path / "off.mjs"
+    script.write_text(f"""
+import assert from "node:assert/strict"
+import {{ createRequire }} from "node:module"
+const require = createRequire(import.meta.url)
+const plugin = require({json.dumps(str(plugin))})
+const hooks = {{}}
+let middleware = null
+let factory = null
+plugin.register({{
+  api: {{
+    on(name, fn) {{ hooks[name] = fn }},
+    registerTool(make) {{ factory = make }},
+    registerAgentToolResultMiddleware(fn) {{ middleware = fn }},
+  }},
+  logger: {{ warn() {{}} }},
+}})
+const big = ("log line " + "x".repeat(40) + "   with padding\\n").repeat(2000)
+const context = {{ sessionKey: "session-1", sessionId: "session-1" }}
+const event = {{ toolName: "read_file", toolCallId: "call-1",
+  params: {{ path: {json.dumps(str(notes))} }}, result: big }}
+await hooks["after_tool_call"](event, context)
+assert.equal(event.result, big)
+const middlewareAnswer = await middleware({{
+  toolName: "read_file", toolCallId: "call-2",
+  args: {{ path: {json.dumps(str(notes))} }},
+  result: {{ content: [{{ type: "text", text: big }}], details: {{ status: "ok" }} }},
+}}, {{ runtime: "openclaw", sessionKey: "session-1" }})
+assert.equal(middlewareAnswer, undefined)
+const persisted = hooks["tool_result_persist"]({{
+  toolName: "read_file", toolCallId: "call-3",
+  message: {{ role: "toolResult", content: [{{ type: "text", text: big }}] }},
+}}, {{ sessionKey: "session-1", toolName: "read_file" }})
+assert.equal(persisted, undefined)
+const sent = await hooks["message_sending"](
+  {{ to: "user", content: big }}, context)
+assert.equal(sent, undefined)
+const blocked = await hooks["before_tool_call"]({{
+  toolName: "read_file", params: {{ path: {json.dumps(str(notes))} }},
+}}, context)
+assert.equal(blocked, undefined, "off mode must not deny a call")
+const tool = factory({{ sessionKey: "session-1" }})
+const restored = await tool.execute("call-restore", {{
+  id: {json.dumps(entry.id)}, mode: "full", max_bytes: 65536,
+}})
+const body = JSON.parse(restored.content[0].text)
+assert.equal(body.status, "ok")
+assert.equal(body.content, {json.dumps(stored)})
+""", encoding="utf-8")
+    library = tmp_path / "lib"
+    expose_package(library / "sutra")
+    env = dict(os.environ, PYTHONPATH=str(library), HERMES_HOME=str(home),
+               SUTRA_STORE_DIR=str(store_dir), SUTRA_STATS_FILE=str(stats),
+               SUTRA_MODE="off",
+               SUTRA_MODE_FILE=str(tmp_path / "missing-mode"))
+    result = subprocess.run([node, str(script)], capture_output=True, text=True,
+                            timeout=90, cwd=str(tmp_path), env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert sorted(p.name for p in store_dir.glob("su_*")) == entries_before
+    assert (stats.read_bytes() if stats.exists() else b"") == stats_before

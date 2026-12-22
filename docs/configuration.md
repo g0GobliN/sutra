@@ -5,11 +5,11 @@ the process. Defaults are a disk and context commitment, not just tuning knobs.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `SUTRA_ENABLED` | `1` | `0` disables compression entirely, and retention with it |
+| `SUTRA_ENABLED` | `1` | `0` disables SUTRA completely (same as `SUTRA_MODE=off`): no compression, markers, store writes, stats or request edits |
 | `SUTRA_MAX_BYTES` | `24576` | results at or below this are untouched; larger results are rewritten to fit. Test- and log-shaped text uses the mode's adaptive cap (`4096` in `balanced`, `2048` in `aggressive`/`beast`) described below |
 | `SUTRA_PROMPT_MAX_BYTES` | unset | optional pre-filter in the OpenCode transform; when unset, every non-empty tool result is sent to the request stage and the Python policy's `SUTRA_PROMPT_MIN_MESSAGE_BYTES` decides eligibility, so the prompt stage never inherits the tool-stage `SUTRA_MAX_BYTES` floor |
-| `SUTRA_HEAD_BYTES` | by mode | bytes kept from the start: `12288` in `off`, `6144` in `balanced`, `4096` in `aggressive`, `3072` in `beast`; explicit values override the mode default |
-| `SUTRA_TAIL_BYTES` | by mode | bytes kept from the end: `6144` in `off`, `3072` in `balanced`, `2048` in `aggressive`, `1536` in `beast`; scaled down proportionally if head and tail exceed the cap; explicit values override the mode default |
+| `SUTRA_HEAD_BYTES` | by mode | bytes kept from the start: `6144` in `balanced`, `4096` in `aggressive`, `3072` in `beast`; `off` performs no compression so its table value (`12288`) is unused; explicit values override the mode default in active modes |
+| `SUTRA_TAIL_BYTES` | by mode | bytes kept from the end: `3072` in `balanced`, `2048` in `aggressive`, `1536` in `beast`; `off` performs no compression so its table value (`6144`) is unused; scaled down proportionally if head and tail exceed the cap; explicit values override the mode default in active modes |
 | `SUTRA_STATS_FILE` | `$HERMES_HOME/cache/sutra-stats.jsonl` | where savings are recorded |
 | `SUTRA_STATS_MAX_BYTES` | `5242880` | rotate the log at this size (one `.1` file is kept) |
 | `SUTRA_STORE` | `1` | `0` stops retaining originals; content-eliding rewrites are then returned unchanged |
@@ -25,7 +25,7 @@ the process. Defaults are a disk and context commitment, not just tuning knobs.
 | `SUTRA_POLICY` | by mode | advanced explicit override for agent guidance: `off`, `balanced` or `aggressive`; unset derives from `SUTRA_MODE` (`off`→`off`, `balanced`→`balanced`, `aggressive`/`beast`→`aggressive`) |
 | `SUTRA_REUSE` | `1` | replace an exact repeat with a marker quoting the earlier id |
 | `SUTRA_REUSE_MIN_BYTES` | `4096` | smallest output eligible for exact-duplicate reuse |
-| `SUTRA_MODE` | `balanced` | the only required optimization setting: `off`, `balanced`, `aggressive` or `beast`; also selects the agent policy level (`off`, `balanced`, `aggressive`, `aggressive`); see [modes.md](modes.md) |
+| `SUTRA_MODE` | `balanced` | the only required optimization setting: `off`, `balanced`, `aggressive` or `beast`; `off` (env or persisted mode file) is a full disable identical to `SUTRA_ENABLED=0`; also selects the agent policy level (`off`, `balanced`, `aggressive`, `aggressive`); see [modes.md](modes.md) |
 | `SUTRA_MODE_FILE` | `~/.sutra/mode` | file written by `sutra mode`; read when `SUTRA_MODE` is unset |
 | `SUTRA_OPENCODE_CONFIG` | unset; otherwise `$XDG_CONFIG_HOME/opencode/opencode.jsonc`, then `opencode.json`, else `opencode.json` | OpenCode config path used by install, uninstall, detect, status and doctor, including the plugin location under its directory; `--config` takes precedence |
 | `SUTRA_PYTHONPATH` | parent directory of the installed `sutra` package | import path written as `pythonPath` in the generated DeepSeek Harness bundle and profile preset; the bundle passes it as `PYTHONPATH` to its Python subprocess |
@@ -73,9 +73,10 @@ enroll` (see [telemetry.md](telemetry.md) and [faq.md](faq.md)).
 A `by mode` default is a starting point, not a fixed value: setting any
 `SUTRA_PROMPT_*` variable overrides the default for the mode in force, so an
 installation can deepen one cap without adopting the rest of that mode. `off`
-resolves the `balanced` caps because the stage never runs in that mode, and
-`SUTRA_PROMPT=0` disables an otherwise mode-enabled stage. `sutra config
---json` exposes the resolved `mode_features` profile beside the scalar fields.
+resolves the `balanced` caps because the stage never runs in that mode (and no
+compression or other SUTRA stage runs either), and `SUTRA_PROMPT=0` disables an
+otherwise mode-enabled stage. `sutra config --json` exposes the resolved
+`mode_features` profile beside the scalar fields.
 The `SUTRA_CACHE_*` variables size the in-memory provider-prefix ledger
 (`cache_state.py`); it never persists to disk and falls back to the plain
 request path when no session key is available. Rows are scoped by host,
@@ -89,10 +90,11 @@ prefix, while recovery stays exact. See
 
 The result stage follows the same ladder for test- and log-shaped text: its
 effective cap is `4096` bytes in `balanced` and `2048` bytes in `aggressive`
-and `beast`, while `off` keeps `SUTRA_MAX_BYTES` unchanged. JSON documents,
-patches and tracebacks never take this path. Every trim still carries the
-head/tail preview and recovery marker, so omitted bytes restore by id; an
-explicit `SUTRA_MAX_BYTES` below the adaptive cap still wins.
+and `beast`; `off` performs no result rewrite at all, so `SUTRA_MAX_BYTES` and
+the preview budgets are inert. JSON documents, patches and tracebacks never
+take this path. Every trim still carries the head/tail preview and recovery
+marker, so omitted bytes restore by id; an explicit `SUTRA_MAX_BYTES` below the
+adaptive cap still wins.
 
 ## Optimization modes
 
@@ -102,10 +104,14 @@ passes, combination order, reuse policy, search bound, request-stage trimming,
 adaptive result cap, default result head/tail preview budgets, agent-policy
 level and enhanced-parser gate are all derived from the mode through the single
 `ModePolicy` table in `mode_policy.py`. It selects which deterministic plans
-run, how many passes they get and which repeated calls Ponytail may reuse. The
-base head/tail compression and its recovery path run in every mode, including
-`off`, which keeps the historical `12288`/`6144` byte preview; explicit
-`SUTRA_HEAD_BYTES`/`SUTRA_TAIL_BYTES` override the mode default.
+run, how many passes they get and which repeated calls Ponytail may reuse.
+`balanced`, `aggressive` and `beast` keep the base head/tail compression path and
+its recovery; `off` is the full disable identical to `SUTRA_ENABLED=0`, so no
+compression, marker, store write, stats record or request edit runs, and the
+mode table's `off` head/tail values are inert. Explicit
+`SUTRA_HEAD_BYTES`/`SUTRA_TAIL_BYTES` override the mode default in active modes.
+An explicit legacy `SUTRA_SEARCH=off` still only turns off search and keeps base
+compression.
 
 Set it in the environment for one process:
 
@@ -194,9 +200,10 @@ section, which the host skips, so the prompt stays byte-identical.
 `SUTRA_POLICY` remains an advanced explicit override for developers (`off`,
 `balanced` or `aggressive`) in active modes; unset, it derives from
 `SUTRA_MODE` (`off`→`off`, `balanced`→`balanced`, `aggressive`/`beast`→`aggressive`).
-An explicit `SUTRA_MODE=off` always keeps the policy empty, and
-`SUTRA_ENABLED=0` disables compression, retention and the policy together.
-See [agent-policy.md](agent-policy.md) for the API evidence and safeguards.
+An explicit `SUTRA_MODE=off` (or persisted mode file) and `SUTRA_ENABLED=0` are
+both full disables: they keep the policy empty and stop compression, new store
+writes, stats and request edits together. See [agent-policy.md](agent-policy.md)
+for the API evidence and safeguards.
 
 Policy text is SUTRA-authored and static. It never writes `config.yaml` or any
 host prompt template, and a build without the section API simply gets

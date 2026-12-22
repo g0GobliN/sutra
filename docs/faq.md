@@ -130,18 +130,23 @@ without writing.
 
 ## 7. What modes exist?
 
-`off`, `balanced` (default), `aggressive` and `beast`. Base head/tail
-compression and recovery run in every mode, including `off`. `off` disables
-optimization plans, request trimming, the hybrid controller, enhanced parsers
-and agent guidance, leaving requests byte-identical. Active modes increase
+`off`, `balanced` (default), `aggressive` and `beast`. `off` (environment or
+persisted mode file) is a full disable identical to `SUTRA_ENABLED=0`: no
+compression, markers, store writes, stats or request edits, and an empty agent
+policy section; `sutra restore`, `sutra stats`, `sutra doctor`, `sutra mode` and
+setup keep working, and previously stored entries still restore. Active modes
+run base head/tail compression plus their optimization plans, request trimming,
+the hybrid controller, enhanced parsers and agent guidance; they increase
 search effort, lower savings floors and tighten preview budgets (result
 head/tail defaults are 6144/3072 bytes in `balanced`, 4096/2048 in `aggressive`
-and 3072/1536 in `beast`, while `off` keeps 12288/6144; the request-stage
-`keep_last` windows are 4/3/2); a larger mode explores more candidates but
-never guarantees a larger saving and never changes the preservation contract. Set a mode with `sutra mode <name>` (stored in
+and 3072/1536 in `beast`; `off` performs no compression so its table defaults
+are unused; the request-stage `keep_last` windows are 4/3/2). A larger mode
+explores more candidates but never guarantees a larger saving and never changes
+the preservation contract. Set a mode with `sutra mode <name>` (stored in
 `~/.sutra/mode` or `SUTRA_MODE_FILE`); `SUTRA_MODE` takes precedence, and
-legacy `SUTRA_SEARCH` settings remain supported for migration. See
-[modes](modes.md), [configuration](configuration.md) and
+legacy `SUTRA_SEARCH` settings remain supported for migration. An explicit
+legacy `SUTRA_SEARCH=off` still only turns off the search layer and keeps base
+compression. See [modes](modes.md), [configuration](configuration.md) and
 [agent policy](agent-policy.md).
 
 ## 8. What savings has SUTRA measured, and what do the numbers mean?

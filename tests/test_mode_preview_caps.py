@@ -33,8 +33,19 @@ def test_plain_text_preview_tightens_by_mode_and_restores_exact(
         tmp_path, monkeypatch):
     payload = _plain_text()
     assert len(payload.encode("utf-8")) > 24_576
+    off_cfg = _configure(monkeypatch, tmp_path / "off", "off")
+    assert off_cfg.enabled is False
+    off_outcome = core.process_text(
+        payload, cfg=off_cfg, tool_name="read_file", session_id="preview-off")
+    assert off_outcome.output == payload
+    assert off_outcome.changed is False
+    assert off_outcome.marker is False
+    assert off_outcome.id is None
+    assert not (tmp_path / "off" / "store").exists()
+    assert not (tmp_path / "off" / "stats.jsonl").exists()
+
     sizes = {}
-    for mode in ("off", "balanced", "aggressive", "beast"):
+    for mode in ("balanced", "aggressive", "beast"):
         cfg = _configure(monkeypatch, tmp_path / mode, mode)
         session_id = f"preview-{mode}"
         outcome = core.process_text(
@@ -45,16 +56,15 @@ def test_plain_text_preview_tightens_by_mode_and_restores_exact(
         assert out_bytes < len(payload.encode("utf-8"))
         assert out_bytes <= cfg.head_bytes + cfg.tail_bytes + 1_024
         sizes[mode] = out_bytes
-        if mode != "off":
-            handle = store_module.Store(
-                store_module.StoreConfig.from_config(cfg))
-            restored = recovery.restore(
-                {"id": outcome.id, "mode": "full", "max_bytes": 65_536},
-                store=handle, session_id=session_id)
-            parsed = json.loads(restored) if isinstance(restored, str) else restored
-            assert parsed["status"] == "ok"
-            assert parsed["content"] == payload
-    assert sizes["off"] > sizes["balanced"] > sizes["aggressive"] > sizes["beast"]
+        handle = store_module.Store(
+            store_module.StoreConfig.from_config(cfg))
+        restored = recovery.restore(
+            {"id": outcome.id, "mode": "full", "max_bytes": 65_536},
+            store=handle, session_id=session_id)
+        parsed = json.loads(restored) if isinstance(restored, str) else restored
+        assert parsed["status"] == "ok"
+        assert parsed["content"] == payload
+    assert sizes["balanced"] > sizes["aggressive"] > sizes["beast"]
 
 
 def test_protected_diff_and_json_survive_mode_preview_budgets(

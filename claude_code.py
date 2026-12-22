@@ -580,7 +580,8 @@ def doctor(*, python: str | None = None,
             report["probe"] = f"could not build the probe: {exc}"
             return report
         env = dict(os.environ)
-        env.update({"SUTRA_ENABLED": "1", "SUTRA_STORE": "1",
+        env.update({"SUTRA_ENABLED": "1", "SUTRA_MODE": "balanced",
+                    "SUTRA_STORE": "1",
                     "SUTRA_STORE_DIR": str(store),
                     "HERMES_HOME": str(root),
                     "SUTRA_STATS_FILE": str(root / "stats.jsonl")})

@@ -170,6 +170,50 @@ def test_second_pass_over_already_compressed_output_is_a_noop(sutra):
     assert second.stdout.strip() == "{}"
 
 
+@pytest.mark.parametrize("off_env", [
+    {"SUTRA_MODE": "off"},
+    {"SUTRA_ENABLED": "0"},
+])
+def test_off_mode_leaves_the_result_alone_and_stored_entries_still_restore(
+        sutra, tmp_path, off_env):
+    store = tmp_path / "store"
+    stats = tmp_path / "stats.jsonl"
+    payload = big()
+    active_env = dict(os.environ, SUTRA_STORE_DIR=str(store),
+                      SUTRA_STATS_FILE=str(stats))
+    active_env.pop("SUTRA_MODE", None)
+    active_env.pop("SUTRA_ENABLED", None)
+
+    first = run_hook({"tool_name": "Bash", "tool_response": payload}, env=active_env)
+    assert first.returncode == 0, first.stderr
+    compressed = updated(first)
+    match = ID_RE.search(compressed)
+    assert match, compressed[:400]
+    entries_before = sorted(p.name for p in store.glob("su_*"))
+    assert entries_before
+    stats_before = stats.read_bytes() if stats.exists() else b""
+
+    off = dict(active_env, **off_env)
+    second = run_hook({"tool_name": "Bash", "tool_response": payload}, env=off)
+    assert second.returncode == 0, second.stderr
+    assert second.stdout.strip() == "{}"
+    assert "[sutra:" not in second.stdout
+    assert sorted(p.name for p in store.glob("su_*")) == entries_before
+    assert (stats.read_bytes() if stats.exists() else b"") == stats_before
+
+    session = McpSession(env=dict(off, SUTRA_RESTORE_UNSCOPED="1"))
+    try:
+        session.request("initialize", request_id=1)
+        response = tool_text(session.call_tool(
+            "sutra_restore",
+            {"id": match.group(1), "mode": "search",
+             "query": "hook-token-5K", "context": 1}))
+        assert response["status"] == "ok"
+        assert "hook-token-5K" in response["content"]
+    finally:
+        assert session.close() == 0
+
+
 @pytest.mark.parametrize("name", [
     "sutra_restore", "mcp__sutra__sutra_restore", "sutra_compress"])
 def test_evidence_tools_are_never_recompressed(name):

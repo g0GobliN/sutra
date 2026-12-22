@@ -29,7 +29,7 @@ Design rules, in priority order:
 Configuration comes from the environment so it can be tuned without a code
 change:
 
-  SUTRA_ENABLED                 "0" disables compression entirely (default "1")
+  SUTRA_ENABLED                 "0" disables SUTRA entirely (default "1"); same as SUTRA_MODE=off
   SUTRA_MAX_BYTES               only results larger than this are rewritten (default 24576)
   SUTRA_HEAD_BYTES              bytes kept from the start (default 12288)
   SUTRA_TAIL_BYTES              bytes kept from the end (default 6144)
@@ -259,7 +259,7 @@ def request_middleware(*, request: Any = None, session_id: str | None = None,
         return None
     try:
         cfg = _config.resolve()
-        if not cfg.prompt_enabled or cfg.mode == "off":
+        if not cfg.enabled or not cfg.prompt_enabled or cfg.mode == "off":
             return None
         from . import cache_state as cache_module
         from . import hybrid as hybrid_module
@@ -329,6 +329,9 @@ def api_usage(**payload: Any) -> None:
     must not disturb a completed call.
     """
     try:
+        cfg = _config.resolve()
+        if not cfg.enabled:
+            return None
         usage = payload.get("usage")
         metrics.record_provider_usage(usage)
         if isinstance(usage, dict):
@@ -336,7 +339,6 @@ def api_usage(**payload: Any) -> None:
             model = payload.get("model") or payload.get("response_model") or ""
             provider = payload.get("provider") or ""
             if isinstance(session_id, str) and session_id.strip():
-                cfg = _config.resolve()
                 if cfg.cache_ttl_seconds > 0:
                     from . import cache_state as cache_module
 

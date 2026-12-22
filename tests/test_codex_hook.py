@@ -151,6 +151,28 @@ def test_a_second_pass_over_compressed_output_is_a_noop(sutra):
     assert second.stdout.strip() == "{}"
 
 
+@pytest.mark.parametrize("off_env", [
+    {"SUTRA_MODE": "off"},
+    {"SUTRA_ENABLED": "0"},
+])
+def test_off_mode_leaves_the_result_alone_and_writes_no_store_or_stats(
+        sutra, tmp_path, off_env):
+    store = tmp_path / "store"
+    stats = tmp_path / "stats.jsonl"
+    env = dict(os.environ, SUTRA_STORE_DIR=str(store),
+               SUTRA_STATS_FILE=str(stats), **off_env)
+    env.pop("SUTRA_MODE_FILE", None)
+    result = run_hook(
+        {"hook_event_name": "PostToolUse", "session_id": "codex-off",
+         "tool_name": "Bash", "tool_response": big()},
+        env=env)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "{}"
+    assert "[sutra:" not in result.stdout
+    assert not store.exists()
+    assert not stats.exists()
+
+
 def test_storage_failure_keeps_the_original_without_a_false_recovery_id(tmp_path):
     not_a_dir = tmp_path / "store-is-a-file"
     not_a_dir.write_text("occupied", encoding="utf-8")

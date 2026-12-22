@@ -21,17 +21,17 @@ def _cfg(monkeypatch, **env):
     values = {**_BUDGET, **env}
     # These tests describe the pre-mode search layer. Keep its explicit opt-out
     # unless the test itself selects a mode or a legacy search value.
-    if "SUTRA_SEARCH" in values:
+    if "SUTRA_SEARCH" in values or "SUTRA_MODE" not in values:
         monkeypatch.delenv("SUTRA_MODE", raising=False)
-    elif "SUTRA_MODE" not in values:
-        values["SUTRA_MODE"] = "off"
+    if "SUTRA_SEARCH" not in values and "SUTRA_MODE" not in values:
+        values["SUTRA_SEARCH"] = "off"
     for key, value in values.items():
         monkeypatch.setenv(key, value)
     return config.resolve()
 
 
 def test_search_off_matches_the_default_mode(monkeypatch):
-    """The default mode is off, so both runs produce the same bytes."""
+    """The default legacy search mode is off, so both runs produce the same bytes."""
     default_text, default_stats = engine.compress(PAYLOAD, cfg=_cfg(monkeypatch))
     monkeypatch.setenv("SUTRA_SEARCH", "off")
     off_text, off_stats = engine.compress(PAYLOAD, cfg=config.resolve())

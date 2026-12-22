@@ -37,8 +37,10 @@ resolved profile instead of owning defaults. Adapters route to the same Python
 seam and translate; they do not decide feature gates. The legacy
 `SUTRA_SEARCH` path retains its historical one-plan compression policies and
 opt-in request stage; explicit, file-selected and default `balanced` modes get
-the default-on request trimming and mode savings floor. `off` keeps base
-compression and recovery byte-identical with no optimization feature active.
+the default-on request trimming and mode savings floor. `SUTRA_MODE=off` or a
+persisted off mode is a full disable identical to `SUTRA_ENABLED=0`; legacy
+`SUTRA_SEARCH=off` keeps base compression and recovery byte-identical with no
+optimization feature active.
 
 ## Consequences
 

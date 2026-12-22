@@ -154,7 +154,8 @@ def handle(sutra, line: str) -> str | None:
 
 def main() -> int:
     sutra = load_sutra()
-    sutra.impact.start_adapter("mcp")
+    if sutra.configuration().enabled:
+        sutra.impact.start_adapter("mcp")
     # Read bytes, not text: the text wrapper decodes ahead, so one invalid byte
     # used to raise before the first valid request was even handled. The
     # protocol is UTF-8; an invalid line is one request's error, not a dead
