@@ -466,6 +466,7 @@ def test_default_home_follows_dsh_home_and_keeps_store_and_stats_together(
     )
     finished = _run(tmp_path, tmp_path / "unused-home", body, omit_home=True,
                     env_extra={"HOME": str(real_home),
+                               "USERPROFILE": str(real_home),
                                "DSH_HOME": str(dsh_home)})
     assert finished.returncode == 0, finished.stdout + finished.stderr
     report = json.loads(finished.stdout.strip().splitlines()[-1])
@@ -494,7 +495,8 @@ def test_default_home_expands_tilde_trailing_slash_and_falls_back(
     home = tmp_path / "home"
     finished = _run(tmp_path, tmp_path / "unused-home", _home_scenario_body(),
                     omit_home=True,
-                    env_extra={"HOME": str(home), "DSH_HOME": dsh_home})
+                    env_extra={"HOME": str(home), "USERPROFILE": str(home),
+                               "DSH_HOME": dsh_home})
     assert finished.returncode == 0, finished.stdout + finished.stderr
     report = json.loads(finished.stdout.strip().splitlines()[-1])
     base = home / expected / "sutra"
@@ -507,6 +509,7 @@ def test_explicit_bundle_home_wins_over_dsh_home(tmp_path):
     explicit = tmp_path / "explicit"
     finished = _run(tmp_path, explicit, _home_scenario_body(),
                     env_extra={"HOME": str(tmp_path / "home"),
+                               "USERPROFILE": str(tmp_path / "home"),
                                "DSH_HOME": str(tmp_path / "other-dsh")})
     assert finished.returncode == 0, finished.stdout + finished.stderr
     report = json.loads(finished.stdout.strip().splitlines()[-1])

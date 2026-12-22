@@ -129,6 +129,18 @@ _PRESET_MARKERS = ("- id: preset-", "- id: agent-preset-registry")
 PRESET_BUNDLES = ("@deepseek-ai/dsh-web-app",)
 
 
+def _safe_relative(base: pathlib.Path, relative: str) -> pathlib.Path | None:
+    """Join a package-relative path only when it stays inside ``base``."""
+    if not isinstance(relative, str) or not relative.strip():
+        return None
+    posix = pathlib.PurePosixPath(relative.replace("\\", "/"))
+    windows = pathlib.PureWindowsPath(relative)
+    if (posix.is_absolute() or windows.is_absolute() or windows.drive
+            or any(part in ("", ".", "..") for part in posix.parts)):
+        return None
+    return base / relative
+
+
 def _bundle_declares_presets(directory: pathlib.Path, bundle: str) -> bool:
     """True when an installed bundle's patch declares an agent preset."""
     parts = pathlib.PurePosixPath(bundle).parts
@@ -144,13 +156,15 @@ def _bundle_declares_presets(directory: pathlib.Path, bundle: str) -> bool:
         dsh_meta = package.get("dsh")
         bundle_meta = dsh_meta.get("bundle") if isinstance(dsh_meta, dict) else None
         relative = bundle_meta.get("patch") if isinstance(bundle_meta, dict) else None
-        if isinstance(relative, str) and relative:
-            patch = base / relative
+        if isinstance(relative, str):
+            safe = _safe_relative(base, relative)
+            if safe is not None:
+                patch = safe
     try:
         text = patch.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return False
-    return any(line.lstrip().startswith("- id: preset-") for line in text.splitlines())
+    return any(line.lstrip().startswith(_PRESET_MARKERS) for line in text.splitlines())
 
 
 def profile_presets(name: str | None = None,
@@ -438,7 +452,7 @@ def install(*, dry_run: bool = False, python: str | None = None,
     elif wired == "present":
         print_info("sutra: the profile's agent preset already lists the bundle")
     elif wired == "no-preset":
-        if profile_presets(name, home_dir) == "none":
+        if profile_presets(name, home_dir) in ("none", "unknown"):
             print_info(f"sutra: the {profile(name)} profile declares no agent presets; "
                        "the bundle is attached at profile level")
         else:
@@ -603,7 +617,7 @@ def doctor(*, name: str | None = None, home_dir: str | pathlib.Path | None = Non
     presets = profile_presets(name, home_dir)
     if _bundle_in_patch(name, home_dir):
         in_preset = "wired"
-    elif presets == "none":
+    elif presets in ("none", "unknown"):
         in_preset = "profile-level" if attached else "not-required"
     else:
         in_preset = "missing"

@@ -482,6 +482,7 @@ def _save_stats(home, saved_bytes=43719):
 def test_home_honors_dsh_home_tilde_trailing_slash_and_fallback(
         tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
     monkeypatch.setenv("DSH_HOME", str(tmp_path / "custom") + "/")
     assert dsh.home() == tmp_path / "custom"
     assert dsh.bundle_dir() == tmp_path / "custom" / "sutra-host"
@@ -524,6 +525,55 @@ def test_profile_presets_distinguishes_headless_preset_and_web_profiles(tmp_path
     assert dsh.profile_presets("desktop", home) == "declared"
 
     assert dsh.profile_presets("absent", home) == "unknown"
+
+
+def test_bundle_preset_detection_rejects_path_escape_and_accepts_registry(tmp_path):
+    home = tmp_path / "dsh"
+    profile = home / "profiles" / "custom"
+    profile.mkdir(parents=True)
+    (profile / "cordis.patch.yml").write_text("[]\n", encoding="utf-8")
+    (profile / "package.json").write_text(json.dumps({
+        "dsh": {"profile": {"bundles": ["@deepseek-ai/dsh-base", "evil-bundle"]}}
+    }), encoding="utf-8")
+    outside = home / "outside.yml"
+    outside.write_text("- id: preset-escape\n  plugins: []\n", encoding="utf-8")
+    bundle = profile / "node_modules" / "evil-bundle"
+    bundle.mkdir(parents=True)
+    (bundle / "package.json").write_text(json.dumps({
+        "dsh": {"bundle": {"patch": "../../../../outside.yml"}}
+    }), encoding="utf-8")
+    assert dsh.profile_presets("custom", home) == "none"
+
+    (profile / "package.json").write_text(json.dumps({
+        "dsh": {"profile": {"bundles": ["@deepseek-ai/dsh-base", "preset-bundle"]}}
+    }), encoding="utf-8")
+    preset_bundle = profile / "node_modules" / "preset-bundle"
+    preset_bundle.mkdir(parents=True)
+    (preset_bundle / "package.json").write_text(json.dumps({
+        "dsh": {"bundle": {"patch": "./custom-patch.yml"}}
+    }), encoding="utf-8")
+    (preset_bundle / "custom-patch.yml").write_text(
+        "- id: agent-preset-registry\n", encoding="utf-8")
+    assert dsh.profile_presets("custom", home) == "declared"
+
+
+def test_doctor_accepts_a_profile_without_preset_markers_or_bundles_list(
+        tmp_path, monkeypatch):
+    home = tmp_path / "dsh"
+    _copy_bundle(home)
+    profile = home / "profiles" / "sutra-qa"
+    profile.mkdir(parents=True)
+    (profile / "package.json").write_text(json.dumps({
+        "dependencies": {dsh.BUNDLE_NAME: f"link:{home / 'sutra-host'}"}
+    }), encoding="utf-8")
+    (profile / "cordis.patch.yml").write_text("[]\n", encoding="utf-8")
+    _save_stats(home)
+    monkeypatch.setattr(dsh, "binary", lambda: "/usr/bin/dsh")
+
+    report = dsh.doctor(home_dir=home, name="sutra-qa")
+    assert report["presets"] == "unknown"
+    assert report["preset"] == "profile-level"
+    assert report["status"] == "pass"
 
 
 def test_doctor_accepts_a_headless_profile_with_saved_stats(tmp_path, monkeypatch):
