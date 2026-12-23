@@ -94,17 +94,12 @@ jobs:
           project_table = project["project"]
           extras = project_table.get("optional-dependencies", {})
           # Include unconditional runtime dependencies as well as optional
-          # extras (except dev tooling). The sutra-agent-native-* native
-          # dependencies are required at runtime but unpublished until the
-          # native wheels are released; pip_audit --strict treats an
-          # unresolvable requirement as a failure, so exclude them here and
-          # remove this exclusion when they are on PyPI.
-          requirements = [
-              item for item in project_table.get("dependencies", [])
-              if not item.startswith("sutra-agent-native-")
-          ]
+          # extras (except dev tooling). The Rust extensions ship inside the
+          # single sutra-agent platform wheel, so there are no unpublished
+          # native distribution requirements to exclude from the audit.
+          requirements = list(project_table.get("dependencies", []))
           requirements += [item for name, items in extras.items()
-                           if name not in ("dev", "native")
+                           if name != "dev"
                            for item in items]
           pathlib.Path("audit-requirements.txt").write_text(
               "\n".join(requirements) + "\n", encoding="utf-8")

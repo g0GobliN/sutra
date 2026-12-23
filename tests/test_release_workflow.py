@@ -77,14 +77,24 @@ def _needs(block: str) -> set[str]:
 
 def test_the_release_jobs_are_present():
     jobs = _job_blocks()
-    assert {"build", "smoke", "publish-testpypi", "verify-testpypi",
+    assert {"build", "bundle", "smoke", "publish-testpypi", "verify-testpypi",
             "publish-pypi", "verify-pypi"} <= set(jobs)
 
 
-def test_the_workflow_builds_the_distribution_exactly_once():
+def test_the_workflow_builds_platform_wheels_in_the_matrix():
     text = WORKFLOW.read_text(encoding="utf-8")
-    assert text.count("python -m build") == 1
-    assert "python -m build" in _job_blocks()["build"]
+    assert "python -m build" not in text, (
+        "platform wheels must come from the single-wheel build script")
+    build = _job_blocks()["build"]
+    assert "bash scripts/build_native_wheels.sh native-dist python" in build
+    assert "SUTRA_BUILD_SDIST: ${{ matrix.sdist }}" in build
+    assert "maturin" not in build
+    matrix = text.split("  build:\n", 1)[1].split("\n  bundle:\n", 1)[0]
+    for target in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu",
+                   "x86_64-apple-darwin", "aarch64-apple-darwin",
+                   "x86_64-pc-windows-msvc"):
+        assert target in matrix, target
+    assert "native-dist-${{ matrix.label }}" in build
 
 
 def test_production_needs_the_testpypi_verification():
@@ -93,7 +103,7 @@ def test_production_needs_the_testpypi_verification():
     assert "verify-testpypi" in needs, (
         "publish-pypi must depend on verify-testpypi; depending only on build "
         "or smoke lets a production dispatch skip the TestPyPI rehearsal")
-    assert "build" in needs
+    assert "bundle" in needs
 
 
 def test_the_rehearsal_is_not_conditional_on_the_target():
@@ -104,8 +114,9 @@ def test_the_rehearsal_is_not_conditional_on_the_target():
         assert "inputs.target" not in conditions, (
             f"{name} must run for a production dispatch too; conditioning it on "
             f"the target is the release bypass this workflow had")
-    assert {"build", "smoke"} <= _needs(jobs["publish-testpypi"])
-    assert {"build", "publish-testpypi"} <= _needs(jobs["verify-testpypi"])
+    assert {"bundle", "smoke"} <= _needs(jobs["publish-testpypi"])
+    assert {"bundle", "publish-testpypi"} <= _needs(jobs["verify-testpypi"])
+    assert _needs(jobs["smoke"]) == {"bundle"}
 
 
 def test_the_testpypi_verification_checks_the_served_files():
@@ -120,6 +131,7 @@ def test_the_testpypi_verification_checks_the_served_files():
 def test_production_promotes_and_never_rebuilds():
     production = _job_blocks()["publish-pypi"]
     assert "actions/checkout" not in production, "production must not check out the tree"
+    assert "build_native_wheels" not in production
     assert "python -m build" not in production
     assert "actions/download-artifact@" in production
     assert "SHA256SUMS" in production
@@ -142,28 +154,30 @@ def test_a_rehearsal_artifact_can_be_promoted_without_rebuilding():
     assert "artifact_run_id:" in text, (
         "production must be able to reuse the exact artifact a separate "
         "TestPyPI rehearsal verified; a rebuild can differ byte for byte")
-    build = _job_blocks()["build"]
-    assert "if: inputs.artifact_run_id != ''" in build
-    assert "gh run download" in build
-    assert "--name dist" in build
-    assert "sha256sum -c SHA256SUMS" in build
-    assert "head_sha" in build and "head_branch" in build, (
+    jobs = _job_blocks()
+    assert "if: inputs.artifact_run_id == ''" in jobs["build"]
+    bundle = jobs["bundle"]
+    assert "inputs.artifact_run_id != ''" in bundle
+    assert "gh run download" in bundle
+    assert "--name dist" in bundle
+    assert "sha256sum -c SHA256SUMS" in bundle
+    assert "head_sha" in bundle and "head_branch" in bundle, (
         "a reused artifact must come from a run for this tag's commit")
-    assert "if: inputs.artifact_run_id == ''" in build, (
-        "the build step must not run when a verified artifact is reused")
+    assert "pattern: native-dist-*" in bundle
+    assert "merge-multiple: true" in bundle
 
 
-def test_the_build_uploads_one_checksummed_artifact():
-    build = _job_blocks()["build"]
-    assert build.count("upload-artifact") == 1
-    assert "SHA256SUMS" in build
-    assert "sha256sum dist/*.whl" in build
-    assert "> SHA256SUMS" in build
-    assert "if-no-files-found: error" in build
-    assert "overwrite: false" in build
+def test_bundle_uploads_one_checksummed_dist_artifact():
+    bundle = _job_blocks()["bundle"]
+    assert bundle.count("upload-artifact") == 1
+    assert "SHA256SUMS" in bundle
+    assert "sha256sum dist/*.whl dist/*.tar.gz > SHA256SUMS" in bundle
+    assert "sha256sum -c SHA256SUMS" in bundle
+    assert "if-no-files-found: error" in bundle
+    assert "overwrite: false" in bundle
     # The manifest identifies the bytes; it must not land inside the directory
     # that the publish action uploads.
-    assert "dist/SHA256SUMS" not in build
+    assert "dist/SHA256SUMS" not in bundle
 
 
 def test_the_pypi_verification_checks_served_files_and_retries():
@@ -223,6 +237,8 @@ def test_the_tagged_commit_is_tested_before_anything_is_built():
     assert "python -m pytest tests -q" in test_job
     assert _needs(jobs["build"]) == {"test"}, (
         "the build must wait for the tagged commit's suite")
+    assert {"test", "build"} <= _needs(jobs["bundle"])
+    assert "needs.test.result == 'success'" in jobs["bundle"]
 
 
 def test_the_build_records_the_changelog_section_as_release_notes():
@@ -231,3 +247,4 @@ def test_the_build_records_the_changelog_section_as_release_notes():
     assert "--notes" in build
     assert "GITHUB_STEP_SUMMARY" in build, (
         "the run summary is where the release notes are read from")
+    assert "matrix.sdist == '1'" in build

@@ -1,6 +1,7 @@
 [build-system]
-requires = ["setuptools>=77"]
-build-backend = "setuptools.build_meta"
+requires = ["setuptools>=77", "setuptools-rust>=1.9"]
+build-backend = "backend"
+backend-path = ["build_support"]
 
 [project]
 # `sutra` on PyPI is an unrelated water-microbiology package (0.2.2); the
@@ -26,10 +27,6 @@ classifiers = [
 ]
 dependencies = [
     "cryptography>=46",
-    "sutra-agent-native-core>=0.1.0",
-    "sutra-agent-native-engine>=0.1.0",
-    "sutra-agent-native-language>=0.1.0",
-    "sutra-agent-native-parsers>=0.1.0",
 ]
 
 [project.optional-dependencies]
@@ -60,7 +57,7 @@ sutra-hook = "sutra.hook:main"
 sutra-tui = "sutra.tui:main"
 
 [tool.setuptools]
-packages = ["sutra"]
+packages = ["sutra", "core_rs", "engine_rs", "language_rs", "parsers_rs"]
 # The wheel is the runtime package only. Naming every bundled file explicitly
 # keeps development-only scripts (which share the `scripts/` directory with the
 # adapters) out of an install; `include-package-data` would add them back.
@@ -68,9 +65,41 @@ include-package-data = false
 
 [tool.setuptools.package-dir]
 sutra = "."
+core_rs = "rust/core-rs/python/core_rs"
+engine_rs = "rust/engine-rs/python/engine_rs"
+language_rs = "rust/language-rs/python/language_rs"
+parsers_rs = "rust/parsers-rs/python/parsers_rs"
 
 [tool.setuptools.dynamic]
 version = { attr = "sutra.__version__" }
+
+[[tool.setuptools-rust.ext-modules]]
+target = "core_rs._native"
+path = "rust/core-rs/Cargo.toml"
+binding = "PyO3"
+features = ["pyo3/extension-module", "pyo3/abi3-py39"]
+strip = "All"
+
+[[tool.setuptools-rust.ext-modules]]
+target = "engine_rs._native"
+path = "rust/engine-rs/Cargo.toml"
+binding = "PyO3"
+features = ["pyo3/extension-module", "pyo3/abi3-py39"]
+strip = "All"
+
+[[tool.setuptools-rust.ext-modules]]
+target = "language_rs._native"
+path = "rust/language-rs/Cargo.toml"
+binding = "PyO3"
+features = ["pyo3/extension-module", "pyo3/abi3-py39"]
+strip = "All"
+
+[[tool.setuptools-rust.ext-modules]]
+target = "parsers_rs._native"
+path = "rust/parsers-rs/Cargo.toml"
+binding = "PyO3"
+features = ["pyo3/extension-module", "pyo3/abi3-py39"]
+strip = "All"
 
 [tool.setuptools.package-data]
 sutra = [

@@ -1,10 +1,18 @@
-# The wheel carries the runtime package; the sdist carries the same files plus
-# packaging metadata. The development test suite is not installed with the
-# package (its conftest is what makes the checkout layout importable), so
-# shipping half of it in the sdist is worse than shipping none.
+# The sdist carries the runtime package, the Rust workspace needed to build
+# the four extensions, and the build support module. Tests and generated
+# artifacts stay out; a wheel is built by compiling the Rust crates.
 prune tests
+prune sutra_agent.egg-info
+global-exclude __pycache__ *.py[cod] *.abi3.so *.pyd *.so *.dylib *.dll *.node
 include NOTICE
-
-# Release tooling is useful to anyone rebuilding from the sdist, but it is not
-# runtime code: the wheel excludes it through the explicit package-data list.
+include MANIFEST.in
+include setup.cfg
+include build_support/backend.py
 include scripts/check_version.py
+recursive-include rust *.rs *.toml *.lock *.py *.json *.jsonl *.md *.js *.yml *.yaml
+prune rust/target
+prune rust/core-rs/target
+prune rust/engine-rs/target
+prune rust/language-rs/target
+prune rust/parsers-rs/target
+prune rust/sutra-node/target
