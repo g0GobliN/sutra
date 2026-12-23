@@ -647,8 +647,9 @@ def _dedupe_marker(count: int, ref: Ref | None, line_no: int | None = None) -> s
 
     ``line_no`` is the first omitted line in the retained scope (1-based), so
     the hint asks for exactly the omitted range in ``mode=lines``; ``end`` is
-    exclusive. Line numbers are the one locator that survives ANSI stripping
-    and does not need an offset into a re-encoded document.
+    inclusive, matching that mode. Line numbers are the one locator that
+    survives ANSI stripping and does not need an offset into a re-encoded
+    document.
 
     When the scope's line breaks are not addressable, the marker says so and
     quotes no call: a hint that cannot point at the omitted bytes is worse than
@@ -661,7 +662,7 @@ def _dedupe_marker(count: int, ref: Ref | None, line_no: int | None = None) -> s
         call_scope = f', field="{ref.field}"' if ref.field else ""
         return (f"[sutra: {count:,} identical line(s) omitted{field} · id={ref.id}"
                 f' · retrieve: sutra_restore(id="{ref.id}"{call_scope}, '
-                f'mode="lines", start={line_no}, end={line_no + count})]')
+                f'mode="lines", start={line_no}, end={line_no + count - 1})]')
     return (f"[sutra: {count:,} identical line(s) omitted{field} · id={ref.id}"
             f" · the omitted lines cannot be addressed by line number in this "
             f"result]")

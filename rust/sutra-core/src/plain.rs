@@ -228,7 +228,7 @@ fn dedupe_marker(
             format!(
                 r#"[sutra: {} identical line(s) omitted{field} · id={id} · retrieve: sutra_restore(id="{id}"{call_scope}, mode="lines", start={first}, end={})]"#,
                 thousands(count),
-                first + count
+                first + count - 1
             )
         }
         None => format!(
