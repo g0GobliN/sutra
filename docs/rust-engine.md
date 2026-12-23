@@ -226,7 +226,7 @@ than faked.
 - `scripts/check_native_lockstep.py` fails when the extra pin, a crate's
   `rust/*-rs/pyproject.toml` version or a built native wheel's version
   disagree. It passes with the four crates at `0.1.0` while
-  `sutra.__version__` is `0.1.1`: the native crates and `sutra-agent` are
+  `sutra.__version__` is `0.1.2`: the native crates and `sutra-agent` are
   separate distributions, so the check records that difference as an
   intentional release-alignment note rather than requiring one shared number.
 - `scripts/verify_dist.py` asserts the pure `sutra-agent` wheel ships **no**
