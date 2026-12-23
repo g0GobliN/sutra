@@ -18,10 +18,10 @@ what has actually been measured.
 
 | Crate | Covers | Python caller |
 |---|---|---|
-| `rust/parsers-rs` | `parsers.find` (the built-in detector set, plus a fast path for pipe-delimited logs without a table separator) and `parsers._word_in` | `parsers.py` |
+| `rust/parsers-rs` | `parsers.find` (the built-in detector set, a fast path for pipe-delimited logs without a table separator, and legacy-parser short-circuiting for table-shaped payloads) and `parsers._word_in` | `parsers.py` |
 | `rust/core-rs` | `engine._elide_middle`, `compress_plain` and `compress_traceback` | `engine.py` |
 | `rust/language-rs` | `language.compress_text`, `language.compress_tool_description` and the preserve-gated `prose.compact_text` / `prose.compact_tool_description` pass | `language.py`, `prose.py` |
-| `rust/engine-rs` | `engine._looks_like_patch`, `engine._looks_like_test_or_log`, `format_strategy` and `preserved` | `engine.py` |
+| `rust/engine-rs` | `engine._looks_like_patch`, `engine._looks_like_test_or_log`, `format_strategy`, `preserved`, canonical JSON size/digest for `hybrid.py`, and `prompt._collapse_runs` | `engine.py`, `hybrid.py`, `prompt.py` |
 
 The crates are small CDYLIBs. They are not a second engine: the
 Python functions they replace stay in place as the fallback and as the reference
@@ -49,9 +49,9 @@ missing or broken build cannot take a host down. The switches are independent:
 
 | Variable | Disables |
 |---|---|
-| `SUTRA_RUST_FIND=0` | the parser detector |
-| `SUTRA_RUST_LANGUAGE=0` | the wording pass |
-| `SUTRA_RUST_PATCH=0` | patch classification |
+| `SUTRA_RUST_FIND=0` | the parser detector and table-shaped scanner short-circuit |
+| `SUTRA_RUST_LANGUAGE=0` | the wording pass and native prose compaction |
+| `SUTRA_RUST_PATCH=0` | engine-rs helpers: patch classification, log-shape check, canonical JSON size/digest, run collapse, preserved |
 | `SUTRA_RUST_ELIDE=0` | the middle-elision plan |
 
 They exist for diagnosis and for comparing paths in a benchmark, not as a
@@ -246,5 +246,11 @@ than faked.
   clean venv reports every extension absent and still runs the same Python path.
   The `[native]` extra names already match those wheels, so publishing the
   wheels to PyPI (or another index) is the remaining distribution step.
+- `scripts/build_native_wheels.sh <outdir> <python>` builds and validates the
+  whole wheelhouse locally (lockstep metadata plus pure/native wheel content
+  checks). `.github/workflows/native-wheelhouse.yml` is a manual-dispatch draft
+  matrix for Linux x86_64/aarch64, macOS x86_64/aarch64 and Windows x64 plus the
+  five Node prebuild triples; it publishes nothing and is not triggered by
+  pushes or tags.
 - What still needs credentials: publishing `sutra-agent-native-*` to PyPI.
   Nothing is pushed to any registry in this change.
