@@ -30,6 +30,7 @@ import subprocess
 import sys
 import tempfile
 
+from . import config as _config
 from .ui import (
     print_error,
     print_success,
@@ -38,6 +39,7 @@ from .ui import (
 
 SERVER_NAME = "sutra"
 HOOK_EVENT = "PostToolUse"
+SESSION_EVENT = "SessionStart"
 HOOK_TIMEOUT_SECONDS = 60
 DOCTOR_CLUE = "sutra-doctor-clue-2f8c"
 DOCTOR_LINES = 3000
@@ -86,12 +88,12 @@ def _same_handler(handler: object, command: str, args: list[str]) -> bool:
             and list(handler.get("args") or []) == list(args))
 
 
-def _handlers(document: dict):
-    """Yield every hook handler object in the PostToolUse groups."""
+def _handlers(document: dict, event: str = HOOK_EVENT):
+    """Yield every hook handler object in one event's groups."""
     hooks = document.get("hooks")
     if not isinstance(hooks, dict):
         return
-    groups = hooks.get(HOOK_EVENT)
+    groups = hooks.get(event)
     if not isinstance(groups, list):
         return
     for group in groups:
@@ -124,56 +126,71 @@ def _is_sutra_handler(handler: object) -> bool:
     return not args and name in {"sutra-hook", "sutra-hook.exe", "sutra-hook.py"}
 
 
-def find_hook(document: dict) -> tuple[str, list[str]] | None:
-    """The first SUTRA PostToolUse handler, whatever Python installed it."""
-    for handler in _handlers(document):
+def find_hook(document: dict, event: str = HOOK_EVENT) -> tuple[str, list[str]] | None:
+    """The first SUTRA handler for one event, whatever Python installed it."""
+    for handler in _handlers(document, event):
         if _is_sutra_handler(handler):
             return handler["command"], list(handler.get("args") or [])
     return None
 
 
-def has_hook(document: dict, command: str, args: list[str]) -> bool:
-    return any(_same_handler(item, command, args) for item in _handlers(document))
+def has_hook(document: dict, command: str, args: list[str],
+             event: str = HOOK_EVENT) -> bool:
+    return any(_same_handler(item, command, args)
+               for item in _handlers(document, event))
 
 
-def add_hook(document: dict, command: str, args: list[str]) -> bool:
-    """Add our PostToolUse handler. Returns True when the document changed.
-
-    A malformed ``hooks`` shape is refused rather than overwritten: the file is
-    the user's, and guessing at a broken structure risks losing other hooks.
-    An existing SUTRA handler is replaced, so upgrading the venv updates the
-    command instead of adding a duplicate.
-    """
-    existing = find_hook(document)
+def _add_event_handler(document: dict, event: str, command: str,
+                       args: list[str]) -> bool:
+    existing = find_hook(document, event)
     if existing == (command, list(args)):
         return False
     if existing is not None:
-        remove_sutra_hooks(document)
+        _remove_matching(document, _is_sutra_handler, event)
     hooks = document.setdefault("hooks", {})
     if not isinstance(hooks, dict):
         raise ValueError('the "hooks" setting is not an object')
-    groups = hooks.setdefault(HOOK_EVENT, [])
+    groups = hooks.setdefault(event, [])
     if not isinstance(groups, list):
-        raise ValueError(f'"hooks.{HOOK_EVENT}" is not an array')
+        raise ValueError(f'"hooks.{event}" is not an array')
     for group in groups:
         if not isinstance(group, dict):
-            raise ValueError(f'"hooks.{HOOK_EVENT}" contains a non-object entry')
+            raise ValueError(f'"hooks.{event}" contains a non-object entry')
         handlers = group.setdefault("hooks", [])
         if not isinstance(handlers, list):
-            raise ValueError(f'"hooks.{HOOK_EVENT}[].hooks" is not an array')
+            raise ValueError(f'"hooks.{event}[].hooks" is not an array')
     # An omitted matcher means every tool; keep it in its own group so other
     # matchers and handlers are untouched.
     groups.append({"hooks": [_handler(command, args)]})
     return True
 
 
-def _remove_matching(document: dict, matches) -> bool:
+def add_hook(document: dict, command: str, args: list[str]) -> bool:
+    """Add our PostToolUse handler (and the policy carrier when selected).
+
+    A malformed ``hooks`` shape is refused rather than overwritten: the file
+    is the user's, and guessing at a broken structure risks losing other
+    hooks. An existing SUTRA handler is replaced, so upgrading the venv
+    updates the command instead of adding a duplicate.
+    """
+    changed = _add_event_handler(document, HOOK_EVENT, command, args)
+    try:
+        uniform = bool(_config.resolve().policy_uniform)
+    except Exception:
+        uniform = False
+    if uniform:
+        changed = _add_event_handler(
+            document, SESSION_EVENT, command, args) or changed
+    return changed
+
+
+def _remove_matching(document: dict, matches, event: str = HOOK_EVENT) -> bool:
     """Remove matching handlers; prune only containers we emptied."""
     changed = False
     hooks = document.get("hooks")
     if not isinstance(hooks, dict):
         return False
-    groups = hooks.get(HOOK_EVENT)
+    groups = hooks.get(event)
     if not isinstance(groups, list):
         return False
     kept_groups = []
@@ -196,23 +213,29 @@ def _remove_matching(document: dict, matches) -> bool:
     if not changed:
         return False
     if kept_groups:
-        hooks[HOOK_EVENT] = kept_groups
+        hooks[event] = kept_groups
     else:
-        hooks.pop(HOOK_EVENT, None)
+        hooks.pop(event, None)
         if not hooks:
             document.pop("hooks", None)
     return True
 
 
-def remove_hook(document: dict, command: str, args: list[str]) -> bool:
+def remove_hook(document: dict, command: str, args: list[str],
+                event: str = HOOK_EVENT) -> bool:
     """Remove exactly the handler built from this command and args."""
     return _remove_matching(
-        document, lambda item: _same_handler(item, command, args))
+        document, lambda item: _same_handler(item, command, args), event)
 
 
 def remove_sutra_hooks(document: dict) -> bool:
     """Remove every SUTRA-owned handler, regardless of interpreter path."""
-    return _remove_matching(document, _is_sutra_handler)
+    changed = False
+    hooks = document.get("hooks")
+    events = list(hooks.keys()) if isinstance(hooks, dict) else [HOOK_EVENT]
+    for event in events:
+        changed = _remove_matching(document, _is_sutra_handler, event) or changed
+    return changed
 
 
 def load_settings(path: pathlib.Path) -> dict:

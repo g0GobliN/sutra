@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Experimental uniform agent-policy carrier behind the default-off `SUTRA_POLICY_UNIFORM=1` switch: the same bounded `policy.section(cfg)` text is delivered once through Hermes's system-prompt section (with request-middleware fallback), OpenCode's `experimental.chat.system.transform` and v2 `context` hook, OpenClaw's `before_prompt_build` (`appendSystemContext`, with the manifest conversation-access contract written when installed with the flag), DeepSeek Harness's `sutra:cost-policy` system-prompt section, Claude Code and Codex `SessionStart` hooks, the forwarding proxy, and the `sutra policy [--json]` / generic CLI / MCP `sutra_policy` visibility seam. The hybrid instruction layer protects the policy block from compaction, and every carrier is idempotent and silent in `off` mode. `tests/test_policy_uniform.py` covers every seam, idempotence and the off switch. A bounded 15-task × 3-arm A/B on `opencode-go/deepseek-v4.1-flash` (45 task runs, $0.0287 list cost) passed all 15 tasks in every arm but gave an inconclusive net-cost result: aggregate list cost fell 17%/25% for balanced/aggressive driven by one large-file task, while the median paired task was roughly break-even and the paired bootstrap interval included zero; the carrier therefore stays off by default.
+
 ## 0.1.2 - 2026-12-23
 
 ### Added

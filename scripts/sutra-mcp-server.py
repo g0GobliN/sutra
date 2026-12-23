@@ -59,9 +59,16 @@ COMPRESS_SCHEMA = {
 }
 
 
+POLICY_SCHEMA = {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": False,
+}
+
+
 def _tool_definitions(sutra) -> list[dict]:
     restore_schema = dict(sutra.recovery.TOOL_SCHEMA["parameters"])
-    return [
+    tools = [
         {"name": "sutra_compress",
          "description": ("Deterministically compress an oversized tool output. "
                          "Returns the compressed text with a marker naming what "
@@ -71,6 +78,16 @@ def _tool_definitions(sutra) -> list[dict]:
          "description": sutra.recovery.TOOL_SCHEMA["description"],
          "inputSchema": restore_schema},
     ]
+    policy_mod = getattr(sutra, "policy", None)
+    if policy_mod is not None and policy_mod.uniform_enabled():
+        tools.append({
+            "name": "sutra_policy",
+            "description": ("Return the bounded SUTRA cost-policy guidance "
+                            "delivered to hosts when the uniform carrier is "
+                            "selected."),
+            "inputSchema": POLICY_SCHEMA,
+        })
+    return tools
 
 
 def _result(request_id, content_text: str, isError: bool = False) -> str:
@@ -139,6 +156,16 @@ def handle(sutra, line: str) -> str | None:
                 return _result(request_id, json.dumps(
                     {"error": "output must be a string"}), isError=True)
             return _result(request_id, _compress(sutra, arguments))
+        if name == "sutra_policy":
+            policy_mod = getattr(sutra, "policy", None)
+            if policy_mod is None or not policy_mod.uniform_enabled():
+                return _error(request_id, -32602, f"unknown tool: {name}")
+            cfg = sutra.config.resolve()
+            return _result(request_id, json.dumps({
+                "mode": policy_mod.mode(cfg),
+                "section": policy_mod.SECTION_ID,
+                "text": policy_mod.carrier_text(cfg),
+            }, ensure_ascii=True))
         if name == "sutra_restore":
             if not isinstance(arguments.get("id"), str) or not arguments.get("id"):
                 return _result(request_id, json.dumps(

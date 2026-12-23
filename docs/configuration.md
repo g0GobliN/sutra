@@ -23,6 +23,7 @@ the process. Defaults are a disk and context commitment, not just tuning knobs.
 | `SUTRA_RECOVERY_MAX_MATCHES` | `5` | default matching lines per search (20 hard maximum) |
 | `SUTRA_RESTORE_UNSCOPED` | unset | explicit local-operator escape: `1` allows restoring a session-owned entry when no caller session context is supplied; never bypasses a mismatched supplied session. Off by default (deny) |
 | `SUTRA_POLICY` | by mode | advanced explicit override for agent guidance: `off`, `balanced` or `aggressive`; unset derives from `SUTRA_MODE` (`off`→`off`, `balanced`→`balanced`, `aggressive`/`beast`→`aggressive`) |
+| `SUTRA_POLICY_UNIFORM` | `0` | experimental uniform policy carrier across all supported hosts; `1` delivers the same bounded section through each host's mechanism, off by default and silent in `off` mode; see [agent-policy.md](agent-policy.md) |
 | `SUTRA_REUSE` | `1` | replace an exact repeat with a marker quoting the earlier id |
 | `SUTRA_REUSE_MIN_BYTES` | `4096` | smallest output eligible for exact-duplicate reuse |
 | `SUTRA_MODE` | `balanced` | the only required optimization setting: `off`, `balanced`, `aggressive` or `beast`; `off` (env or persisted mode file) is a full disable identical to `SUTRA_ENABLED=0`; also selects the agent policy level (`off`, `balanced`, `aggressive`, `aggressive`); see [modes.md](modes.md) |
@@ -207,7 +208,9 @@ for the API evidence and safeguards.
 
 Policy text is SUTRA-authored and static. It never writes `config.yaml` or any
 host prompt template, and a build without the section API simply gets
-compression and recovery.
+compression and recovery. Setting `SUTRA_POLICY_UNIFORM=1` enables the
+experimental uniform carrier described in [agent-policy.md](agent-policy.md);
+it is off by default and leaves default host behaviour unchanged.
 
 ## Exact-duplicate reuse
 
@@ -303,4 +306,4 @@ that turns safety off.
 
 ## Hybrid optimizer weights
 
-The request-wide hybrid controller is enabled by `SUTRA_MODE` (active modes) and needs no separate switch; `off` disables it. Its relative cost weights can be overridden with `SUTRA_COST_WEIGHT_UNCACHED_INPUT`, `SUTRA_COST_WEIGHT_CACHED_INPUT`, `SUTRA_COST_WEIGHT_CACHE_WRITE`, `SUTRA_COST_WEIGHT_OUTPUT`, `SUTRA_COST_WEIGHT_RESTORE` and `SUTRA_COST_WEIGHT_RETRY`. Defaults are `1.0`, `0.1`, `1.25`, `5.0`, `1.0` and `1.0`; invalid values warn once and fall back. These are relative token weights, not provider prices; currency accounting still requires explicit `cost.Pricing`. Policy insertion is not always-on: it requires `--inject-policy` or explicit expected-output benefit inputs, and is never present in `off` mode.
+The request-wide hybrid controller is enabled by `SUTRA_MODE` (active modes) and needs no separate switch; `off` disables it. Its relative cost weights can be overridden with `SUTRA_COST_WEIGHT_UNCACHED_INPUT`, `SUTRA_COST_WEIGHT_CACHED_INPUT`, `SUTRA_COST_WEIGHT_CACHE_WRITE`, `SUTRA_COST_WEIGHT_OUTPUT`, `SUTRA_COST_WEIGHT_RESTORE` and `SUTRA_COST_WEIGHT_RETRY`. Defaults are `1.0`, `0.1`, `1.25`, `5.0`, `1.0` and `1.0`; invalid values warn once and fall back. These are relative token weights, not provider prices; currency accounting still requires explicit `cost.Pricing`. Policy insertion in the hybrid layer is not always-on: it requires `--inject-policy` or explicit expected-output benefit inputs, and is never present in `off` mode. Selecting `SUTRA_POLICY_UNIFORM=1` uses the deterministic uniform carrier described in [agent-policy.md](agent-policy.md) instead of that conditional layer, and is still silent in `off` mode.

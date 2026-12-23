@@ -449,6 +449,7 @@ class Config:
     recovery_max_bytes: int
     recovery_max_matches: int
     policy_mode: str = ""
+    policy_uniform: bool = False
     reuse: bool = False
     reuse_min_bytes: int = DEFAULT_REUSE_MIN_BYTES
     max_tokens: int | None = None
@@ -635,6 +636,8 @@ def resolve() -> Config:
         # mode that cannot act would make `sutra config` lie.
         policy_mode=(_policy_mode(mode, profile.policy_level)
                      if enabled else "off"),
+        policy_uniform=(False if not enabled or mode == "off"
+                        else _flag("SUTRA_POLICY_UNIFORM", False)),
         reuse=_flag("SUTRA_REUSE", True),
         reuse_min_bytes=_int("SUTRA_REUSE_MIN_BYTES", DEFAULT_REUSE_MIN_BYTES,
                              minimum=1024),

@@ -234,6 +234,7 @@ def tool_execution(*, next_call, tool_name: str | None = None, args: Any = None,
 
 
 def request_middleware(*, request: Any = None, session_id: str | None = None,
+                       _policy_section_registered: bool | None = None,
                        **_context: Any) -> dict[str, Any] | None:
     """The ``llm_request`` frame: trim recoverable bytes from the outbound copy.
 
@@ -257,9 +258,22 @@ def request_middleware(*, request: Any = None, session_id: str | None = None,
     """
     if not isinstance(request, dict):
         return None
+    injected_request = None
     try:
         cfg = _config.resolve()
-        if not cfg.enabled or not cfg.prompt_enabled or cfg.mode == "off":
+        if not cfg.enabled or cfg.mode == "off":
+            return None
+        if (policy.uniform_enabled(cfg)
+                and not _policy_section_registered):
+            injected_request = policy.inject_request(request, cfg)
+        current = injected_request if injected_request is not None else request
+        if not cfg.prompt_enabled:
+            if injected_request is not None:
+                return {
+                    "request": injected_request,
+                    "source": "sutra",
+                    "reason": "appended policy guidance",
+                }
             return None
         from . import cache_state as cache_module
         from . import hybrid as hybrid_module
@@ -267,7 +281,7 @@ def request_middleware(*, request: Any = None, session_id: str | None = None,
 
         retain = (prompt_module.host_retainer(session_id=session_id)
                   if cfg.prompt_store_host else None)
-        model = request.get("model") if isinstance(request.get("model"), str) else ""
+        model = current.get("model") if isinstance(current.get("model"), str) else ""
         provider = _context.get("provider")
         provider = provider if isinstance(provider, str) else ""
         ledger = None
@@ -283,10 +297,10 @@ def request_middleware(*, request: Any = None, session_id: str | None = None,
                 max_bytes=cfg.cache_max_bytes)
             if cfg.cache_ttl_seconds > 0:
                 state = ledger.request_state(provider, model, session_id,
-                                             request, scope=scope,
+                                             current, scope=scope,
                                              namespace=namespace)
         decision = hybrid_module.optimize_request(
-            request,
+            current,
             cfg=cfg,
             retain=retain,
             min_saving_percent=cfg.prompt_min_saving_percent,
@@ -298,16 +312,28 @@ def request_middleware(*, request: Any = None, session_id: str | None = None,
             # request, so a warm next turn replays them exactly and keeps the
             # provider prefix cache hit; a cold miss or config change refreshes.
             outbound = (decision.request if decision.changed
-                        and isinstance(decision.request, dict) else request)
+                        and isinstance(decision.request, dict) else current)
             ledger.record_sent(
-                provider, model, session_id, request, outbound,
+                provider, model, session_id, current, outbound,
                 replayed=bool(state and state.matched), scope=scope,
                 namespace=namespace)
     except Exception:  # fail open: a request rewrite is never worth a broken call
+        if injected_request is not None:
+            return {
+                "request": injected_request,
+                "source": "sutra",
+                "reason": "appended policy guidance",
+            }
         return None
     metrics.record_request_rewrite(
         decision, mode=cfg.mode, session_id=session_id or "", config=cfg)
     if not decision.changed:
+        if injected_request is not None:
+            return {
+                "request": injected_request,
+                "source": "sutra",
+                "reason": "appended policy guidance",
+            }
         return None
     return {
         "request": decision.request,
@@ -368,7 +394,17 @@ def register(ctx) -> None:
     """
     ctx.register_middleware("tool_execution", tool_execution)
     try:
-        ctx.register_middleware("llm_request", request_middleware)
+        section_registered = policy.register(ctx)
+    except Exception:  # an exotic ctx must never break the plugin
+        section_registered = False
+
+    def _request_middleware(*, request=None, session_id=None, **context):
+        return request_middleware(
+            request=request, session_id=session_id,
+            _policy_section_registered=section_registered, **context)
+
+    try:
+        ctx.register_middleware("llm_request", _request_middleware)
     except Exception as exc:  # an older host may not know this stage
         # Compression and recovery must survive a host without the request
         # frame, so this registration never propagates.
@@ -387,7 +423,6 @@ def register(ctx) -> None:
         description="Retrieve the omitted part of a tool result SUTRA compressed.",
         emoji="🔎",
     )
-    policy.register(ctx)
     from . import impact
 
     try:

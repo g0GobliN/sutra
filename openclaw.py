@@ -143,16 +143,23 @@ def render_manifest() -> str:
     from the JavaScript entry: without this file the tool registration is
     rejected and trusted tool-result middleware cannot attach.
     """
+    contracts = {
+        "tools": ["sutra_restore"],
+        "agentToolResultMiddleware": ["openclaw"],
+    }
+    try:
+        from . import config as _config
+        if _config.resolve().policy_uniform:
+            contracts["conversationAccess"] = ["read"]
+    except Exception:
+        pass
     value = {
         "id": PLUGIN_ID,
         "name": "sutra",
         "description": MANIFEST_DESCRIPTION,
         "configSchema": {"type": "object", "additionalProperties": False},
         "activation": {"onStartup": True},
-        "contracts": {
-            "tools": ["sutra_restore"],
-            "agentToolResultMiddleware": ["openclaw"],
-        },
+        "contracts": contracts,
         "toolMetadata": {
             "sutra_restore": {
                 "profiles": ["coding", "messaging", "full"],

@@ -3,8 +3,12 @@
 The compression engine acts on a tool result after it exists. This module is
 the independent policy layer: a short, clearly marked block of guidance that
 Hermes freezes into each new session prompt through its documented
-``register_system_prompt_section`` plugin API. Nothing here rewrites a prompt
-the host built itself, and nothing here writes a user's configuration.
+``register_system_prompt_section`` plugin API. Setting
+``SUTRA_POLICY_UNIFORM=1`` additionally enables the experimental uniform
+carrier: every supported host receives the same ``section(cfg)`` text through
+its own prompt or request seam, with the ``SUTRA cost policy`` marker preventing
+duplicates. Nothing here rewrites a prompt the host built itself, and nothing
+here writes a user's configuration.
 
 Three modes, derived from the unified optimization mode when ``SUTRA_POLICY``
 is unset (``off`` -> ``off``, ``balanced`` -> ``balanced``,
@@ -38,12 +42,16 @@ Injection is bounded and reversible:
   ``SUTRA_POLICY`` change takes effect in the next session without editing
   anything.
 - If the installed Hermes build has no system-prompt-section API, registration
-  returns False and the plugin's compression and recovery keep working.
+  returns False and the plugin's compression and recovery keep working; with
+  the uniform carrier selected, the request middleware appends the same text
+  instead.
 """
 
 from __future__ import annotations
 
+import copy
 import logging
+import re
 from typing import Any
 
 from . import config
@@ -51,6 +59,8 @@ from . import config
 logger = logging.getLogger(__name__)
 
 SECTION_ID = "sutra-cost-policy"
+MARKER = "SUTRA cost policy"
+POLICY_START = re.compile(r"(?m)^SUTRA cost policy \(mode: [a-z]+\)")
 POSITION = "after_memory"
 # Hermes caps a plugin section at 4,000 characters. Keeping the same bound here
 # means a section this module accepts is one the host will accept.
@@ -190,21 +200,185 @@ def describe(cfg: config.Config | None = None) -> dict[str, Any]:
         "mode": current,
         "section": SECTION_ID,
         "chars": len(section(cfg)),
+        "uniform": uniform_enabled(cfg),
     }
+
+
+def uniform_enabled(cfg: config.Config | None = None) -> bool:
+    """Whether the experimental uniform carrier is selected for this host."""
+    cfg = cfg or config.resolve()
+    if not getattr(cfg, "enabled", False):
+        return False
+    if str(getattr(cfg, "mode", "") or "").strip().lower() == "off":
+        return False
+    return bool(getattr(cfg, "policy_uniform", False))
+
+
+def carrier_text(cfg: config.Config | None = None) -> str:
+    """The exact text a host carrier should add, or empty when not selected."""
+    cfg = cfg or config.resolve()
+    if not uniform_enabled(cfg):
+        return ""
+    return section(cfg)
+
+
+def _walk_strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list):
+        out: list[str] = []
+        for item in value:
+            out.extend(_walk_strings(item))
+        return out
+    if isinstance(value, dict):
+        out = []
+        for key in ("text", "content", "value"):
+            if key in value:
+                out.extend(_walk_strings(value[key]))
+        return out
+    return []
+
+
+def request_has_policy(request: Any) -> bool:
+    """True when a provider-shaped request already carries the policy block."""
+    if not isinstance(request, dict):
+        return False
+    for key in ("system", "instructions"):
+        if any(MARKER in text for text in _walk_strings(request.get(key))):
+            return True
+    for key in ("messages", "input"):
+        items = request.get(key)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            role = item.get("role")
+            if role not in ("system", "developer"):
+                continue
+            content = item.get("content", item.get("text"))
+            if any(MARKER in text for text in _walk_strings(content)):
+                return True
+    return False
+
+
+def split_protected_text(text: str) -> tuple[str, str]:
+    """Split a string into compactable prefix and protected policy suffix."""
+    if not isinstance(text, str) or MARKER not in text:
+        return text, ""
+    match = POLICY_START.search(text)
+    if match is not None:
+        return text[:match.start()], text[match.start():]
+    index = text.find(MARKER)
+    return text[:index], text[index:]
+
+
+def _append_to_value(value: Any, text: str) -> Any | None:
+    if isinstance(value, str):
+        if value.strip():
+            return value.rstrip() + "\n\n" + text
+        return text
+    if isinstance(value, list):
+        for block in value:
+            if isinstance(block, dict) and isinstance(block.get("text"), str):
+                block["text"] = block["text"].rstrip() + "\n\n" + text
+                return value
+        value.append({"type": "text", "text": text})
+        return value
+    return None
+
+
+def inject_request(request: dict, cfg: config.Config | None = None, *,
+                   provider: str = "") -> dict | None:
+    """Return a copy of ``request`` carrying the policy once, or None.
+
+    The policy only enters when the uniform experiment is selected and a
+    non-off mode resolves to a non-empty section. A request that already
+    contains the marker is returned as None so repeated turns and a host
+    prompt section can never duplicate it.
+    """
+    cfg = cfg or config.resolve()
+    text = carrier_text(cfg)
+    if not isinstance(request, dict) or not text:
+        return None
+    if request_has_policy(request):
+        return None
+    candidate = copy.deepcopy(request)
+    # Anthropic Messages uses a top-level system field and forbids a system
+    # role inside messages, so keep that shape when the caller names it.
+    if provider == "anthropic":
+        system = candidate.get("system")
+        appended = _append_to_value(system, text)
+        if appended is not None:
+            candidate["system"] = appended
+            return candidate
+        if system is None:
+            candidate["system"] = text
+            return candidate
+    for key in ("system", "instructions"):
+        if key not in candidate:
+            continue
+        appended = _append_to_value(candidate[key], text)
+        if appended is not None:
+            candidate[key] = appended
+            return candidate
+    for key in ("messages", "input"):
+        items = candidate.get(key)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict) or item.get("role") not in (
+                    "system", "developer"):
+                continue
+            content = item.get("content")
+            if isinstance(content, str):
+                item["content"] = content.rstrip() + "\n\n" + text
+                return candidate
+            if isinstance(content, list):
+                appended = _append_to_value(content, text)
+                if appended is not None:
+                    item["content"] = appended
+                    return candidate
+                continue
+            if "content" not in item:
+                continue
+        if key == "messages":
+            items.insert(0, {"role": "system", "content": text})
+        else:
+            items.insert(0, {"role": "system", "content": text})
+        return candidate
+    existing = candidate.get("instructions")
+    if existing is None:
+        candidate["instructions"] = text
+        return candidate
+    appended = _append_to_value(existing, text)
+    if appended is not None:
+        candidate["instructions"] = appended
+        return candidate
+    if provider == "anthropic" and candidate.get("system") is None:
+        candidate["system"] = text
+        return candidate
+    return None
 
 
 __all__ = [
     "AGGRESSIVE",
     "AGGRESSIVE_TEXT",
     "BALANCED",
+    "MARKER",
     "MAX_SECTION_CHARS",
     "MODES",
     "OFF",
     "POSITION",
     "SECTION_ID",
+    "carrier_text",
     "describe",
+    "inject_request",
     "mode",
     "register",
+    "request_has_policy",
     "section",
+    "split_protected_text",
     "support",
+    "uniform_enabled",
 ]

@@ -547,45 +547,77 @@ def _instruction_preview(text: str, hp, marker: str) -> str | None:
     return preview
 
 
+def _rewrite_instruction_text(
+        value: str, cfg: config.Config, hp, *,
+        retain_available: bool, placeholder_factory,
+        pending_retains: list[tuple[str, str]]
+) -> tuple[object, int, int, int]:
+    if not value or _is_preview_text(value):
+        return value, 0, 0, 0
+    old_bytes = len(value.encode("utf-8"))
+    prose_new = prose.compact_instructions(value, level=cfg.mode)
+    if retain_available and bool(getattr(hp, "instruction_preview", False)):
+        marker = (placeholder_factory()
+                  if placeholder_factory is not None
+                  else _reserved_marker(len(pending_retains)))
+        preview = _instruction_preview(value, hp, marker)
+        if (preview is not None
+                and len(preview.encode("utf-8")) < old_bytes):
+            pending_retains.append((marker, value))
+            return (preview, 1, old_bytes - len(preview.encode("utf-8")),
+                    old_bytes)
+        if (isinstance(prose_new, str) and prose_new != value
+                and len(prose_new.encode("utf-8")) < old_bytes):
+            # Preview the compacted prose too, so a segment that first
+            # compacts and only then fits a preview settles in one pass.
+            compacted_preview = _instruction_preview(
+                prose_new, hp, marker)
+            if (compacted_preview is not None
+                    and len(compacted_preview.encode("utf-8"))
+                    < old_bytes):
+                pending_retains.append((marker, value))
+                return (compacted_preview, 1,
+                        old_bytes
+                        - len(compacted_preview.encode("utf-8")),
+                        old_bytes)
+    if (isinstance(prose_new, str) and prose_new != value
+            and len(prose_new.encode("utf-8")) < old_bytes):
+        new_bytes = len(prose_new.encode("utf-8"))
+        return prose_new, 1, old_bytes - new_bytes, old_bytes
+    return value, 0, 0, 0
+
+
 def _rewrite_instruction_value(
         value: object, cfg: config.Config, hp, *,
         retain_available: bool, placeholder_factory,
         pending_retains: list[tuple[str, str]]
 ) -> tuple[object, int, int, int]:
     if isinstance(value, str):
-        if not value or _is_preview_text(value):
-            return value, 0, 0, 0
-        old_bytes = len(value.encode("utf-8"))
-        prose_new = prose.compact_instructions(value, level=cfg.mode)
-        if retain_available and bool(getattr(hp, "instruction_preview", False)):
-            marker = (placeholder_factory()
-                      if placeholder_factory is not None
-                      else _reserved_marker(len(pending_retains)))
-            preview = _instruction_preview(value, hp, marker)
-            if (preview is not None
-                    and len(preview.encode("utf-8")) < old_bytes):
-                pending_retains.append((marker, value))
-                return (preview, 1, old_bytes - len(preview.encode("utf-8")),
-                        old_bytes)
-            if (isinstance(prose_new, str) and prose_new != value
-                    and len(prose_new.encode("utf-8")) < old_bytes):
-                # Preview the compacted prose too, so a segment that first
-                # compacts and only then fits a preview settles in one pass.
-                compacted_preview = _instruction_preview(
-                    prose_new, hp, marker)
-                if (compacted_preview is not None
-                        and len(compacted_preview.encode("utf-8"))
-                        < old_bytes):
-                    pending_retains.append((marker, value))
-                    return (compacted_preview, 1,
-                            old_bytes
-                            - len(compacted_preview.encode("utf-8")),
-                            old_bytes)
-        if (isinstance(prose_new, str) and prose_new != value
-                and len(prose_new.encode("utf-8")) < old_bytes):
-            new_bytes = len(prose_new.encode("utf-8"))
-            return prose_new, 1, old_bytes - new_bytes, old_bytes
-        return value, 0, 0, 0
+        if policy.MARKER in value:
+            prefix, protected = policy.split_protected_text(value)
+            if not prefix:
+                return value, 0, 0, 0
+            new_prefix, _count, _delta, _seen = _rewrite_instruction_text(
+                prefix, cfg, hp, retain_available=retain_available,
+                placeholder_factory=placeholder_factory,
+                pending_retains=pending_retains)
+            if not isinstance(new_prefix, str) or new_prefix == prefix:
+                return value, 0, 0, 0
+            base = new_prefix.rstrip()
+            new_value = (base + "\n\n" + protected) if base else protected
+            if new_value == value:
+                return value, 0, 0, 0
+            old_bytes = len(value.encode("utf-8"))
+            new_bytes = len(new_value.encode("utf-8"))
+            if new_bytes >= old_bytes:
+                if len(pending_retains):
+                    pending_retains.pop()
+                return value, 0, 0, 0
+            return new_value, 1, old_bytes - new_bytes, old_bytes
+        return _rewrite_instruction_text(
+            value, cfg, hp, retain_available=retain_available,
+            placeholder_factory=placeholder_factory,
+            pending_retains=pending_retains)
     if isinstance(value, list):
         out_list: list[object] = []
         changed = saved = evaluated = 0
@@ -2439,6 +2471,8 @@ def _layer_memory(request: dict, cfg: config.Config, hp, retain) -> tuple[dict |
 
 
 def _request_contains(request: dict, needle: str) -> bool:
+    if needle == policy.MARKER and policy.request_has_policy(request):
+        return True
     for key in ("system", "instructions"):
         if any(needle in s for s in _strings_in(request.get(key))):
             return True
@@ -2606,7 +2640,8 @@ def _optimize_request_core(request: dict, *, cfg: config.Config,
                 "memory": lambda req: _layer_memory(req, cfg, hp, retain),
                 "policy": lambda req: _layer_policy(req, cfg, hp),
             }
-            policy_allowed = (not _disable_policy) and bool(
+            policy_allowed = (not _disable_policy) and not (
+                policy.uniform_enabled(cfg)) and bool(
                 inject_policy or hp.policy_inject
                 or (expected_output_tokens > 0
                     and output_saving_fraction > 0))

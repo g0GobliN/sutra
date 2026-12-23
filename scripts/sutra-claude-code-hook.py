@@ -123,7 +123,22 @@ def main() -> int:
         if not sutra.configuration().enabled:
             return _noop()
         sutra.impact.start_adapter("claude-code")
-        if not isinstance(payload, dict) or "tool_response" not in payload:
+        if not isinstance(payload, dict):
+            return _noop()
+        if payload.get("hook_event_name") == "SessionStart":
+            policy_mod = getattr(sutra, "policy", None)
+            text = policy_mod.carrier_text() if policy_mod is not None else ""
+            if not text:
+                return _noop()
+            response = {
+                "hookSpecificOutput": {
+                    "hookEventName": "SessionStart",
+                    "additionalContext": text,
+                }
+            }
+            sys.stdout.write(json.dumps(response, ensure_ascii=True) + "\n")
+            return 0
+        if "tool_response" not in payload:
             return _noop()
         tool_name = payload.get("tool_name")
         tool_name = tool_name if isinstance(tool_name, str) else ""
