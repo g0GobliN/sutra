@@ -225,22 +225,22 @@ wording passes still run. See
 
 ## 11. What is the status of the native Rust extensions?
 
-They are required hot-path implementations, not optional accelerators: the
-`pyproject.toml` dependencies are `sutra-agent-native-core`, `-engine`,
-`-language` and `-parsers`. A missing or broken extension fails clearly at
-import rather than silently running a second Python implementation. The Python
-layer still owns orchestration, structured parsers, JSON field budgeting, prose
-compaction orchestration, prompt preview selection and preservation diagnostics.
-Native extensions are built from source (`./scripts/build_rust_extensions.sh`)
-and verified in CI on Linux x86-64 only; macOS and Windows native wheels await
-the manual cross-platform wheelhouse workflow. The Node binding is built from
-source too and is not published to npm.
+They are required hot-path implementations bundled directly inside the one
+`sutra-agent` platform wheel; there are no separate `sutra-agent-native-*`
+distributions to install. The wheel is platform-specific (cp39 abi3) and its
+only unconditional runtime dependency is `cryptography>=46`. A missing or
+broken bundled extension fails clearly at import rather than silently running a
+second Python implementation. The Python layer still owns orchestration,
+structured parsers, JSON field budgeting, prose compaction orchestration and
+preservation diagnostics. A source sdist build requires a Rust toolchain
+(`cargo`) with a clear error when missing; prebuilt platform wheels need no
+Rust. The Node binding is built from source too and is not published to npm.
 
-The `sutra-agent-native-*` distributions are not published to PyPI yet, so a
-plain registry install cannot resolve them until the wheelhouse is published.
-Installing plain `sutra-agent` from a local wheelhouse pulls the four required
-native wheels automatically. There is no `[native]` extra and the old
-`SUTRA_RUST_*` diagnostic switches are gone. See [rust engine](rust-engine.md).
+There is no `[native]` extra and the old `SUTRA_RUST_*` diagnostic switches are
+gone. Linux x86_64/aarch64, macOS x86_64/aarch64 and Windows x64 platform
+wheels are defined by the manual cross-platform wheelhouse draft; local Linux
+x86_64 proof installs one wheel from the wheelhouse. See
+[rust engine](rust-engine.md).
 
 ## 12. How do I upgrade SUTRA?
 

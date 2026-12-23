@@ -42,9 +42,15 @@ Rust `preview_salient` helper.
 
 The script builds every `rust/*-rs` crate and copies the platform artifact into
 `rust/<crate>/python/<package>/_native.abi3.so` (`.pyd` on Windows), where the
-loader looks for it. It needs a Rust toolchain; `rustup default stable` is
-enough. CI runs it before the test suite on Linux; an installed wheel gets the
-compiled artifact from its required `sutra-agent-native-*` dependency.
+loader looks for it in a source checkout. It needs a Rust toolchain;
+`rustup default stable` is enough. CI runs it before the test suite on Linux.
+
+Release platform wheels are built by `scripts/build_native_wheels.sh` with
+`setuptools-rust`: one `sutra-agent` cp39-abi3 wheel for each supported
+platform bundles the four compiled extension packages (`core_rs`, `engine_rs`,
+`language_rs`, `parsers_rs`) directly. The matching sdist carries the Rust
+workspace and requires a Rust toolchain only when building from source;
+installing a prebuilt platform wheel needs no Rust.
 
 No `.so` is committed to the source tree. A source checkout without a toolchain
 fails clearly at import with the build command to run, rather than secretly
@@ -216,42 +222,41 @@ a result that differs from the Python seam for the same config.
 
 ## Packaging status
 
-`pyproject.toml` requires the four native distributions directly; there is no
-optional `[native]` extra and no silent pure-Python fallback:
+There is one runtime distribution, `sutra-agent`, and no separate
+`sutra-agent-native-*` PyPI projects. `pyproject.toml` requires only
+`cryptography>=46`; its build system uses `setuptools-rust` with one
+`[[tool.setuptools-rust.ext-modules]]` entry per crate, `setup.cfg` selects the
+cp39 abi3 limited API, and `build_support/backend.py` fails with a clear error
+when a source build cannot find `cargo`. A normal platform wheel installs
+without a Rust toolchain.
 
-`sutra-agent-native-core>=0.1.0`, `sutra-agent-native-engine>=0.1.0`,
-`sutra-agent-native-language>=0.1.0`, `sutra-agent-native-parsers>=0.1.0`
-
-Those names are not on PyPI yet, so a registry install cannot resolve the
-native dependencies until they are published. A local wheelhouse built by
-`scripts/build_native_wheels.sh` resolves them; that is the honest,
-pre-publication state.
-
-- `scripts/check_native_lockstep.py` fails when the required pins, a crate's
-  `rust/*-rs/pyproject.toml` version or a built native wheel's version
-  disagree. It passes with the four crates at `0.1.0` while
-  `sutra.__version__` is `0.1.2`: the native crates and `sutra-agent` are
-  separate distributions, so the check records that difference as an
-  intentional release-alignment note rather than requiring one shared number.
-- `scripts/verify_dist.py` asserts the `sutra-agent` wheel ships **no**
-  `_native` artifact and requires the four native distributions, and that a
-  native wheel ships exactly its own crate's `_native.abi3.so`. Proven on real
-  wheels: `python -m build` for the host wheel, maturin for `rust/core-rs`.
-- `.github/workflows/security.yml` installs the local native wheelhouse draft
-  only in its explicit audit step; the pre-publication dependency audit avoids
-  requiring the unpublished `sutra-agent-native-*` names from PyPI. Remove that
-  exclusion once the native distributions are published.
-- Local wheelhouse proof (Linux x86_64, CPython 3.13): maturin builds
-  `sutra-agent-native-{core,engine,language,parsers}` as `cp39-abi3-manylinux_2_34_x86_64`
-  wheels; installing plain `sutra-agent` from that wheelhouse in a clean venv
-  pulls all four native wheels and loads every extension automatically. Without
-  the native wheels the package fails clearly instead of running a different
-  Python implementation.
-- `scripts/build_native_wheels.sh <outdir> <python>` builds and validates the
-  whole wheelhouse locally (lockstep metadata plus wheel content checks).
-  `.github/workflows/native-wheelhouse.yml` is a manual-dispatch draft matrix
-  for Linux x86_64/aarch64, macOS x86_64/aarch64 and Windows x64 plus the five
-  Node prebuild triples; it publishes nothing and is not triggered by pushes or
-  tags.
-- What still needs credentials: publishing `sutra-agent-native-*` to PyPI.
-  Nothing is pushed to any registry in this change.
+- `scripts/check_native_lockstep.py` validates the single-distribution
+  configuration: required dependencies, packages/package-dir mapping, the four
+  Rust extension targets and crate cdylibs, `setup.cfg` abi3 pinning, and any
+  built platform wheel in a directory (one name/version, four bundled
+  `_native.abi3.so`/`_native.pyd` artifacts, no separate native requirements or
+  pure `py3-none-any` fallback).
+- `scripts/verify_dist.py` validates a built wheel and sdist: the wheel is a
+  platform-specific cp39-abi3 `sutra-agent` wheel carrying the runtime package,
+  adapter data and all four compiled extension packages, with only
+  `cryptography>=46` as an unconditional requirement and no `native` extra; the
+  sdist carries the Rust workspace, manifests and `build_support/backend.py`
+  and no target/cache/compiled artifacts.
+- `scripts/build_native_wheels.sh [outdir] [python]` builds the sdist and one
+  platform wheel (Linux defaults to `manylinux_2_34_x86_64` or
+  `manylinux_2_34_aarch64`; macOS/Windows use their native platform tag) and
+  runs both validators. It requires `build` and `setuptools-rust` installed.
+- `.github/workflows/native-wheelhouse.yml` is a manual-dispatch draft for
+  Linux x86_64/aarch64, macOS x86_64/aarch64 and Windows x64 platform wheels,
+  with Python 3.11–3.14 smoke installs of the same cp39-abi3 wheel plus the
+  five Node prebuild triples. It publishes nothing and uses no credentials.
+- Publishing uses the existing `sutra-agent` PyPI trusted publisher
+  (`release.yml`, protected `pypi`/`testpypi` environments); no new PyPI
+  project or publisher entry is needed. Release/version approval remains
+  owner-gated.
+- Local Linux x86_64 proof (CPython 3.13): `scripts/build_native_wheels.sh`
+  built `sutra_agent-0.1.2-cp39-abi3-manylinux_2_34_x86_64.whl` plus
+  `sutra_agent-0.1.2.tar.gz`; a clean venv plain
+  `pip install --no-index --find-links wheelhouse sutra-agent` installed only
+  that one wheel and loaded all four extensions from site-packages. No pure
+  `py3-none-any` wheel is built or shipped.

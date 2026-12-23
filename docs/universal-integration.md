@@ -63,7 +63,7 @@ directly. The generated plugin tries the compiled Node binding first when it
 is present and compatible with the full settings configuration; the binding
 answers only the balanced default and declines anything else to `sutra
 compress` in a short-lived Python subprocess, which itself runs the required
-native Python hot-path extensions. It
+native Python hot-path extensions bundled in the single platform wheel. It
 registers `sutra_restore` using the host tool-context session, and also
 declares `experimental.chat.messages.transform`, which sends `part.state.output`
 strings together with message order and roles to `sutra shorten-results`

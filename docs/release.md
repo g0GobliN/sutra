@@ -182,7 +182,7 @@ rejected halfway.
 A successful local run ends with:
 
 ```text
-OK sutra_agent-X.Y.Z-py3-none-any.whl and sutra_agent-X.Y.Z.tar.gz are a sutra-agent X.Y.Z release
+OK sutra_agent-X.Y.Z-cp39-abi3-<platform>.whl ... and sutra_agent-X.Y.Z.tar.gz are a sutra-agent X.Y.Z release
 ```
 
 ## TestPyPI rehearsal
@@ -198,13 +198,16 @@ In GitHub: **Actions → Release → Run workflow**, with `tag=vX.Y.Z` and
 `target=testpypi`. The run:
 
 1. checks out the tag and verifies the tag and declared versions agree;
-2. builds the sdist and wheel **once**, runs `twine check --strict`, validates
-   the archive contents and refuses a version PyPI already serves;
+2. builds one cp39-abi3 `sutra-agent` wheel for each supported platform
+   (Linux x86_64/aarch64, macOS x86_64/aarch64, Windows x64) plus the sdist
+   from the same tag, bundles those files once, runs `twine check --strict`,
+   validates the archive contents and refuses a version PyPI already serves;
 3. records `SHA256SUMS` over those exact files and uploads `dist/` plus that
    manifest as one immutable workflow artifact;
-4. installs the **sdist** and runtime dependency in clean environments on Python 3.11, 3.12 and 3.13,
-   then exercises `sutra --version`, `sutra config`, `sutra compress`,
-   `sutra restore`, `sutra-hook` and `sutra status --json`;
+4. installs the **sdist** and the matching platform wheel in clean
+   environments on Python 3.11, 3.12, 3.13 and 3.14, then exercises
+   `sutra --version`, `sutra config`, `sutra compress`, `sutra restore`,
+   `sutra-hook` and `sutra status --json`;
 5. re-verifies the checksums and publishes that artifact to TestPyPI through
    OIDC;
 6. waits for TestPyPI to serve the version, installs it there, runs
@@ -227,11 +230,14 @@ python3 -m venv /tmp/sutra-check
 The expected output is `sutra X.Y.Z`. The runtime dependency (`cryptography>=46`,
 plus its transitive `cffi`) is installed from PyPI first; `--no-deps` then only
 installs the TestPyPI-hosted wheel. Omit the first command only when the
-dependency is already present; never run `--no-deps` without it. The pure wheel remains
-`py3-none-any`; `cryptography` publishes wheels for supported platforms, while
-Intel macOS and 32-bit Windows builds are not covered by current
-`cryptography` wheels and require a source build (Rust/OpenSSL) or leave store
-encryption unavailable.
+dependency is already present; never run `--no-deps` without it. The release
+publishes one platform-specific cp39-abi3 `sutra-agent` wheel per supported
+platform (Linux x86_64/aarch64, macOS x86_64/aarch64, Windows x64) plus the
+sdist, all under the single `sutra-agent` PyPI project; there is no pure
+`py3-none-any` fallback wheel and no separate native project. `cryptography`
+publishes wheels for supported platforms, while Intel macOS and 32-bit Windows
+builds are not covered by current `cryptography` wheels and require a source
+build (Rust/OpenSSL) or leave store encryption unavailable.
 
 ## Production publication
 
@@ -239,17 +245,19 @@ Run **Actions → Release → Run workflow** again with the same tag,
 `target=pypi` and `artifact_run_id` set to the successful rehearsal run's id
 (the number in its URL). Production is a promotion, not a second build:
 
-- `build` downloads the rehearsal's `dist` artifact, confirms that run was
+- `bundle` downloads the rehearsal's `dist` artifact, confirms that run was
   dispatched for this tag and built its commit, and re-checks `SHA256SUMS`;
-  it does not run `python -m build`. Without `artifact_run_id` it builds again,
-  which is only safe when TestPyPI does not already serve the version — a
-  rebuild that differs from the rehearsal fails the next step by design;
+  it does not rebuild the platform wheels. Without `artifact_run_id` the
+  build matrix rebuilds, which is only safe when TestPyPI does not already
+  serve the version — a rebuild that differs from the rehearsal fails the next
+  step by design;
 - the smoke, TestPyPI publication and TestPyPI verification jobs still run,
   in that order; `skip-existing: true` lets the TestPyPI upload succeed when
   the rehearsal already published the version, and the served-file comparison
   still fails the run if TestPyPI serves different bytes;
-- `publish-pypi` requires `verify-testpypi`, so a failed or skipped rehearsal
-  blocks production — there is no dispatch input that bypasses it;
+- `publish-pypi` requires `verify-testpypi` and `bundle`, so a failed or
+  skipped rehearsal blocks production — there is no dispatch input that
+  bypasses it;
 - `publish-pypi` has no checkout and no build step. It downloads the `dist`
   artifact, runs `sha256sum -c SHA256SUMS`, and only then uploads;
 - the job targets the protected `pypi` environment, so it pauses for a required
