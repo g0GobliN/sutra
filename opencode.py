@@ -190,9 +190,9 @@ def _native_binding_source() -> pathlib.Path:
 def _install_native_binding(plugin_file: pathlib.Path) -> bool:
     """Place the built binding beside the plugin when the package carries one.
 
-    The binding is optional: a source checkout without a build or a wheel
-    without the native extra still installs the Python-backed plugin. A failed
-    copy is not fatal for the same reason.
+    The Node binding is optional for the JS plugin: a source checkout without
+    a build still installs the Python-backed plugin. A failed copy is not fatal
+    for the same reason.
     """
     source = _native_binding_source()
     if not source.is_file():

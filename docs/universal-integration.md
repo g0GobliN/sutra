@@ -59,10 +59,11 @@ including the server bundled with OpenChamber 2.11.1) calls
 messages, and hides custom tools behind Code Mode unless they declare
 `options: { codemode: false }`. SUTRA mutates only the result text; on v2 it
 handles both result shapes, registers the V2 hooks and exposes `sutra_restore`
-directly. The generated plugin tries the optional compiled native
-binding first when it is present and compatible with the full settings
-configuration; the binding answers only the balanced default and declines
-anything else to `sutra compress` in a short-lived Python subprocess. It
+directly. The generated plugin tries the compiled Node binding first when it
+is present and compatible with the full settings configuration; the binding
+answers only the balanced default and declines anything else to `sutra
+compress` in a short-lived Python subprocess, which itself runs the required
+native Python hot-path extensions. It
 registers `sutra_restore` using the host tool-context session, and also
 declares `experimental.chat.messages.transform`, which sends `part.state.output`
 strings together with message order and roles to `sutra shorten-results`
@@ -167,8 +168,8 @@ The bundle (`dsh_host_index.js`) wires the stages the harness exposes:
   Everything else, including an unreachable seam, falls through to `next()`.
 - `tools/post-execute` waterfall: calls `next()`, keeps structured
   replacements (`value`) and non-accepted decisions untouched, collects text
-  content blocks at or above 2048 bytes, and tries the optional compiled native
-  binding only when `config.native` or `SUTRA_NODE_NATIVE=1` is set. Otherwise
+  content blocks at or above 2048 bytes, and tries the compiled Node binding
+  only when `config.native` or `SUTRA_NODE_NATIVE=1` is set. Otherwise
   it calls `python -m sutra process-result` with a 4-second timeout and
   replaces only the text blocks that changed.
 - Recovery: `mcpManager.register` starts `python -m sutra.mcp` as a local stdio
