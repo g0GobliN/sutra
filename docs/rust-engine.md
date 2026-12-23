@@ -1,31 +1,38 @@
 # The Rust engine
 
 Parts of SUTRA's hot path are implemented in Rust and called from Python through
-a native extension. On that path the Python package remains the orchestrator: it
+required native extensions. SUTRA's Python package remains the orchestrator: it
 decides what to compress, stores the original, renders the recovery marker and
 serves the CLI, MCP and host adapters, and only pure text work crosses the
-boundary.
+boundary. A missing or broken extension raises a clear error at import instead
+of silently running a second Python implementation.
 
 The Node binding is the exception. For the configurations it can reproduce
 exactly it runs the whole result path in the host process — plan, marker and
 store — so a Node host that enables it does not need a child process per result.
 That path is described in [The Node binding](#the-node-binding).
 
-This page explains what runs in Rust, how it is built, how to turn it off, and
-what has actually been measured.
+This page explains what runs in Rust, how it is built, what the Python layer
+still owns, and what has actually been measured.
 
 ## What runs in Rust
 
 | Crate | Covers | Python caller |
 |---|---|---|
-| `rust/parsers-rs` | `parsers.find` (the 26-parser detector) and `parsers._word_in` | `parsers.py` |
-| `rust/core-rs` | `engine._elide_middle`, the head/tail plan for large results | `engine.py` |
-| `rust/language-rs` | `language.compress_text`, `language.compress_tool_description` (the wording pass, not the per-line helper) | `language.py` |
-| `rust/engine-rs` | `engine._looks_like_patch` | `engine.py` |
+| `rust/parsers-rs` | legacy parser detection and order, compiler line selection, and the generated word-boundary table | `parsers.py` |
+| `rust/core-rs` | plain/traceback elision plans, `elide_middle`, `collapse_repeats`, `shape`, `cut_line`, `salient_middle` and the prompt preview `preview_salient` | `engine.py`, `prompt.py` |
+| `rust/language-rs` | `compress_line`, `compress_text`, `compress_tool_description` and `phrases` | `language.py`; `prose.py` calls the wording pass and stays Python-owned |
+| `rust/engine-rs` | patch and log-shape detection, formatting strategies, preservation fast acceptance, canonical JSON size/digest/text, and run collapse | `engine.py`, `optimize.py`, `preserve.py`, `hybrid.py`, `prompt.py` |
 
-The crates are small CDYLIBs. They are not a second engine: the
-Python functions they replace stay in place as the fallback and as the reference
-the differential tests compare against.
+The crates are required CDYLIBs, not optional accelerators. There is no second
+Python implementation of these hot paths in the runtime. Where a native helper
+cannot prove its result (for example a preservation candidate with ambiguous
+Unicode), the caller either fails closed by keeping the original or declines to
+the Python-owned orchestrator path; it does not run a second algorithm. Python
+still owns the structured parsers (tabular and test-report formats), JSON field
+budgeting and marker rendering, prose compaction orchestration, preservation
+diagnostics, and the request controller. Prompt preview selection is the single
+Rust `preview_salient` helper.
 
 ## Building it
 
@@ -35,27 +42,29 @@ the differential tests compare against.
 
 The script builds every `rust/*-rs` crate and copies the platform artifact into
 `rust/<crate>/python/<package>/_native.abi3.so` (`.pyd` on Windows), where the
-lazy loader looks for it. It needs a Rust toolchain; `rustup default stable` is
-enough. CI runs it before the test suite on Linux, so the differential tests
-exercise the native path there rather than skipping.
+loader looks for it in a source checkout. It needs a Rust toolchain;
+`rustup default stable` is enough. CI runs it before the test suite on Linux.
 
-Nothing is installed into `site-packages` and no `.so` is committed: a checkout
-without a toolchain simply runs the Python implementations.
+Release platform wheels are built by `scripts/build_native_wheels.sh` with
+`setuptools-rust`: one `sutra-agent` cp39-abi3 wheel for each supported
+platform bundles the four compiled extension packages (`core_rs`, `engine_rs`,
+`language_rs`, `parsers_rs`) directly. The matching sdist carries the Rust
+workspace and requires a Rust toolchain only when building from source;
+installing a prebuilt platform wheel needs no Rust.
 
-## Turning it off
+No `.so` is committed to the source tree. A source checkout without a toolchain
+fails clearly at import with the build command to run, rather than secretly
+falling back to a different implementation.
 
-Each integration loads its extension lazily and falls back on any exception, so a
-missing or broken build cannot take a host down. The switches are independent:
+## Runtime failure policy
 
-| Variable | Disables |
-|---|---|
-| `SUTRA_RUST_FIND=0` | the parser detector |
-| `SUTRA_RUST_LANGUAGE=0` | the wording pass |
-| `SUTRA_RUST_PATCH=0` | patch classification |
-| `SUTRA_RUST_ELIDE=0` | the middle-elision plan |
-
-They exist for diagnosis and for comparing paths in a benchmark, not as a
-supported long-term configuration.
+Loaders fail at import when a required extension package or its compiled module
+is missing or broken. After import, the product's fail-open contract still
+applies at the call boundary: for example `engine.compress` returns the original
+text and `language.compress_text` propagates an error to the engine that keeps
+the original, and formatting strategies leave text unchanged on a native error.
+That is returning the original, not shipping a second implementation of the
+algorithm.
 
 ## What it costs and what it bought
 
@@ -80,10 +89,9 @@ instead. The `parsers.find` row includes replacing 26 separate regex passes over
 the text with one line scanner. The Rust port is what makes those rewrites cheap;
 quoting either number as "the Rust speedup" would be misleading.
 
-The elision helper is narrower than the Python function on purpose: it declines
-a traceback (whose middle can quote salient frames), a payload with repeated
-neighbour lines, and any break other than LF, and the engine then keeps the
-Python path. That refusal is the parity guarantee, not a gap.
+The elision helper now covers traceback frame quoting, repeated neighbours and
+CRLF/exotic line breaks; the Python duplicate was removed after golden parity
+tests matched the previous reference implementation.
 
 What did not pay off is recorded too: porting the four `utf8` helpers with
 `rust-anything` reached exact parity but ran 1.2× slower overall, because a PyO3
@@ -176,11 +184,12 @@ mode (one deterministic elision + formatting + wording pass) with no token budge
 `host::configuration_is_reproducible` returns `false` for `off` (which skips the
 search layer and would keep bytes the native path shrinks), `aggressive` (pair
 combinations), `beast` (triple combinations), and whenever `max_tokens` is set
-(the native path does not model a token budget). It also declines balanced
-test/log-shaped payloads (timestamped or level-prefixed logs, test-runner output
-and the adaptive parser families), because Python applies the mode's lower
-adaptive result cap to those shapes and the binding accepts only the configured
-`max_bytes`; the host falls back to the Python seam and gets that capped result.
+(the native path does not model a token budget). For `balanced` it
+also resolves the lower adaptive result cap (4,096 bytes) that Python applies to
+test/log-shaped payloads, so those shapes are answered natively with the same
+capped result instead of falling back. Shapes it cannot classify — JSON/XML
+reports, tabular documents and payloads whose Unicode classes need the Python
+reference — still decline and use the Python seam.
 
 When the binding cannot reproduce the configuration it declines and returns
 `None`; the host adapter then runs the Python seam (`core.process_result`) and
@@ -193,8 +202,8 @@ a result that differs from the Python seam for the same config.
 ## Limits
 
 - CI builds the extensions on Linux only. The macOS job is skipped on pull
-  requests, and the Windows runners test the Python fallback, so the native path
-  is verified on Linux x86-64 and unverified elsewhere.
+  requests, and Windows/macOS native wheels are unverified until the manual
+  cross-platform wheelhouse workflow runs on those runners.
 - The Node binding has a package shape (`@sutra/core` at
   `rust/sutra-node/package.json`) and a tag/dispatch prebuild workflow
   (`.github/workflows/prebuild.yml`), but nothing is published: both bindings
@@ -213,30 +222,41 @@ a result that differs from the Python seam for the same config.
 
 ## Packaging status
 
-The `[native]` extra is declared in `pyproject.toml` as four plain published-
-name pins (no `file://`, no absolute paths):
+There is one runtime distribution, `sutra-agent`, and no separate
+`sutra-agent-native-*` PyPI projects. `pyproject.toml` requires only
+`cryptography>=46`; its build system uses `setuptools-rust` with one
+`[[tool.setuptools-rust.ext-modules]]` entry per crate, `setup.cfg` selects the
+cp39 abi3 limited API, and `build_support/backend.py` fails with a clear error
+when a source build cannot find `cargo`. A normal platform wheel installs
+without a Rust toolchain.
 
-`sutra-agent-native-core>=0.1.0`, `sutra-agent-native-engine>=0.1.0`,
-`sutra-agent-native-language>=0.1.0`, `sutra-agent-native-parsers>=0.1.0`
-
-Those names are not on PyPI yet, so `pip install -e ".[native]"` does not
-resolve here — that is the honest, pre-publication state, documented rather
-than faked.
-
-- `scripts/check_native_lockstep.py` fails when the extra pin, a crate's
-  `rust/*-rs/pyproject.toml` version or a built native wheel's version
-  disagree. It passes with the four crates at `0.1.0` while
-  `sutra.__version__` is `0.1.2`: the native crates and `sutra-agent` are
-  separate distributions, so the check records that difference as an
-  intentional release-alignment note rather than requiring one shared number.
-- `scripts/verify_dist.py` asserts the pure `sutra-agent` wheel ships **no**
-  `_native` artifact, and that a native wheel ships exactly its own crate's
-  `_native.abi3.so`. Proven on real wheels: `python -m build` for the pure
-  wheel, maturin for `rust/core-rs`.
-- The dependency audit (`.github/workflows/security.yml`) skips the `native`
-  extra when building `audit-requirements.txt`: the `sutra-agent-native-*`
-  distributions are not published yet, and `pip_audit --strict` treats an
-  unresolvable requirement as a failure. Remove that exclusion when the native
-  distributions are on PyPI.
-- What still needs credentials: publishing `sutra-agent-native-*` to PyPI.
-  Nothing is pushed to any registry in this change.
+- `scripts/check_native_lockstep.py` validates the single-distribution
+  configuration: required dependencies, packages/package-dir mapping, the four
+  Rust extension targets and crate cdylibs, `setup.cfg` abi3 pinning, and any
+  built platform wheel in a directory (one name/version, four bundled
+  `_native.abi3.so`/`_native.pyd` artifacts, no separate native requirements or
+  pure `py3-none-any` fallback).
+- `scripts/verify_dist.py` validates a built wheel and sdist: the wheel is a
+  platform-specific cp39-abi3 `sutra-agent` wheel carrying the runtime package,
+  adapter data and all four compiled extension packages, with only
+  `cryptography>=46` as an unconditional requirement and no `native` extra; the
+  sdist carries the Rust workspace, manifests and `build_support/backend.py`
+  and no target/cache/compiled artifacts.
+- `scripts/build_native_wheels.sh [outdir] [python]` builds the sdist and one
+  platform wheel (Linux defaults to `manylinux_2_34_x86_64` or
+  `manylinux_2_34_aarch64`; macOS/Windows use their native platform tag) and
+  runs both validators. It requires `build` and `setuptools-rust` installed.
+- `.github/workflows/native-wheelhouse.yml` is a manual-dispatch draft for
+  Linux x86_64/aarch64, macOS x86_64/aarch64 and Windows x64 platform wheels,
+  with Python 3.11–3.14 smoke installs of the same cp39-abi3 wheel plus the
+  five Node prebuild triples. It publishes nothing and uses no credentials.
+- Publishing uses the existing `sutra-agent` PyPI trusted publisher
+  (`release.yml`, protected `pypi`/`testpypi` environments); no new PyPI
+  project or publisher entry is needed. Release/version approval remains
+  owner-gated.
+- Local Linux x86_64 proof (CPython 3.13): `scripts/build_native_wheels.sh`
+  built `sutra_agent-0.1.2-cp39-abi3-manylinux_2_34_x86_64.whl` plus
+  `sutra_agent-0.1.2.tar.gz`; a clean venv plain
+  `pip install --no-index --find-links wheelhouse sutra-agent` installed only
+  that one wheel and loaded all four extensions from site-packages. No pure
+  `py3-none-any` wheel is built or shipped.

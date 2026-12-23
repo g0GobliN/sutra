@@ -17,10 +17,8 @@ Design rules, in priority order:
 from __future__ import annotations
 
 import importlib.util
-import io
 import json
 import logging
-import os
 import re
 import sys
 import time
@@ -28,7 +26,7 @@ from pathlib import Path
 from dataclasses import asdict, dataclass, fields, replace
 from typing import Any, Iterator
 
-from . import config, failure, orchestrator, utf8
+from . import config, failure, orchestrator
 from .parsers import (JSON_REPORT_PARSER_NAMES, PARSER_REGISTRY,
                       Limits as ParserLimits)
 from .telemetry import get_telemetry
@@ -102,41 +100,6 @@ _SHAPE_RE = re.compile(r"\d+")
 #: A log timestamp prefix: ISO date/time (with optional zone), time-of-day or
 #: syslog month/day time, optionally bracketed, followed by up to three common
 #: fields (host, process, pid) before the failure level.
-_TIMESTAMP_PREFIX = (
-    r"\[?(?:"
-    r"[0-9]{4}[-/][0-9]{2}[-/][0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}"
-    r"(?:[.,][0-9]+)?(?:Z|[+-][0-9]{2}:?[0-9]{2})?"
-    r"|[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.,][0-9]+)?"
-    r"|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
-    r"[ \t]+[0-9]{1,2}[ \t]+[0-9]{2}:[0-9]{2}:[0-9]{2}"
-    r")\]?"
-)
-_LOG_FIELD = r"(?:\[[^\]\n]{1,64}\]|[^ \t\r\n:]{1,64}:?)"
-_TIMESTAMP_FAILURE = (
-    _TIMESTAMP_PREFIX + r"[ \t]+(?:" + _LOG_FIELD + r"[ \t]+){0,3}"
-    r"(?:\[(?:ERROR|FATAL|CRITICAL|PANIC)\](?:\s|:|$)"
-    r"|(?:FAILED|ERROR|FATAL|CRITICAL|PANIC)\b)"
-)
-_LEGACY_FAILURE_LINE_RE = re.compile(
-    r"^\s*(?:(?:FAILED|ERROR|FATAL|CRITICAL|PANIC)\b"
-    r"|(?:E\s{1,4})?AssertionError\b"
-    r"|Traceback \(most recent call last\)"
-    r"|\S+::\S+\s+FAILED\b"
-    r"|--- FAIL:"
-    r"|(?:[A-Za-z]:)?[^\s:]{1,256}:[0-9]{1,8}(?::[0-9]{1,6})?: (?:fatal )?error: \S"
-    r"|" + _TIMESTAMP_FAILURE + r")",
-    re.MULTILINE)
-_FAILURE_LINE_RE = re.compile(
-    r"^\s*(?:(?:FAILED|ERROR|FATAL|CRITICAL|PANIC)\b"
-    r"|\[(?:ERROR|FATAL|CRITICAL|PANIC)\](?:\s|:|$)"
-    r"|BUILD FAILURE\b"
-    r"|(?:E\s{1,4})?AssertionError\b"
-    r"|Traceback \(most recent call last\)"
-    r"|\S+::\S+\s+FAILED\b"
-    r"|--- FAIL:"
-    r"|(?:[A-Za-z]:)?[^\s:]{1,256}:[0-9]{1,8}(?::[0-9]{1,6})?: (?:fatal )?error: \S"
-    r"|" + _TIMESTAMP_FAILURE + r")",
-    re.MULTILINE)
 _TRACEBACK_LINE_RE = re.compile(
     r'(?:File "[^"\n]{1,256}", line \d{1,7}|^\s*at .*\(.*:\d+\)$)',
 
@@ -265,13 +228,12 @@ def strip_ansi(text: str) -> str:
 
 
 def _load_rust_patch_detector():
-    """Import the optional compiled patch detector, or ``None``.
+    """Import the required compiled engine-rs extension.
 
-    Prefer checkout builds, then the matching optional native wheel.
-    ``SUTRA_RUST_PATCH=0`` forces that path to A/B the implementations.
+    There is no Python duplicate implementation in the runtime: a missing or
+    broken extension fails clearly at import instead of silently diverging.
     """
-    if os.environ.get("SUTRA_RUST_PATCH", "1") == "0":
-        return None
+
     init = (
         Path(__file__).resolve().parent
         / "rust"
@@ -285,13 +247,16 @@ def _load_rust_patch_detector():
 
         init = installed_init("engine")
     if init is None or not init.is_file():
-        return None
+        raise RuntimeError(
+            "sutra requires the compiled engine-rs extension; install a "
+            "supported native wheel or run scripts/build_rust_extensions.sh")
     artifacts = tuple(init.parent.glob("_native*.so")) + tuple(
         init.parent.glob("_native*.pyd")
     )
     if not artifacts:
-        logger.debug("sutra: engine_rs source present but not built; using Python")
-        return None
+        raise RuntimeError(
+            "sutra requires the built engine-rs extension; run "
+            "scripts/build_rust_extensions.sh or install a native wheel")
     # A previous load can leave the extension registered under the package
     # name; drop both entries so a rebuilt artifact is the one imported.
     for stale in ("_sutra_engine_rs", "_sutra_engine_rs._native"):
@@ -300,16 +265,17 @@ def _load_rust_patch_detector():
         "_sutra_engine_rs", init, submodule_search_locations=[str(init.parent)]
     )
     if spec is None or spec.loader is None:  # pragma: no cover - defensive
-        return None
+        raise RuntimeError("cannot load the engine-rs extension spec")
     sys.modules.pop(spec.name, None)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     try:
         spec.loader.exec_module(module)
-    except Exception:  # pragma: no cover - optional accelerator
+    except Exception as exc:
         sys.modules.pop(spec.name, None)
-        logger.debug("sutra: engine_rs unavailable", exc_info=True)
-        return None
+        raise RuntimeError(
+            "the engine-rs extension failed to load; rebuild it or reinstall "
+            "the native wheel") from exc
     return module
 
 
@@ -318,37 +284,7 @@ _RUST_PATCH = _load_rust_patch_detector()
 
 def _looks_like_patch(text: str) -> bool:
     """True when the payload *is* a patch (or contains one) and must not move."""
-    detector = _RUST_PATCH
-    if detector is not None:
-        try:
-            return bool(detector.looks_like_patch(text))
-        except BaseException:  # pragma: no cover - optional accelerator
-            logger.debug("sutra: engine_rs patch check failed; using Python",
-                         exc_info=True)
-    return _looks_like_patch_python(text)
-
-
-def _looks_like_patch_python(text: str) -> bool:
-    """Reference implementation of :func:`_looks_like_patch`."""
-    candidates = [text]
-    unprefixed = _LINE_NUMBER_PREFIX_RE.sub("", text)
-    if unprefixed != text:
-        candidates.append(unprefixed)
-    for candidate in candidates:
-        if _DIFF_RE.search(candidate):
-            return True
-        # Unified diff without git prefixes: the first two non-blank lines are
-        # the file headers. `git diff --no-prefix` and plain `diff -u` land here.
-        lines = [line for line in candidate.splitlines() if line.strip()][:2]
-        if (len(lines) == 2 and lines[0].startswith("--- ")
-                and lines[1].startswith("+++ ")):
-            return True
-        # Plain `diff a b`: a change command plus removed and added rows.
-        if (_CHANGE_CMD_RE.search(candidate) and _LT_RE.search(candidate)
-                and _GT_RE.search(candidate)):
-            return True
-    return False
-
+    return bool(_RUST_PATCH.looks_like_patch(text))
 
 def _json_depth(value: Any, limit: int = _JSON_MAX_DEPTH) -> int:
     """Nesting depth of a parsed document.
@@ -380,7 +316,6 @@ def _json_depth(value: Any, limit: int = _JSON_MAX_DEPTH) -> int:
         stack.extend((item, child) for item in source
                      if isinstance(item, (dict, list)))
     return deepest
-
 
 def _parse_json_document(text: str) -> Any | None:
     """Return the parsed document if ``text`` is one JSON object/array, else None.
@@ -441,7 +376,6 @@ def _parse_json_document(text: str) -> Any | None:
         return None
     return document
 
-
 def _parses_as_json(text: str) -> bool:
     try:
         json.loads(text)
@@ -452,13 +386,7 @@ def _parses_as_json(text: str) -> bool:
 
 def _looks_like_test_or_log(work: str) -> bool:
     """True when a text payload is shaped like test-runner or log output."""
-    seen = 0
-    for _ in _TEST_LOG_LINE_RE.finditer(work):
-        seen += 1
-        if seen >= 2:
-            return True
-    return False
-
+    return bool(_RUST_PATCH.looks_like_test_or_log(work))
 
 # Parser families whose input is test or build/log output. The CLI table
 # parsers (helm, argocd, kubebuilder, ...) are structured documents, not logs;
@@ -588,42 +516,6 @@ def _traceback_limits(max_bytes: int, head_bytes: int, tail_bytes: int,
 
 # --- plain text ------------------------------------------------------------
 
-# `str.splitlines()` (what sutra_restore uses) breaks on these; `io.StringIO`
-# (what collapse_repeats iterates) breaks only on "\n". A line number is only
-# quoted when the two views agree.
-_EXOTIC_LINE_BREAKS = frozenset("\v\f\x1c\x1d\x1e\x85\u2028\u2029")
-_LINE_BREAKS = frozenset("\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029")
-_LONE_CR_RE = re.compile(r"\r(?!\n)")
-# Bytes that split lines for `str.splitlines()` but not for `io.StringIO`.
-# The fast path needs none of them before the fragment, or it must decode.
-_BYTES_NOT_ONLY_NEWLINE_RE = re.compile(
-    rb"[\x0b\x0c\x1c-\x1e]|\xc2\x85|\xe2\x80[\xa8\xa9]|\r(?!\n)")
-
-
-def _line_numbers_addressable(text: str) -> bool:
-    """True when a line number in ``text`` means the same line to restore."""
-    if _EXOTIC_LINE_BREAKS.intersection(text):
-        return False
-    return _LONE_CR_RE.search(text) is None
-
-
-def _line_base(raw: bytes, offset: int) -> int:
-    """0-based line number of the line containing byte ``offset``.
-
-    With only LF/CRLF breaks, each byte of ``\n`` before the offset is one
-    complete line, so no decode of the omitted middle is needed. Exotic breaks
-    (form feed, NEL, U+2028, a lone CR) make the prefix's `splitlines()` count
-    the only correct one, and are rare enough to pay for.
-    """
-    if offset <= 0:
-        return 0
-    if _BYTES_NOT_ONLY_NEWLINE_RE.search(raw, 0, offset) is None:
-        return raw.count(b"\n", 0, offset)
-    prefix = raw[:offset].decode("utf-8", "replace")
-    count = len(prefix.splitlines())
-    return count if prefix[-1] in _LINE_BREAKS else count - 1
-
-
 def _parser_summary_marker(omitted: int, ref: Ref, *, total: int) -> str:
     """Marker for a structure-aware parser summary.
 
@@ -672,125 +564,33 @@ def collapse_repeats(text: str, keep: int = 2, ref: Ref | None = None,
                      line_base: int = 0, line_numbers: bool = True) -> str:
     """Collapse runs of identical consecutive lines, keeping ``keep`` of them.
 
-    Line terminators (LF, CRLF, or none on the last line) are preserved: only
-    whole lines are removed and the marker is inserted on its own line.
-
-    ``line_base`` is the 0-based line number at which ``text`` starts in the
-    scope the marker's id refers to: 0 for a whole result or a JSON field, the
-    preceding line count for a tail fragment. It only affects the hint.
+    The Rust helper owns the scan; line terminators and marker formatting match
+    the recovery grammar exactly.
     """
-    keep = max(1, keep)
-    if not text:
-        return text
-    nl = "\r\n" if "\r\n" in text else "\n"
-    out: list[str] = []
-    run_line: str | None = None
-    run_len = 0
-    run_term = nl
-    run_start = 0
-    line_no = 0
-    addressable = (ref is not None and line_numbers
-                   and _line_numbers_addressable(text))
-    for line in io.StringIO(text):
-        line_no += 1
-        body = line.rstrip("\r\n")
-        term = line[len(body):]
-        if body == run_line:
-            run_len += 1
-            run_term = term or run_term
-            if run_len <= keep:
-                out.append(line)
-            continue
-        if run_line is not None and run_len > keep:
-            first = line_base + run_start + keep if addressable else None
-            out.append(_dedupe_marker(run_len - keep, ref, first) + run_term)
-        run_line, run_len = body, 1
-        run_start = line_no
-        run_term = term or nl
-        out.append(line)
-    if run_line is not None and run_len > keep:
-        first = line_base + run_start + keep if addressable else None
-        out.append(_dedupe_marker(run_len - keep, ref, first) + run_term)
-    return "".join(out)
-
+    return _RUST_ELIDE.collapse_repeats(
+        text, ref.id if ref else None, ref.field if ref else None,
+        line_base, line_numbers, max(1, keep))
 
 def _shape(line: str) -> str:
     """The line with its numbers blanked, so repeated frames share one key."""
-    return _SHAPE_RE.sub("#", line.strip())[:160]
+    return _RUST_ELIDE.shape(line)
 
 
 def _cut_line(line: str) -> str:
-    """``line`` whole, or as much of it as fits followed by :data:`CUT_MARK`.
-
-    Rarity is decided on ``line[:_SALIENT_LINE_BYTES]`` and the mark is appended
-    after that fragment, so marking a line cannot change its shape key: the
-    quoted bytes before the mark are exactly the ones the key was computed on.
-    """
-    if len(line) <= _SALIENT_LINE_BYTES:
-        return line
-    head = line[:_SALIENT_LINE_BYTES]
-    if head.endswith(CUT_MARK):
-        # Content that already ends with the mark would read as two cuts.
-        return head
-    return head + CUT_MARK
+    """Bound one quoted line and mark it when the quote was cut."""
+    return _RUST_ELIDE.cut_line(line)
 
 
 def _salient_middle(body: str, *, limit: int,
         pattern: re.Pattern[str] | None = None,
         suppressed: bool = False) -> str:
-    """Lines from an elided middle whose shape occurs nowhere else, best first.
-
-    Outside a traceback only failure-shaped lines are candidates. ``suppressed``
-    says the visible tail already ends in a failure line, the terminal error a
-    reader would look for; quoting a second one would spend head bytes on what
-    is already on screen, and the elided copy stays recoverable through the
-    marker. A tail that merely mentions a failure somewhere inside it is not
-    that case. The caller pays for these bytes out of the head, so the rewrite
-    keeps its size and charges each line's emitted length, mark included.
-
-    A line longer than :data:`_SALIENT_LINE_BYTES` is quoted up to that bound
-    and then marked with :data:`CUT_MARK`, so a short quote never reads as a
-    whole line. Rarity is judged on the same bounded fragment as before the
-    mark existed, so the mark cannot move a line into or out of the rare set.
-    """
-    if limit <= 0 or not body or suppressed:
-        return ""
-    if pattern is None:
-        pattern = _FAILURE_LINE_RE
-    matched = [(line, line[:_SALIENT_LINE_BYTES])
-               for line in body.splitlines()
-               if line.strip() and pattern.search(line)]
-    if not matched:
-        return ""
-    counts: dict[str, int] = {}
-    for _, head in matched:
-        key = _shape(head)
-        counts[key] = counts.get(key, 0) + 1
-    rare = [line for line, head in matched if counts[_shape(head)] == 1]
-    if not rare:
-        return ""
-    kept: list[str] = []
-    total = 0
-    for line in rare:
-        shown = _cut_line(line)
-        cost = len(shown.encode("utf-8", "replace")) + 1
-        if total + cost > limit:
-            break
-        kept.append(shown)
-        total += cost
-    return "\n".join(kept)
-
+    """Rare failure lines (or traceback frames) from an elided middle."""
+    traceback = pattern is not None
+    return _RUST_ELIDE.salient_middle(
+        body, max(0, int(limit)), traceback, True, bool(suppressed))
 
 def _load_rust_elide():
-    """Import the optional compiled elision helpers, or ``None``.
-
-    Prefer checkout builds, then the matching optional native wheel.
-    ``SUTRA_RUST_ELIDE=0`` forces that path to A/B the implementations. The
-    compiled helper declines any payload it cannot reproduce byte for byte and
-    the caller then falls through to the Python implementation.
-    """
-    if os.environ.get("SUTRA_RUST_ELIDE", "1") == "0":
-        return None
+    """Import the required compiled core-rs elision extension."""
     init = (
         Path(__file__).resolve().parent
         / "rust"
@@ -804,40 +604,38 @@ def _load_rust_elide():
 
         init = installed_init("core")
     if init is None or not init.is_file():
-        return None
+        raise RuntimeError(
+            "sutra requires the compiled core-rs extension; install a "
+            "supported native wheel or run scripts/build_rust_extensions.sh")
     artifacts = tuple(init.parent.glob("_native*.so")) + tuple(
         init.parent.glob("_native*.pyd")
     )
     if not artifacts:
-        logger.debug("sutra: core_rs source present but not built; using Python")
-        return None
+        raise RuntimeError(
+            "sutra requires the built core-rs extension; run "
+            "scripts/build_rust_extensions.sh or install a native wheel")
     spec = importlib.util.spec_from_file_location(
         "_sutra_core_rs", init, submodule_search_locations=[str(init.parent)]
     )
     if spec is None or spec.loader is None:  # pragma: no cover - defensive
-        return None
+        raise RuntimeError("cannot load the core-rs extension spec")
     sys.modules.pop(spec.name, None)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     try:
         spec.loader.exec_module(module)
-    except Exception:  # pragma: no cover - a broken build must not break sutra
+    except Exception as exc:  # pragma: no cover - a broken build must not break sutra
         sys.modules.pop(spec.name, None)
-        logger.debug("sutra: core_rs present but unusable; using Python",
-                     exc_info=True)
-        return None
-    # The package needs its own entry only while it imports `_native`; after
-    # that the reference lives in `_RUST_ELIDE`, and keeping it registered
-    # would let a stale module shadow a rebuilt extension in the next process
-    # or in tests that reload `engine`.
+        raise RuntimeError(
+            "the core-rs extension failed to load; rebuild it or reinstall "
+            "the native wheel") from exc
+    # Keep only the package's own entry available while importing _native;
+    # callers hold the module object and no stale module shadows a rebuild.
     sys.modules.pop(spec.name, None)
     return module
 
-
 _RUST_ELIDE = _load_rust_elide()
 
-def _failure_line_re(widen_failures: bool) -> re.Pattern[str]:
-    return _FAILURE_LINE_RE if widen_failures else _LEGACY_FAILURE_LINE_RE
 
 
 def _elide_middle(text: str, head_bytes: int, tail_bytes: int, reason: str,
@@ -846,123 +644,18 @@ def _elide_middle(text: str, head_bytes: int, tail_bytes: int, reason: str,
         widen_failures: bool = True) -> tuple[str, int, bool]:
     """Keep the start and the end, replacing the middle with a marker.
 
-    Uses the compiled helper for the plain case and the Python implementation
-    for everything else: a traceback passes ``pattern`` (salient lines), and
-    the helper itself declines repeated neighbour lines and exotic breaks.
-    ``widen_failures`` is false in `off` mode so its output stays identical to
-    the historical pattern.
+    The Rust helper owns the elision plan; ``pattern`` selects traceback
+    frame quoting (the historical traceback pattern).
     """
-    if pattern is None and _RUST_ELIDE is not None:
-        try:
-            result = _RUST_ELIDE.elide_middle(
-                text, head_bytes, tail_bytes, reason,
-                ref.id if ref is not None else None,
-                ref.field if ref is not None else None,
-                ref.ttl_hours if ref is not None else 0,
-                widen_failures=widen_failures,
-            )
-        except Exception:  # pragma: no cover - fail open to the Python path
-            logger.debug("sutra: core_rs elision failed; using Python",
-                         exc_info=True)
-            result = None
-        if result is not None:
-            return result[0], result[1], result[2]
-    return _elide_middle_python(
-        text, head_bytes, tail_bytes, reason, ref, pattern=pattern,
-        widen_failures=widen_failures)
-
-
-def _elide_middle_python(text: str, head_bytes: int, tail_bytes: int, reason: str,
-        ref: Ref | None = None, *,
-        pattern: re.Pattern[str] | None = None,
-        widen_failures: bool = True) -> tuple[str, int, bool]:
-    """Keep the start and the end, replace the middle with an explicit marker.
-
-    The slicing happens on ``text`` itself, so the byte offsets in the marker
-    always address the bytes that were stored — never a normalised copy.
-    ANSI stripping and repeat collapsing are applied to the kept head and tail
-    only, after the offsets are fixed.
-
-    Returns ``(new_text, omitted_bytes, deduped)``; ``(text, 0, False)`` when
-    there is nothing to elide. Cuts prefer a line boundary and are moved to the
-    nearest UTF-8 boundary, so the visible head is exactly the bytes before
-    ``start`` and the visible tail is exactly the bytes from ``end`` on.
-    """
-    raw = text.encode("utf-8", "replace")
-    head_bytes = max(0, head_bytes)
-    tail_bytes = max(0, tail_bytes)
-    if head_bytes + tail_bytes <= 0 or len(raw) <= head_bytes + tail_bytes:
-        return text, 0, False
-    head_raw = raw[:utf8.end_at_or_before(raw, head_bytes)]
-    tail_start = (utf8.start_at_or_after(raw, len(raw) - tail_bytes)
-                  if tail_bytes else len(raw))
-    tail_raw = raw[tail_start:]
-    cut = head_raw.rfind(b"\n")
-    if cut >= len(head_raw) // 2:
-        head_raw = head_raw[:cut + 1]
-    if tail_raw:
-        first_newline = tail_raw.find(b"\n")
-        if 0 < first_newline <= len(tail_raw) // 2:
-            tail_raw = tail_raw[first_newline + 1:]
-    middle_text = raw[len(head_raw):len(raw) - len(tail_raw)
-        if tail_raw else len(raw)].decode("utf-8", "replace")
-    failure_re = _failure_line_re(widen_failures)
-    suppressed = False
-    if pattern is None and tail_raw:
-        tail_lines = [line for line in strip_ansi(
-            tail_raw.decode("utf-8", "replace")).splitlines() if line.strip()]
-        last = tail_lines[-1].strip() if tail_lines else ""
-        # A one-line tail may be the fragment of a longer line cut by the byte
-        # budget, not a complete terminal error, so it never suppresses.
-        suppressed = len(tail_lines) >= 2 and bool(last) and bool(
-            failure_re.search(last)) and not (
-            last.startswith("Traceback (most recent call last)"))
-    salient = _salient_middle(
-        middle_text,
-        limit=min(_SALIENT_MAX_BYTES, max(0, len(head_raw) // 2)),
-        pattern=pattern if pattern is not None else failure_re,
-        suppressed=suppressed,
+    result = _RUST_ELIDE.elide_middle(
+        text, head_bytes, tail_bytes, reason,
+        ref.id if ref is not None else None,
+        ref.field if ref is not None else None,
+        (ref.ttl_hours if ref is not None else 0) or 0,
+        widen_failures=widen_failures,
+        traceback=pattern is not None,
     )
-    salient_part = ""
-    if salient:
-        paid = len(salient.encode("utf-8", "replace")) + len(_SALIENT_LABEL) + 1
-        shrunk = head_raw[:utf8.end_at_or_before(head_raw, max(0, len(head_raw) - paid))]
-        line_cut = shrunk.rfind(b"\n")
-        if line_cut > 0:
-            shrunk = shrunk[:line_cut + 1]
-        if shrunk:
-            head_raw = shrunk
-            salient_part = f"{_SALIENT_LABEL}\n{salient}\n"
-        else:
-            salient = ""
-    omitted = len(raw) - len(head_raw) - len(tail_raw)
-    if omitted <= 0:
-        return text, 0, False
-    start = len(head_raw)
-    end = len(raw) - len(tail_raw)
-    # Both sides are character-aligned, so this decode drops nothing. It is
-    # strict on purpose: silently ignoring bytes is the bug being prevented.
-    head = head_raw.decode("utf-8")
-    tail = tail_raw.decode("utf-8")
-    clean_head_text = strip_ansi(head)
-    clean_head = collapse_repeats(clean_head_text, ref=ref, line_base=0)
-    # A tail fragment can start inside a line, or between the two bytes of a
-    # CRLF. Line numbers inside it are offset by the lines already complete in
-    # the original; a fragment that starts with a break would add a line that
-    # restore does not count, so it still collapses but quotes no line hint.
-    clean_tail_text = strip_ansi(tail)
-    tail_ok = bool(clean_tail_text) and clean_tail_text[0] not in _LINE_BREAKS
-    clean_tail = collapse_repeats(clean_tail_text, ref=ref,
-                                  line_base=_line_base(raw, end),
-                                  line_numbers=tail_ok)
-    deduped = clean_head != head or clean_tail != tail
-    nl = "\r\n" if head_raw.endswith(b"\r\n") else "\n"
-    line = _marker_line(omitted, reason, ref, total=len(raw), start=start, end=end)
-    sep_before = "" if not clean_head or clean_head.endswith("\n") else nl
-    sep_after = "" if not clean_tail or clean_tail.startswith("\n") else nl
-    return (f"{clean_head}{sep_before}{line}{sep_after}{salient_part}{clean_tail}",
-            omitted, deduped)
-
+    return result[0], result[1], result[2]
 
 # --- JSON documents --------------------------------------------------------
 
@@ -1285,7 +978,7 @@ def _run_parser(parser: Any, text: str, *, max_bytes: int, head_bytes: int,
                 max_bytes=max(64, work_limit), head_bytes=head_bytes,
                 tail_bytes=tail_bytes, widen_failures=widen_failures,
                 ref_id=ref.id if ref is not None else None,
-                ttl_hours=ref.ttl_hours if ref is not None else 0))
+                ttl_hours=(ref.ttl_hours if ref is not None else 0) or 0))
         except Exception:  # fail open: parser trouble never breaks output
             logger.exception("sutra: parser %r failed; falling through",
                              parser.name)
@@ -1519,7 +1212,7 @@ def _compress_impl(text: str, *, max_bytes: int | None = None, head_bytes: int |
                 args = (
                     text, max_bytes, head_bytes, tail_bytes,
                     ref.id if ref else None, ref.field if ref else None,
-                    ref.ttl_hours if ref else 0,
+                    (ref.ttl_hours if ref else 0) or 0,
                 )
                 if name == "compress_plain":
                     plan = planner(*args, widen_failures=widen_failures)

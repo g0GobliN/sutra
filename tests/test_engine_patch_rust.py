@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import importlib
+import json
 import random
 from pathlib import Path
 
@@ -82,12 +83,17 @@ def _random_payloads(count: int) -> list[str]:
 
 
 CASES = HANDCRAFTED + _string_constants() + _random_payloads(500)
+GOLDEN = {
+    text: bool(expected)
+    for text, expected in json.loads(
+        (ROOT / "tests" / "fixtures" / "golden_patch.json").read_text(encoding="utf-8")
+    )["cases"]
+}
 
 
 @pytest.mark.parametrize("text", CASES)
-def test_patch_detection_matches_python(text: str) -> None:
-    expected = engine._looks_like_patch_python(text)
-    assert engine._RUST_PATCH.looks_like_patch(text) is expected
+def test_patch_detection_matches_golden(text: str) -> None:
+    assert engine._RUST_PATCH.looks_like_patch(text) is GOLDEN[text]
 
 
 def test_engine_uses_the_extension() -> None:

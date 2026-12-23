@@ -86,11 +86,11 @@ jobs:
         with:
           node-version: "20"
       - run: pip install pytest tiktoken
-      - run: pip install -e ".[telemetry]"
       - name: Install the Rust toolchain
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
+      - run: pip install -e ".[telemetry]"
       - name: Test shared Rust core and recovery store
         run: cargo test --locked --workspace --all-features --manifest-path rust/Cargo.toml
       - name: Build the Rust extensions
@@ -122,6 +122,11 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: pip install pytest build tiktoken
+      - name: Install the Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
       - run: pip install -e ".[telemetry]"
       - name: Product suite
         run: python -m pytest tests -q
@@ -192,6 +197,10 @@ jobs:
         with:
           node-version: "20"
       - run: pip install pytest tiktoken
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
       - run: pip install -e ".[telemetry]"
       - run: python -m pytest tests -q
 
@@ -209,9 +218,13 @@ jobs:
           python-version: "3.13"
           cache: pip
           cache-dependency-path: pyproject.toml
-      - run: pip install build twine
-      - name: Build sdist and wheel
-        run: python -m build
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - run: pip install build twine setuptools-rust
+      - name: Build sdist and platform wheel
+        run: bash scripts/build_native_wheels.sh dist python
       - name: Validate metadata
         run: python -m twine check --strict dist/*
       - name: Validate artifact contents

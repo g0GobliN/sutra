@@ -60,8 +60,8 @@ PROOF_T20 = ROOT / "proof" / "T20"
 # Eligibility line: payloads larger than this are compressed; smaller ones are
 # kept as-is (no compression work). From config.DEFAULT_MAX_BYTES.
 MAX_BYTES = 24_576
-HEAD_BYTES = 12_288
-TAIL_BYTES = 6_144
+HEAD_BYTES = 6_144
+TAIL_BYTES = 3_072
 TTL_HOURS = 168
 
 NODE_INDEX = ROOT / "rust" / "sutra-node" / "index.js"
@@ -592,7 +592,21 @@ def check_native_parity(rows):
     return True, None
 
 
+def _apply_resolved_limits() -> None:
+    """Use the config's mode-specific head/tail defaults, not stale constants."""
+    global MAX_BYTES, HEAD_BYTES, TAIL_BYTES
+    try:
+        from sutra import config as _config
+        resolved = _config.resolve()
+        MAX_BYTES = int(resolved.max_bytes)
+        HEAD_BYTES = int(resolved.head_bytes)
+        TAIL_BYTES = int(resolved.tail_bytes)
+    except Exception:
+        pass
+
+
 def main(argv=None):
+    _apply_resolved_limits()
     ap = argparse.ArgumentParser(
         description="Benchmark native vs Python vs subprocess process-result "
                     "latency on fixtures over the eligibility line.")

@@ -224,6 +224,16 @@ function compatibleNativeCore(core) {
   }
 }
 
+function nativeTriple() {
+  const table = {
+    linux: { x64: "x86_64-unknown-linux-gnu", arm64: "aarch64-unknown-linux-gnu" },
+    darwin: { x64: "x86_64-apple-darwin", arm64: "aarch64-apple-darwin" },
+    win32: { x64: "x86_64-pc-windows-msvc" },
+  }
+  const arch = table[process.platform]
+  return arch ? arch[process.arch] : undefined
+}
+
 function loadNativeCore() {
   if (nativeCore !== undefined) return nativeCore
   nativeCore = null
@@ -236,6 +246,13 @@ function loadNativeCore() {
       join(PLUGIN_DIR, "rust", "sutra-node", "sutra_node.node"),
       join(PLUGIN_DIR, "..", "rust", "sutra-node", "sutra_node.node"),
     ]
+    const triple = nativeTriple()
+    if (triple) {
+      candidates.push(
+        join(PLUGIN_DIR, "prebuilds", triple, "sutra_node.node"),
+        join(PLUGIN_DIR, "node_modules", "@sutra", "core", "prebuilds", triple, "sutra_node.node"),
+      )
+    }
     const projectRoot = process.env.SUTRA_PROJECT_ROOT
     if (typeof projectRoot === "string" && projectRoot) {
       candidates.push(join(projectRoot, "rust", "sutra-node", "sutra_node.node"))

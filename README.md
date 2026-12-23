@@ -406,7 +406,7 @@ sutra mode off --clear     # clear the saved mode selection
 | [Optimization model](docs/optimization-model.md) | Scoring formulas and implementation map |
 | [Terminal dashboard](docs/tui.md) | `sutra-tui` panels, keys, theme, data sources and limits |
 | [CLI theme](docs/ui.md) | Shared CLI/TUI palette, themed commands, and plain/JSON fallbacks |
-| [Rust engine](docs/rust-engine.md) | What runs natively, how to build it, how to turn it off, and what it measured |
+| [Rust engine](docs/rust-engine.md) | What runs natively, how it is built, what Python still owns, and what it measured |
 | [Context intelligence](docs/context-intelligence.md) | Explicit budgeted context selection |
 | [Troubleshooting](docs/troubleshooting.md) | Integration and recovery problems |
 | [Security](SECURITY.md) | Threat model and responsible disclosure |

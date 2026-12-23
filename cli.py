@@ -2174,10 +2174,11 @@ def _cost(argv: list[str]) -> int:
 
 
 def _core_bindings() -> list[dict]:
-    """Report which Rust extension modules this interpreter actually loaded.
+    """Report that the required Rust extension modules loaded.
 
-    The crates are optional and built per checkout, so the honest answer is
-    what the loader found at import time, not what the source tree contains.
+    The four native distributions are required dependencies, so the honest
+    answer is what the loader resolved at import time, not what the source
+    tree contains.
     """
     from . import engine as _engine
     from . import language as _language
@@ -2194,19 +2195,19 @@ def _core_bindings() -> list[dict]:
             "name": "wording",
             "crate": "rust/language-rs",
             "native": getattr(_language, "_RUST_LANGUAGE", None) is not None,
-            "covers": "language.compress_text and compress_tool_description",
+            "covers": "language.compress_text, compress_tool_description, compress_line and phrases",
         },
         {
             "name": "patch",
             "crate": "rust/engine-rs",
             "native": getattr(_engine, "_RUST_PATCH", None) is not None,
-            "covers": "engine._looks_like_patch",
+            "covers": "engine._looks_like_patch, _looks_like_test_or_log, format_strategy, preserved, canonical JSON and run collapse",
         },
         {
             "name": "elision",
             "crate": "rust/core-rs",
             "native": getattr(_engine, "_RUST_ELIDE", None) is not None,
-            "covers": "engine._elide_middle",
+            "covers": "engine._elide_middle, shape, cut_line, salient_middle and collapse_repeats",
         },
     ]
 
@@ -2221,12 +2222,7 @@ def _explain_architecture() -> dict:
         "python": {"module": __package__ or __name__,
                    "executable": _redact_path(sys.executable)},
         "engines": _core_bindings(),
-        "switches": {
-            name: os.environ.get(name, "")
-            for name in ("SUTRA_RUST_FIND", "SUTRA_RUST_LANGUAGE",
-                         "SUTRA_RUST_PATCH", "SUTRA_RUST_ELIDE",
-                         "SUTRA_NODE_NATIVE")
-        },
+        "native_required": True,
     }
 
 
@@ -2618,10 +2614,9 @@ def _explain(argv: list[str]) -> int:
     if args.topic == "architecture":
         print(f"sutra {payload['version']} at {payload['python']['module']}")
         for row in payload["engines"]:
-            state = "native" if row["native"] else "Python fallback"
+            state = "native" if row["native"] else "missing"
             print(f"  {row['name']:9s} {row['crate']:18s} {state}: {row['covers']}")
-        for name, value in sorted(payload["switches"].items()):
-            print(f"  {name}: {value or 'default'}")
+        print(f"  native runtime required: {payload.get('native_required', True)}")
         return 0
     if args.topic == "pipeline":
         print(f"mode: {payload['mode']} (source: {payload['mode_source']})")

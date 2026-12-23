@@ -9,7 +9,7 @@ need the detail behind a claim.
 | Document | Answers |
 |---|---|
 | [README](../README.md) | What SUTRA is, how to install it, and what it supports |
-| [faq.md](faq.md) | Short answers on cost, privacy, recovery, supported agents, modes, measured savings, platform requirements and native extras |
+| [faq.md](faq.md) | Short answers on cost, privacy, recovery, supported agents, modes, measured savings, platform requirements and native runtime |
 | [integrations.md](integrations.md) | The authoritative per-client matrix: mechanism, automatic or explicit, request-wide hybrid seams, install, verification, limits |
 | [automatic-install.md](automatic-install.md) | What `sutra install` changes for each client, with backups and rollback |
 | [universal-integration.md](universal-integration.md) | Host-API evidence: which hook each agent documents, including Codex's PostToolUse feedback contract |
@@ -17,7 +17,7 @@ need the detail behind a claim.
 | [diagnostics.md](diagnostics.md) | `sutra explain`: which Rust extensions loaded, the stage order, and where the store and logs live, with home paths redacted |
 | [tui.md](tui.md) | `sutra-tui`: the terminal dashboard over configuration, hosts, savings, store, modes and Doctor |
 | [ui.md](ui.md) | The shared CLI/TUI theme: palette, themed commands, `NO_COLOR`, JSON and non-TTY fallbacks |
-| [rust-engine.md](rust-engine.md) | The native extension: crates, build, fallbacks, native-latency measurements, Node binding and limits |
+| [rust-engine.md](rust-engine.md) | The required native extensions: crates, build, Python-owned scope, native-latency measurements, Node binding and limits |
 | [host-validation.md](host-validation.md) | The host contract, what the suite covers, and how to prove a live installation with `sutra restore` |
 | [modes.md](modes.md) | `off`/`balanced`/`aggressive`/`beast`: engine plans, request-wide hybrid layers, how the winner is chosen, migration and limits |
 | [custom-parsers.md](custom-parsers.md) | The parser contract and runtime registration with `register_parser()` |

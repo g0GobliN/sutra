@@ -651,8 +651,9 @@ fn detect(text: &str) -> Option<&'static str> {
     None
 }
 
-/// Fail-open wrapper: `None` means the scan panicked, so the caller must fall
-/// back to Python rather than read an empty match as "no parser detected".
+/// Fail-open wrapper: `None` means the scan panicked, so callers must not read
+/// an empty match as "no parser detected". Python's registry treats the
+/// failure as no legacy match; structured Python-owned parsers still run.
 pub fn try_find(text: &str) -> Option<Vec<(String, String)>> {
     catch_unwind(AssertUnwindSafe(|| detect(text)))
         .ok()

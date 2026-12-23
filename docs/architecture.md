@@ -284,7 +284,7 @@ one immutable baseline rather than treating each surface independently.
 - **Verification**: Isolated OpenClaw 2026.12.4 scripted-provider run with real `exec` tool: 43,718 B → 3,250 B balanced, 1,202 B aggressive/beast; host `sutra_restore` and byte-identical MCP restore; earlier OpenClaw 0.1.0 run 48,436 B → 18,649 B
 
 #### DeepSeek Harness:
-- **Mechanism**: Host bundle on `tools/pre-execute` (`python -m sutra pre-execute`) and `tools/post-execute` (`python -m sutra process-result`, or the optional native binding), plus an `mcpManager` registration for `sutra_restore`
+- **Mechanism**: Host bundle on `tools/pre-execute` (`python -m sutra pre-execute`) and `tools/post-execute` (`python -m sutra process-result`, or the compiled Node binding when enabled), plus an `mcpManager` registration for `sutra_restore`
 - **Configuration**: `sutra install --client dsh` (copies the bundle, attaches it to the profile and composes it inside the profile's agent preset)
 - **Verification**: live harness tool-stage sessions and doctor stats (`stage=saved`)
 

@@ -118,7 +118,6 @@ def terse_line(line: str, *, level: str = "balanced") -> str:
 
 
 def compact_text(text: str, *, level: str = "balanced") -> str:
-    """Deterministically shorten prose while preserving protected spans."""
     if not isinstance(text, str) or not text.strip():
         return text
     try:
@@ -163,7 +162,6 @@ def compact_instructions(text: str, *, level: str = "balanced") -> str:
 
 
 def compact_tool_description(text: str, *, level: str = "balanced") -> str:
-    """Compact one tool description; schemas/names are handled by the caller."""
     if not isinstance(text, str) or not text.strip():
         return text
     try:
@@ -188,8 +186,7 @@ def compact_tool_description(text: str, *, level: str = "balanced") -> str:
                 lines.append(line)
                 protected.append(True)
                 continue
-            out = (language.compress_tool_description(line)
-                   if hasattr(language, "compress_tool_description") else line)
+            out = language.compress_tool_description(line)
             if not isinstance(out, str) or not out:
                 out = line
             if _line_is_protected(out):

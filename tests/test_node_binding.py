@@ -656,9 +656,8 @@ FORMAT_CASES = [
 
 
 @pytest.mark.parametrize("text", FORMAT_CASES)
-def test_format_passes_agrees_with_the_python_strategies(text: str, monkeypatch) -> None:
+def test_format_passes_agrees_with_the_python_strategies(text: str) -> None:
     """The host's formatting copy must produce exactly what the desk produces."""
-    monkeypatch.setattr(engine, "_RUST_PATCH", None)
     assert _node_format(text) == _python_format(text)
 
 
@@ -760,7 +759,6 @@ def test_native_traceback_preserves_rare_frame_and_recovers_original(tmp_path, m
     store = tmp_path / "node"
     native = _node_process(body, store, ttl=168)
     assert native is not None
-    monkeypatch.setattr(engine, "_RUST_ELIDE", None)
     cfg = dataclasses.replace(config.resolve(), mode="balanced", store_enabled=True,
                               store_dir=str(tmp_path / "python"), store_ttl_hours=168)
     expected = core.process_text(body, cfg=cfg, tool_name="bash", session_id="s1")
@@ -827,7 +825,7 @@ assert.ok(call(text + "new", size * 2, size * 2, 2) == null)
     # Text-mode pipes on Windows insert CRs. The planner declines CRLF
     # before storage, so pass the exact bytes whose quota we are testing.
     # A plain payload keeps the 21-argument balanced path native: test/log
-    # shapes decline to Python where the balanced adaptive cap applies.
+    # shapes apply the balanced adaptive cap natively.
     plain = "".join(
         f"worker line {index} sample output with enough text to compress\n"
         for index in range(1200)
@@ -860,8 +858,7 @@ def test_native_and_python_share_admission_and_quota_state(tmp_path):
     "./main.go:7:16: unused variable 名",
 ])
 @pytest.mark.parametrize("ttl", [0, 168])
-def test_compiler_summary_matches_python_and_recovers(tmp_path, monkeypatch, diagnostic, ttl):
-    monkeypatch.setattr(parsers, "_RUST_SCANNER", None)
+def test_compiler_summary_matches_python_and_recovers(tmp_path, diagnostic, ttl):
     text = ("building module\n" * 1900 + diagnostic + "\n"
             + "compiling\n" * 100 + diagnostic)
     cfg = dataclasses.replace(

@@ -32,8 +32,8 @@ when it cannot prove a rewrite safe. See
 
 ## 3. Does it call another model or need an API key?
 
-No. Compression runs locally in Python (with optional native Rust
-accelerators), makes no model call, uses no compression API and never reads or
+No. Compression runs locally through the Python orchestrator and its required
+native Rust hot-path extensions, makes no model call, uses no compression API and never reads or
 needs a provider API key. By default the compression path makes no network
 requests. The only network activity is what you explicitly invoke: optional
 telemetry when you set `SUTRA_TELEMETRY=1`, opt-in Impact collection and upload
@@ -225,18 +225,21 @@ wording passes still run. See
 
 ## 11. What is the status of the native Rust extensions?
 
-They are optional accelerators for hot-path helpers; the Python implementations
-remain the default, reference and fallback, and a missing or broken extension
-cannot take a host down. Native extensions are built from source
-(`./scripts/build_rust_extensions.sh`) and are verified in CI on Linux x86-64
-only; macOS and Windows runs exercise the Python fallback. The Node binding is
-built from source too and is not published to npm.
+They are required hot-path implementations bundled directly inside the one
+`sutra-agent` platform wheel; there are no separate `sutra-agent-native-*`
+distributions to install. The wheel is platform-specific (cp39 abi3) and its
+only unconditional runtime dependency is `cryptography>=46`. A missing or
+broken bundled extension fails clearly at import rather than silently running a
+second Python implementation. The Python layer still owns orchestration,
+structured parsers, JSON field budgeting, prose compaction orchestration and
+preservation diagnostics. A source sdist build requires a Rust toolchain
+(`cargo`) with a clear error when missing; prebuilt platform wheels need no
+Rust. The Node binding is built from source too and is not published to npm.
 
-The `[native]` extras declared in `pyproject.toml` (`sutra-agent-native-*`) are
-not published to PyPI yet, so `pip install "sutra-agent[native]"` does not
-resolve today. The pure `sutra-agent` wheel installs and runs the Python path.
-Diagnostic switches `SUTRA_RUST_FIND`, `SUTRA_RUST_LANGUAGE`, `SUTRA_RUST_PATCH`
-and `SUTRA_RUST_ELIDE` can disable individual extensions. See
+There is no `[native]` extra and the old `SUTRA_RUST_*` diagnostic switches are
+gone. Linux x86_64/aarch64, macOS x86_64/aarch64 and Windows x64 platform
+wheels are defined by the manual cross-platform wheelhouse draft; local Linux
+x86_64 proof installs one wheel from the wheelhouse. See
 [rust engine](rust-engine.md).
 
 ## 12. How do I upgrade SUTRA?
