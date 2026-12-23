@@ -152,7 +152,7 @@ Reuse valid context; read the narrowest source or needed omitted range; don't re
 Always preserve correctness: required tests/checks, honest failures, trust-boundary validation, no suppressed data-loss errors, accessibility, required evidence. Saving tokens never excuses skipping safety."""
 
 POLICY_VARIANTS = ("standard", "lean", "tiny", "compact")
-# The combined-mode trial selected lean for balanced and tiny for aggressive.
+# The combined-mode trials selected lean for balanced and tiny for aggressive/beast.
 COMPACT_BALANCED_TEXT = LEAN_BALANCED_TEXT
 COMPACT_AGGRESSIVE_TEXT = TINY_AGGRESSIVE_TEXT
 _VARIANT_TEXT = {
@@ -193,8 +193,8 @@ def variant(cfg: config.Config | None = None) -> str:
 
     Variants only affect the text when the uniform carrier is selected, so the
     default Hermes section stays byte-identical unless the experiment is on.
-    ``compact`` maps balanced to lean and aggressive to tiny, the pair that
-    passed the combined mode+policy trial.
+    ``compact`` maps balanced to lean and aggressive/beast to tiny, the pairs
+    that passed the combined mode+policy trials.
     """
     cfg = cfg or config.resolve()
     value = str(getattr(cfg, "policy_variant", "") or "").strip().lower()
@@ -210,13 +210,6 @@ def section(cfg: config.Config | None = None) -> str:
     text = _TEXT.get(current, "")
     if uniform_enabled(cfg):
         chosen = variant(cfg)
-        # Compact is not shipped for beast by default until an independent beast
-        # trial is robustly positive; explicit variant or SUTRA_POLICY overrides
-        # still opt in for experiments.
-        if (chosen == "compact"
-                and str(getattr(cfg, "mode", "") or "").strip().lower() == "beast"
-                and not bool(getattr(cfg, "policy_override", False))):
-            return ""
         selected = _VARIANT_TEXT.get(chosen)
         if selected:
             text = selected.get(current, text)

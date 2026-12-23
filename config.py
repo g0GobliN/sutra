@@ -231,16 +231,6 @@ def _policy_mode(mode: str = DEFAULT_MODE,
     return value
 
 
-def _policy_override() -> bool:
-    """True when a recognized SUTRA_POLICY override is set explicitly."""
-    raw = os.environ.get("SUTRA_POLICY")
-    if raw is None or not str(raw).strip():
-        return False
-    value = str(raw).strip().lower()
-    value = _POLICY_ALIASES.get(value, value)
-    return value in POLICY_MODES
-
-
 _SEARCH_ALIASES = {
     "0": "off", "false": "off", "no": "off", "disabled": "off", "none": "off",
     "1": "balanced", "true": "balanced", "on": "balanced",
@@ -461,7 +451,6 @@ class Config:
     policy_mode: str = ""
     policy_uniform: bool = False
     policy_variant: str = "standard"
-    policy_override: bool = False
     reuse: bool = False
     reuse_min_bytes: int = DEFAULT_REUSE_MIN_BYTES
     max_tokens: int | None = None
@@ -655,7 +644,6 @@ def resolve() -> Config:
                      if enabled else "off"),
         policy_uniform=policy_uniform,
         policy_variant=policy_variant,
-        policy_override=_policy_override(),
         reuse=_flag("SUTRA_REUSE", True),
         reuse_min_bytes=_int("SUTRA_REUSE_MIN_BYTES", DEFAULT_REUSE_MIN_BYTES,
                              minimum=1024),

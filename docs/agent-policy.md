@@ -16,7 +16,15 @@ not established, but the incremental policy gain on top of mode is. The uniform
 carrier is selected only with `SUTRA_POLICY_UNIFORM=1` (default-off); when
 selected it now defaults to the mode-adaptive `compact` variant (lean balanced,
 tiny aggressive). Recommendation: enable the uniform carrier everywhere with
-that default after owner approval; the flag stays off until then.**
+that default after owner approval; the flag stays off until then. A pre-registered held-out
+beast validation (10 new tasks x 8 repeats x 2 arms = 160 runs) confirmed
+`beast`+`tiny`: 80/80 checks passed in both arms, total list cost was 18.4%
+lower ($0.084883 vs $0.104003; mean -$0.000239, median -$0.000083,
+task-cluster 95% CI [-$0.000515, -$0.000059]), excluding the largest-saving
+task still saved $0.008349, and combined with dev pairs it was 20.9% cheaper
+(100/100 vs 99/100 checks, CI [-$0.000603, -$0.000078]). The compact default
+therefore includes beast; recommendation: enable the uniform carrier
+everywhere with that default after owner approval.**
 
 Tool-output compression acts after a command has run. The agent policy acts
 before the next one: it gives the model a short, bounded set of efficiency
@@ -107,20 +115,29 @@ expensive with lower/equal quality in this sample, while the combined policy
 arms were -10.2% (`balanced_lean`) and -9.6% (`aggressive_tiny`) at the point
 estimate with CIs including zero; the total mode-versus-raw saving is not
 proven here, but the incremental policy gain on top of mode is robust. The
-`compact` variant maps balanced→lean and aggressive→tiny and is the default
-when the uniform gate is selected; the gate stays default-off pending owner
-approval to enable balanced/aggressive everywhere. A separate pre-registered
-beast trial (80 runs, $0.1131) was **not robustly positive**: `beast_tiny`
-(`TINY_AGGRESSIVE_TEXT`, 869 chars/166 tokens because beast maps to the
-aggressive policy level) was -24.6% total list cost vs `beast_only` at the
-point estimate, median -$0.000072, but the task-cluster 95% CI
-[-$0.001094, +$0.000100] included zero; both arms passed 38/40 checks and all
-markers restored exactly. Beast is therefore **held out of the compact
-default**: with the uniform gate on and the default variant, a beast-mode
-request receives no policy section (explicit `SUTRA_POLICY_VARIANT=tiny|lean`
-or a `SUTRA_POLICY` override can still opt in for experiments). The compact
-guidance shares the efficiency intent explored by Caveman (terse output) and
-Ponytail (reuse before new work); no third-party code is included.
+`compact` variant maps balanced→lean and aggressive/beast→tiny and is the
+default when the uniform gate is selected; the gate stays default-off pending
+owner approval to enable the policy everywhere. An initial pre-registered
+beast trial (80 runs, $0.1131) missed the negative-CI bar: `beast_tiny`
+(`TINY_AGGRESSIVE_TEXT`, 869 chars/166 tokens) was -24.6% total list cost vs
+`beast_only` at the point estimate, median -$0.000072, but the task-cluster
+95% CI [-$0.001094, +$0.000100] included zero; both arms passed 38/40 checks
+with 0 restore failures. A follow-up pre-registered round compared
+balanced-guided and tailored beast texts on a 10-task dev subset (5 arms x 2
+repeats = 100 runs), selected `TINY_AGGRESSIVE_TEXT` by the registered
+fallback, and validated it on 10 new held-out tasks x 8 repeats x 2 arms (160
+runs, held-out stage $0.1889; round total $0.3705). Held-out: 80/80 checks
+passed in both arms, 0 errors and 0 restore failures (baseline 7/7 markers
+exact; arm 0 markers, 0/0 exact), total list cost $0.084883 vs $0.104003
+(-18.4%; mean -$0.000239, median -$0.000083, CI
+[-$0.000515, -$0.000059]), excluding the largest-saving task -$0.008349,
+typical total/median -$0.002617/-$0.000083 and large-context
+-$0.016503/-$0.000100. Combined dev+held-out (100 pairs): 100/100 vs 99/100
+checks, -20.9% total list cost, mean -$0.000305, median -$0.000077, CI
+[-$0.000603, -$0.000078], arm 2/2 and baseline 9/9 markers exact. Beast is
+therefore included in the `compact` default. The compact guidance shares the
+efficiency intent explored by Caveman (terse output) and Ponytail (reuse
+before new work); no third-party code is included.
 
 ## How it is injected
 
