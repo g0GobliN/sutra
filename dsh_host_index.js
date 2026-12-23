@@ -106,6 +106,33 @@ function seamEnabled(config) {
   return true
 }
 
+const POLICY_MARKER = 'SUTRA cost policy'
+
+function policyUniformEnabled() {
+  const raw = process.env.SUTRA_POLICY_UNIFORM
+  if (raw === undefined) return false
+  const value = String(raw).trim().toLowerCase()
+  return value !== '' && !OFF_VALUES.has(value)
+}
+
+function resolvePolicyText(config) {
+  try {
+    const reply = spawnSync(
+      config.python,
+      ['-m', 'sutra', 'policy', '--json'],
+      { env: seamEnvironment(config), encoding: 'utf8', timeout: config.timeoutMs },
+    )
+    if (!reply || reply.status !== 0) return ''
+    const parsed = JSON.parse(reply.stdout)
+    if (parsed && parsed.uniform === true && typeof parsed.inject === 'string') {
+      return parsed.inject
+    }
+  } catch {
+    // Fail open: a policy probe must never break host startup.
+  }
+  return ''
+}
+
 function expandHome(value) {
   if (typeof value !== 'string' || value === '') return ''
   if (value !== '~' && !value.startsWith('~/') && !value.startsWith('~\\')) return value
@@ -451,6 +478,31 @@ export function apply(ctx, rawConfig) {
   if (rawConfig?.native === undefined) config.native = envFlag('SUTRA_NODE_NATIVE', false)
 
   const readSettings = nativeSettings(config)
+
+  // Experimental uniform carrier: a stable system prompt section whose text
+  // the Python seam resolves from the same mode and policy switch as every
+  // other host. It is registered only when the carrier is explicitly selected.
+  if (policyUniformEnabled() && seamEnabled(config)) {
+    const systemPrompt = typeof ctx.get === 'function'
+      ? ctx.get('systemPrompt')
+      : ctx.systemPrompt
+    if (systemPrompt && typeof systemPrompt.section === 'function') {
+      let cachedPolicy
+      try {
+        systemPrompt.section({
+          name: 'sutra:cost-policy',
+          order: 995,
+          text: () => {
+            if (cachedPolicy === undefined) cachedPolicy = resolvePolicyText(config)
+            return cachedPolicy
+          },
+          interpolate: false,
+        })
+      } catch (error) {
+        ctx.logger?.warn?.(`sutra: policy section not registered: ${String(error)}`)
+      }
+    }
+  }
 
   ctx.on('tools/pre-execute', async (exec, next) => {
     // Ask the store first: a deny means the downstream chain never runs, so

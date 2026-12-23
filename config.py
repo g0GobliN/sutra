@@ -449,6 +449,8 @@ class Config:
     recovery_max_bytes: int
     recovery_max_matches: int
     policy_mode: str = ""
+    policy_uniform: bool = False
+    policy_variant: str = "standard"
     reuse: bool = False
     reuse_min_bytes: int = DEFAULT_REUSE_MIN_BYTES
     max_tokens: int | None = None
@@ -602,6 +604,11 @@ def resolve() -> Config:
     raw_key_file = os.environ.get("SUTRA_STORE_KEY_FILE")
     key_file_override = (os.path.abspath(os.path.expanduser(raw_key_file))
                          if raw_key_file and raw_key_file.strip() else "")
+    policy_uniform = (False if not enabled or mode == "off"
+                      else _flag("SUTRA_POLICY_UNIFORM", False))
+    policy_variant = (str(os.environ.get("SUTRA_POLICY_VARIANT") or "")
+                      .strip().lower()
+                      or ("compact" if policy_uniform else "standard"))
     return Config(
         enabled=enabled,
         max_bytes=_int("SUTRA_MAX_BYTES", DEFAULT_MAX_BYTES),
@@ -635,6 +642,8 @@ def resolve() -> Config:
         # mode that cannot act would make `sutra config` lie.
         policy_mode=(_policy_mode(mode, profile.policy_level)
                      if enabled else "off"),
+        policy_uniform=policy_uniform,
+        policy_variant=policy_variant,
         reuse=_flag("SUTRA_REUSE", True),
         reuse_min_bytes=_int("SUTRA_REUSE_MIN_BYTES", DEFAULT_REUSE_MIN_BYTES,
                              minimum=1024),

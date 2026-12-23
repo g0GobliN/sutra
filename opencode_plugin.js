@@ -100,6 +100,109 @@ function seamEnabled() {
   return true
 }
 
+// Experimental uniform carrier: off unless explicitly selected. The CLI
+// resolves the mode, SUTRA_POLICY override and off switch; the host only
+// transports the exact text it returns.
+const POLICY_MARKER = "SUTRA cost policy"
+
+function policyUniformEnabled() {
+  const raw = process.env.SUTRA_POLICY_UNIFORM
+  if (raw === undefined) return false
+  const value = String(raw).trim().toLowerCase()
+  return value !== "" && !OFF_VALUES.has(value)
+}
+
+let v2Setup = false
+const policyCache = new Map()
+
+function policyKey(sessionId) {
+  return JSON.stringify([
+    process.env.SUTRA_POLICY_UNIFORM || "",
+    process.env.SUTRA_POLICY || "",
+    process.env.SUTRA_MODE || "",
+    process.env.SUTRA_ENABLED || "",
+    process.env.SUTRA_MODE_FILE || "",
+    sessionId || "",
+  ])
+}
+
+function policyTextFor(sessionId) {
+  if (!policyUniformEnabled() || !seamEnabled()) return Promise.resolve("")
+  const key = policyKey(sessionId)
+  if (policyCache.has(key)) return policyCache.get(key)
+  const pending = run(["policy", "--json"], "").then(
+    (raw) => {
+      const parsed = parse(raw)
+      if (parsed && parsed.uniform === true && typeof parsed.inject === "string") {
+        return parsed.inject
+      }
+      return ""
+    },
+    () => "",
+  )
+  policyCache.set(key, pending)
+  return pending
+}
+
+function messageRoleOf(message) {
+  if (!message || typeof message !== "object") return ""
+  if (message.info && typeof message.info.role === "string") return message.info.role
+  return typeof message.role === "string" ? message.role : ""
+}
+
+function messagesHavePolicy(messages) {
+  for (const message of messages) {
+    const role = messageRoleOf(message)
+    if (role !== "system" && role !== "developer") continue
+    if (JSON.stringify(message).includes(POLICY_MARKER)) return true
+  }
+  return false
+}
+
+function injectPolicyIntoMessages(messages, text) {
+  if (!Array.isArray(messages) || !text) return
+  if (messagesHavePolicy(messages)) return
+  for (const message of messages) {
+    const role = messageRoleOf(message)
+    if (role !== "system" && role !== "developer") continue
+    if (message.info && typeof message.info === "object") {
+      if (Array.isArray(message.parts)) {
+        const part = message.parts.find(
+          (item) => item && typeof item.text === "string")
+        if (part) {
+          part.text = part.text.replace(/\s+$/, "") + "\n\n" + text
+          return
+        }
+        message.parts.unshift({ type: "text", text })
+        return
+      }
+    }
+    if (Array.isArray(message.content)) {
+      const block = message.content.find(
+        (item) => item && item.type === "text" && typeof item.text === "string")
+      if (block) {
+        block.text = block.text.replace(/\s+$/, "") + "\n\n" + text
+        return
+      }
+      message.content.unshift({ type: "text", text })
+      return
+    }
+    if (typeof message.content === "string") {
+      message.content = message.content.replace(/\s+$/, "") + "\n\n" + text
+      return
+    }
+  }
+  const sample = messages.find((item) => item && typeof item === "object")
+  if (sample && sample.info && typeof sample.info === "object") {
+    messages.unshift({
+      info: { role: "system" },
+      parts: [{ type: "text", text }],
+    })
+  } else {
+    messages.unshift({ role: "system", content: text })
+  }
+}
+
 // --- the compiled core, when it is installed -------------------------------
 //
 // Spawning Python costs ~500 ms per tool result on a prose payload; the napi
@@ -917,6 +1020,17 @@ async function v2ToolExecuteAfter(event) {
 function pluginHooks() {
   return {
     tool: restoreTool(),
+    "experimental.chat.system.transform": async (input, output) => {
+      if (v2Setup) return
+      if (!output || !Array.isArray(output.system)) return
+      if (output.system.some(
+        (item) => typeof item === "string" && item.includes(POLICY_MARKER))) return
+      const text = await policyTextFor(sessionOf(input))
+      if (!text) return
+      if (output.system.some(
+        (item) => typeof item === "string" && item.includes(POLICY_MARKER))) return
+      output.system.push(text)
+    },
     "experimental.chat.messages.transform": async (input, output) => {
       if (!output || !Array.isArray(output.messages)) return
       await shortenMessages(output.messages, sessionOf(input))
@@ -937,6 +1051,7 @@ const SutraPluginDefinition = {
     return pluginHooks()
   },
   async setup(ctx) {
+    v2Setup = true
     const hooks = pluginHooks()
     try {
       if (ctx && ctx.tool && typeof ctx.tool.transform === "function") {
@@ -968,7 +1083,10 @@ const SutraPluginDefinition = {
       if (ctx && ctx.session && typeof ctx.session.hook === "function") {
         await ctx.session.hook("context", async (event) => {
           if (!event || !Array.isArray(event.messages)) return
-          await shortenMessages(event.messages, sessionOf(event))
+          const sessionId = sessionOf(event)
+          await shortenMessages(event.messages, sessionId)
+          const text = await policyTextFor(sessionId)
+          if (text) injectPolicyIntoMessages(event.messages, text)
         })
       }
     } catch {
@@ -980,6 +1098,11 @@ const SutraPluginDefinition = {
 
 // Test-only access to internals. Kept on the default export object so the
 // legacy plugin loader does not mistake a named function export for a plugin.
-SutraPluginDefinition._probe = { decodeStdout }
+SutraPluginDefinition._probe = {
+  decodeStdout,
+  injectPolicyIntoMessages,
+  messagesHavePolicy,
+  policyTextFor,
+}
 
 export default SutraPluginDefinition

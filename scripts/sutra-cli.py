@@ -133,6 +133,18 @@ def cmd_config(_args: argparse.Namespace) -> int:
     return _emit(sutra.configuration().as_dict(), 0)
 
 
+def cmd_policy(_args: argparse.Namespace) -> int:
+    sutra = load_sutra()
+    cfg = sutra.configuration()
+    policy_mod = getattr(sutra, "policy", None)
+    if policy_mod is None:
+        return _fail("the policy module is unavailable", 1)
+    info = policy_mod.describe(cfg)
+    info["text"] = policy_mod.section(cfg)
+    info["inject"] = policy_mod.carrier_text(cfg)
+    return _emit(info, 0)
+
+
 class _JsonArgumentParser(argparse.ArgumentParser):
     """Usage errors keep the contract: JSON error on stdout, message on stderr."""
 
@@ -184,6 +196,9 @@ def main(argv: list[str] | None = None) -> int:
 
     config = sub.add_parser("config", help="print the resolved configuration as JSON")
     config.set_defaults(func=cmd_config)
+
+    policy = sub.add_parser("policy", help="print the resolved cost policy as JSON")
+    policy.set_defaults(func=cmd_policy)
 
     args = parser.parse_args(argv)
     try:

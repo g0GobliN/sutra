@@ -40,20 +40,23 @@ answer.
 
 Active modes include bounded terse-output and minimal-code guidance in the
 agent policy (`policy.py`, Hermes frozen session section; measured 406 tokens
-balanced / 498 aggressive per turn). The request-wide hybrid controller can
-also insert that policy at a request seam only when the caller supplies an
-expected-output benefit; `--inject-policy` allows evaluation, but without the
-expected benefit the added input cost makes the layer net-negative and it is
-rejected. The benefit is charged against the added input/cache cost. `off`
-never injects it, and a host without a frozen section is not charged by
-default.
+balanced / 498 aggressive per turn). Setting `SUTRA_POLICY_UNIFORM=1` selects
+the experimental uniform carrier so every supported host delivers the same
+bounded section through its own mechanism; it is off by default. The
+request-wide hybrid controller can also insert that policy at a request seam
+only when the caller supplies an expected-output benefit; `--inject-policy`
+allows evaluation, but without the expected benefit the added input cost makes
+the layer net-negative and it is rejected. The benefit is charged against the
+added input/cache cost. `off` never injects it, and a host without a frozen
+section or selected carrier is not charged by default.
 
 ## What this project does not do
 
 - It does not post-process a model's final answer to claim a token saving.
   Already-billed output tokens are not refundable.
-- It does not force behavioral policy into every request or claim an
-  unmeasured output saving; approval and measurement gates apply.
+- It does not force behavioral policy into every request by default or claim an
+  unmeasured output saving; the uniform carrier is opt-in and approval and
+  measurement gates apply.
 - It does not arrange or shape a provider's prompt prefix to exploit
   provider-side caching. The hybrid controller can charge a caller-supplied
   cache-invalidation penalty when a rewrite moves a cached prefix, but it does

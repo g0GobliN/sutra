@@ -1513,6 +1513,42 @@ def _optimize_request_report(request: dict, decision) -> dict:
     }
 
 
+def _policy_command(argv: list[str]) -> int:
+    """Show the resolved agent policy and its experimental carrier switch."""
+    from . import config as _config
+    from . import policy as policy_module
+
+    parser = argparse.ArgumentParser(
+        prog="sutra policy",
+        description="Show the resolved cost policy and whether the uniform "
+                    "host carrier is selected.")
+    parser.add_argument("--json", action="store_true", help="machine-readable output")
+    parser.add_argument("--text", action="store_true",
+                        help="print only the resolved policy text")
+    args = parser.parse_args(argv)
+    try:
+        cfg = _config.resolve()
+        info = policy_module.describe(cfg)
+        info["text"] = policy_module.section(cfg)
+        info["inject"] = policy_module.carrier_text(cfg)
+    except Exception as exc:  # noqa: BLE001 - report, never trace
+        message = f"sutra policy: cannot resolve the policy: {exc}"
+        if args.json:
+            print(json.dumps({"error": message}, indent=2, sort_keys=True))
+        else:
+            print_error(message)
+        return 1
+    if args.json:
+        print(json.dumps(info, indent=2, sort_keys=True))
+        return 0
+    if args.text:
+        print(info["text"])
+        return 0
+    print(f"policy: mode={info['mode']} section={info['section']} "
+          f"chars={info['chars']} uniform={'on' if info['uniform'] else 'off'}")
+    return 0
+
+
 def _optimize_request(argv: list[str]) -> int:
     """Optimize one full provider request passed as JSON on stdin.
 
@@ -1555,7 +1591,12 @@ def _optimize_request(argv: list[str]) -> int:
         return 1
     try:
         cfg = _config.resolve()
-        if not cfg.enabled or not cfg.prompt_enabled or cfg.mode == "off":
+        from . import hybrid as hybrid_module
+        from . import policy as policy_module
+
+        if (not cfg.enabled or cfg.mode == "off"
+                or (not cfg.prompt_enabled
+                    and not policy_module.uniform_enabled(cfg))):
             print(json.dumps(_optimize_request_report(
                 request,
                 types.SimpleNamespace(
@@ -1564,13 +1605,14 @@ def _optimize_request(argv: list[str]) -> int:
                     weighted_after=None, layers=[],
                     reason="the request stage is disabled"))))
             return 0
-        from . import hybrid as hybrid_module
 
         session_id = str(args.session or request.get("session_id") or "")
         retain = (_prompt.host_retainer(session_id=session_id)
                   if cfg.prompt_store_host else None)
+        injected = policy_module.inject_request(request, cfg)
+        effective = injected if injected is not None else request
         decision = hybrid_module.optimize_request(
-            request,
+            effective,
             cfg=cfg,
             retain=retain,
             cached_prefix_tokens=args.cached_prefix_tokens,
@@ -1578,9 +1620,16 @@ def _optimize_request(argv: list[str]) -> int:
             output_saving_fraction=args.output_saving_fraction,
             inject_policy=args.inject_policy,
         )
+        if injected is not None and not decision.changed:
+            decision = types.SimpleNamespace(
+                changed=True, request=injected, reason="appended policy guidance",
+                saved_bytes=0, saved_tokens=0, tokens_before=0, tokens_after=0,
+                weighted_before=None, weighted_after=None, output_benefit=0.0,
+                cache_penalty=0.0, tokenizer="", weights={}, baseline_sha256="",
+                restores=0, retries=0, layers=[])
         _metrics.record_request_rewrite(
             decision, mode=cfg.mode, session_id=session_id, config=cfg)
-        print(json.dumps(_optimize_request_report(request, decision)))
+        print(json.dumps(_optimize_request_report(effective, decision)))
         return 0
     except Exception as exc:  # a controller failure must never cost the request
         print(json.dumps(_optimize_request_report(
@@ -2689,6 +2738,7 @@ def _command_handler(command: str):
         "impact": _run_impact,
         "shorten-results": _shorten_results,
         "optimize-request": _optimize_request,
+        "policy": _policy_command,
         "process-result": _process_result,
         "pre-execute": _pre_execute,
         "proxy": _run_proxy,

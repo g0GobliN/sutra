@@ -102,6 +102,46 @@ function seamEnabled() {
   return true
 }
 
+const POLICY_MARKER = "SUTRA cost policy"
+
+function policyUniformEnabled() {
+  const raw = process.env.SUTRA_POLICY_UNIFORM
+  if (raw === undefined) return false
+  const value = String(raw).trim().toLowerCase()
+  return value !== "" && !OFF_VALUES.has(value)
+}
+
+const policyCache = new Map()
+
+function policyKey(sessionId) {
+  return JSON.stringify([
+    process.env.SUTRA_POLICY_UNIFORM || "",
+    process.env.SUTRA_POLICY || "",
+    process.env.SUTRA_MODE || "",
+    process.env.SUTRA_ENABLED || "",
+    process.env.SUTRA_MODE_FILE || "",
+    sessionId || "",
+  ])
+}
+
+function policyTextFor(sessionId) {
+  if (!policyUniformEnabled() || !seamEnabled()) return Promise.resolve("")
+  const key = policyKey(sessionId)
+  if (policyCache.has(key)) return policyCache.get(key)
+  const pending = run(["policy", "--json"], "").then(
+    (raw) => {
+      const parsed = parse(raw)
+      if (parsed && parsed.uniform === true && typeof parsed.inject === "string") {
+        return parsed.inject
+      }
+      return ""
+    },
+    () => "",
+  )
+  policyCache.set(key, pending)
+  return pending
+}
+
 // --- the compiled core, when it is installed -------------------------------
 //
 // Spawning Python costs ~214 ms per call on a 1,400-line tool result; the same
@@ -926,6 +966,23 @@ const entry = {
     // stop it. Only a deny from the seam blocks; the plugin itself decides
     // nothing from a tool's name, so a write, a command or a verification call
     // is never stopped unless the index proves an exact repeat of a read.
+    if (policyUniformEnabled()) {
+      api.on("before_prompt_build", async (event, hookCtx) => {
+        try {
+          if (!seamEnabled()) return
+          const existing = event && typeof event.systemPrompt === "string"
+            ? event.systemPrompt
+            : ""
+          if (existing.includes(POLICY_MARKER)) return
+          const text = await policyTextFor(sessionOf(hookCtx))
+          if (!text) return
+          return { appendSystemContext: text }
+        } catch {
+          // Fail open: policy delivery must never block prompt construction.
+        }
+      })
+    }
+
     api.on("before_tool_call", async (event, hookCtx) => {
       const callId = callIdOf(event, hookCtx)
       if (callId) rememberCallArguments(callId, argumentsOf(event))
@@ -1194,6 +1251,6 @@ Object.defineProperty(module.exports, "Sutra", {
 // for the same reason as `Sutra`: a host that walks the entry's keys must see only
 // the plugin contract.
 Object.defineProperty(module.exports, "_probe", {
-  value: { loadNativeCore, readSeamLimits, nativeCompress, compressOnce, decodeStdout },
+  value: { loadNativeCore, readSeamLimits, nativeCompress, compressOnce, decodeStdout, policyTextFor },
   enumerable: false,
 })
