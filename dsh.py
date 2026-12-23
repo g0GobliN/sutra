@@ -133,6 +133,8 @@ def _safe_relative(base: pathlib.Path, relative: str) -> pathlib.Path | None:
     """Join a package-relative path only when it stays inside ``base``."""
     if not isinstance(relative, str) or not relative.strip():
         return None
+    if "\x00" in relative:
+        return None
     posix = pathlib.PurePosixPath(relative.replace("\\", "/"))
     windows = pathlib.PureWindowsPath(relative)
     if (posix.is_absolute() or windows.is_absolute() or windows.drive
@@ -141,12 +143,22 @@ def _safe_relative(base: pathlib.Path, relative: str) -> pathlib.Path | None:
     return base / relative
 
 
+def _bundle_dir(directory: pathlib.Path, bundle: str) -> pathlib.Path | None:
+    """The installed bundle directory, only when ``bundle`` stays under node_modules."""
+    if not isinstance(bundle, str):
+        return None
+    posix = pathlib.PurePosixPath(bundle.replace("\\", "/"))
+    if (not posix.parts or posix.is_absolute()
+            or any(part in ("", ".", "..") for part in posix.parts)):
+        return None
+    return _safe_relative(directory / "node_modules", bundle)
+
+
 def _bundle_declares_presets(directory: pathlib.Path, bundle: str) -> bool:
     """True when an installed bundle's patch declares an agent preset."""
-    parts = pathlib.PurePosixPath(bundle).parts
-    if not parts or any(part in ("", ".", "..") or part == "/" for part in parts):
+    base = _bundle_dir(directory, bundle)
+    if base is None:
         return False
-    base = directory / "node_modules" / bundle
     patch = base / "cordis.patch.yml"
     try:
         package = json.loads((base / "package.json").read_text(encoding="utf-8"))

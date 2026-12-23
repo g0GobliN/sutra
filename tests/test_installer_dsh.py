@@ -557,6 +557,28 @@ def test_bundle_preset_detection_rejects_path_escape_and_accepts_registry(tmp_pa
     assert dsh.profile_presets("custom", home) == "declared"
 
 
+def test_bundle_metadata_rejects_windows_paths_and_null_bytes(tmp_path):
+    for bundle in ("..\\..\\evil", "C:evil", "\\evil", "/evil",
+                   "bad\x00name", "..", ".", ""):
+        assert dsh._bundle_dir(tmp_path, bundle) is None, bundle
+    assert dsh._safe_relative(tmp_path, "bad\x00name") is None
+    assert dsh._bundle_dir(tmp_path, "@scope/pkg") == (
+        tmp_path / "node_modules" / "@scope" / "pkg")
+
+    home = tmp_path / "dsh"
+    profile = home / "profiles" / "custom"
+    preset_bundle = profile / "node_modules" / "evil-bundle"
+    preset_bundle.mkdir(parents=True)
+    (profile / "cordis.patch.yml").write_text("[]\n", encoding="utf-8")
+    (profile / "package.json").write_text(json.dumps({
+        "dsh": {"profile": {"bundles": ["evil-bundle"]}}
+    }), encoding="utf-8")
+    (preset_bundle / "package.json").write_text(json.dumps({
+        "dsh": {"bundle": {"patch": "bad\u0000path.yml"}}
+    }), encoding="utf-8")
+    assert dsh.profile_presets("custom", home) == "none"
+
+
 def test_doctor_reports_unknown_for_a_profile_without_bundle_metadata(
         tmp_path, monkeypatch, capsys, fake_cli):
     home = tmp_path / "dsh"
