@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import importlib.util
 import pathlib
+import re
 
 import pytest
 
@@ -104,3 +105,18 @@ def test_a_version_mismatch_names_both_files(
     (tmp_path / "plugin.yaml").write_text('version: "1.2.2"\n', encoding="utf-8")
     assert script.main(["v1.2.3"]) == 1
     assert "plugin.yaml says 1.2.2" in capsys.readouterr().err
+
+
+def test_an_unreleased_heading_is_accepted_for_its_version() -> None:
+    changelog = CHANGELOG.replace("## 0.6.3 - 2026-11-14", "## 0.6.3 (unreleased)")
+    assert _module().changelog_heading(changelog, "0.6.3") is not None
+    assert _module().changelog_section(changelog, "0.6.3").startswith("### Fixed")
+
+
+def test_the_repository_version_declarations_and_changelog_agree() -> None:
+    script = _module()
+    init_text = (ROOT / "__init__.py").read_text(encoding="utf-8")
+    version = re.search(r'^__version__\s*=\s*["\']([^"\']+)', init_text, re.M).group(1)
+    assert script.main([f"v{version}"]) == 0
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert script.changelog_section(changelog, version).strip()
