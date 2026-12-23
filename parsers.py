@@ -373,6 +373,47 @@ class ParserRegistry:
         # Their candidate shapes are cheap to spot; for those the Python
         # registry is authoritative so the newer parser can be selected.
         if _might_be_new_parser_input(text):
+            stripped = text.lstrip("\ufeff \t\r\n")
+            # JSON/XML document shapes still delegate to the full Python
+            # registry (test-report parsers and structured tables). For a
+            # table-shaped plain-text payload, the compiled scanner settles
+            # the legacy parsers first; only the tabular parser can precede a
+            # legacy CLI parser, so it is the one Python detector consulted.
+            if stripped[:1] in ("{", "<"):
+                return self._find_python(text)
+            if self._rust_ok and _RUST_SCANNER is not None and self._is_builtin():
+                try:
+                    matches = _RUST_SCANNER.find(text)
+                except Exception:  # pragma: no cover - optional accelerator
+                    logger.debug("sutra: parsers_rs scan failed; using Python",
+                                 exc_info=True)
+                    matches = None
+                if matches is not None:
+                    found = self._parser_named(matches[0][0]) if matches else None
+                    if found is not None:
+                        order = [parser.name for parser in self._parsers]
+                        if ("tabular" not in order
+                                or order.index(found.name) < order.index("tabular")):
+                            return found
+                    tabular = self._parser_named("tabular")
+                    if tabular is not None:
+                        try:
+                            is_tabular = tabular.detect(text)
+                        except Exception:  # pragma: no cover - defensive
+                            logger.exception(
+                                "sutra: parser %r raised during detect",
+                                tabular.name)
+                            is_tabular = False
+                        if is_tabular:
+                            return tabular
+                    if found is not None:
+                        return found
+                    if not matches:
+                        return None
+                    # Unknown parser name from the extension: let Python decide
+                    # and disable the fast path if the registry agrees it is
+                    # not a built-in.
+                    return self._find_python(text)
             return self._find_python(text)
         if self._rust_ok and _RUST_SCANNER is not None and self._is_builtin():
             try:
@@ -1721,6 +1762,7 @@ def _parse_delimited_table(lines: list[str], *, allow_marker: bool,
     else:
         return None
     parsed: list[tuple[int, tuple[str, ...], str]] = []
+    header_cells: tuple[str, ...] = ()
     for index, (line, body) in enumerate(zip(lines, bodies)):
         if not allow_marker and _MARKER_PRESENT_LITERAL in body:
             return None
@@ -1731,10 +1773,11 @@ def _parse_delimited_table(lines: list[str], *, allow_marker: bool,
             return None
         if len(cells) > _MAX_TABLE_COLUMNS:
             return None
+        if index == 0:
+            header_cells = tuple(cell.strip() for cell in cells)
+            if not _valid_header(header_cells):
+                return None
         parsed.append((index, tuple(cells), line))
-    header_cells = tuple(cell.strip() for cell in parsed[0][1])
-    if not _valid_header(header_cells):
-        return None
     width = len(header_cells)
     rows: list[_TabularRow] = []
     for index, cells, line in parsed[1:]:

@@ -60,10 +60,24 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import logging
 import re
 import threading
 from dataclasses import dataclass, field
 from typing import Any
+
+logger = logging.getLogger(__name__)
+
+
+def _native_engine_helper(name: str):
+    """The optional compiled helper on engine-rs, or None to use Python."""
+    try:
+        from . import engine
+    except Exception:
+        return None
+    binding = getattr(engine, "_RUST_PATCH", None)
+    return getattr(binding, name, None) if binding is not None else None
+
 
 DEFAULT_KEEP_LAST = 6
 DEFAULT_MIN_MESSAGE_BYTES = 8_192
@@ -402,6 +416,20 @@ def _collapse_runs(text: str) -> str:
     ``sutra_restore`` returns them. A line too long for the preview is cut and
     marked rather than cut silently.
     """
+    native = _native_engine_helper("collapse_runs")
+    if native is not None:
+        try:
+            collapsed = native(text)
+        except Exception:
+            logger.debug("sutra: native run collapse failed; using Python",
+                         exc_info=True)
+        else:
+            if collapsed is not None:
+                return collapsed
+    return _collapse_runs_python(text)
+
+
+def _collapse_runs_python(text: str) -> str:
     lines = text.splitlines()
     out: list[str] = []
     index = 0
@@ -779,6 +807,7 @@ def _candidates(
     first_candidate: int,
     min_message_bytes: int,
     retain: Any = None,
+    fingerprints: dict[int, str] | None = None,
 ) -> tuple[list[tuple[float, int]], dict[int, float]]:
     """Rank the trimmable older tool results by context value, lowest first.
 
@@ -838,6 +867,7 @@ def _candidates(
             usefulness=1.0,
             mandatory=cited,
             source="request",
+            hash=(fingerprints or {}).get(index, ""),
         )
         for index, text, cited in prepared
     ]
@@ -857,11 +887,14 @@ def _duplicates(
     *,
     first_candidate: int,
     min_message_bytes: int,
+    fingerprints: dict[int, str] | None = None,
 ) -> dict[int, int]:
     """Map each repeated payload in the older window onto its first occurrence.
 
     ``first_candidate`` is the exclusive end of the window the policy may touch,
-    matching ``_candidates``.
+    matching ``_candidates``. When a result carries one text fragment its
+    digest is also the ``context.Item`` fingerprint, so ``fingerprints`` can
+    reuse it instead of hashing the same bytes again during candidate ranking.
     """
     first: dict[bytes, int] = {}
     duplicates: dict[int, int] = {}
@@ -880,6 +913,8 @@ def _duplicates(
         digest = hashlib.sha256(
             "\x00".join(texts).encode("utf-8", "surrogatepass")
         ).digest()
+        if fingerprints is not None and len(texts) == 1:
+            fingerprints[index] = digest.hex()
         if digest in first:
             duplicates[index] = first[digest]
         else:
@@ -1019,11 +1054,13 @@ def prepare(
     else:
         first_candidate = max(0, len(items) - max(0, keep_last))
 
+    fingerprints: dict[int, str] = {}
     duplicates = _duplicates(
         shape,
         items,
         first_candidate=first_candidate,
         min_message_bytes=min_message_bytes,
+        fingerprints=fingerprints,
     )
 
     order, scores = _candidates(
@@ -1032,6 +1069,7 @@ def prepare(
         first_candidate=first_candidate,
         min_message_bytes=min_message_bytes,
         retain=retain,
+        fingerprints=fingerprints,
     )
 
     updated = copy.deepcopy(items)

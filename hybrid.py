@@ -122,9 +122,37 @@ def weighted_cost(*, input_tokens: int, output_tokens: int = 0,
             + retries * w.retry)
 
 
+def _native_engine_helper(name: str):
+    """The optional compiled helper on engine-rs, or None to use Python."""
+    try:
+        from . import engine
+    except Exception:
+        return None
+    binding = getattr(engine, "_RUST_PATCH", None)
+    return getattr(binding, name, None) if binding is not None else None
+
+
 def request_tokens(request: object, *, tokenizer: str = "byte-estimate") -> int:
     """Deterministic token estimate for one serialized request."""
     try:
+        name = tokenizer or config.DEFAULT_TOKENIZER
+        if name not in config.TOKENIZERS:
+            name = config.DEFAULT_TOKENIZER
+        if name == "tiktoken":
+            try:
+                import tiktoken  # noqa: F401  (exact count path below)
+            except ImportError:
+                name = "byte-estimate"
+        if name == "byte-estimate":
+            native = _native_engine_helper("canonical_json_len")
+            if native is not None:
+                try:
+                    size = native(request)
+                except Exception:
+                    size = None
+                if size is not None:
+                    step = config.BYTES_PER_TOKEN_ESTIMATE
+                    return (int(size) + step - 1) // step
         encoded = json.dumps(request, ensure_ascii=False, sort_keys=True,
                              separators=(",", ":"))
         return int(config.estimated_tokens(encoded, tokenizer))
@@ -133,6 +161,16 @@ def request_tokens(request: object, *, tokenizer: str = "byte-estimate") -> int:
 
 
 def _serialized_bytes(request: object) -> int:
+    native = _native_engine_helper("canonical_json_len")
+    if native is not None:
+        try:
+            size = native(request)
+        except Exception:
+            logger.debug("sutra: native canonical JSON size failed; using Python",
+                         exc_info=True)
+        else:
+            if size is not None:
+                return int(size)
     try:
         return len(json.dumps(request, ensure_ascii=False, sort_keys=True,
                               separators=(",", ":")).encode("utf-8"))
@@ -183,6 +221,16 @@ def _request_text_bytes(request: dict) -> int:
 
 
 def _request_digest(request: object) -> str:
+    native = _native_engine_helper("canonical_json_sha256")
+    if native is not None:
+        try:
+            digest = native(request)
+        except Exception:
+            logger.debug("sutra: native canonical JSON digest failed; using Python",
+                         exc_info=True)
+        else:
+            if digest is not None:
+                return str(digest)
     try:
         encoded = json.dumps(request, ensure_ascii=False, sort_keys=True,
                              separators=(",", ":")).encode("utf-8")
@@ -325,6 +373,16 @@ def _strip_schema_annotations(value: object) -> tuple[object, int]:
 
 
 def _schema_json_bytes(value: object) -> int:
+    native = _native_engine_helper("canonical_json_len")
+    if native is not None:
+        try:
+            size = native(value)
+        except Exception:
+            logger.debug("sutra: native schema JSON size failed; using Python",
+                         exc_info=True)
+        else:
+            if size is not None:
+                return int(size)
     try:
         return len(json.dumps(value, ensure_ascii=False, sort_keys=True,
                               separators=(",", ":")).encode("utf-8"))

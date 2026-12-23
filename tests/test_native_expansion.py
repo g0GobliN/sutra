@@ -8,6 +8,7 @@ host path (including the balanced adaptive cap) against the Python seam.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import random
 import shutil
@@ -24,8 +25,10 @@ load_plugin()
 config = plugin_module("config")
 core = plugin_module("core")
 engine = plugin_module("engine")
+hybrid = plugin_module("hybrid")
 language = plugin_module("language")
 parsers = plugin_module("parsers")
+prompt = plugin_module("prompt")
 prose = plugin_module("prose")
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -261,3 +264,112 @@ def test_openclaw_plugin_loads_a_prebuilt_binding(tmp_path: Path) -> None:
     out = subprocess.run(["node", "-e", script, str(plugin)],
                          capture_output=True, text=True, check=True)
     assert int(out.stdout.strip()) >= 21
+
+
+def test_native_canonical_json_matches_python_reference() -> None:
+    binding = engine._RUST_PATCH
+    size_fn = getattr(binding, "canonical_json_len", None) if binding is not None else None
+    digest_fn = (getattr(binding, "canonical_json_sha256", None)
+                 if binding is not None else None)
+    if size_fn is None or digest_fn is None:
+        pytest.skip("rust/engine-rs canonical JSON helpers not built")
+    samples = [
+        None, True, False, 0, -1, 42, 2 ** 80, -10 ** 40,
+        0.2, 1.0, -0.0, 1e-7, 1e-6, 1e20, 123456789.123456,
+        float("nan"), float("inf"), float("-inf"),
+        "", "plain", "a\"b\\c\n\t\r\b\f\x00\x01\x1f\x7f",
+        "café", "雪", "\u2028\u2029", "/", "x" * 300,
+        [], [1, 2, 3], (1, 2), {}, {"b": 1, "a": 2},
+        {"é": "café", "a": {"y": "雪", "x": 1e-5}},
+        {"messages": [{"role": "user", "content": "hello" * 50}],
+         "z": [True, None, 3]},
+    ]
+    rng = random.Random(1729)
+    for _ in range(200):
+        value = {
+            rng.choice(["a", "b", "é", "雪"]): rng.choice([
+                rng.randint(-10 ** 9, 10 ** 9),
+                rng.choice(["text", "q\"uote", "line\nbreak", "雪"]),
+                [1, 2, {"x": None}],
+                0.5,
+                True,
+                None,
+            ])
+        }
+        samples.append(value)
+    for value in samples:
+        encoded = json.dumps(
+            value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+        expected_len = len(encoded)
+        expected_digest = hashlib.sha256(encoded).hexdigest()
+        assert size_fn(value) == expected_len
+        assert digest_fn(value) == expected_digest
+        assert hybrid._serialized_bytes(value) == expected_len
+        assert hybrid._schema_json_bytes(value) == expected_len
+        assert hybrid._request_digest(value) == expected_digest
+        assert hybrid.request_tokens(value) == (
+            expected_len + config.BYTES_PER_TOKEN_ESTIMATE - 1
+        ) // config.BYTES_PER_TOKEN_ESTIMATE
+    # Non-string dict keys and lone surrogates decline to the Python reference.
+    assert size_fn({1: "a"}) is None
+    assert digest_fn({1: "a"}) is None
+    assert hybrid._serialized_bytes({1: "a"}) == len(
+        json.dumps({1: "a"}, ensure_ascii=False, sort_keys=True,
+                   separators=(",", ":")).encode("utf-8"))
+    assert hybrid._request_digest({"a": "\ud800"}) == ""
+
+
+def test_native_collapse_runs_matches_python_reference() -> None:
+    binding = engine._RUST_PATCH
+    native = getattr(binding, "collapse_runs", None) if binding is not None else None
+    if native is None:
+        pytest.skip("rust/engine-rs collapse_runs helper not built")
+    samples = [
+        "", "a", "a\n", "a\n\n", "one\ntwo\nthree",
+        "\n".join("line 0" for _ in range(10)),
+        "\n".join(f"file {i}.py:{i * 3}: error value={i}" for i in range(25)),
+        "head\n" + "\n".join(
+            f'  File "/a/b{i}.py", line {i * 7}, in f' for i in range(20)) + "\ntail",
+        "a" * 450 + "\n" + "a" * 450 + "\n" + "b" * 10,
+        "   \n\t\n x \n", "line one\r\nline two\r\n" * 10,
+        "café line\n" * 10, "\x0bfoo\n" * 10,
+        "x\n" * 7 + "y" * 500 + "\n" + "x\n" * 2,
+        "\n".join(f"value {i}" if i % 3 else "" for i in range(60)),
+    ]
+    for text in samples:
+        expected = prompt._collapse_runs_python(text)
+        actual = native(text)
+        if actual is not None:
+            assert actual == expected, repr(text[:120])
+        assert prompt._collapse_runs(text) == expected
+
+
+def test_table_payload_fast_path_matches_python_registry() -> None:
+    mixed = "".join(f"{i:04d} | ordinary log row for the benchmark\n"
+                    for i in range(700))
+    markdown = "| id | name | status |\n| ---: | :--- | :---: |\n" + "".join(
+        f"| {i} | user{i} | ok |\n" for i in range(20))
+    pipe = " id | name\n----+------\n" + "".join(
+        f" {i:2d} | user{i}\n" for i in range(20))
+    psql = ("$ psql -c \"SELECT id, name\"\n\n"
+            " id | name\n------+------\n"
+            + "".join(f" {i:2d} | user{i}\n" for i in range(20)))
+    csv_text = "id,name,status\n" + "".join(
+        f"{i},user{i},ok\n" for i in range(20))
+    tsv_text = "id\tname\n" + "".join(f"{i}\tuser{i}\n" for i in range(20))
+    json_log_field = "\n".join(
+        f"log line {i}: request processed, trace id {i * 977}, payload ok"
+        for i in range(300))
+    ansible = "host-1 | SUCCESS => {\"changed\": false}\n" * 20
+    tiny = "a,b\n1,2\n"
+    for payload in (mixed, markdown, pipe, psql, csv_text, tsv_text,
+                    json_log_field, ansible, tiny):
+        found = parsers.PARSER_REGISTRY.find(payload)
+        reference = parsers.PARSER_REGISTRY._find_python(payload)
+        assert (found.name if found else None) == (
+            reference.name if reference else None), repr(payload[:160])
+    assert parsers.PARSER_REGISTRY.find(mixed) is None
+    assert parsers.PARSER_REGISTRY.find(markdown).name == "tabular"
+    assert parsers.PARSER_REGISTRY.find(pipe).name == "tabular"
+    assert parsers.PARSER_REGISTRY.find(json_log_field) is None
