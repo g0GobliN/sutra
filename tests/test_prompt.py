@@ -396,6 +396,18 @@ def test_a_long_field_pointer_marker_is_recognised():
     assert entry_id in decision.request["messages"][3]["content"]
 
 
+def test_a_multibyte_field_pointer_marker_within_the_byte_cap_is_recognised():
+    engine = plugin_module("engine")
+    entry_id = "su_4fa8e6a180853ce2d1a5e5c814fa6496"
+    pointer = "/" + "é" * 127
+    marker = engine._marker_line(
+        1_000, "large output", engine.Ref(entry_id, 168, field=pointer),
+        total=100_000, start=10, end=90_000)
+    assert len(marker.encode("utf-8")) <= prompt.MAX_MARKER_BYTES
+    assert prompt._markers(marker) == [marker]
+    assert prompt._recovery_ids(marker) == {entry_id}
+
+
 def test_a_payload_the_engine_never_touched_is_left_byte_identical():
     payload = "src/sutra/engine.py:1: line of a long read\n" * 2_000
     decision = prepare(conversation(payload))

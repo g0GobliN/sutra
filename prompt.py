@@ -81,7 +81,8 @@ MAX_RETAINED = 256
 NOTICE_PREFIX = "[sutra: request copy ·"
 
 # A marker is the bracketed line the engine appends when it retains an original.
-# A valid marker with a maximum-length field pointer can run past 700 bytes.
+# The character bound prefilters for _markers, which enforces MAX_MARKER_BYTES
+# in UTF-8; a valid marker with a max-length field pointer runs past 700 bytes.
 _MARKER = re.compile(rf"\[sutra:[^\]\n]{{0,{MAX_MARKER_BYTES - 8}}}\]")
 _ID = re.compile(r"\bid=[\"']?([A-Za-z0-9_-]{4,})")
 _HOST_MARKER = re.compile(
