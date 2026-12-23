@@ -18,6 +18,7 @@
 
 use serde_json::{Value, json};
 use std::collections::HashSet;
+use std::sync::OnceLock;
 
 /// The replacement table, in source order (longest phrase first at a given position).
 const PHRASES: &[(&str, &str)] = &[
@@ -107,17 +108,17 @@ const MAX_BYTES: usize = 64 * 1024;
 const MIN_DUPLICATE_SENTENCE: usize = 32;
 
 /// Python's `\s`: Unicode whitespace plus the four information separators Rust omits.
-fn py_is_space(c: char) -> bool {
+pub(crate) fn py_is_space(c: char) -> bool {
     c.is_whitespace() || matches!(c, '\u{1c}'..='\u{1f}')
 }
 
 /// Python's `\w`: `str.isalnum()` or `_`. Unlike Rust's Unicode `\w` this excludes marks.
-fn py_is_word(c: char) -> bool {
+pub(crate) fn py_is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
 /// `str.strip()` with no argument.
-fn py_trim(text: &str) -> &str {
+pub(crate) fn py_trim(text: &str) -> &str {
     text.trim_matches(py_is_space)
 }
 
@@ -130,7 +131,7 @@ fn py_trim_spaces(text: &str) -> &str {
 /// `re.IGNORECASE` does: an ASCII pattern letter matches when either simple lowercase or
 /// simple uppercase agrees. The four non-ASCII letters whose simple case maps into ASCII are
 /// the only extras. (`to_lowercase` is not used here because for `İ` it returns two chars.)
-fn ci_eq(pattern: char, text: char) -> bool {
+pub(crate) fn ci_eq(pattern: char, text: char) -> bool {
     if pattern.is_ascii_alphabetic() {
         if text.is_ascii() {
             return text.eq_ignore_ascii_case(&pattern);
@@ -156,6 +157,23 @@ fn ci_starts_with(chars: &[char], at: usize, pattern: &str) -> bool {
         .all(|(p, c)| ci_eq(p, *c))
 }
 
+/// Phrase indices bucketed by their first ASCII letter. Every phrase in the
+/// table is lowercase ASCII, so an ordinary ASCII character can only match
+/// one bucket; the full table is scanned only for a non-ASCII first character
+/// (whose `re.IGNORECASE` equivalence can still match an ASCII letter).
+fn phrase_index() -> &'static [Vec<usize>; 26] {
+    static INDEX: OnceLock<[Vec<usize>; 26]> = OnceLock::new();
+    INDEX.get_or_init(|| {
+        let mut buckets: [Vec<usize>; 26] = std::array::from_fn(|_| Vec::new());
+        for (index, (phrase, _)) in PHRASES.iter().enumerate() {
+            let first = phrase.as_bytes()[0];
+            debug_assert!(first.is_ascii_lowercase());
+            buckets[(first - b'a') as usize].push(index);
+        }
+        buckets
+    })
+}
+
 /// The longest table phrase matching at `at` with both `\w` guards satisfied. Sorting the
 /// alternation by length and letting the engine backtrack a failing lookahead is equivalent
 /// to taking the longest phrase whose trailing guard also holds.
@@ -166,22 +184,34 @@ fn match_phrase(chars: &[char], at: usize) -> Option<(&'static str, &'static str
             return None;
         }
     }
+    let first = chars[at];
     let mut best: Option<(&'static str, &'static str)> = None;
     let mut best_len = 0;
-    for &(phrase, replacement) in PHRASES {
+    let check = |index: usize, best: &mut Option<(&'static str, &'static str)>, best_len: &mut usize| {
+        let (phrase, replacement) = PHRASES[index];
         let len = phrase.len();
-        if len <= best_len || !ci_starts_with(chars, at, phrase) {
-            continue;
+        if len <= *best_len || !ci_starts_with(chars, at, phrase) {
+            return;
         }
         let after = at + len;
         if after < chars.len() {
             let next = chars[after];
             if py_is_word(next) || next == '-' {
-                continue;
+                return;
             }
         }
-        best = Some((phrase, replacement));
-        best_len = len;
+        *best = Some((phrase, replacement));
+        *best_len = len;
+    };
+    if first.is_ascii_alphabetic() {
+        let bucket = &phrase_index()[(first.to_ascii_lowercase() as u8 - b'a') as usize];
+        for &index in bucket {
+            check(index, &mut best, &mut best_len);
+        }
+    } else if !first.is_ascii() {
+        for index in 0..PHRASES.len() {
+            check(index, &mut best, &mut best_len);
+        }
     }
     best
 }
@@ -212,11 +242,18 @@ fn phrase_sub(text: &str) -> Result<String, String> {
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
     while i < chars.len() {
-        if let Some((phrase, _)) = match_phrase(&chars, i) {
+        if let Some((phrase, replacement)) = match_phrase(&chars, i) {
             let matched: String = chars[i..i + phrase.len()].iter().collect();
-            let key = matched.to_lowercase();
-            let replacement = phrase_replacement(&key).ok_or_else(|| format!("KeyError: {key}"))?;
-            out.push_str(&keep_case(&matched, replacement));
+            if matched.is_ascii() {
+                out.push_str(&keep_case(&matched, replacement));
+            } else {
+                // A non-ASCII character Python's IGNORECASE accepts for an
+                // ASCII letter can lower to a key outside the table.
+                let key = matched.to_lowercase();
+                let resolved = phrase_replacement(&key)
+                    .ok_or_else(|| format!("KeyError: {key}"))?;
+                out.push_str(&keep_case(&matched, resolved));
+            }
             i += phrase.len();
         } else {
             out.push(chars[i]);
@@ -368,7 +405,7 @@ fn dedupe_words(text: &str) -> String {
 }
 
 /// `(?<=[.!?])\s+` split.
-fn split_sentences(chars: &[char]) -> Vec<String> {
+pub(crate) fn split_sentences(chars: &[char]) -> Vec<String> {
     let mut out = Vec::new();
     let mut start = 0;
     let mut i = 0;

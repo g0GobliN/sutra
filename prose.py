@@ -117,8 +117,30 @@ def terse_line(line: str, *, level: str = "balanced") -> str:
     return indent + out
 
 
+def _native_prose(name: str):
+    """The compiled helper when the optional extension is loaded, else None."""
+    native = getattr(language, "_RUST_LANGUAGE", None)
+    return getattr(native, name, None) if native is not None else None
+
+
 def compact_text(text: str, *, level: str = "balanced") -> str:
     """Deterministically shorten prose while preserving protected spans."""
+    if not isinstance(text, str) or not text.strip():
+        return text
+    native = _native_prose("compact_prose")
+    if native is not None:
+        try:
+            rewritten = native(text, level=level)
+        except Exception:
+            logger.debug("sutra: native prose compaction failed; using Python",
+                         exc_info=True)
+        else:
+            if rewritten is not None:
+                return rewritten
+    return _compact_text_python(text, level=level)
+
+
+def _compact_text_python(text: str, *, level: str = "balanced") -> str:
     if not isinstance(text, str) or not text.strip():
         return text
     try:
@@ -164,6 +186,22 @@ def compact_instructions(text: str, *, level: str = "balanced") -> str:
 
 def compact_tool_description(text: str, *, level: str = "balanced") -> str:
     """Compact one tool description; schemas/names are handled by the caller."""
+    if not isinstance(text, str) or not text.strip():
+        return text
+    native = _native_prose("compact_prose_tool_description")
+    if native is not None:
+        try:
+            rewritten = native(text, level=level)
+        except Exception:
+            logger.debug("sutra: native tool-description compaction failed; "
+                         "using Python", exc_info=True)
+        else:
+            if rewritten is not None:
+                return rewritten
+    return _compact_tool_description_python(text, level=level)
+
+
+def _compact_tool_description_python(text: str, *, level: str = "balanced") -> str:
     if not isinstance(text, str) or not text.strip():
         return text
     try:

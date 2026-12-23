@@ -281,6 +281,34 @@ fn compress_tool_description(
     compress_tool_description_inner(text).map_err(error)
 }
 
+fn compact_prose_inner(text: String, level: &str) -> Option<String> {
+    sutra_core::prose::compact_text(&text, level)
+}
+
+/// `prose.compact_text`: a preserve-gated rewrite, or `None` to let Python answer.
+#[pyfunction]
+#[pyo3(name = "compact_prose", signature = (text, level="balanced"))]
+fn compact_prose(
+    #[pyo3(from_py_with = crate::py_str::one_text)] text: String,
+    level: &str,
+) -> Option<String> {
+    compact_prose_inner(text, level)
+}
+
+fn compact_prose_tool_description_inner(text: String, level: &str) -> Option<String> {
+    sutra_core::prose::compact_tool_description(&text, level)
+}
+
+/// `prose.compact_tool_description`, or `None` to let Python answer.
+#[pyfunction]
+#[pyo3(name = "compact_prose_tool_description", signature = (text, level="balanced"))]
+fn compact_prose_tool_description(
+    #[pyo3(from_py_with = crate::py_str::one_text)] text: String,
+    level: &str,
+) -> Option<String> {
+    compact_prose_tool_description_inner(text, level)
+}
+
 fn phrases_inner() -> Result<serde_json::Value, String> {
     let out = port::phrases()?;
     Ok(out)
@@ -304,6 +332,8 @@ fn native_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(crate::compress_line, m)?)?;
     m.add_function(wrap_pyfunction!(crate::compress_text, m)?)?;
     m.add_function(wrap_pyfunction!(crate::compress_tool_description, m)?)?;
+    m.add_function(wrap_pyfunction!(crate::compact_prose, m)?)?;
+    m.add_function(wrap_pyfunction!(crate::compact_prose_tool_description, m)?)?;
     m.add_function(wrap_pyfunction!(crate::phrases, m)?)?;
     Ok(())
 }

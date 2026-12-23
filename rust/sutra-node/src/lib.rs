@@ -134,11 +134,17 @@ pub fn process_result(
         return None;
     }
     // Balanced mode applies a lower adaptive cap to test/log-shaped payloads
-    // in Python. The binding receives only the configured `max_bytes` and has
-    // no adaptive-cap argument, so decline those shapes to the Python seam
-    // instead of returning a larger rewrite than the seam would.
-    if mode_value == Some("balanced") && pipeline::adaptive_result_possible(&text) {
-        return None;
+    // in Python. Resolve that effective budget here (the reproducible config
+    // fixes the balanced cap) and let the pipeline model the capped run;
+    // shapes it cannot classify stay on the Python seam.
+    let mut effective_max = max_bytes;
+    if mode_value == Some("balanced") {
+        match pipeline::balanced_limit(&text, max_bytes as usize) {
+            pipeline::BalancedLimit::Use(limit) => effective_max = limit as u32,
+            pipeline::BalancedLimit::Unchanged | pipeline::BalancedLimit::Decline => {
+                return None;
+            }
+        }
     }
     let store_path = store
         .as_deref()
@@ -153,7 +159,7 @@ pub fn process_result(
     host::process_and_retain(
         &text,
         pipeline::Limits {
-            max_bytes: max_bytes as usize,
+            max_bytes: effective_max as usize,
             head_bytes: head_bytes as usize,
             tail_bytes: tail_bytes as usize,
             ttl_hours,

@@ -452,6 +452,20 @@ def _parses_as_json(text: str) -> bool:
 
 def _looks_like_test_or_log(work: str) -> bool:
     """True when a text payload is shaped like test-runner or log output."""
+    detector = _RUST_PATCH
+    check = getattr(detector, "looks_like_test_or_log", None) if detector is not None else None
+    if check is not None:
+        try:
+            verdict = check(work)
+            if verdict is not None:
+                return bool(verdict)
+        except Exception:  # pragma: no cover - optional accelerator
+            logger.debug("sutra: engine_rs test/log check failed; using Python",
+                         exc_info=True)
+    return _looks_like_test_or_log_python(work)
+
+
+def _looks_like_test_or_log_python(work: str) -> bool:
     seen = 0
     for _ in _TEST_LOG_LINE_RE.finditer(work):
         seen += 1

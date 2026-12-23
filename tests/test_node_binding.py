@@ -827,7 +827,7 @@ assert.ok(call(text + "new", size * 2, size * 2, 2) == null)
     # Text-mode pipes on Windows insert CRs. The planner declines CRLF
     # before storage, so pass the exact bytes whose quota we are testing.
     # A plain payload keeps the 21-argument balanced path native: test/log
-    # shapes decline to Python where the balanced adaptive cap applies.
+    # shapes apply the balanced adaptive cap natively.
     plain = "".join(
         f"worker line {index} sample output with enough text to compress\n"
         for index in range(1200)

@@ -501,7 +501,11 @@ def _might_be_new_parser_input(text: str) -> bool:
     if not lines:
         return False
     first = lines[0]
-    for delimiter in ("\t", ",", "|"):
+    # CSV/TSV need their delimiter on the first line. Pipe tables are matched
+    # by their separator row below instead: a log whose rows merely contain a
+    # pipe never reaches the tabular parser, so routing it through the full
+    # Python registry costs milliseconds to learn nothing.
+    for delimiter in ("\t", ","):
         if delimiter in first:
             # A header-like first line plus at least one row with the same
             # delimiter is enough to let the strict Python detector decide.

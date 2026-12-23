@@ -18,10 +18,10 @@ what has actually been measured.
 
 | Crate | Covers | Python caller |
 |---|---|---|
-| `rust/parsers-rs` | `parsers.find` (the 26-parser detector) and `parsers._word_in` | `parsers.py` |
-| `rust/core-rs` | `engine._elide_middle`, the head/tail plan for large results | `engine.py` |
-| `rust/language-rs` | `language.compress_text`, `language.compress_tool_description` (the wording pass, not the per-line helper) | `language.py` |
-| `rust/engine-rs` | `engine._looks_like_patch` | `engine.py` |
+| `rust/parsers-rs` | `parsers.find` (the built-in detector set, plus a fast path for pipe-delimited logs without a table separator) and `parsers._word_in` | `parsers.py` |
+| `rust/core-rs` | `engine._elide_middle`, `compress_plain` and `compress_traceback` | `engine.py` |
+| `rust/language-rs` | `language.compress_text`, `language.compress_tool_description` and the preserve-gated `prose.compact_text` / `prose.compact_tool_description` pass | `language.py`, `prose.py` |
+| `rust/engine-rs` | `engine._looks_like_patch`, `engine._looks_like_test_or_log`, `format_strategy` and `preserved` | `engine.py` |
 
 The crates are small CDYLIBs. They are not a second engine: the
 Python functions they replace stay in place as the fallback and as the reference
@@ -176,11 +176,12 @@ mode (one deterministic elision + formatting + wording pass) with no token budge
 `host::configuration_is_reproducible` returns `false` for `off` (which skips the
 search layer and would keep bytes the native path shrinks), `aggressive` (pair
 combinations), `beast` (triple combinations), and whenever `max_tokens` is set
-(the native path does not model a token budget). It also declines balanced
-test/log-shaped payloads (timestamped or level-prefixed logs, test-runner output
-and the adaptive parser families), because Python applies the mode's lower
-adaptive result cap to those shapes and the binding accepts only the configured
-`max_bytes`; the host falls back to the Python seam and gets that capped result.
+(the native path does not model a token budget). For `balanced` it
+also resolves the lower adaptive result cap (4,096 bytes) that Python applies to
+test/log-shaped payloads, so those shapes are answered natively with the same
+capped result instead of falling back. Shapes it cannot classify — JSON/XML
+reports, tabular documents and payloads whose Unicode classes need the Python
+reference — still decline and use the Python seam.
 
 When the binding cannot reproduce the configuration it declines and returns
 `None`; the host adapter then runs the Python seam (`core.process_result`) and
@@ -238,5 +239,12 @@ than faked.
   distributions are not published yet, and `pip_audit --strict` treats an
   unresolvable requirement as a failure. Remove that exclusion when the native
   distributions are on PyPI.
+- Local wheelhouse proof (Linux x86_64, CPython 3.13): maturin builds
+  `sutra-agent-native-{core,engine,language,parsers}` as `cp39-abi3-manylinux_2_34_x86_64`
+  wheels; installing `sutra-agent[native]` from that wheelhouse in a clean venv
+  loads all four extensions automatically, while a pure `sutra-agent` wheel in a
+  clean venv reports every extension absent and still runs the same Python path.
+  The `[native]` extra names already match those wheels, so publishing the
+  wheels to PyPI (or another index) is the remaining distribution step.
 - What still needs credentials: publishing `sutra-agent-native-*` to PyPI.
   Nothing is pushed to any registry in this change.
