@@ -94,12 +94,15 @@ jobs:
           project_table = project["project"]
           extras = project_table.get("optional-dependencies", {})
           # Include unconditional runtime dependencies as well as optional
-          # extras (except dev tooling). The sutra-agent-native-*
-          # distributions are unpublished until the native distributions are
-          # released. pip_audit --strict treats an unresolvable requirement as
-          # a failure, so exclude the `native` extra here; remove this
-          # exclusion when they are on PyPI.
-          requirements = list(project_table.get("dependencies", []))
+          # extras (except dev tooling). The sutra-agent-native-* native
+          # dependencies are required at runtime but unpublished until the
+          # native wheels are released; pip_audit --strict treats an
+          # unresolvable requirement as a failure, so exclude them here and
+          # remove this exclusion when they are on PyPI.
+          requirements = [
+              item for item in project_table.get("dependencies", [])
+              if not item.startswith("sutra-agent-native-")
+          ]
           requirements += [item for name, items in extras.items()
                            if name not in ("dev", "native")
                            for item in items]

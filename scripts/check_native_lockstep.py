@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Assert the ``[native]`` extra and the sutra-agent-native wheels stay in version lockstep.
+"""Assert the required native dependencies and their wheels stay in version lockstep.
 
 A native extension older than its Python host is the failure that broke
 pr-reviewer on 2026-12-07, so this is the check packaging.md §5 calls the one
 that matters most. It reads:
 
-* the root ``pyproject.toml`` ``[project.optional-dependencies] native`` — the
-  extra must reference exactly the four native distributions;
+* the root ``pyproject.toml`` ``[project.dependencies]`` — the normal install
+  must require exactly the four native distributions (no optional extra);
 * each ``rust/*-rs/pyproject.toml`` — all four crate versions must agree;
 * optionally a ``dist`` directory of built wheels — each wheel's METADATA must
   agree too.
@@ -50,23 +50,25 @@ def main(argv: list[str] | None = None) -> int:
     root_pyproject = tomllib.loads(
         (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     )
-    extra = root_pyproject.get("project", {}).get("optional-dependencies", {}).get(
-        "native", []
-    )
-    if not isinstance(extra, list) or not extra:
-        fail("pyproject.toml: [project.optional-dependencies] native is missing or empty")
-        extra = []
-
-    referenced = {dist_name(req) for req in extra}
+    project = root_pyproject.get("project", {})
+    optional = project.get("optional-dependencies", {})
+    if "native" in optional:
+        fail("pyproject.toml: native must be a required dependency, not an optional extra")
+    required_deps = project.get("dependencies", [])
+    if not isinstance(required_deps, list) or not required_deps:
+        fail("pyproject.toml: [project] dependencies is missing or empty")
+        required_deps = []
     expected = set(NATIVE_DIST.values())
+    extra = [req for req in required_deps if dist_name(req) in expected]
     for req in extra:
-        print(f"native extra: {req}")
-    if referenced - expected:
-        fail(f"native extra references unexpected distributions: {sorted(referenced - expected)}")
-    if expected - referenced:
-        fail(f"native extra is missing distributions: {sorted(expected - referenced)}")
+        print(f"native dependency: {req}")
+    referenced = {dist_name(req) for req in required_deps}
+    if referenced & expected != expected:
+        fail(f"native dependencies are missing distributions: {sorted(expected - referenced)}")
+    if referenced - expected - {"cryptography"}:
+        fail(f"unexpected runtime dependencies: {sorted(referenced - expected - {'cryptography'})}")
 
-    # Pin version from each extra requirement ("sutra-agent-native-core>=0.1.0").
+    # Pin version from each requirement ("sutra-agent-native-core>=0.1.0").
     pin_versions: dict[str, str] = {}
     for crate in CRATES:
         dist = NATIVE_DIST[crate]
@@ -78,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
         if match:
             print(f"{dist} extra pin: {match.group(1)}")
         else:
-            fail(f"native extra {pin!r} has no version pin (need >=X.Y.Z)")
+            fail(f"native dependency {pin!r} has no version pin (need >=X.Y.Z)")
 
     crate_versions: dict[str, str] = {}
     for crate in CRATES:
@@ -92,7 +94,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(f"{manifest.relative_to(ROOT)}: version {version}")
         if dist not in referenced:
-            fail(f"native extra does not reference {dist} ({crate})")
+            fail(f"native dependencies do not reference {dist} ({crate})")
         # Extra pin must equal the crate version.
         if version is not None and pin_versions.get(crate) not in (None, version):
             fail(f"{dist}: extra pin {pin_versions[crate]!r} != crate version {version!r}")
@@ -168,7 +170,7 @@ def main(argv: list[str] | None = None) -> int:
         for failure in failures:
             print(f"FAIL {failure}")
         return 1
-    print("OK: [native] extra and the sutra-agent-native distributions are in lockstep")
+    print("OK: required native dependencies and the sutra-agent-native distributions are in lockstep")
     return 0
 
 

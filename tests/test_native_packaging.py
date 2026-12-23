@@ -1,4 +1,4 @@
-"""Local packaging metadata for the optional native wheelhouse."""
+"""Local packaging metadata for the required native wheelhouse."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ NATIVE_NAMES = {
 }
 
 
-def test_native_extra_and_crate_versions_are_in_lockstep() -> None:
+def test_native_requirements_and_crate_versions_are_in_lockstep() -> None:
     result = subprocess.run(
         [sys.executable, str(ROOT / "scripts" / "check_native_lockstep.py")],
         cwd=str(ROOT), capture_output=True, text=True, check=False,
@@ -24,11 +24,14 @@ def test_native_extra_and_crate_versions_are_in_lockstep() -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_native_extra_lists_every_native_distribution() -> None:
+def test_native_dependencies_list_every_native_distribution() -> None:
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    extra = pyproject["project"]["optional-dependencies"]["native"]
+    project = pyproject["project"]
+    dependencies = project["dependencies"]
+    assert "native" not in project.get("optional-dependencies", {})
     for name in NATIVE_NAMES:
-        assert any(req.startswith(name + ">=") for req in extra), (name, extra)
+        assert any(req.startswith(name + ">=") for req in dependencies), (
+            name, dependencies)
     for crate in CRATES:
         manifest = tomllib.loads(
             (ROOT / "rust" / crate / "pyproject.toml").read_text(encoding="utf-8")

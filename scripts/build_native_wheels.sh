@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the pure wheel and the four optional native wheels into one directory.
+# Build the pure wheel and the four required native wheels into one directory.
 # Nothing is uploaded; this is the local/CI wheelhouse step before publishing.
 #
 # Usage: scripts/build_native_wheels.sh [outdir] [python]
@@ -24,7 +24,7 @@ done
 "$python_bin" -m build --wheel --outdir "$outdir" "$repo_root"
 
 # Validate the wheelhouse: every native distribution must stay in lockstep
-# with the [native] extra, and each wheel must pass the same content checks
+# with the required dependencies, and each wheel must pass the same content checks
 # used for a release. The checks copy one wheel at a time into a temp dir
 # because verify_dist expects a single release directory.
 "$python_bin" "$repo_root/scripts/check_native_lockstep.py" "$outdir"

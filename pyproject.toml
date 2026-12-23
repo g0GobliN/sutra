@@ -26,6 +26,10 @@ classifiers = [
 ]
 dependencies = [
     "cryptography>=46",
+    "sutra-agent-native-core>=0.1.0",
+    "sutra-agent-native-engine>=0.1.0",
+    "sutra-agent-native-language>=0.1.0",
+    "sutra-agent-native-parsers>=0.1.0",
 ]
 
 [project.optional-dependencies]
@@ -33,12 +37,6 @@ telemetry = [
     "opentelemetry-api>=1.24",
     "opentelemetry-sdk>=1.24",
     "opentelemetry-exporter-otlp-proto-http>=1.24",
-]
-native = [
-    "sutra-agent-native-core>=0.1.0",
-    "sutra-agent-native-engine>=0.1.0",
-    "sutra-agent-native-language>=0.1.0",
-    "sutra-agent-native-parsers>=0.1.0",
 ]
 dev = [
     "pytest>=8",

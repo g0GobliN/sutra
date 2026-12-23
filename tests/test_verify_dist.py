@@ -38,6 +38,10 @@ def _metadata(name: str, version: str) -> str:
         "License-Expression: Apache-2.0\n"
         "Description-Content-Type: text/markdown\n"
         "Requires-Dist: cryptography>=46\n"
+        "Requires-Dist: sutra-agent-native-core>=0.1.0\n"
+        "Requires-Dist: sutra-agent-native-engine>=0.1.0\n"
+        "Requires-Dist: sutra-agent-native-language>=0.1.0\n"
+        "Requires-Dist: sutra-agent-native-parsers>=0.1.0\n"
     )
 
 

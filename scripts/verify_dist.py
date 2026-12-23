@@ -66,7 +66,13 @@ NATIVE_SUFFIXES = (".abi3.so", ".pyd")
 
 # The only unconditional runtime requirement. It must be present and nothing
 # else may be added without updating this list and the audit workflow.
-EXPECTED_RUNTIME_REQUIREMENTS = frozenset({"cryptography>=46"})
+EXPECTED_RUNTIME_REQUIREMENTS = frozenset({
+    "cryptography>=46",
+    "sutra-agent-native-core>=0.1.0",
+    "sutra-agent-native-engine>=0.1.0",
+    "sutra-agent-native-language>=0.1.0",
+    "sutra-agent-native-parsers>=0.1.0",
+})
 NATIVE_DISTINFO_PREFIX = "sutra_agent_native_"
 
 
