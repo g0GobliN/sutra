@@ -42,18 +42,14 @@ the second is text whose exact bytes may matter.
 from __future__ import annotations
 
 import logging
-import threading
 import time
 from dataclasses import dataclass
-from functools import wraps
 from typing import Callable, Sequence
 
 from . import failure, preserve, scoring
 
 logger = logging.getLogger(__name__)
 
-_FENCES = ("```", "~~~")
-_MARKER_PREFIX = "[sutra:"
 _MAX_REASON_CHARS = 200
 # A candidate whose bytes another candidate of the same phase already produced
 # cannot change the decision: the validator sees the same bytes and the ranking
@@ -157,155 +153,37 @@ class Report:
         }
 
 
-def _outside_fence_lines(text: str) -> list[str]:
-    """Split into lines, marking each as "may be rewritten".
+def _native_format(name: str, text: str) -> str:
+    """Apply one built-in formatting pass through the required engine-rs helper."""
+    # Lazy import avoids the engine -> orchestrator -> optimize cycle.
+    from . import engine
 
-    Fence marker lines and everything between a fence opener and its closer
-    carry a trailing space, and marker lines carry nothing, so the returned
-    list holds the line and whether a strategy may touch it.
-    """
-    marked: list[str] = []
-    fence: str | None = None
-    for line in text.split("\n"):
-        stripped = line.strip()
-        head = stripped[:3]
-        if fence is None and head in _FENCES:
-            fence = head
-            marked.append(line + "\0inside")
-            continue
-        if fence is not None:
-            marked.append(line + "\0inside")
-            if stripped.startswith(fence):
-                fence = None
-            continue
-        if stripped.startswith(_MARKER_PREFIX):
-            marked.append(line + "\0inside")
-            continue
-        marked.append(line + "\0outside")
-    return marked
+    try:
+        result = engine._RUST_PATCH.format_strategy(name, text)
+    except Exception:
+        logger.debug("sutra: native formatting unavailable for %s", name, exc_info=True)
+        return text
+    return result if isinstance(result, str) else text
 
 
-# The fence split of the text one strategy pass is working on. Strategies run in
-# sequence over the same base text, so the split is identical for each of them and
-# was being recomputed: `_outside_fence_lines` is called three times per
-# compression on the same 57 kB payload (measured 0.762 ms per call). One entry is
-# enough because a pass only ever re-splits the text it was handed.
-#
-# The entry is dropped by `_clear_fence_cache`, which `optimize()` calls when it
-# returns. Without that the last payload would stay alive for the life of the
-# process — a library that exists to reduce memory pressure must not hold a
-# compressed result. A reference cannot be weak: `str` is not weak-referenceable.
-_FENCE_LOCK = threading.Lock()
-_FENCE_CACHE: list[tuple[str, list[str]]] = []
-
-
-def _outside_fence_lines_cached(text: str) -> list[str]:
-    """``_outside_fence_lines`` for the text most recently split, or a fresh split.
-
-    Locked like every other module-level cache here (``metrics``, ``parsers``,
-    ``prompt``): the value is only a hint, so a lost race costs a recomputation and
-    never a wrong answer, but a torn list update would be worth avoiding anyway.
-    """
-    with _FENCE_LOCK:
-        if _FENCE_CACHE and _FENCE_CACHE[0][0] is text:
-            return _FENCE_CACHE[0][1]
-    marked = _outside_fence_lines(text)
-    with _FENCE_LOCK:
-        _FENCE_CACHE[:] = [(text, marked)]
-    return marked
-
-
-def _clear_fence_cache() -> None:
-    """Drop the held payload. Called when a search finishes."""
-    with _FENCE_LOCK:
-        _FENCE_CACHE.clear()
-
-
-def _rewrite_outside(text: str, transform: Callable[[str], str]) -> str:
-    """Apply ``transform`` only to rewrite-safe lines, preserving the rest."""
-    out: list[str] = []
-    for marked in _outside_fence_lines_cached(text):
-        line, _, state = marked.rpartition("\0")
-        out.append(transform(line) if state == "outside" else line)
-    return "\n".join(out)
-
-
-def _shared_format(name: str):
-    """Use the optional engine binding for built-ins only, retaining the reference."""
-    def decorate(reference):
-        @wraps(reference)
-        def apply(text: str) -> str:
-            # Lazy import avoids the engine -> orchestrator -> optimize cycle.
-            from . import engine
-
-            native = getattr(engine._RUST_PATCH, "format_strategy", None)
-            if native is not None:
-                try:
-                    result = native(name, text)
-                    if isinstance(result, str):
-                        return result
-                except Exception:
-                    logger.debug("sutra: native formatting unavailable for %s", name)
-            return reference(text)
-
-        return apply
-
-    return decorate
-
-
-@_shared_format("crlf")
 def _apply_crlf(text: str) -> str:
-    return text.replace("\r\n", "\n").replace("\r", "\n")
+    return _native_format("crlf", text)
 
 
-_UNICODE_SPACES = (
-    ("\u00a0", " "),
-    ("\u2007", " "),
-    ("\u202f", " "),
-    ("\u2009", " "),
-    ("\u200b", ""),
-)
-
-
-@_shared_format("unicode-space")
 def _apply_unicode_space(text: str) -> str:
-    for old, new in _UNICODE_SPACES:
-        text = text.replace(old, new)
-    return text
+    return _native_format("unicode-space", text)
 
 
-@_shared_format("trailing-space")
 def _apply_trailing_space(text: str) -> str:
-    return _rewrite_outside(text, lambda line: line.rstrip(" \t"))
+    return _native_format("trailing-space", text)
 
 
-@_shared_format("blank-runs")
 def _apply_blank_runs(text: str) -> str:
-    out: list[str] = []
-    run = 0
-    for marked in _outside_fence_lines_cached(text):
-        line, _, state = marked.rpartition("\0")
-        if state != "outside" or line.strip() != "":
-            out.append(line)
-            run = 0
-            continue
-        run += 1
-        if run <= 2:
-            out.append(line)
-    return "\n".join(out)
+    return _native_format("blank-runs", text)
 
 
-def _trim_indent(line: str) -> str:
-    stripped = line.lstrip(" ")
-    lead = len(line) - len(stripped)
-    if lead <= 8:
-        return line
-    return " " * 8 + stripped
-
-
-@_shared_format("indent-trim")
 def _apply_indent_trim(text: str) -> str:
-    return _rewrite_outside(text, _trim_indent)
+    return _native_format("indent-trim", text)
 
 
 def default_strategies() -> tuple[Strategy, ...]:
@@ -586,17 +464,10 @@ def optimize(
     ``ledger`` scopes repeated hard failures to one payload shape and skips a
     strategy that keeps failing there.
     """
-    try:
-        return _optimize(text, max_passes=max_passes, max_ms=max_ms,
-                         min_saved_bytes=min_saved_bytes, strategies=strategies,
-                         validator=validator, ledger=ledger, combine=combine,
-                         triple=triple, memo=memo)
-    finally:
-        # Every path out of a search drops the reference the fence cache holds to
-        # the payload — including the early returns and an exception from a
-        # strategy. A library that exists to reduce memory pressure must not keep
-        # a compressed result alive.
-        _clear_fence_cache()
+    return _optimize(text, max_passes=max_passes, max_ms=max_ms,
+                     min_saved_bytes=min_saved_bytes, strategies=strategies,
+                     validator=validator, ledger=ledger, combine=combine,
+                     triple=triple, memo=memo)
 
 
 def _search_chains(

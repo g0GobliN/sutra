@@ -28,11 +28,11 @@ fn plan_balanced(
     Some((plan.text, candidate.id, plan.rule.to_owned(), plan.omitted, plan.deduped))
 }
 
-/// ``engine._looks_like_test_or_log``: ASCII log/test-line shape check.
-/// Returns `None` for inputs whose Unicode classes need the Python reference.
+/// ``engine._looks_like_test_or_log``: log/test-line shape check using the
+/// exact Python regex semantics.
 #[pyfunction]
-fn looks_like_test_or_log(text: &str) -> Option<bool> {
-    pipeline::looks_like_test_or_log_ascii(text)
+fn looks_like_test_or_log(text: &str) -> bool {
+    pipeline::looks_like_test_or_log_exact(text)
 }
 
 #[pyfunction]
@@ -58,6 +58,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(looks_like_test_or_log, module)?)?;
     module.add_function(wrap_pyfunction!(helpers::canonical_json_len, module)?)?;
     module.add_function(wrap_pyfunction!(helpers::canonical_json_sha256, module)?)?;
+    module.add_function(wrap_pyfunction!(helpers::canonical_json_text, module)?)?;
     module.add_function(wrap_pyfunction!(helpers::collapse_runs, module)?)?;
     module.add_function(wrap_pyfunction!(preserved, module)?)?;
     module.add_function(wrap_pyfunction!(version, module)?)?;

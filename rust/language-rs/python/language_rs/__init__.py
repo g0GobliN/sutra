@@ -140,8 +140,6 @@ def _method(name, positions, names, json_result):
 compress_line = _native.compress_line
 compress_text = _native.compress_text
 compress_tool_description = _native.compress_tool_description
-compact_prose = getattr(_native, "compact_prose", None)
-compact_prose_tool_description = getattr(_native, "compact_prose_tool_description", None)
 phrases = _native.phrases
 
-__all__ = ['compress_line', 'compress_text', 'compress_tool_description', 'compact_prose', 'compact_prose_tool_description', 'phrases']
+__all__ = ['compress_line', 'compress_text', 'compress_tool_description', 'phrases']

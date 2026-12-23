@@ -1,7 +1,8 @@
 """Compiled line scanner backing :func:`sutra.parsers.find`.
 
-The extension is optional: ``parsers.py`` imports this package lazily and
-falls back to the pure-Python detectors when the compiled module is absent.
+The extension is required: ``parsers.py`` fails clearly when this package or
+its compiled module is missing. It owns legacy parser detection, compiler line
+selection and the generated word-boundary check.
 """
 
 from . import _native

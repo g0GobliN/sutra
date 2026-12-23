@@ -70,13 +70,16 @@ logger = logging.getLogger(__name__)
 
 
 def _native_engine_helper(name: str):
-    """The optional compiled helper on engine-rs, or None to use Python."""
-    try:
-        from . import engine
-    except Exception:
-        return None
-    binding = getattr(engine, "_RUST_PATCH", None)
-    return getattr(binding, name, None) if binding is not None else None
+    """The required compiled helper on engine-rs."""
+    from . import engine
+
+    binding = engine._RUST_PATCH
+    fn = getattr(binding, name, None)
+    if fn is None:
+        raise RuntimeError(
+            f"sutra requires the engine-rs native helper {name!r}; "
+            "reinstall a supported native wheel")
+    return fn
 
 
 DEFAULT_KEEP_LAST = 6
@@ -317,8 +320,6 @@ SALIENT_MARKERS = (
 )
 
 #: ``File "…", line N`` — bounded so a hostile body cannot make the scan slow.
-_FILE_LINE = re.compile(r'File "[^"\n]{1,256}", line \d{1,7}')
-
 #: How many bytes of those lines a shortened result keeps, at most.
 SALIENT_BYTES = 2_048
 
@@ -340,63 +341,39 @@ SALIENT_LINE_BYTES = 400
 CUT_MARK = " [sutra: line cut]"
 
 
+def _core_elide_helper(name: str):
+    """The required compiled helper on core-rs for the preview surface."""
+    from . import engine
+
+    binding = engine._RUST_ELIDE
+    fn = getattr(binding, name, None)
+    if fn is None:
+        raise RuntimeError(
+            f"sutra requires the core-rs native helper {name!r}; "
+            "reinstall a supported native wheel")
+    return fn
+
+
 def _cut_line(line: str) -> str:
-    """``line`` whole, or as much of it as fits followed by :data:`CUT_MARK`.
-
-    Every line this module emits has to come through here. The bound exists so
-    one enormous line cannot spend the whole preview budget, and a caller that
-    slices on :data:`SALIENT_LINE_BYTES` itself keeps the budget but drops the
-    mark, which is the state this helper exists to end.
-    """
-    if len(line) <= SALIENT_LINE_BYTES:
-        return line
-    return line[:SALIENT_LINE_BYTES] + CUT_MARK
-
-
-_SHAPE = re.compile(r"\d+")
+    """The bounded rendered line, from the single Rust preview helper."""
+    return _core_elide_helper("cut_line")(line)
 
 
 def _shape(line: str) -> str:
-    """The line with its numbers blanked, so repeated frames share one key."""
-    return _SHAPE.sub("#", line.strip())[:160]
+    """The line with its numbers blanked, from the single Rust shape helper."""
+    return _core_elide_helper("shape")(line)
 
 
 def _salient(body: str, *, limit: int) -> str:
     """Lines from the dropped middle that carry information, rare ones first.
 
-    A traceback names one interesting frame among hundreds of identical ones, and
-    a preview that spends its budget on the first matches shows only the pattern.
-    Lines whose shape appears once in the middle are kept before the rest, so the
-    frame that differs survives even when it sits deep in the body. A kept line
-    longer than :data:`SALIENT_LINE_BYTES` is cut and marked, so the preview never
-    stops inside a line without saying so.
+    The single Rust preview helper owns marker/file-line filtering, rarity
+    ordering, the per-line cut and the byte budget; this wrapper only passes
+    the body and limit.
     """
     if limit <= 0 or not body:
         return ""
-    matched: list[str] = []
-    for line in body.splitlines():
-        if not line:
-            continue
-        if not any(marker in line for marker in SALIENT_MARKERS) and not _FILE_LINE.search(line):
-            continue
-        matched.append(_cut_line(line))
-    if not matched:
-        return ""
-    counts: dict[str, int] = {}
-    for line in matched:
-        key = _shape(line)
-        counts[key] = counts.get(key, 0) + 1
-    ordered = [line for line in matched if counts[_shape(line)] == 1]
-    ordered += [line for line in matched if counts[_shape(line)] > 1]
-    kept: list[str] = []
-    total = 0
-    for line in ordered:
-        cost = _size(line) + 1
-        if total + cost > limit:
-            break
-        kept.append(line)
-        total += cost
-    return "\n".join(kept)
+    return _core_elide_helper("preview_salient")(body, limit)
 
 
 #: A run of at least this many same-shape lines is collapsed where it stands.
@@ -406,52 +383,10 @@ RUN_MIN = 8
 def _collapse_runs(text: str) -> str:
     """Collapse long runs of lines that share a shape, keeping the ones that differ.
 
-    A six hundred frame traceback is one line repeated, and a preview that must
-    choose between its start, its end and one middle line buries the frame that
-    matters. A collapsed run leaves the line that opened it and a count in its
-    place, so the reading agent still sees where the anomaly sits among its
-    neighbours. The lines the count stands for are not in the copy: they matched
-    the kept line by shape with their numbers blanked, so a run that differs only
-    in a frame number or a byte offset loses those numbers too, and only
-    ``sutra_restore`` returns them. A line too long for the preview is cut and
-    marked rather than cut silently.
+    The Rust helper owns the scan; the preview budget and shape key match the
+    historical module contract byte for byte.
     """
-    native = _native_engine_helper("collapse_runs")
-    if native is not None:
-        try:
-            collapsed = native(text)
-        except Exception:
-            logger.debug("sutra: native run collapse failed; using Python",
-                         exc_info=True)
-        else:
-            if collapsed is not None:
-                return collapsed
-    return _collapse_runs_python(text)
-
-
-def _collapse_runs_python(text: str) -> str:
-    lines = text.splitlines()
-    out: list[str] = []
-    index = 0
-    while index < len(lines):
-        line = lines[index]
-        if not line.strip():
-            out.append(line)
-            index += 1
-            continue
-        shape = _shape(line)
-        end = index + 1
-        while end < len(lines) and _shape(lines[end]) == shape:
-            end += 1
-        run = end - index
-        if run >= RUN_MIN:
-            out.append(_cut_line(line))
-            out.append(f"[sutra: {run - 1} more line(s) shaped the same omitted in place]")
-        else:
-            out.extend(_cut_line(item) for item in lines[index:end])
-        index = end
-    return "\n".join(out)
-
+    return _native_engine_helper("collapse_runs")(text)
 
 def _shorten(
     text: str,

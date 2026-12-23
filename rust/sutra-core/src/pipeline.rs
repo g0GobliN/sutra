@@ -444,12 +444,17 @@ fn looks_like_test_or_log(text: &str) -> bool {
 }
 
 /// ASCII-only wrapper matching Python's regex classes exactly. Non-ASCII or
-/// the four information separators return `None` so the caller uses Python.
+/// the four information separators return `None`.
 pub fn looks_like_test_or_log_ascii(text: &str) -> Option<bool> {
     if !text.is_ascii() || text.bytes().any(|b| (0x1c..=0x1f).contains(&b)) {
         return None;
     }
     Some(looks_like_test_or_log(text))
+}
+
+/// Python `_looks_like_test_or_log(work)` on text already stripped of ANSI.
+pub fn looks_like_test_or_log_exact(work: &str) -> bool {
+    test_log_line_re().find_iter(work).take(2).count() >= 2
 }
 
 /// True when balanced-mode Python would apply its lower adaptive result cap

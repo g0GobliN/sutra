@@ -30,8 +30,10 @@ def test_installed_binding(tmp_path, monkeypatch, component, owner, loader, swit
     (metadata / "METADATA").write_text(
         f"Name: sutra-agent-native-{component}\nVersion: 1.0\n"
     )
-    # Finding a same-named package is insufficient without a wheel record.
-    assert loader() is None
+    # Finding a same-named package is insufficient without a wheel record;
+    # the runtime fails clearly rather than silently using a Python twin.
+    with pytest.raises(RuntimeError, match="requires the compiled"):
+        loader()
     (metadata / "RECORD").write_text(
         f"{name}/__init__.py,,\n{name}/_native.pyd,,\n"
     )
@@ -41,10 +43,13 @@ def test_installed_binding(tmp_path, monkeypatch, component, owner, loader, swit
     monkeypatch.syspath_prepend(str(shadow.parent))
     try:
         assert loader().loaded
+        # The old A/B switch no longer disables the single native runtime.
         monkeypatch.setenv(f"SUTRA_RUST_{switch}", "0")
-        assert loader() is None
+        loaded = loader()
+        assert getattr(loaded, "__name__", "").startswith("_sutra_")
         monkeypatch.delenv(f"SUTRA_RUST_{switch}")
         init.write_text("raise ImportError('broken binding')")
-        assert loader() is None
+        with pytest.raises(RuntimeError, match="failed to load"):
+            loader()
     finally:
         sys.modules.pop("_sutra_" + name, None)

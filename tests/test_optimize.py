@@ -1,10 +1,9 @@
 """Tests for the optimize module: bounded maximum-effort post-compression optimization."""
 
 import gc
-import random
+import json
 import weakref
-
-import pytest
+from pathlib import Path
 
 from conftest import load_plugin, plugin_module
 
@@ -778,56 +777,8 @@ def test_a_rejected_chain_does_not_suppress_a_later_one():
     assert report.duplicates_removed == 0
 
 
-# --- the fence split is computed once per text ---------------------------------
-
-def test_the_fence_split_is_reused_for_the_same_text():
-    """Strategies in one pass share a base text, so the split is identical.
-
-    Measured: `_outside_fence_lines` cost 0.762 ms on a 57 kB payload and ran
-    three times per compression before the cache.
-    """
-    optimize = plugin_module("optimize")
-    text = "outside\n```\ninside\n```\nafter\n"
-
-    first = optimize._outside_fence_lines_cached(text)
-    second = optimize._outside_fence_lines_cached(text)
-
-    # Same object, not merely equal: that is what proves no recomputation.
-    assert first is second
-
-
-def test_the_fence_split_is_recomputed_for_different_text():
-    optimize = plugin_module("optimize")
-    one = "a\n```\nb\n```\n"
-    two = "a\nb\nc\n"
-
-    first = optimize._outside_fence_lines_cached(one)
-    second = optimize._outside_fence_lines_cached(two)
-
-    assert first is not second
-    assert second == optimize._outside_fence_lines(two)
-
-
-def test_a_different_text_is_never_answered_from_the_cache():
-    """The key is identity, so a *new* text always forces a fresh split.
-
-    CPython interns equal string literals, so the test builds the second text at
-    runtime: that is the case a strategy could get wrong if the cache compared by
-    equality on a large shared payload.
-    """
-    optimize = plugin_module("optimize")
-    a = "outside\n```\nfenced\n```\n"
-    b = "".join(["outside\n", "```", "\nfenced\n", "```", "\n"])
-    assert a == b and a is not b
-
-    first = optimize._outside_fence_lines_cached(a)
-    second = optimize._outside_fence_lines_cached(b)
-    assert first is not second
-    assert first == second
-
-
-def test_strategies_still_respect_fences_with_the_cache():
-    """The cache must not change what any strategy does."""
+def test_strategies_still_respect_fences():
+    """Every built-in formatting pass preserves fenced blocks."""
     optimize = plugin_module("optimize")
     text = "keep   \n```\nfenced   \n```\n\n\n\n\nend   \n"
 
@@ -841,51 +792,7 @@ def test_strategies_still_respect_fences_with_the_cache():
     assert "keep   " not in out
 
 
-def test_the_search_does_not_retain_its_payload():
-    """A compression must not keep the text it just processed alive.
-
-    The fence cache holds the split (and therefore the text) while a search runs.
-    `optimize()` clears it before returning, so a library whose purpose is to
-    reduce memory pressure does not retain the last payload for the life of the
-    process.
-    """
-    optimize = plugin_module("optimize")
-    payload = "outside line\n```\nfenced\n```\n" * 100
-
-    optimize.optimize(payload, min_saved_bytes=0)
-
-    assert optimize._FENCE_CACHE == []
-
-
-def test_an_early_return_also_drops_the_cache():
-    """The clear is in a `finally`, so no path out of a search leaks the payload."""
-    optimize = plugin_module("optimize")
-    payload = "x\n```\nf\n```\n" * 20
-
-    # Populate the cache directly, then take an early-return path.
-    optimize._outside_fence_lines_cached(payload)
-    assert optimize._FENCE_CACHE
-
-    optimize.optimize(payload, max_passes=0)   # early return
-    assert optimize._FENCE_CACHE == []
-
-
-def test_a_raising_strategy_also_drops_the_cache():
-    optimize = plugin_module("optimize")
-    payload = "y\n```\nf\n```\n" * 20
-
-    def explode(_text):
-        raise RuntimeError("boom")
-
-    optimize._outside_fence_lines_cached(payload)
-    assert optimize._FENCE_CACHE
-
-    report = optimize.optimize(payload, strategies=(optimize.Strategy("boom", explode),))
-    assert report.text == payload          # the failure is contained
-    assert optimize._FENCE_CACHE == []     # and the payload is released
-
-
-def test_builtin_dispatch_and_fallback(monkeypatch):
+def test_builtin_dispatch_fails_open_on_native_error(monkeypatch):
     engine = plugin_module("engine")
     calls = []
 
@@ -902,26 +809,25 @@ def test_builtin_dispatch_and_fallback(monkeypatch):
     monkeypatch.setattr(engine, "_RUST_PATCH", Binding())
     strategies = {s.name: s for s in optimize.default_strategies()}
     assert strategies["crlf"].apply("text") == "native"
-    assert strategies["trailing-space"].apply("x  ") == "x"
-    assert strategies["indent-trim"].apply("          x") == "        x"
+    assert strategies["trailing-space"].apply("x  ") == "x  "
+    assert strategies["indent-trim"].apply("          x") == "          x"
     custom = optimize.Strategy("crlf", lambda text: text, "caller-defined")
     assert custom.apply("text") == "text"
     assert calls == ["crlf", "trailing-space", "indent-trim"]
     monkeypatch.setattr(engine, "_RUST_PATCH", object())
-    assert strategies["crlf"].apply("x\r\n") == "x\n"
+    assert strategies["crlf"].apply("x\r\n") == "x\r\n"
 
 
-def test_native_formatting_matches_each_reference(monkeypatch):
+def test_native_formatting_matches_recorded_golden():
     engine = plugin_module("engine")
     binding = engine._RUST_PATCH
-    if binding is None:
-        pytest.skip("optional engine extension unavailable")
-    rng = random.Random(459)
-    parts = ["", "\r", "\n", "\r\n", "~~~", "```", "[sutra:", "\u200b",
-             "\u00a0", "\u2007", "\u202f", "\u2009", "\u3000", "\x1c", "\t",
-             "   ", "           雪   ", "a\0b", "\n\n\n\n"]
-    monkeypatch.setattr(engine, "_RUST_PATCH", None)
-    for _ in range(300):
-        text = "".join(rng.choices(parts, k=40))
-        for strategy in optimize.default_strategies():
-            assert binding.format_strategy(strategy.name, text) == strategy.apply(text)
+    assert binding is not None
+    fixture = Path(__file__).resolve().parent / "fixtures" / "golden_format.json"
+    cases = json.loads(fixture.read_text(encoding="utf-8"))["cases"]
+    assert len(cases) == 300
+    strategies = {item.name: item for item in optimize.default_strategies()}
+    for case in cases:
+        text = case["text"]
+        for name, expected in case["out"].items():
+            assert binding.format_strategy(name, text) == expected, (name, repr(text))
+            assert strategies[name].apply(text) == expected, (name, repr(text))

@@ -1,11 +1,11 @@
-"""Locate optional native packages without importing a namesake from cwd."""
+"""Locate required native packages without importing a namesake from cwd."""
 
 import importlib.util
 from pathlib import Path
 
 
 def installed_init(component: str) -> Path | None:
-    """Only use an initializer recorded by the matching companion wheel."""
+    """Find the initializer recorded by the matching required companion wheel."""
     package = f"{component}_rs"
     try:
         # Avoid metadata discovery on ordinary pure-Python installations.
@@ -19,5 +19,5 @@ def installed_init(component: str) -> Path | None:
             return None
         return Path(dist.locate_file(init))
     except Exception:
-        # Missing or malformed optional metadata must not break host startup.
+        # The caller raises a clear RuntimeError when this returns None.
         return None

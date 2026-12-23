@@ -1,11 +1,21 @@
 //! Python-compatible helpers for request-wide optimization and prompt policy.
+//!
+//! These functions are the single implementation for the helpers the Python
+//! runtime calls: canonical JSON size/digest/text, and line-run collapsing.
+//! Unsupported Python values return `None`; the caller treats that as a
+//! serialization failure (its historical exception path) rather than running a
+//! second serializer.
 
 use pyo3::prelude::*;
+use pyo3::types::{
+    PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyStringMethods, PyTuple,
+};
 use pyo3::PyTypeInfo;
-use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyStringMethods, PyTuple};
+use regex::Regex;
 use sha2::{Digest, Sha256};
+use std::sync::OnceLock;
 
-const MAX_DEPTH: usize = 128;
+const MAX_DEPTH: usize = 256;
 
 struct JsonSink {
     len: u64,
@@ -17,7 +27,7 @@ impl JsonSink {
         Self { len: 0, buffer: None }
     }
 
-    fn hashed() -> Self {
+    fn buffered() -> Self {
         Self { len: 0, buffer: Some(Vec::new()) }
     }
 
@@ -33,16 +43,6 @@ impl JsonSink {
         if let Some(buffer) = self.buffer.as_mut() {
             buffer.push(byte);
         }
-    }
-
-    fn finish_digest(self) -> Option<String> {
-        let digest = Sha256::digest(self.buffer?);
-        let mut out = String::with_capacity(digest.len() * 2);
-        for byte in digest {
-            use std::fmt::Write;
-            let _ = write!(out, "{byte:02x}");
-        }
-        Some(out)
     }
 
     fn json_string(&mut self, text: &str) {
@@ -79,6 +79,72 @@ impl JsonSink {
         }
         self.push(b'"');
     }
+
+    fn finish_text(self) -> Option<String> {
+        String::from_utf8(self.buffer?).ok()
+    }
+
+    fn finish_digest(self) -> Option<String> {
+        let digest = Sha256::digest(self.buffer?);
+        let mut out = String::with_capacity(digest.len() * 2);
+        for byte in digest {
+            use std::fmt::Write;
+            let _ = write!(out, "{byte:02x}");
+        }
+        Some(out)
+    }
+}
+
+enum JsonKey {
+    Str(String),
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Null,
+}
+
+impl JsonKey {
+    fn encoded(&self, py: Python<'_>) -> Option<String> {
+        match self {
+            JsonKey::Str(text) => Some(text.clone()),
+            JsonKey::Int(value) => Some(value.to_string()),
+            JsonKey::Float(value) => PythonFloat(*value).repr(py),
+            JsonKey::Bool(value) => Some(if *value { "true" } else { "false" }.to_string()),
+            JsonKey::Null => Some("null".to_string()),
+        }
+    }
+
+    fn numeric(&self) -> Option<f64> {
+        match self {
+            JsonKey::Int(value) => Some(*value as f64),
+            JsonKey::Float(value) => Some(*value),
+            JsonKey::Bool(value) => Some(if *value { 1.0 } else { 0.0 }),
+            JsonKey::Str(_) | JsonKey::Null => None,
+        }
+    }
+}
+
+struct PythonFloat(f64);
+
+impl PythonFloat {
+    fn repr(&self, py: Python<'_>) -> Option<String> {
+        if self.0.is_nan() {
+            return Some("NaN".to_string());
+        }
+        if self.0.is_infinite() {
+            return Some(if self.0 > 0.0 { "Infinity" } else { "-Infinity" }.to_string());
+        }
+        PyFloat::new(py, self.0).repr().ok()?.extract::<String>().ok()
+    }
+}
+
+fn float_repr_from_obj(value: &Bound<'_, PyAny>) -> Option<String> {
+    let py = value.py();
+    if !value.get_type().is(&PyFloat::type_object(py)) {
+        return None;
+    }
+    let number = value.extract::<f64>().ok()?;
+    PythonFloat(number).repr(py)
 }
 
 fn encode_value(value: &Bound<'_, PyAny>, sink: &mut JsonSink, depth: usize) -> Option<()> {
@@ -97,7 +163,6 @@ fn encode_value(value: &Bound<'_, PyAny>, sink: &mut JsonSink, depth: usize) -> 
         match value.extract::<i64>() {
             Ok(number) => sink.write(number.to_string().as_bytes()),
             Err(_) => {
-                // Large Python ints keep their exact decimal spelling.
                 let text = value.str().ok()?.extract::<String>().ok()?;
                 let bytes = text.as_bytes();
                 let valid = !bytes.is_empty()
@@ -113,22 +178,7 @@ fn encode_value(value: &Bound<'_, PyAny>, sink: &mut JsonSink, depth: usize) -> 
         return Some(());
     }
     if value.is_instance_of::<PyFloat>() {
-        let number = value.extract::<f64>().ok()?;
-        if number.is_nan() {
-            sink.write(b"NaN");
-        } else if number.is_infinite() {
-            sink.write(if number > 0.0 { b"Infinity" } else { b"-Infinity" });
-        } else {
-            // Python's json encoder uses float.__repr__; ask Python so the
-            // exponent spelling matches byte for byte. Exact float instances
-            // only: a subclass could override __repr__ in a way json ignores.
-            let py = value.py();
-            if !value.get_type().is(&PyFloat::type_object(py)) {
-                return None;
-            }
-            let text = value.repr().ok()?.extract::<String>().ok()?;
-            sink.write(text.as_bytes());
-        }
+        sink.write(float_repr_from_obj(value)?.as_bytes());
         return Some(());
     }
     if value.is_instance_of::<PyString>() {
@@ -162,25 +212,61 @@ fn encode_value(value: &Bound<'_, PyAny>, sink: &mut JsonSink, depth: usize) -> 
     }
     if value.is_instance_of::<PyDict>() {
         let dict = value.cast::<PyDict>().ok()?;
-        let mut pairs: Vec<(String, Bound<'_, PyAny>)> = Vec::with_capacity(dict.len());
+        let mut pairs: Vec<(JsonKey, Bound<'_, PyAny>)> = Vec::with_capacity(dict.len());
         for (key, item) in dict.iter() {
-            // Requests are JSON-shaped; non-string keys and lone surrogates
-            // stay on the Python reference instead of guessing coercion order.
-            if !key.is_instance_of::<PyString>() {
+            let parsed = if key.is_instance_of::<PyBool>() {
+                JsonKey::Bool(key.extract::<bool>().ok()?)
+            } else if key.is_instance_of::<PyString>() {
+                JsonKey::Str(key.extract::<String>().ok()?)
+            } else if key.is_instance_of::<PyInt>() {
+                JsonKey::Int(key.extract::<i64>().ok()?)
+            } else if key.is_instance_of::<PyFloat>() {
+                let number = key.extract::<f64>().ok()?;
+                if !number.is_finite() {
+                    return None;
+                }
+                JsonKey::Float(number)
+            } else if key.is_none() {
+                JsonKey::Null
+            } else {
+                return None;
+            };
+            pairs.push((parsed, item));
+        }
+        let all_str = pairs.iter().all(|(key, _)| matches!(key, JsonKey::Str(_)));
+        let all_numeric = pairs.iter().all(|(key, _)| key.numeric().is_some());
+        if all_str {
+            pairs.sort_by(|left, right| match (&left.0, &right.0) {
+                (JsonKey::Str(a), JsonKey::Str(b)) => a.cmp(b),
+                _ => std::cmp::Ordering::Equal,
+            });
+        } else if all_numeric {
+            let mut failed = false;
+            pairs.sort_by(|left, right| {
+                left.0
+                    .numeric()
+                    .partial_cmp(&right.0.numeric())
+                    .unwrap_or_else(|| {
+                        failed = true;
+                        std::cmp::Ordering::Equal
+                    })
+            });
+            if failed {
                 return None;
             }
-            let name = key.extract::<String>().ok()?;
-            pairs.push((name, item));
+        } else if pairs.len() <= 1 && pairs.first().is_some_and(|(key, _)| matches!(key, JsonKey::Null)) {
+            // A single None key is valid Python JSON input.
+        } else {
+            return None;
         }
-        // UTF-8 byte order equals Unicode code-point order, matching Python's
-        // sort_keys for str keys.
-        pairs.sort_by(|left, right| left.0.cmp(&right.0));
+        let py = value.py();
         sink.push(b'{');
         for (index, (key, item)) in pairs.iter().enumerate() {
             if index > 0 {
                 sink.push(b',');
             }
-            sink.json_string(key);
+            let encoded = key.encoded(py)?;
+            sink.json_string(&encoded);
             sink.push(b':');
             encode_value(item, sink, depth + 1)?;
         }
@@ -191,7 +277,7 @@ fn encode_value(value: &Bound<'_, PyAny>, sink: &mut JsonSink, depth: usize) -> 
 }
 
 /// `len(json.dumps(value, ensure_ascii=False, sort_keys=True,
-/// separators=(",", ":")).encode("utf-8"))`, or `None` to use Python.
+/// separators=(",", ":")).encode("utf-8"))`.
 #[pyfunction]
 pub(crate) fn canonical_json_len(value: &Bound<'_, PyAny>) -> Option<u64> {
     let mut sink = JsonSink::count();
@@ -200,84 +286,107 @@ pub(crate) fn canonical_json_len(value: &Bound<'_, PyAny>) -> Option<u64> {
 }
 
 /// `hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
-/// separators=(",", ":")).encode("utf-8")).hexdigest()`, or `None` to use Python.
+/// separators=(",", ":")).encode("utf-8")).hexdigest()`.
 #[pyfunction]
 pub(crate) fn canonical_json_sha256(value: &Bound<'_, PyAny>) -> Option<String> {
-    let mut sink = JsonSink::hashed();
+    let mut sink = JsonSink::buffered();
     encode_value(value, &mut sink, 0)?;
     sink.finish_digest()
 }
 
-fn is_ascii_lf_only(text: &str) -> bool {
-    text.is_ascii()
-        && !text.bytes().any(|b| {
-            matches!(b, b'\r' | 0x0b | 0x0c | 0x1c..=0x1f)
-        })
+/// `json.dumps(value, ensure_ascii=False, sort_keys=True,
+/// separators=(",", ":"))` UTF-8 text.
+#[pyfunction]
+pub(crate) fn canonical_json_text(value: &Bound<'_, PyAny>) -> Option<String> {
+    let mut sink = JsonSink::buffered();
+    encode_value(value, &mut sink, 0)?;
+    sink.finish_text()
 }
 
-fn py_strip_ascii(line: &str) -> &str {
-    line.trim_matches(|c: char| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c'))
+fn is_py_line_break(c: char) -> bool {
+    matches!(
+        c,
+        '\n' | '\r' | '\u{0b}' | '\u{0c}' | '\u{1c}' | '\u{1d}'
+            | '\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+    )
 }
 
-/// `prompt._shape` for ASCII lines.
-fn shape_line(line: &str) -> String {
-    let trimmed = py_strip_ascii(line);
-    let mut out = String::with_capacity(trimmed.len());
-    let mut in_digits = false;
-    for byte in trimmed.bytes() {
-        if byte.is_ascii_digit() {
-            if !in_digits {
-                out.push('#');
-                in_digits = true;
+fn py_is_space(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '\u{1c}'..='\u{1f}')
+}
+
+fn py_trim(text: &str) -> &str {
+    text.trim_matches(py_is_space)
+}
+
+fn py_splitlines(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    if text.is_empty() {
+        return out;
+    }
+    let bytes = text.as_bytes();
+    let mut start = 0usize;
+    let mut index = 0usize;
+    while index < bytes.len() {
+        let ch = text[index..].chars().next().expect("valid boundary");
+        let width = ch.len_utf8();
+        if is_py_line_break(ch) {
+            out.push(&text[start..index]);
+            index += width;
+            if ch == '\r' && index < bytes.len() && bytes[index] == b'\n' {
+                index += 1;
             }
+            start = index;
         } else {
-            out.push(byte as char);
-            in_digits = false;
+            index += width;
         }
     }
-    if out.len() > 160 {
-        out.truncate(160);
+    if start < bytes.len() {
+        out.push(&text[start..]);
     }
     out
 }
 
+fn shape_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"\d+").expect("shape regex"))
+}
+
+fn shape_line(line: &str) -> String {
+    let stripped = py_trim(line);
+    shape_regex()
+        .replace_all(stripped, "#")
+        .chars()
+        .take(160)
+        .collect()
+}
+
 fn cut_line(line: &str) -> String {
-    if line.len() <= 400 {
+    const BOUND: usize = 400;
+    const MARK: &str = " [sutra: line cut]";
+    if line.chars().count() <= BOUND {
         line.to_string()
     } else {
-        let mut out = String::with_capacity(417);
-        out.push_str(&line[..400]);
-        out.push_str(" [sutra: line cut]");
-        out
+        let head: String = line.chars().take(BOUND).collect();
+        if head.ends_with(MARK) {
+            head
+        } else {
+            format!("{head}{MARK}")
+        }
     }
 }
 
-fn split_lines_lf(text: &str) -> Vec<&str> {
-    if text.is_empty() {
-        return Vec::new();
-    }
-    let mut lines: Vec<&str> = text.split('\n').collect();
-    if text.ends_with('\n') {
-        lines.pop();
-    }
-    lines
-}
-
-/// `prompt._collapse_runs(text)` for ASCII LF-only payloads, or `None` to use
-/// the Python reference for exotic line terminators or non-ASCII input.
+/// `prompt._collapse_runs`.
 #[pyfunction]
-pub(crate) fn collapse_runs(text: &str) -> Option<String> {
-    if !is_ascii_lf_only(text) {
-        return None;
-    }
-    let lines = split_lines_lf(text);
+pub(crate) fn collapse_runs(text: &str) -> String {
+    let lines = py_splitlines(text);
     let shapes: Vec<String> = lines.iter().map(|line| shape_line(line)).collect();
     let run_min = 8usize;
     let mut out: Vec<String> = Vec::new();
     let mut index = 0usize;
     while index < lines.len() {
         let line = lines[index];
-        if py_strip_ascii(line).is_empty() {
+        if py_trim(line).is_empty() {
             out.push(line.to_string());
             index += 1;
             continue;
@@ -301,5 +410,5 @@ pub(crate) fn collapse_runs(text: &str) -> Option<String> {
         }
         index = end;
     }
-    Some(out.join("\n"))
+    out.join("\n")
 }
