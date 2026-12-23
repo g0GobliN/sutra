@@ -105,6 +105,31 @@ def test_uniform_carrier_is_gated_and_follows_mode_mapping(monkeypatch):
     assert policy.carrier_text() == ""
 
 
+def test_compact_variants_are_gated_and_bounded(monkeypatch):
+    monkeypatch.setenv("SUTRA_MODE", "balanced")
+    monkeypatch.setenv("SUTRA_POLICY_VARIANT", "lean")
+    monkeypatch.delenv("SUTRA_POLICY_UNIFORM", raising=False)
+    # Variant text only applies when the uniform carrier is selected.
+    assert len(policy.section()) == len(policy._BALANCED_TEXT)
+    _set_uniform(monkeypatch, mode="balanced")
+    assert policy.section() == policy.LEAN_BALANCED_TEXT
+    assert policy.variant() == "lean"
+    _set_uniform(monkeypatch, mode="aggressive")
+    assert policy.section() == policy.LEAN_AGGRESSIVE_TEXT
+    monkeypatch.setenv("SUTRA_POLICY_VARIANT", "tiny")
+    _set_uniform(monkeypatch, mode="balanced")
+    assert policy.section() == policy.TINY_BALANCED_TEXT
+    _set_uniform(monkeypatch, mode="aggressive")
+    assert policy.section() == policy.TINY_AGGRESSIVE_TEXT
+    for name in ("LEAN_BALANCED_TEXT", "LEAN_AGGRESSIVE_TEXT",
+                 "TINY_BALANCED_TEXT", "TINY_AGGRESSIVE_TEXT"):
+        text = getattr(policy, name)
+        assert len(text) < len(policy._BALANCED_TEXT)
+        assert "Always preserve correctness" in text
+    _set_uniform(monkeypatch, mode="off")
+    assert policy.section() == ""
+
+
 def test_request_injection_is_once_and_provider_shaped(monkeypatch):
     _set_uniform(monkeypatch)
     expected = policy.section()

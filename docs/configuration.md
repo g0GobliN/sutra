@@ -24,6 +24,7 @@ the process. Defaults are a disk and context commitment, not just tuning knobs.
 | `SUTRA_RESTORE_UNSCOPED` | unset | explicit local-operator escape: `1` allows restoring a session-owned entry when no caller session context is supplied; never bypasses a mismatched supplied session. Off by default (deny) |
 | `SUTRA_POLICY` | by mode | advanced explicit override for agent guidance: `off`, `balanced` or `aggressive`; unset derives from `SUTRA_MODE` (`off`→`off`, `balanced`→`balanced`, `aggressive`/`beast`→`aggressive`) |
 | `SUTRA_POLICY_UNIFORM` | `0` | experimental uniform policy carrier across all supported hosts; `1` delivers the same bounded section through each host's mechanism, off by default and silent in `off` mode; see [agent-policy.md](agent-policy.md) |
+| `SUTRA_POLICY_VARIANT` | `standard` | optional compact text selector while `SUTRA_POLICY_UNIFORM=1`: `standard` (default), `lean` (218/230 tokens) or `tiny` (148/166 tokens); ignored when the uniform carrier is off; the compact variants were not robustly net-positive in the pre-registered trial |
 | `SUTRA_REUSE` | `1` | replace an exact repeat with a marker quoting the earlier id |
 | `SUTRA_REUSE_MIN_BYTES` | `4096` | smallest output eligible for exact-duplicate reuse |
 | `SUTRA_MODE` | `balanced` | the only required optimization setting: `off`, `balanced`, `aggressive` or `beast`; `off` (env or persisted mode file) is a full disable identical to `SUTRA_ENABLED=0`; also selects the agent policy level (`off`, `balanced`, `aggressive`, `aggressive`); see [modes.md](modes.md) |
@@ -211,6 +212,10 @@ host prompt template, and a build without the section API simply gets
 compression and recovery. Setting `SUTRA_POLICY_UNIFORM=1` enables the
 experimental uniform carrier described in [agent-policy.md](agent-policy.md);
 it is off by default and leaves default host behaviour unchanged.
+`SUTRA_POLICY_VARIANT=lean|tiny` optionally selects a compact text while the
+uniform carrier is selected; neither compact variant met the pre-registered
+robust net-positive criteria, so the carrier remains off by default and is a
+candidate for cleanup.
 
 ## Exact-duplicate reuse
 

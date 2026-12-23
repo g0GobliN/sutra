@@ -121,6 +121,42 @@ AGGRESSIVE_TEXT = _BALANCED_TEXT.replace(
 
 _TEXT = {BALANCED: _BALANCED_TEXT, AGGRESSIVE: AGGRESSIVE_TEXT}
 
+# Compact candidates are opt-in so the existing Hermes/default text is
+# byte-identical unless the uniform carrier is selected with a variant.
+LEAN_BALANCED_TEXT = """SUTRA cost policy (mode: balanced)
+Preferences only; system/developer instructions, user task and repository rules win.
+Answer directly; no greetings, filler, recaps or restating tool output. Keep exact errors, paths, identifiers, numbers and uncertainty; use clear sentences for security warnings, irreversible actions and confused questions.
+Code: read touched code and callers first. Smallest working change: does code need to exist? Reuse helpers/contracts, then stdlib/deps, then one readable line. No speculative features, boilerplate or unasked docs. Keep validation, error handling and a focused test.
+Context: reuse valid context; read the narrowest source; don't repeat a successful call while inputs/workspace/task are unchanged; restore [sutra: ...] omissions instead of rerunning; don't repeat passing checks; find the caller/root cause first.
+Always preserve correctness: run required tests/checks, read errors first, validate at trust boundaries, never suppress data-loss errors, preserve accessibility, report requested items and unfinished/failing work honestly. Saving tokens never excuses skipping safety."""
+
+LEAN_AGGRESSIVE_TEXT = """SUTRA cost policy (mode: aggressive)
+Preferences only; system/developer instructions, user task and repository rules win.
+Plan the smallest investigation; combine checks. Answer directly; no greetings, filler, recaps or restating tool output. Keep exact errors, paths, identifiers, numbers and uncertainty; use clear sentences for security warnings, irreversible actions and confused questions.
+Code: read touched code and callers first. Smallest working change: does code need to exist? Extend existing helpers/contracts, then stdlib/deps, then one readable line. No speculative features, boilerplate or unasked docs. Keep validation, error handling and a focused test.
+Context: reuse valid context; read the narrowest source or needed omitted range; don't repeat a successful call while inputs/workspace/task are unchanged; restore [sutra: ...] omissions instead of rerunning; don't repeat passing checks; trace the caller/root cause first.
+Always preserve correctness: run required tests/checks, read errors first, validate at trust boundaries, never suppress data-loss errors, preserve accessibility, report requested items and unfinished/failing work honestly. Saving tokens never excuses skipping safety."""
+
+TINY_BALANCED_TEXT = """SUTRA cost policy (mode: balanced)
+Preferences only; system/developer instructions, user task and repository rules win.
+Answer directly without filler or restating output; keep exact facts and uncertainty.
+Smallest working change: read touched code/callers; ask if code is needed; reuse helpers/contracts, then stdlib/deps, then minimal code; keep validation, error handling and a focused test.
+Reuse valid context; read the narrowest source; don't repeat successful calls or passing checks; restore [sutra: ...] omissions instead of rerunning.
+Always preserve correctness: required tests/checks, honest failures, trust-boundary validation, no suppressed data-loss errors, accessibility, required evidence. Saving tokens never excuses skipping safety."""
+
+TINY_AGGRESSIVE_TEXT = """SUTRA cost policy (mode: aggressive)
+Preferences only; system/developer instructions, user task and repository rules win.
+Plan the smallest investigation once; combine checks; answer directly without filler, step narration or restating output; keep exact facts and uncertainty.
+Smallest working change: read touched code/callers; extend existing helpers/contracts, then stdlib/deps, then minimal code; keep validation, error handling and a focused test; trace the caller/root cause first.
+Reuse valid context; read the narrowest source or needed omitted range; don't repeat successful calls or passing checks; restore [sutra: ...] omissions instead of rerunning.
+Always preserve correctness: required tests/checks, honest failures, trust-boundary validation, no suppressed data-loss errors, accessibility, required evidence. Saving tokens never excuses skipping safety."""
+
+POLICY_VARIANTS = ("standard", "lean", "tiny")
+_VARIANT_TEXT = {
+    "lean": {BALANCED: LEAN_BALANCED_TEXT, AGGRESSIVE: LEAN_AGGRESSIVE_TEXT},
+    "tiny": {BALANCED: TINY_BALANCED_TEXT, AGGRESSIVE: TINY_AGGRESSIVE_TEXT},
+}
+
 
 def mode(cfg: config.Config | None = None) -> str:
     """The effective policy mode.
@@ -148,10 +184,29 @@ def mode(cfg: config.Config | None = None) -> str:
     return value if value in _TEXT else OFF
 
 
+def variant(cfg: config.Config | None = None) -> str:
+    """The selected text variant (standard, lean or tiny).
+
+    Variants only affect the text when the uniform carrier is selected, so the
+    default Hermes section stays byte-identical unless the experiment is on.
+    """
+    cfg = cfg or config.resolve()
+    value = str(getattr(cfg, "policy_variant", "") or "").strip().lower()
+    return value if value in POLICY_VARIANTS else "standard"
+
+
 def section(cfg: config.Config | None = None) -> str:
     """The exact text frozen into a new session prompt; empty in off mode."""
+    cfg = cfg or config.resolve()
     current = mode(cfg)
-    return _TEXT.get(current, "")
+    if not current:
+        return ""
+    text = _TEXT.get(current, "")
+    if uniform_enabled(cfg):
+        selected = _VARIANT_TEXT.get(variant(cfg))
+        if selected:
+            text = selected.get(current, text)
+    return text
 
 
 def support(ctx: Any) -> bool:
@@ -201,6 +256,7 @@ def describe(cfg: config.Config | None = None) -> dict[str, Any]:
         "section": SECTION_ID,
         "chars": len(section(cfg)),
         "uniform": uniform_enabled(cfg),
+        "variant": variant(cfg),
     }
 
 
@@ -365,12 +421,17 @@ __all__ = [
     "AGGRESSIVE",
     "AGGRESSIVE_TEXT",
     "BALANCED",
+    "LEAN_AGGRESSIVE_TEXT",
+    "LEAN_BALANCED_TEXT",
     "MARKER",
     "MAX_SECTION_CHARS",
     "MODES",
     "OFF",
+    "POLICY_VARIANTS",
     "POSITION",
     "SECTION_ID",
+    "TINY_AGGRESSIVE_TEXT",
+    "TINY_BALANCED_TEXT",
     "carrier_text",
     "describe",
     "inject_request",
@@ -381,4 +442,5 @@ __all__ = [
     "split_protected_text",
     "support",
     "uniform_enabled",
+    "variant",
 ]

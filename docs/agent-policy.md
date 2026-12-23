@@ -6,11 +6,17 @@ runs, 175 model calls) with `opencode-go/deepseek-v4.1-flash` passed all 15
 tasks in every arm, but did not prove a general net cost saving: aggregate list
 cost was 17% lower for `balanced` and 25% lower for `aggressive` because one
 large-file read task was much cheaper, while the median paired task was about
-break-even. An experimental uniform carrier for every supported host is
+break-even. Phase 2 tested compact variants (`lean` 218/230 tokens and `tiny`
+148/166 tokens) in pre-registered paired trials over 20 tasks across three task
+categories. The best candidate (`tiny` balanced) passed 138/140 deterministic
+checks against 140/140 for `off`, had 18.3% lower total list cost across 140
+pairs, but its paired median was only -$0.000031 and the task-cluster bootstrap
+95% interval [-$0.000533, +$0.000043] included zero; the final 40-pair
+follow-up was +4.8% in total cost and had one wrong answer. No variant met the
+pre-registered robust-positive criteria, so the recommendation is to drop the
+policy carrier in a later approved cleanup. The experimental uniform carrier is
 selected only with `SUTRA_POLICY_UNIFORM=1`; it is off by default and does not
-change existing host output unless selected. The uniform carrier stays
-experimental until a larger, cache-controlled trial shows a repeatable net
-gain.**
+change existing host output unless selected.**
 
 Tool-output compression acts after a command has run. The agent policy acts
 before the next one: it gives the model a short, bounded set of efficiency
@@ -66,6 +72,29 @@ the compression pipeline, so the result isolates the guidance lever but is one
 model, one repeat, and synthetic tasks; it is not a general billing forecast.
 The measured direction is inconclusive rather than a proven net saving, so
 the uniform carrier is not enabled by default.
+
+A phase-2 pre-registered trial added compact candidates behind the same gate:
+`SUTRA_POLICY_VARIANT=lean` (218 balanced / 230 aggressive tokens) and
+`SUTRA_POLICY_VARIANT=tiny` (148 / 166 tokens); `standard` remains the default.
+Twenty tasks (11 small coding, 2 medium coding, 1 verification, 6 large
+context) × 2 repeats × 5 arms gave 200 runs. `tiny` balanced was the strongest
+candidate: 40/40 checks passed, total list cost 24.9% below `off`, mean paired
+delta -$0.000209, median -$0.000022, but the task-cluster 95% CI upper bound
+was +$0.000044. A pre-registered 120-run confirmatory extension (three fresh
+repeats) was 28.4% cheaper with a CI below zero, but one of 60 checks failed
+(a 900-token output truncation); a third pre-registered follow-up with a
+1,200-token cap was 4.8% more expensive and failed one further check on the
+traceback-root task. Across all 140 `tiny`/`off` pairs, 138/140 checks passed
+for `tiny` versus 140/140 for `off`, total list cost was 18.3% lower, median
+paired cost delta was -$0.000031, and the cluster 95% CI was
+[-$0.000533, +$0.000043]. Prompt tokens rose at the median (+436 per run)
+while completion tokens fell (median -26); the lower output price made the
+effect roughly break-even and sensitive to provider cache and task mix. An
+incremental 8-task proxy subset showed real request compression cuts total cost
+30% on its own; adding `tiny` on top changed total cost by -5.5% with the same
+6/8 pass rate and a wide interval including zero. No variant satisfied the
+pre-registered robust-positive criteria, so the recommendation is to drop the
+carrier in a later approved cleanup rather than enable it.
 
 ## How it is injected
 
