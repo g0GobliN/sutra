@@ -379,6 +379,23 @@ def test_the_engine_id_shape_is_recognised():
     assert 'id=su_4fa8e6a180853ce2d1a5e5c814fa6496' in trimmed
 
 
+def test_a_long_field_pointer_marker_is_recognised():
+    """A valid marker with a maximum-length JSON field pointer is longer than
+    the old 600-character marker bound and must still count as recoverable."""
+    engine = plugin_module("engine")
+    entry_id = "su_4fa8e6a180853ce2d1a5e5c814fa6496"
+    pointer = "/" + "a" * 255
+    marker = engine._marker_line(
+        1_000, "large output", engine.Ref(entry_id, 168, field=pointer),
+        total=100_000, start=10, end=90_000)
+    assert len(marker) > 600
+    assert prompt._recovery_ids(marker) == {entry_id}
+    payload = marker + "\n" + ("line of a long read output\n" * 900)
+    decision = prepare(conversation(payload))
+    assert decision.changed
+    assert entry_id in decision.request["messages"][3]["content"]
+
+
 def test_a_payload_the_engine_never_touched_is_left_byte_identical():
     payload = "src/sutra/engine.py:1: line of a long read\n" * 2_000
     decision = prepare(conversation(payload))

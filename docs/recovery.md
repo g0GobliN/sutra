@@ -91,12 +91,12 @@ re-run the tool narrower if it wants a smaller result. A lossless formatting or
 wording pass may still apply, and it needs no stored original.
 
 **Repeat collapse** uses its own marker, with the same id. It names the first
-omitted line and the omitted range in the scope (`end` is exclusive), so the
-call needs no substitution:
+omitted line and the omitted range in the scope (`start` and `end` are both
+inclusive, 1-based line numbers), so the call needs no substitution:
 
 ```
 [sutra: 4,998 identical line(s) omitted · id=su_… ·
- retrieve: sutra_restore(id="su_…", mode="lines", start=3, end=5001)]
+ retrieve: sutra_restore(id="su_…", mode="lines", start=3, end=5000)]
 ```
 
 Inside a JSON field the marker adds `field="/log"`, and the line numbers are
@@ -181,7 +181,7 @@ surface.
 | `mode` | enum | `bytes` | `bytes`, `lines`, `search`, `full` |
 | `field` | string | none | JSON pointer (max 256 UTF-8 bytes) to scope the request to one string field |
 | `start` | integer | `0` / `1` | first byte (bytes) or first line (lines), inclusive |
-| `end` | integer | end of scope | exclusive byte offset or exclusive line number |
+| `end` | integer | end of scope | exclusive byte offset or inclusive last line number |
 | `query` | string | none | literal text for `search`, at most 200 characters |
 | `context` | integer | `3` | lines of context around a search hit, max 20 |
 | `case_sensitive` | boolean | `true` | literal search case sensitivity |
@@ -213,7 +213,7 @@ protocol; the decision and its evidence are in
 | Mode | Range | Complete when | Pages with |
 |---|---|---|---|
 | `bytes` | `[start, end)` in UTF-8 bytes | the whole range was returned; both offsets are character boundaries | `next = {mode:"bytes", start, end, field?}` |
-| `lines` | `[start, end)`, 1-based | the whole range was returned | `next = {mode:"lines", start, end, field?}` |
+| `lines` | `[start, end]`, 1-based and inclusive | the whole range was returned | `next = {mode:"lines", start, end, field?}` |
 | `search` | up to `max_matches` hits with `context` lines around each | no truncation and no further matches | narrow the query, or raise `max_matches` |
 | `full` | the whole scope | always, if it fits under `max_bytes` | `bytes` / `lines` / `search` instead |
 
@@ -255,10 +255,7 @@ the work would only relabel the cost. The enforced work bounds are structural:
 - returned content, at most 64 KiB (`SUTRA_RECOVERY_MAX_BYTES` defaults to
   8 KiB; the JSON envelope adds a small metadata header);
 - at most 20 matching lines (5 by default);
-| returned content, at most 64 KiB (`SUTRA_RECOVERY_MAX_BYTES` defaults to
-  8 KiB; the JSON envelope adds a small metadata header);
-| at most 20 matching lines (5 by default);
-| at most a 200-character literal query.
+- at most a 200-character literal query.
 
 Work is linear in the entry size, and an entry above the per-entry cap is never
 retained. Measured on a 32,000,001-byte plain entry and a 32,400,015-byte JSON

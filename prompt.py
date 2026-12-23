@@ -81,7 +81,8 @@ MAX_RETAINED = 256
 NOTICE_PREFIX = "[sutra: request copy ·"
 
 # A marker is the bracketed line the engine appends when it retains an original.
-_MARKER = re.compile(r"\[sutra:[^\]\n]{0,600}\]")
+# A valid marker with a maximum-length field pointer can run past 700 bytes.
+_MARKER = re.compile(rf"\[sutra:[^\]\n]{{0,{MAX_MARKER_BYTES - 8}}}\]")
 _ID = re.compile(r"\bid=[\"']?([A-Za-z0-9_-]{4,})")
 _HOST_MARKER = re.compile(
     r'^\[sutra: elided id="([A-Za-z0-9_-]{4,})" sutra_restore\]$')
@@ -177,10 +178,10 @@ def _markers(text: str) -> list[str]:
         marker = match.group(0)
         if not _ID.search(marker):
             continue
-        if total + len(marker) > MAX_MARKER_BYTES:
+        if total + _size(marker) > MAX_MARKER_BYTES:
             break
         found.append(marker)
-        total += len(marker)
+        total += _size(marker)
     return found
 
 

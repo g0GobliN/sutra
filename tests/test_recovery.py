@@ -769,6 +769,15 @@ def test_truncated_page_that_ends_at_the_last_line_reports_more(sutra):
     assert response["next"]["start"] > 1
 
 
+def test_extreme_numeric_arguments_use_defaults_not_overflow_errors(sutra):
+    entry = sutra.store.store_from_env().put("0123456789")
+    response = json.loads(sutra.recovery.restore(
+        {"id": entry.id, "mode": "bytes", "start": float("inf"), "end": 10,
+         "max_bytes": 1024}))
+    assert response["status"] == "ok"
+    assert response["content"] == "0123456789"
+
+
 def test_empty_or_reversed_byte_range_is_an_error_not_a_success(sutra):
     entry = sutra.store.store_from_env().put("0123456789")
     for start, end in ((50, 10), (5, 5), (0, 0)):
@@ -918,15 +927,24 @@ def test_repeat_collapse_hint_returns_the_omitted_lines(sutra):
     """The old hint said `query="<the repeated line>"`: run verbatim, it
     returned zero matches. The marker must quote a range that holds the run."""
     repeated = "the same failure line"
-    out = sutra.compress_result((repeated + "\n") * 4_000 + big(200))
+    original = (repeated + "\n") * 4_000 + big(200)
+    out = sutra.compress_result(original)
     marker = next(line for line in out.splitlines()
                   if "identical line(s) omitted" in line)
     hints = _calls(marker)
     assert len(hints) == 1, marker
     assert "query=" not in hints[0] and "<" not in hints[0], hints[0]
     kwargs, response = _assert_hint_returns_evidence(sutra, hints[0])
+    count = int(re.search(r"([\d,]+) identical", marker).group(1).replace(",", ""))
     assert kwargs["mode"] == "lines"
     assert kwargs["start"] >= 1
+    assert kwargs["end"] - kwargs["start"] + 1 == count
+    source = original.splitlines()
+    assert all(line == repeated
+               for line in source[kwargs["start"] - 1:kwargs["end"]])
+    returned = response["content"].splitlines()
+    assert returned[0] == f"--- lines {kwargs['start']}-{kwargs['end']} ---"
+    assert returned[1:] and all(line == repeated for line in returned[1:])
     assert repeated in response["content"]
 
 
@@ -1040,13 +1058,13 @@ def test_every_marker_renders_exactly(sutra):
                          'query (grep/head/offset) to see the middle]'),
         "json-dedupe": (f'[sutra: 5,000 identical line(s) omitted · field="/log" · '
                         f'id={i} · retrieve: sutra_restore(id="{i}", '
-                        f'field="/log", mode="lines", start=12, end=5012)]'),
+                        f'field="/log", mode="lines", start=12, end=5011)]'),
         "json-dedupe-no-lines": (
             f'[sutra: 5,000 identical line(s) omitted · field="/log" · id={i} · '
             f'the omitted lines cannot be addressed by line number in this '
             f'result]'),
         "repeats": (f'[sutra: 644 identical line(s) omitted · id={i} · retrieve: '
-                    f'sutra_restore(id="{i}", mode="lines", start=3, end=647)]'),
+                    f'sutra_restore(id="{i}", mode="lines", start=3, end=646)]'),
         "repeats-no-lines": (
             f'[sutra: 644 identical line(s) omitted · id={i} · the omitted lines '
             f'cannot be addressed by line number in this result]'),
