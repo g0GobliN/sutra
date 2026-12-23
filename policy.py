@@ -209,7 +209,15 @@ def section(cfg: config.Config | None = None) -> str:
         return ""
     text = _TEXT.get(current, "")
     if uniform_enabled(cfg):
-        selected = _VARIANT_TEXT.get(variant(cfg))
+        chosen = variant(cfg)
+        # Compact is not shipped for beast by default until an independent beast
+        # trial is robustly positive; explicit variant or SUTRA_POLICY overrides
+        # still opt in for experiments.
+        if (chosen == "compact"
+                and str(getattr(cfg, "mode", "") or "").strip().lower() == "beast"
+                and not bool(getattr(cfg, "policy_override", False))):
+            return ""
+        selected = _VARIANT_TEXT.get(chosen)
         if selected:
             text = selected.get(current, text)
     return text

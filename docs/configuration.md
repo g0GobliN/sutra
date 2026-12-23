@@ -24,7 +24,7 @@ the process. Defaults are a disk and context commitment, not just tuning knobs.
 | `SUTRA_RESTORE_UNSCOPED` | unset | explicit local-operator escape: `1` allows restoring a session-owned entry when no caller session context is supplied; never bypasses a mismatched supplied session. Off by default (deny) |
 | `SUTRA_POLICY` | by mode | advanced explicit override for agent guidance: `off`, `balanced` or `aggressive`; unset derives from `SUTRA_MODE` (`off`→`off`, `balanced`→`balanced`, `aggressive`/`beast`→`aggressive`) |
 | `SUTRA_POLICY_UNIFORM` | `0` | experimental uniform policy carrier across all supported hosts; `1` delivers the same bounded section through each host's mechanism, off by default and silent in `off` mode; see [agent-policy.md](agent-policy.md) |
-| `SUTRA_POLICY_VARIANT` | `standard` (or `compact` when `SUTRA_POLICY_UNIFORM=1` and unset) | optional text selector while the uniform carrier is on: `standard` (original text), `lean` (218/230 tokens), `tiny` (148/166 tokens), or `compact` (lean balanced + tiny aggressive, the pair that beat mode-only in the combined trial); ignored in full `off` state and with the uniform gate off |
+| `SUTRA_POLICY_VARIANT` | `standard` (or `compact` when `SUTRA_POLICY_UNIFORM=1` and unset) | optional text selector while the uniform carrier is on: `standard` (original text), `lean` (218/230 tokens), `tiny` (148/166 tokens), or `compact` (lean balanced + tiny aggressive; beast gets no section by default because the beast combined trial was inconclusive; explicit variant or `SUTRA_POLICY` override opts in); ignored in full `off` state and with the uniform gate off |
 | `SUTRA_REUSE` | `1` | replace an exact repeat with a marker quoting the earlier id |
 | `SUTRA_REUSE_MIN_BYTES` | `4096` | smallest output eligible for exact-duplicate reuse |
 | `SUTRA_MODE` | `balanced` | the only required optimization setting: `off`, `balanced`, `aggressive` or `beast`; `off` (env or persisted mode file) is a full disable identical to `SUTRA_ENABLED=0`; also selects the agent policy level (`off`, `balanced`, `aggressive`, `aggressive`); see [modes.md](modes.md) |
@@ -212,10 +212,11 @@ host prompt template, and a build without the section API simply gets
 compression and recovery. Setting `SUTRA_POLICY_UNIFORM=1` enables the
 experimental uniform carrier described in [agent-policy.md](agent-policy.md);
 it is off by default and leaves default host behaviour unchanged. Selecting it
-defaults `SUTRA_POLICY_VARIANT` to `compact` (lean balanced, tiny aggressive),
-the mode-adaptive pair that reduced cost over mode-only in the combined trial;
-`standard`, `lean` and `tiny` remain explicit overrides. Owner approval is still
-required before enabling the uniform flag everywhere.
+defaults `SUTRA_POLICY_VARIANT` to `compact` (lean balanced, tiny aggressive;
+beast is held out and gets no section under compact), the tested compact texts
+for balanced/aggressive in the combined trial; `standard`, `lean` and `tiny`
+remain explicit overrides (and opt beast in). Owner approval is still required
+before enabling the uniform flag everywhere.
 
 ## Exact-duplicate reuse
 

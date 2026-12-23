@@ -84,11 +84,16 @@ def test_uniform_carrier_is_gated_and_follows_mode_mapping(monkeypatch):
     assert policy.carrier_text() == balanced
     assert policy.uniform_enabled() is True
 
-    for mode, expected_mode in (("aggressive", "aggressive"),
-                                ("beast", "aggressive")):
+    for mode, expected_mode in (("aggressive", "aggressive"),):
         _set_uniform(monkeypatch, mode=mode)
         assert policy.carrier_text().startswith(
             f"SUTRA cost policy (mode: {expected_mode})")
+    # Compact default holds beast out of the default ship; explicit variants opt in.
+    _set_uniform(monkeypatch, mode="beast")
+    assert policy.carrier_text() == ""
+    monkeypatch.setenv("SUTRA_POLICY_VARIANT", "tiny")
+    assert policy.carrier_text() == policy.TINY_AGGRESSIVE_TEXT
+    monkeypatch.delenv("SUTRA_POLICY_VARIANT", raising=False)
 
     _set_uniform(monkeypatch, mode="balanced", policy_override="aggressive")
     assert policy.carrier_text().startswith(
@@ -116,6 +121,15 @@ def test_compact_variants_are_gated_and_bounded(monkeypatch):
     assert policy.variant() == "compact"
     assert policy.section() == policy.LEAN_BALANCED_TEXT
     _set_uniform(monkeypatch, mode="aggressive")
+    assert policy.section() == policy.TINY_AGGRESSIVE_TEXT
+    # Beast is held out of the compact default (empty section), but explicit
+    # variant and SUTRA_POLICY overrides remain available.
+    _set_uniform(monkeypatch, mode="beast")
+    assert policy.section() == ""
+    monkeypatch.setenv("SUTRA_POLICY_VARIANT", "tiny")
+    assert policy.section() == policy.TINY_AGGRESSIVE_TEXT
+    monkeypatch.delenv("SUTRA_POLICY_VARIANT", raising=False)
+    _set_uniform(monkeypatch, mode="beast", policy_override="aggressive")
     assert policy.section() == policy.TINY_AGGRESSIVE_TEXT
     monkeypatch.setenv("SUTRA_POLICY_VARIANT", "standard")
     _set_uniform(monkeypatch, mode="balanced")

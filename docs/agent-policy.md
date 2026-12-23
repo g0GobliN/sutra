@@ -109,9 +109,18 @@ estimate with CIs including zero; the total mode-versus-raw saving is not
 proven here, but the incremental policy gain on top of mode is robust. The
 `compact` variant maps balanced→lean and aggressive→tiny and is the default
 when the uniform gate is selected; the gate stays default-off pending owner
-approval to enable everywhere. The compact guidance shares the efficiency
-intent explored by Caveman (terse output) and Ponytail (reuse before new work);
-no third-party code is included.
+approval to enable balanced/aggressive everywhere. A separate pre-registered
+beast trial (80 runs, $0.1131) was **not robustly positive**: `beast_tiny`
+(`TINY_AGGRESSIVE_TEXT`, 869 chars/166 tokens because beast maps to the
+aggressive policy level) was -24.6% total list cost vs `beast_only` at the
+point estimate, median -$0.000072, but the task-cluster 95% CI
+[-$0.001094, +$0.000100] included zero; both arms passed 38/40 checks and all
+markers restored exactly. Beast is therefore **held out of the compact
+default**: with the uniform gate on and the default variant, a beast-mode
+request receives no policy section (explicit `SUTRA_POLICY_VARIANT=tiny|lean`
+or a `SUTRA_POLICY` override can still opt in for experiments). The compact
+guidance shares the efficiency intent explored by Caveman (terse output) and
+Ponytail (reuse before new work); no third-party code is included.
 
 ## How it is injected
 
