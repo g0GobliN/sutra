@@ -151,10 +151,14 @@ Smallest working change: read touched code/callers; extend existing helpers/cont
 Reuse valid context; read the narrowest source or needed omitted range; don't repeat successful calls or passing checks; restore [sutra: ...] omissions instead of rerunning.
 Always preserve correctness: required tests/checks, honest failures, trust-boundary validation, no suppressed data-loss errors, accessibility, required evidence. Saving tokens never excuses skipping safety."""
 
-POLICY_VARIANTS = ("standard", "lean", "tiny")
+POLICY_VARIANTS = ("standard", "lean", "tiny", "compact")
+# The combined-mode trial selected lean for balanced and tiny for aggressive.
+COMPACT_BALANCED_TEXT = LEAN_BALANCED_TEXT
+COMPACT_AGGRESSIVE_TEXT = TINY_AGGRESSIVE_TEXT
 _VARIANT_TEXT = {
     "lean": {BALANCED: LEAN_BALANCED_TEXT, AGGRESSIVE: LEAN_AGGRESSIVE_TEXT},
     "tiny": {BALANCED: TINY_BALANCED_TEXT, AGGRESSIVE: TINY_AGGRESSIVE_TEXT},
+    "compact": {BALANCED: COMPACT_BALANCED_TEXT, AGGRESSIVE: COMPACT_AGGRESSIVE_TEXT},
 }
 
 
@@ -185,10 +189,12 @@ def mode(cfg: config.Config | None = None) -> str:
 
 
 def variant(cfg: config.Config | None = None) -> str:
-    """The selected text variant (standard, lean or tiny).
+    """The selected text variant (standard, lean, tiny or compact).
 
     Variants only affect the text when the uniform carrier is selected, so the
     default Hermes section stays byte-identical unless the experiment is on.
+    ``compact`` maps balanced to lean and aggressive to tiny, the pair that
+    passed the combined mode+policy trial.
     """
     cfg = cfg or config.resolve()
     value = str(getattr(cfg, "policy_variant", "") or "").strip().lower()
@@ -421,6 +427,8 @@ __all__ = [
     "AGGRESSIVE",
     "AGGRESSIVE_TEXT",
     "BALANCED",
+    "COMPACT_AGGRESSIVE_TEXT",
+    "COMPACT_BALANCED_TEXT",
     "LEAN_AGGRESSIVE_TEXT",
     "LEAN_BALANCED_TEXT",
     "MARKER",

@@ -1,22 +1,22 @@
 # Agent cost policy
 
 **Status: implemented, unit-tested and validated with `hermes plugins validate`
-on Hermes 0.22.7. A bounded paired A/B on 15 coding/tool-use tasks (45 task
-runs, 175 model calls) with `opencode-go/deepseek-v4.1-flash` passed all 15
-tasks in every arm, but did not prove a general net cost saving: aggregate list
-cost was 17% lower for `balanced` and 25% lower for `aggressive` because one
-large-file read task was much cheaper, while the median paired task was about
-break-even. Phase 2 tested compact variants (`lean` 218/230 tokens and `tiny`
-148/166 tokens) in pre-registered paired trials over 20 tasks across three task
-categories. The best candidate (`tiny` balanced) passed 138/140 deterministic
-checks against 140/140 for `off`, had 18.3% lower total list cost across 140
-pairs, but its paired median was only -$0.000031 and the task-cluster bootstrap
-95% interval [-$0.000533, +$0.000043] included zero; the final 40-pair
-follow-up was +4.8% in total cost and had one wrong answer. No variant met the
-pre-registered robust-positive criteria, so the recommendation is to drop the
-policy carrier in a later approved cleanup. The experimental uniform carrier is
-selected only with `SUTRA_POLICY_UNIFORM=1`; it is off by default and does not
-change existing host output unless selected.**
+on Hermes 0.22.7. Policy-alone (phase 1) and compact variants (phase 2) were
+inconclusive on robust net cost. The phase-3 combined trial ran the real SUTRA
+tool+request compression pipeline and policy together on the same 20-task
+suite (240 runs across 6 arms, `opencode-go/deepseek-v4.1-flash`): mode+policy
+beat mode-only robustly for `balanced`+`lean` (-26.4% total list cost, 39/40
+checks vs 37/40 mode-only) and `aggressive`+`tiny` (-24.1%, 40/40 vs 39/40),
+with task-cluster 95% CIs below zero, lower cost after excluding the largest
+saving task, median typical-task cost below zero, and exact restore on every
+marker. Against raw `off`, mode-only was 22%/19% more expensive in this trial,
+while the combined policy arms were 10.2%/9.6% cheaper at the point estimate
+with intervals including zero; the overall mode-versus-raw saving is therefore
+not established, but the incremental policy gain on top of mode is. The uniform
+carrier is selected only with `SUTRA_POLICY_UNIFORM=1` (default-off); when
+selected it now defaults to the mode-adaptive `compact` variant (lean balanced,
+tiny aggressive). Recommendation: enable the uniform carrier everywhere with
+that default after owner approval; the flag stays off until then.**
 
 Tool-output compression acts after a command has run. The agent policy acts
 before the next one: it gives the model a short, bounded set of efficiency
@@ -75,7 +75,7 @@ the uniform carrier is not enabled by default.
 
 A phase-2 pre-registered trial added compact candidates behind the same gate:
 `SUTRA_POLICY_VARIANT=lean` (218 balanced / 230 aggressive tokens) and
-`SUTRA_POLICY_VARIANT=tiny` (148 / 166 tokens); `standard` remains the default.
+`SUTRA_POLICY_VARIANT=tiny` (148 / 166 tokens); `standard` remains available.
 Twenty tasks (11 small coding, 2 medium coding, 1 verification, 6 large
 context) × 2 repeats × 5 arms gave 200 runs. `tiny` balanced was the strongest
 candidate: 40/40 checks passed, total list cost 24.9% below `off`, mean paired
@@ -87,14 +87,31 @@ repeats) was 28.4% cheaper with a CI below zero, but one of 60 checks failed
 traceback-root task. Across all 140 `tiny`/`off` pairs, 138/140 checks passed
 for `tiny` versus 140/140 for `off`, total list cost was 18.3% lower, median
 paired cost delta was -$0.000031, and the cluster 95% CI was
-[-$0.000533, +$0.000043]. Prompt tokens rose at the median (+436 per run)
-while completion tokens fell (median -26); the lower output price made the
-effect roughly break-even and sensitive to provider cache and task mix. An
-incremental 8-task proxy subset showed real request compression cuts total cost
-30% on its own; adding `tiny` on top changed total cost by -5.5% with the same
-6/8 pass rate and a wide interval including zero. No variant satisfied the
-pre-registered robust-positive criteria, so the recommendation is to drop the
-carrier in a later approved cleanup rather than enable it.
+[-$0.000533, +$0.000043]. An incremental 8-task proxy subset showed real
+request compression cuts total cost 30% on its own; adding `tiny` on top
+changed total cost by -5.5% with the same 6/8 pass rate and a wide interval
+including zero. No variant satisfied the policy-alone robust-positive
+criteria, so that phase recommended cleanup. The phase-3 combined-mode trial
+(real tool-stage `core.process_text` plus proxy request-stage `rewrite_body`,
+default mode thresholds, encrypted store, markers/restores, 20 tasks × 2
+repeats × 6 arms) then tested policy on top of actual compression: against
+`mode only`, `balanced_lean` was -26.4% total list cost (mean -$0.000438,
+median -$0.000166, cluster CI [-$0.000824, -$0.000089]; 39/40 checks vs 37/40;
+retries 0 vs 1) and `aggressive_tiny` was -24.1% (mean -$0.000390, median
+-$0.000064, CI [-$0.000875, -$0.000019]; 40/40 vs 39/40; retries 1 vs 1); both
+passed excluding-largest-task and typical-task robustness checks, and every
+marker restored exactly (3/3 or 4/4 per condition, 0 failures).
+`balanced_tiny` was -13.7% with a CI including zero. Against `off_raw`,
+mode-only was 22.0% (`balanced_only`) and 19.1% (`aggressive_only`) more
+expensive with lower/equal quality in this sample, while the combined policy
+arms were -10.2% (`balanced_lean`) and -9.6% (`aggressive_tiny`) at the point
+estimate with CIs including zero; the total mode-versus-raw saving is not
+proven here, but the incremental policy gain on top of mode is robust. The
+`compact` variant maps balanced→lean and aggressive→tiny and is the default
+when the uniform gate is selected; the gate stays default-off pending owner
+approval to enable everywhere. The compact guidance shares the efficiency
+intent explored by Caveman (terse output) and Ponytail (reuse before new work);
+no third-party code is included.
 
 ## How it is injected
 

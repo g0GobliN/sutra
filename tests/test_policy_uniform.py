@@ -107,6 +107,19 @@ def test_uniform_carrier_is_gated_and_follows_mode_mapping(monkeypatch):
 
 def test_compact_variants_are_gated_and_bounded(monkeypatch):
     monkeypatch.setenv("SUTRA_MODE", "balanced")
+    monkeypatch.delenv("SUTRA_POLICY_VARIANT", raising=False)
+    monkeypatch.delenv("SUTRA_POLICY_UNIFORM", raising=False)
+    assert policy.section().startswith("SUTRA cost policy (mode: balanced)")
+    assert len(policy.section()) == len(policy._BALANCED_TEXT)
+    # Selecting the uniform carrier defaults to the mode-adaptive compact pair.
+    _set_uniform(monkeypatch, mode="balanced")
+    assert policy.variant() == "compact"
+    assert policy.section() == policy.LEAN_BALANCED_TEXT
+    _set_uniform(monkeypatch, mode="aggressive")
+    assert policy.section() == policy.TINY_AGGRESSIVE_TEXT
+    monkeypatch.setenv("SUTRA_POLICY_VARIANT", "standard")
+    _set_uniform(monkeypatch, mode="balanced")
+    assert policy.section().startswith("SUTRA cost policy (mode: balanced)\nManaged by SUTRA")
     monkeypatch.setenv("SUTRA_POLICY_VARIANT", "lean")
     monkeypatch.delenv("SUTRA_POLICY_UNIFORM", raising=False)
     # Variant text only applies when the uniform carrier is selected.
@@ -126,6 +139,8 @@ def test_compact_variants_are_gated_and_bounded(monkeypatch):
         text = getattr(policy, name)
         assert len(text) < len(policy._BALANCED_TEXT)
         assert "Always preserve correctness" in text
+    assert policy.COMPACT_BALANCED_TEXT is policy.LEAN_BALANCED_TEXT
+    assert policy.COMPACT_AGGRESSIVE_TEXT is policy.TINY_AGGRESSIVE_TEXT
     _set_uniform(monkeypatch, mode="off")
     assert policy.section() == ""
 
