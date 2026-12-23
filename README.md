@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/g0GobliN/sutra/main/public/logo/sutra-logo.png" alt="SUTRA logo — the white SUTRA block mark, a notched block with a detached square at the top right, on a black tile." width="200">
+  <img src="https://raw.githubusercontent.com/g0GobliN/sutra/main/public/logo/sutra-logo-v2.png" alt="SUTRA logo — the white SUTRA block mark, a notched block with a detached square at the top right, on a black tile." width="200">
 </p>
 
 <h1 align="center">Cut your coding agent's token costs by 60–90%</h1>
