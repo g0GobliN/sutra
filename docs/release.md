@@ -273,6 +273,11 @@ silently.
 
 - Open <https://pypi.org/project/sutra-agent/> and confirm the long description
   renders as expected: headings, tables and links should display.
+- PyPI has no separate project-icon upload; the project logo comes from the
+  README's top image, which must be an absolute HTTPS URL. PyPI's image proxy
+  caches by URL, so a changed logo must use a fresh filename in `README.md`
+  (see [`public/logo/README.md`](../public/logo/README.md)); overwriting the old
+  asset leaves the cached image on the page.
 - Confirm the release shows the wheel, the sdist and the attestation.
 - Install from PyPI in a clean environment:
 
