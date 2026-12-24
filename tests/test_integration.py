@@ -3,7 +3,7 @@
 The chain below mirrors ``hermes_cli.middleware._run_execution_chain`` (v0.22.2):
 the callback receives ``tool_name``/``args`` plus ``next_call``, and it is the
 callback's *return value* that becomes the tool result. ``next_call`` is
-single-use per frame. Keeping this local means the plugin's assumptions are
+single-use per frame. keeping this in one place means the plugin's assumptions are
 tested without importing the Hermes runtime.
 """
 

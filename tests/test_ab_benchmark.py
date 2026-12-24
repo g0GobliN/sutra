@@ -1,6 +1,6 @@
 """The A/B protocol's scorers are frozen before the first live run — CI holds them.
 
-docs/ab-benchmark.md is the contract; scripts/ab/run.py implements it. These
+docs/development/ab-benchmark.md is the contract; scripts/ab/run.py implements it. These
 tests keep the two in sync without any model: the scorer self-check must pass
 (positive and negative), and every text fixture must be sized for the real
 pipeline — big enough that SUTRA rewrites it (over the 24,576 B threshold),

@@ -196,7 +196,7 @@ def main() -> int:
         "summary": summary,
         "pareto": [row.name for row in front],
         "cost": "unavailable: tokenizer and wall-clock measurement only, "
-                "no provider call and no authoritative usage or price",
+                "in-process without authoritative usage or price",
     }
     out_path = ROOT / "bench" / "maximum.json"
     out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")

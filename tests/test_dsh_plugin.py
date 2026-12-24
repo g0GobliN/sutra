@@ -244,7 +244,7 @@ def test_the_result_stage_replaces_the_text_and_the_store_keeps_the_original(
     assert json.loads(asked.stdout)["status"] == "ok", "the agent's own path works"
 
 
-def test_bundle_opts_its_local_mcp_server_into_unscoped_recovery(tmp_path):
+def test_bundle_opts_its_mcp_server_into_unscoped_recovery(tmp_path):
     """MCP stdio has no per-call session id; the bundle opts that process in."""
     home = tmp_path / "home"
     body = "say({ registrations: mcpRegistrations })\n"

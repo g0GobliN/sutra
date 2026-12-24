@@ -2,9 +2,13 @@
 
 The compression engine acts on a tool result after it exists. This module is
 the independent policy layer: a short, clearly marked block of guidance that
-Hermes freezes into each new session prompt through its documented
-``register_system_prompt_section`` plugin API. Nothing here rewrites a prompt
-the host built itself, and nothing here writes a user's configuration.
+every supported host receives through its own prompt or request seam whenever
+SUTRA is active, with the ``SUTRA cost policy`` marker preventing duplicates.
+Hermes uses its documented ``register_system_prompt_section`` plugin API;
+OpenCode, OpenClaw, DeepSeek Harness, Claude Code, Codex, the forwarding proxy
+and the CLI/MCP surfaces carry the same ``section(cfg)`` text through their own
+mechanisms. Nothing here rewrites a prompt the host built itself, and nothing
+here writes a user's configuration.
 
 Three modes, derived from the unified optimization mode when ``SUTRA_POLICY``
 is unset (``off`` -> ``off``, ``balanced`` -> ``balanced``,
@@ -38,12 +42,15 @@ Injection is bounded and reversible:
   ``SUTRA_POLICY`` change takes effect in the next session without editing
   anything.
 - If the installed Hermes build has no system-prompt-section API, registration
-  returns False and the plugin's compression and recovery keep working.
+  returns False and the plugin's compression and recovery keep working; the
+  request middleware appends the same text instead.
 """
 
 from __future__ import annotations
 
+import copy
 import logging
+import re
 from typing import Any
 
 from . import config
@@ -51,6 +58,8 @@ from . import config
 logger = logging.getLogger(__name__)
 
 SECTION_ID = "sutra-cost-policy"
+MARKER = "SUTRA cost policy"
+POLICY_START = re.compile(r"(?m)^SUTRA cost policy \(mode: [a-z]+\)")
 POSITION = "after_memory"
 # Hermes caps a plugin section at 4,000 characters. Keeping the same bound here
 # means a section this module accepts is one the host will accept.
@@ -111,6 +120,46 @@ AGGRESSIVE_TEXT = _BALANCED_TEXT.replace(
 
 _TEXT = {BALANCED: _BALANCED_TEXT, AGGRESSIVE: AGGRESSIVE_TEXT}
 
+# Compact texts are the default across every host and can be overridden with
+# SUTRA_POLICY_VARIANT=standard|lean|tiny|compact.
+LEAN_BALANCED_TEXT = """SUTRA cost policy (mode: balanced)
+Preferences only; system/developer instructions, user task and repository rules win.
+Answer directly; no greetings, filler, recaps or restating tool output. Keep exact errors, paths, identifiers, numbers and uncertainty; use clear sentences for security warnings, irreversible actions and confused questions.
+Code: read touched code and callers first. Smallest working change: does code need to exist? Reuse helpers/contracts, then stdlib/deps, then one readable line. No speculative features, boilerplate or unasked docs. Keep validation, error handling and a focused test.
+Context: reuse valid context; read the narrowest source; don't repeat a successful call while inputs/workspace/task are unchanged; restore [sutra: ...] omissions instead of rerunning; don't repeat passing checks; find the caller/root cause first.
+Always preserve correctness: run required tests/checks, read errors first, validate at trust boundaries, never suppress data-loss errors, preserve accessibility, report requested items and unfinished/failing work honestly. Saving tokens never excuses skipping safety."""
+
+LEAN_AGGRESSIVE_TEXT = """SUTRA cost policy (mode: aggressive)
+Preferences only; system/developer instructions, user task and repository rules win.
+Plan the smallest investigation; combine checks. Answer directly; no greetings, filler, recaps or restating tool output. Keep exact errors, paths, identifiers, numbers and uncertainty; use clear sentences for security warnings, irreversible actions and confused questions.
+Code: read touched code and callers first. Smallest working change: does code need to exist? Extend existing helpers/contracts, then stdlib/deps, then one readable line. No speculative features, boilerplate or unasked docs. Keep validation, error handling and a focused test.
+Context: reuse valid context; read the narrowest source or needed omitted range; don't repeat a successful call while inputs/workspace/task are unchanged; restore [sutra: ...] omissions instead of rerunning; don't repeat passing checks; trace the caller/root cause first.
+Always preserve correctness: run required tests/checks, read errors first, validate at trust boundaries, never suppress data-loss errors, preserve accessibility, report requested items and unfinished/failing work honestly. Saving tokens never excuses skipping safety."""
+
+TINY_BALANCED_TEXT = """SUTRA cost policy (mode: balanced)
+Preferences only; system/developer instructions, user task and repository rules win.
+Answer directly without filler or restating output; keep exact facts and uncertainty.
+Smallest working change: read touched code/callers; ask if code is needed; reuse helpers/contracts, then stdlib/deps, then minimal code; keep validation, error handling and a focused test.
+Reuse valid context; read the narrowest source; don't repeat successful calls or passing checks; restore [sutra: ...] omissions instead of rerunning.
+Always preserve correctness: required tests/checks, honest failures, trust-boundary validation, no suppressed data-loss errors, accessibility, required evidence. Saving tokens never excuses skipping safety."""
+
+TINY_AGGRESSIVE_TEXT = """SUTRA cost policy (mode: aggressive)
+Preferences only; system/developer instructions, user task and repository rules win.
+Plan the smallest investigation once; combine checks; answer directly without filler, step narration or restating output; keep exact facts and uncertainty.
+Smallest working change: read touched code/callers; extend existing helpers/contracts, then stdlib/deps, then minimal code; keep validation, error handling and a focused test; trace the caller/root cause first.
+Reuse valid context; read the narrowest source or needed omitted range; don't repeat successful calls or passing checks; restore [sutra: ...] omissions instead of rerunning.
+Always preserve correctness: required tests/checks, honest failures, trust-boundary validation, no suppressed data-loss errors, accessibility, required evidence. Saving tokens never excuses skipping safety."""
+
+POLICY_VARIANTS = ("standard", "lean", "tiny", "compact")
+# compact maps balanced to lean and aggressive/beast to tiny.
+COMPACT_BALANCED_TEXT = LEAN_BALANCED_TEXT
+COMPACT_AGGRESSIVE_TEXT = TINY_AGGRESSIVE_TEXT
+_VARIANT_TEXT = {
+    "lean": {BALANCED: LEAN_BALANCED_TEXT, AGGRESSIVE: LEAN_AGGRESSIVE_TEXT},
+    "tiny": {BALANCED: TINY_BALANCED_TEXT, AGGRESSIVE: TINY_AGGRESSIVE_TEXT},
+    "compact": {BALANCED: COMPACT_BALANCED_TEXT, AGGRESSIVE: COMPACT_AGGRESSIVE_TEXT},
+}
+
 
 def mode(cfg: config.Config | None = None) -> str:
     """The effective policy mode.
@@ -138,10 +187,29 @@ def mode(cfg: config.Config | None = None) -> str:
     return value if value in _TEXT else OFF
 
 
+def variant(cfg: config.Config | None = None) -> str:
+    """The selected text variant (standard, lean, tiny or compact).
+
+    ``compact`` is the default and maps balanced to lean and aggressive/beast to
+    tiny. ``standard``, ``lean`` and ``tiny`` remain explicit overrides;
+    unrecognised values fall back to ``compact``.
+    """
+    cfg = cfg or config.resolve()
+    value = str(getattr(cfg, "policy_variant", "") or "").strip().lower()
+    return value if value in POLICY_VARIANTS else "compact"
+
+
 def section(cfg: config.Config | None = None) -> str:
     """The exact text frozen into a new session prompt; empty in off mode."""
+    cfg = cfg or config.resolve()
     current = mode(cfg)
-    return _TEXT.get(current, "")
+    if not current:
+        return ""
+    text = _TEXT.get(current, "")
+    selected = _VARIANT_TEXT.get(variant(cfg))
+    if selected:
+        text = selected.get(current, text)
+    return text
 
 
 def support(ctx: Any) -> bool:
@@ -190,21 +258,194 @@ def describe(cfg: config.Config | None = None) -> dict[str, Any]:
         "mode": current,
         "section": SECTION_ID,
         "chars": len(section(cfg)),
+        "uniform": uniform_enabled(cfg),
+        "variant": variant(cfg),
     }
+
+
+def uniform_enabled(cfg: config.Config | None = None) -> bool:
+    """True when the host carrier is active for this configuration.
+
+    The carrier follows the resolved policy mode: SUTRA disabled, ``SUTRA_MODE=off``
+    and ``SUTRA_POLICY=off`` all resolve to an inactive carrier.
+    """
+    cfg = cfg or config.resolve()
+    return mode(cfg) != OFF
+
+
+def carrier_text(cfg: config.Config | None = None) -> str:
+    """The exact text a host carrier should add, or empty when inactive."""
+    cfg = cfg or config.resolve()
+    if not uniform_enabled(cfg):
+        return ""
+    return section(cfg)
+
+
+def _walk_strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list):
+        out: list[str] = []
+        for item in value:
+            out.extend(_walk_strings(item))
+        return out
+    if isinstance(value, dict):
+        out = []
+        for key in ("text", "content", "value"):
+            if key in value:
+                out.extend(_walk_strings(value[key]))
+        return out
+    return []
+
+
+def request_has_policy(request: Any) -> bool:
+    """True when a provider-shaped request already carries the policy block."""
+    if not isinstance(request, dict):
+        return False
+    for key in ("system", "instructions"):
+        if any(MARKER in text for text in _walk_strings(request.get(key))):
+            return True
+    for key in ("messages", "input"):
+        items = request.get(key)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            role = item.get("role")
+            if role not in ("system", "developer"):
+                continue
+            content = item.get("content", item.get("text"))
+            if any(MARKER in text for text in _walk_strings(content)):
+                return True
+    return False
+
+
+def split_protected_text(text: str) -> tuple[str, str]:
+    """Split a string into compactable prefix and protected policy suffix."""
+    if not isinstance(text, str) or MARKER not in text:
+        return text, ""
+    match = POLICY_START.search(text)
+    if match is not None:
+        return text[:match.start()], text[match.start():]
+    index = text.find(MARKER)
+    return text[:index], text[index:]
+
+
+def _append_to_value(value: Any, text: str) -> Any | None:
+    if isinstance(value, str):
+        if value.strip():
+            return value.rstrip() + "\n\n" + text
+        return text
+    if isinstance(value, list):
+        for block in value:
+            if isinstance(block, dict) and isinstance(block.get("text"), str):
+                block["text"] = block["text"].rstrip() + "\n\n" + text
+                return value
+        value.append({"type": "text", "text": text})
+        return value
+    return None
+
+
+def inject_request(request: dict, cfg: config.Config | None = None, *,
+                   provider: str = "") -> dict | None:
+    """Return a copy of ``request`` carrying the policy once, or None.
+
+    The policy only enters while SUTRA is active and a non-off policy mode
+    resolves to a non-empty section. A request that already contains the marker
+    is returned as None so repeated turns and a host prompt section can never
+    duplicate it.
+    """
+    cfg = cfg or config.resolve()
+    text = carrier_text(cfg)
+    if not isinstance(request, dict) or not text:
+        return None
+    if request_has_policy(request):
+        return None
+    candidate = copy.deepcopy(request)
+    # Anthropic Messages uses a top-level system field and forbids a system
+    # role inside messages, so keep that shape when the caller names it.
+    if provider == "anthropic":
+        system = candidate.get("system")
+        appended = _append_to_value(system, text)
+        if appended is not None:
+            candidate["system"] = appended
+            return candidate
+        if system is None:
+            candidate["system"] = text
+            return candidate
+    for key in ("system", "instructions"):
+        if key not in candidate:
+            continue
+        appended = _append_to_value(candidate[key], text)
+        if appended is not None:
+            candidate[key] = appended
+            return candidate
+    for key in ("messages", "input"):
+        items = candidate.get(key)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict) or item.get("role") not in (
+                    "system", "developer"):
+                continue
+            content = item.get("content")
+            if isinstance(content, str):
+                item["content"] = content.rstrip() + "\n\n" + text
+                return candidate
+            if isinstance(content, list):
+                appended = _append_to_value(content, text)
+                if appended is not None:
+                    item["content"] = appended
+                    return candidate
+                continue
+            if "content" not in item:
+                continue
+        if key == "messages":
+            items.insert(0, {"role": "system", "content": text})
+        else:
+            items.insert(0, {"role": "system", "content": text})
+        return candidate
+    existing = candidate.get("instructions")
+    if existing is None:
+        candidate["instructions"] = text
+        return candidate
+    appended = _append_to_value(existing, text)
+    if appended is not None:
+        candidate["instructions"] = appended
+        return candidate
+    if provider == "anthropic" and candidate.get("system") is None:
+        candidate["system"] = text
+        return candidate
+    return None
 
 
 __all__ = [
     "AGGRESSIVE",
     "AGGRESSIVE_TEXT",
     "BALANCED",
+    "COMPACT_AGGRESSIVE_TEXT",
+    "COMPACT_BALANCED_TEXT",
+    "LEAN_AGGRESSIVE_TEXT",
+    "LEAN_BALANCED_TEXT",
+    "MARKER",
     "MAX_SECTION_CHARS",
     "MODES",
     "OFF",
+    "POLICY_VARIANTS",
     "POSITION",
     "SECTION_ID",
+    "TINY_AGGRESSIVE_TEXT",
+    "TINY_BALANCED_TEXT",
+    "carrier_text",
     "describe",
+    "inject_request",
     "mode",
     "register",
+    "request_has_policy",
     "section",
+    "split_protected_text",
     "support",
+    "uniform_enabled",
+    "variant",
 ]

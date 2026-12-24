@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic multi-task coding workloads for offline SUTRA evaluation.
+"""Deterministic multi-task coding workloads for SUTRA evaluation.
 
 Six synthetic but realistic coding-agent conversations covering Python, Go,
 TypeScript/JSON, Rust, SQL/YAML and config/incident logs. Each task has four

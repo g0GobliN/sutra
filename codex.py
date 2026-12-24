@@ -33,12 +33,19 @@ import sys
 import tempfile
 import tomllib
 
+try:
+    from . import config as _config
+except ImportError:  # imported as a top-level module by some tests/scripts
+    _config = None
 from .ui import print_error, print_info, print_success, trust_label
 
 CLIENT = "codex"
 SERVER_NAME = "sutra"
 HOOK_MARKER = "sutra-codex-hook.py"
 HOOK_MATCHER = "Bash|exec_command"
+HOOK_EVENT = "PostToolUse"
+SESSION_EVENT = "SessionStart"
+SESSION_MATCHER = "startup|resume|clear|compact|fork"
 HOOK_TIMEOUT_SECONDS = 60
 DOCTOR_CLUE = "SUTRA-CODEX-DOCTOR-CLUE"
 ID_RE = re.compile(r"id=(su_[0-9a-f]{32})")
@@ -195,8 +202,10 @@ def _load_hooks(path: pathlib.Path) -> dict:
     return document
 
 
-def _locate_hook(document: dict) -> tuple[int, int] | None:
-    groups = document.get("hooks", {}).get("PostToolUse", [])
+def _locate_hook(document: dict, event: str = HOOK_EVENT) -> tuple[int, int] | None:
+    groups = document.get("hooks", {}).get(event, [])
+    if not isinstance(groups, list):
+        return None
     for group_index, group in enumerate(groups):
         if not isinstance(group, dict):
             continue
@@ -210,16 +219,22 @@ def _locate_hook(document: dict) -> tuple[int, int] | None:
     return None
 
 
-def _group(command: str) -> dict:
-    return {
-        "matcher": HOOK_MATCHER,
+def _group(command: str, event: str = HOOK_EVENT) -> dict:
+    group: dict = {
         "hooks": [{
             "type": "command",
             "command": command,
             "timeout": 30,
-            "statusMessage": "Compressing tool output with SUTRA",
+            "statusMessage": ("Compressing tool output with SUTRA"
+                              if event == HOOK_EVENT else
+                              "Loading SUTRA cost policy"),
         }],
     }
+    if event == HOOK_EVENT:
+        group["matcher"] = HOOK_MATCHER
+    elif event == SESSION_EVENT:
+        group["matcher"] = SESSION_MATCHER
+    return group
 
 
 def _write_hooks(path: pathlib.Path, document: dict) -> pathlib.Path | None:
@@ -285,31 +300,36 @@ def _install_hook(python: str, *, dry_run: bool) -> tuple[int, bool]:
         print_error(f"could not read Codex hooks: {exc}")
         return 1, False
     command = _hook_command(python)
-    located = _locate_hook(document)
-    if located is not None:
-        handler = document["hooks"]["PostToolUse"][located[0]]["hooks"][located[1]]
-        if handler.get("command") == command and handler.get("type") == "command":
-            print_info("Codex already has the SUTRA PostToolUse hook; nothing to do")
-            return 0, False
+    events = [HOOK_EVENT, SESSION_EVENT]
+    changed = False
+    for event in events:
+        located = _locate_hook(document, event)
+        if located is not None:
+            handler = document["hooks"][event][located[0]]["hooks"][located[1]]
+            if handler.get("command") == command and handler.get("type") == "command":
+                continue
+            if dry_run:
+                print_info(f"sutra: dry run, would update the SUTRA {event} hook in {path}")
+                continue
+            handler["command"] = command
+            handler.setdefault("type", "command")
+            handler.setdefault("timeout", 30)
+            changed = True
+            continue
         if dry_run:
-            print_info(f"sutra: dry run, would update the SUTRA Codex hook in {path}")
-            return 0, False
-        handler["command"] = command
-        handler.setdefault("type", "command")
-        handler.setdefault("timeout", 30)
-        backup = _write_hooks(path, document)
-        print_success(f"sutra: updated the SUTRA PostToolUse hook in {path}")
-        if backup:
-            print_info(f"sutra: backup at {backup}")
-        print_info("sutra: run /hooks in Codex and trust the SUTRA hook")
-        return 0, True
+            print_info(f"sutra: dry run, would add the SUTRA {event} hook to {path}")
+            continue
+        document.setdefault("hooks", {}).setdefault(event, []).append(
+            _group(command, event))
+        changed = True
     if dry_run:
-        print_info(f"sutra: dry run, would add the SUTRA PostToolUse hook to {path}")
         return 0, False
-    document.setdefault("hooks", {}).setdefault("PostToolUse", []).append(
-        _group(command))
+    if not changed:
+        print_info("Codex already has the SUTRA hooks; nothing to do")
+        return 0, False
     backup = _write_hooks(path, document)
-    print_success(f"sutra: installed the SUTRA PostToolUse hook in {path}")
+    for event in events:
+        print_success(f"sutra: installed the SUTRA {event} hook in {path}")
     if backup:
         print_info(f"sutra: backup at {backup}")
     print_info("sutra: Codex requires one-time trust: run /hooks and trust the SUTRA hook")
@@ -323,20 +343,30 @@ def _remove_hook(*, dry_run: bool) -> tuple[int, bool]:
     except ValueError as exc:
         print_error(f"could not read Codex hooks: {exc}")
         return 1, False
-    located = _locate_hook(document)
-    if located is None:
-        print_info("Codex has no SUTRA PostToolUse hook; nothing to do")
+    located_any = False
+    for event in (HOOK_EVENT, SESSION_EVENT):
+        while True:
+            located = _locate_hook(document, event)
+            if located is None:
+                break
+            located_any = True
+            if dry_run:
+                print_info(f"sutra: dry run, would remove the SUTRA Codex {event} hook from {path}")
+                break
+            group_index, handler_index = located
+            groups = document["hooks"][event]
+            del groups[group_index]["hooks"][handler_index]
+            if not groups[group_index].get("hooks"):
+                del groups[group_index]
+            if not groups:
+                document["hooks"].pop(event, None)
+    if not located_any:
+        print_info("Codex has no SUTRA hooks; nothing to do")
         return 0, False
     if dry_run:
-        print_info(f"sutra: dry run, would remove the SUTRA PostToolUse hook from {path}")
+        if located_any:
+            print_info(f"sutra: dry run, would remove the SUTRA PostToolUse hook from {path}")
         return 0, False
-    group_index, handler_index = located
-    groups = document["hooks"]["PostToolUse"]
-    del groups[group_index]["hooks"][handler_index]
-    if not groups[group_index].get("hooks"):
-        del groups[group_index]
-    if not groups:
-        document["hooks"].pop("PostToolUse", None)
     if document == {"hooks": {}}:
         path.unlink(missing_ok=True)
     else:
@@ -349,7 +379,7 @@ def _remove_hook(*, dry_run: bool) -> tuple[int, bool]:
 
 # -- MCP ---------------------------------------------------------------------
 
-# MCP stdio has no per-call session id, so the installer opts that local
+# MCP stdio has no per-call session id, so the installer opts that stdio
 # process into explicit unscoped recovery; the hook still records the host
 # session id on each entry it stores.
 MCP_ENV = {"SUTRA_RESTORE_UNSCOPED": "1"}
@@ -708,6 +738,14 @@ def _probe(command: str, python: str) -> tuple[bool, str]:
     return True, "hook compressed and restored the synthetic result"
 
 
+def _policy_hook_installed() -> bool:
+    try:
+        document = _load_hooks(hooks_path())
+    except ValueError:
+        return False
+    return _locate_hook(document, SESSION_EVENT) is not None
+
+
 def doctor(*, python: str | None = None) -> dict:
     """Report the real Codex state; trust and a live probe are required."""
     hook = _installed_hook()
@@ -716,6 +754,7 @@ def doctor(*, python: str | None = None) -> dict:
         "binary": binary(),
         "config": str(config_path()),
         "hook": bool(hook["installed"]),
+        "policy_hook": _policy_hook_installed(),
         "trusted": hook.get("trusted"),
         "mcp": "not configured",
         "automatic": False,
@@ -774,6 +813,7 @@ def format_doctor(report: dict) -> str:
         return f"codex: error: {report['error']}"
     hook_trust = report.get("trusted")
     return (f"codex: hook={'yes' if report.get('hook') else 'no'} "
+            f"policy_hook={'yes' if report.get('policy_hook') else 'no'} "
             f"trusted={trust_label(hook_trust)} mcp={report.get('mcp')} "
             f"automatic={'yes' if report.get('automatic') else 'no'} "
             f"status={report.get('status')} probe={report.get('probe')}")

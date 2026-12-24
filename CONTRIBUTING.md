@@ -6,7 +6,7 @@ This is a small, deliberately conservative plugin: it sits in front of a model's
 
 ## The rules that will not be relaxed
 
-- **Never invent content.** Only remove, collapse, elide or compact existing wording. Recoverable previews and elisions carry a marker naming what was removed and how to restore it; preserve-gated prose and tool-schema compaction in the hybrid request optimizer rewrite wording without a recovery id. See [docs/contract.md](docs/contract.md).
+- **Never invent content.** Only remove, collapse, elide or compact existing wording. Recoverable previews and elisions carry a marker naming what was removed and how to restore it; preserve-gated prose and tool-schema compaction in the hybrid request optimizer rewrite wording without a recovery id. See [docs/reference/contract.md](docs/reference/contract.md).
 - **Never rewrite a diff.** Patches and `git diff` output must be byte-identical.
 - **Never reshape a payload.** A JSON array in is a JSON array out; a document in re-parses as a document. If a truncation cannot be represented without changing the schema, do not perform it.
 - **Never lose the end of a traceback.**
@@ -25,7 +25,7 @@ python3 -m venv .venv
 .venv/bin/pip install pytest ruff
 .venv/bin/python -m pytest tests -q
 .venv/bin/python bench/benchmark.py      # optional: refreshes deterministic fixture artifacts
-.venv/bin/python bench/hybrid_stack.py   # optional: refreshes the offline combined-stack benchmark
+.venv/bin/python bench/hybrid_stack.py   # optional: refreshes the deterministic combined-stack benchmark
 ```
 
 If you have Hermes installed, also run the loader the way Hermes does:
@@ -62,11 +62,11 @@ boundaries, `codeql.yml` analyzes the Python sources, and
 `dependency-review.yml` fails a pull request that introduces a high or critical
 advisory. None of them need anything from you beyond a normal pull request.
 
-Run the same commands locally before opening it: `python -m pytest tests -q` and
+Run the same commands in your checkout before opening it: `python -m pytest tests -q` and
 `ruff check .`. The release workflow is manual (`workflow_dispatch`) and only
 publishes from a tag; you do not need to touch it. What each workflow enforces, and which protections
 live in repository settings rather than in these files, is recorded in
-[docs/repository-settings.md](docs/repository-settings.md).
+[docs/development/repository-settings.md](docs/development/repository-settings.md).
 
 Report a vulnerability through the private advisory page described in
 [SECURITY.md](SECURITY.md), not in an issue or a pull request.
@@ -111,4 +111,4 @@ another agent framework. The existing optional OpenTelemetry exporter in
 `telemetry.py` is supported and must remain best-effort and off by default. A
 new MCP client is a config entry against the existing server, not a second
 implementation; anything that copies the rules into a framework-specific path
-needs its own discussion first. SUTRA is deterministic and offline on purpose.
+needs its own discussion first. SUTRA is deterministic and runs its compression in-process on purpose.

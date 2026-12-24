@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline six-workload four-turn coding matrix for SUTRA.
+"""Deterministic six-workload four-turn coding matrix for SUTRA.
 
 Runs each synthetic task x mode in its own OS subprocess with an isolated
 HERMES_HOME and encrypted v2 store. Active arms run the tool stage once per raw
@@ -10,7 +10,7 @@ and uncompressed requests.
 
 Artifacts contain only aggregate metrics, byte/token counts, fact labels and
 structural check results; all payloads are deterministic and synthetic. This is
-an offline tokenizer measurement, not provider billing.
+a tokenizer measurement, not provider billing.
 """
 from __future__ import annotations
 
@@ -895,7 +895,7 @@ def aggregate_cells(cells: list[dict]) -> dict:
             "rich": "full serialized request incl. tools/system/messages/tool_calls metadata",
             "content_only": "same request with message tool_calls/function_call/tool_call_id/name removed",
             "pipeline": "active arms: core.process_text tool stage per evidence item then hybrid.optimize_request request stage with CacheLedger/frozen replay; off arm: raw only",
-            "provider_usage": "synthetic provider usage observed into ledger based on actual outbound prefix overlap; offline deterministic",
+            "provider_usage": "synthetic provider usage observed into ledger based on actual outbound prefix overlap; deterministic",
         },
         "modes": modes_out,
         "cells": [
@@ -922,10 +922,10 @@ def aggregate_cells(cells: list[dict]) -> dict:
 
 def write_summary(report: dict, outdir: pathlib.Path) -> None:
     lines = []
-    lines.append("# Offline workload evaluation report\n")
+    lines.append("# Deterministic workload evaluation report\n")
     lines.append(f"- Repo worktree: `{report['worktree']}`")
     lines.append(f"- HEAD: `{report['head']}`")
-    lines.append("- Tokenizer: `tiktoken o200k_base` over canonical serialized payloads; offline deterministic, not provider billing.")
+    lines.append("- Tokenizer: `tiktoken o200k_base` over canonical serialized payloads; deterministic, not provider billing.")
     lines.append("- Active arms: tool stage (`core.process_text`) then request stage (`hybrid.optimize_request` with encrypted v2 store + cache ledger/frozen prefix). Off arm: raw request/tool output.")
     lines.append("- Provider usage in ledger: synthetic deterministic usage derived from actual outbound prefix overlap, not live provider-reported.\n")
     lines.append("## Mode summary\n")
@@ -1013,7 +1013,7 @@ def orchestrator(outdir: pathlib.Path) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Run the offline six-workload four-turn coding matrix.")
+        description="Run the deterministic six-workload four-turn coding matrix.")
     parser.add_argument("--out", default="",
                         help="artifact directory (default: a new temporary directory)")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)

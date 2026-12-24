@@ -100,6 +100,102 @@ function seamEnabled() {
   return true
 }
 
+// Every active host receives the same bounded cost policy. The CLI resolves
+// the mode, SUTRA_POLICY and SUTRA_POLICY_VARIANT overrides and the off
+// switch; the host only transports the exact text it returns.
+const POLICY_MARKER = "SUTRA cost policy"
+
+let v2Setup = false
+const policyCache = new Map()
+
+function policyKey(sessionId) {
+  return JSON.stringify([
+    process.env.SUTRA_POLICY_VARIANT || "",
+    process.env.SUTRA_POLICY || "",
+    process.env.SUTRA_MODE || "",
+    process.env.SUTRA_ENABLED || "",
+    process.env.SUTRA_MODE_FILE || "",
+    sessionId || "",
+  ])
+}
+
+function policyTextFor(sessionId) {
+  if (!seamEnabled()) return Promise.resolve("")
+  const key = policyKey(sessionId)
+  if (policyCache.has(key)) return policyCache.get(key)
+  const pending = run(["policy", "--json"], "").then(
+    (raw) => {
+      const parsed = parse(raw)
+      if (parsed && parsed.uniform === true && typeof parsed.inject === "string") {
+        return parsed.inject
+      }
+      return ""
+    },
+    () => "",
+  )
+  policyCache.set(key, pending)
+  return pending
+}
+
+function messageRoleOf(message) {
+  if (!message || typeof message !== "object") return ""
+  if (message.info && typeof message.info.role === "string") return message.info.role
+  return typeof message.role === "string" ? message.role : ""
+}
+
+function messagesHavePolicy(messages) {
+  for (const message of messages) {
+    const role = messageRoleOf(message)
+    if (role !== "system" && role !== "developer") continue
+    if (JSON.stringify(message).includes(POLICY_MARKER)) return true
+  }
+  return false
+}
+
+function injectPolicyIntoMessages(messages, text) {
+  if (!Array.isArray(messages) || !text) return
+  if (messagesHavePolicy(messages)) return
+  for (const message of messages) {
+    const role = messageRoleOf(message)
+    if (role !== "system" && role !== "developer") continue
+    if (message.info && typeof message.info === "object") {
+      if (Array.isArray(message.parts)) {
+        const part = message.parts.find(
+          (item) => item && typeof item.text === "string")
+        if (part) {
+          part.text = part.text.replace(/\s+$/, "") + "\n\n" + text
+          return
+        }
+        message.parts.unshift({ type: "text", text })
+        return
+      }
+    }
+    if (Array.isArray(message.content)) {
+      const block = message.content.find(
+        (item) => item && item.type === "text" && typeof item.text === "string")
+      if (block) {
+        block.text = block.text.replace(/\s+$/, "") + "\n\n" + text
+        return
+      }
+      message.content.unshift({ type: "text", text })
+      return
+    }
+    if (typeof message.content === "string") {
+      message.content = message.content.replace(/\s+$/, "") + "\n\n" + text
+      return
+    }
+  }
+  const sample = messages.find((item) => item && typeof item === "object")
+  if (sample && sample.info && typeof sample.info === "object") {
+    messages.unshift({
+      info: { role: "system" },
+      parts: [{ type: "text", text }],
+    })
+  } else {
+    messages.unshift({ role: "system", content: text })
+  }
+}
+
 // --- the compiled core, when it is installed -------------------------------
 //
 // Spawning Python costs ~500 ms per tool result on a prose payload; the napi
@@ -121,6 +217,16 @@ function compatibleNativeCore(core) {
   }
 }
 
+function nativeTriple() {
+  const table = {
+    linux: { x64: "x86_64-unknown-linux-gnu", arm64: "aarch64-unknown-linux-gnu" },
+    darwin: { x64: "x86_64-apple-darwin", arm64: "aarch64-apple-darwin" },
+    win32: { x64: "x86_64-pc-windows-msvc" },
+  }
+  const arch = table[process.platform]
+  return arch ? arch[process.arch] : undefined
+}
+
 function loadNativeCore() {
   if (nativeCore !== undefined) return nativeCore
   nativeCore = null
@@ -133,6 +239,13 @@ function loadNativeCore() {
       join(PLUGIN_DIR, "rust", "sutra-node", "sutra_node.node"),
       join(PLUGIN_DIR, "..", "rust", "sutra-node", "sutra_node.node"),
     ]
+    const triple = nativeTriple()
+    if (triple) {
+      candidates.push(
+        join(PLUGIN_DIR, "prebuilds", triple, "sutra_node.node"),
+        join(PLUGIN_DIR, "node_modules", "@sutra", "core", "prebuilds", triple, "sutra_node.node"),
+      )
+    }
     const projectRoot = process.env.SUTRA_PROJECT_ROOT
     if (typeof projectRoot === "string" && projectRoot) {
       candidates.push(join(projectRoot, "rust", "sutra-node", "sutra_node.node"))
@@ -917,6 +1030,17 @@ async function v2ToolExecuteAfter(event) {
 function pluginHooks() {
   return {
     tool: restoreTool(),
+    "experimental.chat.system.transform": async (input, output) => {
+      if (v2Setup) return
+      if (!output || !Array.isArray(output.system)) return
+      if (output.system.some(
+        (item) => typeof item === "string" && item.includes(POLICY_MARKER))) return
+      const text = await policyTextFor(sessionOf(input))
+      if (!text) return
+      if (output.system.some(
+        (item) => typeof item === "string" && item.includes(POLICY_MARKER))) return
+      output.system.push(text)
+    },
     "experimental.chat.messages.transform": async (input, output) => {
       if (!output || !Array.isArray(output.messages)) return
       await shortenMessages(output.messages, sessionOf(input))
@@ -937,6 +1061,7 @@ const SutraPluginDefinition = {
     return pluginHooks()
   },
   async setup(ctx) {
+    v2Setup = true
     const hooks = pluginHooks()
     try {
       if (ctx && ctx.tool && typeof ctx.tool.transform === "function") {
@@ -968,7 +1093,10 @@ const SutraPluginDefinition = {
       if (ctx && ctx.session && typeof ctx.session.hook === "function") {
         await ctx.session.hook("context", async (event) => {
           if (!event || !Array.isArray(event.messages)) return
-          await shortenMessages(event.messages, sessionOf(event))
+          const sessionId = sessionOf(event)
+          await shortenMessages(event.messages, sessionId)
+          const text = await policyTextFor(sessionId)
+          if (text) injectPolicyIntoMessages(event.messages, text)
         })
       }
     } catch {
@@ -980,6 +1108,11 @@ const SutraPluginDefinition = {
 
 // Test-only access to internals. Kept on the default export object so the
 // legacy plugin loader does not mistake a named function export for a plugin.
-SutraPluginDefinition._probe = { decodeStdout }
+SutraPluginDefinition._probe = {
+  decodeStdout,
+  injectPolicyIntoMessages,
+  messagesHavePolicy,
+  policyTextFor,
+}
 
 export default SutraPluginDefinition

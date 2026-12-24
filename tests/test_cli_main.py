@@ -255,7 +255,7 @@ def test_install_explains_a_detected_client_without_an_adapter(monkeypatch, caps
     output = capsys.readouterr()
     assert "no SUTRA installer" in output.err
     assert "MCP-only" in output.err
-    assert "docs/automatic-install.md" in output.err
+    assert "docs/guides/automatic-install.md" in output.err
 
 
 def test_uninstall_of_a_manual_client_is_an_honest_noop(monkeypatch, capsys):

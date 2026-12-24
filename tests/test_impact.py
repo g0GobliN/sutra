@@ -99,7 +99,7 @@ def test_adapter_opt_in_is_separate_and_short_processes_flush(tmp_path, monkeypa
     monkeypatch.setenv("SUTRA_IMPACT_DIR", str(tmp_path))
     monkeypatch.setenv("SUTRA_IMPACT", "1")
     event = {"hook_event_name": "PostToolUse", "tool_name": "Bash",
-             "session_id": "local-only", "tool_response": big()}
+             "session_id": "session-only", "tool_response": big()}
     assert codex(event).returncode == 0
     assert not impact._path().exists()
     monkeypatch.setenv("SUTRA_IMPACT_HOSTS", "codex,claude-code,mcp")
@@ -114,7 +114,7 @@ def test_adapter_opt_in_is_separate_and_short_processes_flush(tmp_path, monkeypa
     summary = impact.report(7)
     assert set(summary["integrations"]) == {"codex", "claude-code", "mcp"}
     assert summary["counters"]["tool_samples"] == 3
-    assert "local-only" not in json.dumps(summary)
+    assert "session-only" not in json.dumps(summary)
 
 
 def test_report_separates_stages_hosts_and_direction(tmp_path, monkeypatch, capsys):

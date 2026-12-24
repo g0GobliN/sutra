@@ -3,7 +3,7 @@
 The plugin is JavaScript, so its protocol behaviour is exercised by a Node
 script against the real Python CLI (no OpenClaw process). OpenClaw itself
 loads the same generated file; the host-level proof lives in the optional
-scripted-provider run documented in docs/automatic-install.md.
+scripted-provider run documented in docs/guides/automatic-install.md.
 """
 
 import json

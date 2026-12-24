@@ -9,7 +9,7 @@ cover that host.
 Protocol: newline-delimited JSON-RPC 2.0 on stdin/stdout (the MCP stdio
 transport). Implemented against the MCP 2024-11-05 revision using only the
 standard library — no SDK dependency. Two tools, matching the CLI adapter's
-contract exactly (docs/integrations.md):
+contract exactly (docs/integrations/integrations.md):
 
     sutra_compress  {tool?: string, output: string}
         -> {changed, output, marker, id, original_bytes, compressed_bytes}
@@ -28,7 +28,7 @@ Semantics:
   - MCP stdio has no per-call session id, and a model-supplied session_id in
     tool arguments is ignored. An entry owned by a session therefore answers
     `denied` unless the operator explicitly starts this process with
-    SUTRA_RESTORE_UNSCOPED=1 for local unscoped recovery.
+    SUTRA_RESTORE_UNSCOPED=1 for unscoped recovery.
   - Lifecycle: EOF on stdin ends the server cleanly; no background threads,
     so shutdown cannot corrupt the store.
 
@@ -59,9 +59,16 @@ COMPRESS_SCHEMA = {
 }
 
 
+POLICY_SCHEMA = {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": False,
+}
+
+
 def _tool_definitions(sutra) -> list[dict]:
     restore_schema = dict(sutra.recovery.TOOL_SCHEMA["parameters"])
-    return [
+    tools = [
         {"name": "sutra_compress",
          "description": ("Deterministically compress an oversized tool output. "
                          "Returns the compressed text with a marker naming what "
@@ -71,6 +78,15 @@ def _tool_definitions(sutra) -> list[dict]:
          "description": sutra.recovery.TOOL_SCHEMA["description"],
          "inputSchema": restore_schema},
     ]
+    policy_mod = getattr(sutra, "policy", None)
+    if policy_mod is not None and policy_mod.uniform_enabled():
+        tools.append({
+            "name": "sutra_policy",
+            "description": ("Return the active bounded SUTRA cost-policy "
+                            "guidance delivered to hosts."),
+            "inputSchema": POLICY_SCHEMA,
+        })
+    return tools
 
 
 def _result(request_id, content_text: str, isError: bool = False) -> str:
@@ -139,6 +155,16 @@ def handle(sutra, line: str) -> str | None:
                 return _result(request_id, json.dumps(
                     {"error": "output must be a string"}), isError=True)
             return _result(request_id, _compress(sutra, arguments))
+        if name == "sutra_policy":
+            policy_mod = getattr(sutra, "policy", None)
+            if policy_mod is None or not policy_mod.uniform_enabled():
+                return _error(request_id, -32602, f"unknown tool: {name}")
+            cfg = sutra.config.resolve()
+            return _result(request_id, json.dumps({
+                "mode": policy_mod.mode(cfg),
+                "section": policy_mod.SECTION_ID,
+                "text": policy_mod.carrier_text(cfg),
+            }, ensure_ascii=True))
         if name == "sutra_restore":
             if not isinstance(arguments.get("id"), str) or not arguments.get("id"):
                 return _result(request_id, json.dumps(
@@ -146,7 +172,7 @@ def handle(sutra, line: str) -> str | None:
                      "error": "missing required argument: id"}), isError=True)
             # No per-call session exists on stdio and model-supplied session
             # arguments are never read. Only the operator's environment can
-            # opt this process into unscoped local recovery.
+            # opt this process into unscoped recovery.
             return _result(request_id, sutra.core.restore(arguments))
         return _error(request_id, -32602, f"unknown tool: {name}")
     return _error(request_id, -32601, f"method not found: {method}")

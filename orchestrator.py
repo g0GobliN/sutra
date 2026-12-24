@@ -167,7 +167,7 @@ _ENGINES: tuple[Engine, ...] = (
     Engine("context", "selection", ("balanced", "aggressive", "beast"), False,
            "value-per-token context selection; requires an item list from the host"),
     Engine("cache", "reuse", ("balanced", "aggressive", "beast"), False,
-           "local/provider/semantic reuse advice; provider cache is not observable"),
+           "filesystem/provider/semantic reuse advice; provider cache is not observable"),
 )
 
 

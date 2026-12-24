@@ -11,9 +11,10 @@ these tests pin both directions:
   parser limits are not modelled in Rust.
 
 A numeric build progress prefix does not identify a parser, but it is
-test/log-shaped, so the balanced adaptive cap makes the native binding decline
-it to the Python seam. Verify that the scanner actually recognizes the fallback
-fixture before testing delegation.
+test/log-shaped, so the balanced adaptive cap applies. The binding models that
+cap and answers the payload natively; a parser-shaped payload still falls back
+to the Python seam. Verify that the scanner recognizes the fallback fixture
+before testing that delegation.
 """
 
 import json
@@ -54,14 +55,16 @@ probe.readSeamLimits().then((limits) => {
   assert.equal(reply.changed, true)
   assert.equal(typeof reply.text, "string")
   // A bracketed numeric progress log is test/log-shaped; Python applies the
-  // balanced adaptive cap to it, so the native binding declines it and the
-  // host falls back to the Python seam rather than emitting a larger rewrite.
+  // balanced adaptive cap to it, and the native binding models that cap, so
+  // it answers with the same bounded rewrite instead of a subprocess round trip.
   const build = Array.from({ length: 1200 },
     (_, i) => `[${String(i).padStart(5, "0")}/08000] Compiling src/module_${i}.c`).join("\\n")
   return probe.nativeCompress("bash", "native-probe", build)
 }).then((progress) => {
-  assert.equal(progress, undefined,
-               "adaptive progress logs must fall back to the subprocess")
+  assert.ok(progress, "adaptive progress logs must be answered natively")
+  assert.equal(progress.changed, true)
+  assert.equal(typeof progress.text, "string")
+  assert.match(progress.text, /\\[sutra:/)
   const ansible = Array.from({ length: 1200 },
     (_, i) => "host-" + i + ' | SUCCESS => {"changed": false}').join("\\n")
   assert.ok(core.find(ansible).some(([name]) => name === "ansible"))

@@ -1,6 +1,6 @@
 # ADR 0003: Hybrid request-wide cost optimizer
 
-- **Status:** implemented and offline-validated (2026-12-17); live behavioural effect unmeasured
+- **Status:** implemented and deterministic-validated (2026-12-17); live behavioural effect unmeasured
 - **Date:** 2026-12-16
 
 ## Context
@@ -56,7 +56,7 @@ Add a request-wide hybrid controller as a separate stage after existing
   request unchanged.
 - **`prose.py`** provides deterministic terse-prose compaction by reusing
   `language.py`, protecting code fences, inline code, markers, quotes and
-  templates, and requiring `preserve.preservation_ok`. It never calls a model.
+  templates, and requiring `preserve.preservation_ok`. It runs deterministically in-process.
 - **`HybridPolicy`** is a frozen dataclass nested in `ModePolicy` and reported
   by `as_dict()`. It is disabled in `off` and in `legacy_policy()`, and defines
   balanced/aggressive/beast layer thresholds, round limits (6 in every active
@@ -77,15 +77,15 @@ Add a request-wide hybrid controller as a separate stage after existing
   recovery contracts stay intact.
 - **Verification** includes unit and host-seam tests for cost validation,
   layer protection, tool-schema contract preservation, deterministic greedy
-  behavior, idempotence and fail-open refusal, plus the offline combined
+  behavior, idempotence and fail-open refusal, plus the deterministic combined
   benchmark `bench/hybrid_stack.py` reporting whole-request bytes, `o200k`
   tokens, weighted cost, per-layer deltas, recovery verification and the mode
   ladder. Live behavioral and billing claims require a guarded A/B protocol and
   remain unmeasured.
 
-Implementation note: the controller returns the extended `prompt.Decision` contract, applies each layer at most once per call for idempotence, and reports combined savings as the actual baseline-to-final delta. Offline validation is summarized in the [design specification](../hybrid-optimizer-design.md); live provider billing remains unmeasured.
+Implementation note: the controller returns the extended `prompt.Decision` contract, applies each layer at most once per call for idempotence, and reports combined savings as the actual baseline-to-final delta. Deterministic validation is summarized in the [design specification](../architecture/hybrid-optimizer-design.md); live provider billing remains unmeasured.
 
-Full design: [hybrid-optimizer-design.md](../hybrid-optimizer-design.md).
+Full design: [hybrid-optimizer-design.md](../architecture/hybrid-optimizer-design.md).
 
 ## Alternatives considered
 
@@ -103,7 +103,7 @@ Full design: [hybrid-optimizer-design.md](../hybrid-optimizer-design.md).
   section costs 406 tokens in balanced and 498 in aggressive per turn and its
   live behavioral effect is unmeasured. Injection is conditional, opt-in and
   skipped when a frozen host section exists.
-- **Use provider price tables or a second model.** Rejected: prices are
+- **Use provider price tables or model-based compression.** Rejected: prices are
   account-specific and `cost.py` never invents them; model-driven rewriting
   would add cost, nondeterminism and a new failure surface.
 

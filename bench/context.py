@@ -5,7 +5,7 @@ Run from the repository root:
 
     python3 bench/context.py
 
-Three measurements, all deterministic and model-free:
+Three measurements, all deterministic and in-process:
 
 1. **Near-duplicate accuracy.** A synthetic corpus of tool-like documents with
    known near-duplicate variants (one to three changed words, an appended line,
@@ -233,9 +233,9 @@ def main() -> int:
     timing = _timing()
     gap = _greedy_gap()
     report = {
-        "note": ("model-free measurement on synthetic documents; SimHash and "
+        "note": ("deterministic in-process measurement on synthetic documents; SimHash and "
                  "MinHash are compared against known labels, latency is "
-                 "wall-clock on this machine, no provider call is made"),
+                 "wall-clock on this machine; billing is not measured"),
         "near_duplicates": accuracy,
         "selection": timing,
         "greedy_gap": gap,

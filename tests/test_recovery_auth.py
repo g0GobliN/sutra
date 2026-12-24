@@ -2,7 +2,7 @@
 
 A content-addressed id is not a capability token: restoring an entry is bound
 to the session ids recorded on the entry, and cross-session reads are denied
-before any scope bytes are opened. An explicit local escape exists for an
+before any scope bytes are opened. An explicit operator escape exists for an
 operator who has no session context (`--unscoped` / SUTRA_RESTORE_UNSCOPED=1).
 """
 
@@ -111,7 +111,7 @@ def test_unowned_entry_rule(sutra, tmp_path):
     assert lookup.status == "ok" and lookup.entry is not None
     assert lookup.entry.owners == ()
 
-    # Local unscoped callers keep existing unowned flows working.
+    # Unscoped callers keep existing unowned flows working.
     allowed = json.loads(sutra.recovery.restore(
         {"id": entry.id, "mode": "full"}, store=store))
     assert allowed["status"] == "ok"

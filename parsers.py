@@ -12,7 +12,7 @@ Each parser implements the :class:`Parser` contract::
     compress(text, limits)       -- deterministic byte-bounded compression
     fallback(text)               -- the input, unchanged, when nothing is certain
 
-All matching is line/regex based: no LLM, no new runtime dependencies. Every
+All matching is line/regex based and uses only the standard library. Every
 parser fails open -- an exception inside a parser is treated as "not this
 format" and the original text falls through to the existing head-tail
 compressor (see ``engine._compress_impl``).
@@ -26,7 +26,6 @@ from __future__ import annotations
 import csv
 import importlib.util
 import io
-import os
 import json
 import logging
 import re
@@ -44,14 +43,12 @@ logger = logging.getLogger(__name__)
 
 
 def _load_rust_scanner():
-    """Import the optional Rust scanner package, or ``None`` when unavailable.
+    """Import the required compiled Rust scanner package.
 
-    Prefer checkout builds, then the matching optional native wheel.
-    ``SUTRA_RUST_FIND=0``
-    forces that path to A/B the two implementations.
+    No Python legacy detector fallback ships in the runtime; a missing or
+    broken scanner fails clearly at import.
     """
-    if os.environ.get("SUTRA_RUST_FIND", "1") == "0":
-        return None
+
     init = (
         Path(__file__).resolve().parent
         / "rust"
@@ -65,18 +62,21 @@ def _load_rust_scanner():
 
         init = installed_init("parsers")
     if init is None or not init.is_file():
-        return None
+        raise RuntimeError(
+            "sutra requires the compiled parsers-rs extension; install a "
+            "supported native wheel or run scripts/build_rust_extensions.sh")
     artifacts = tuple(init.parent.glob("_native*.so")) + tuple(
         init.parent.glob("_native*.pyd")
     )
     if not artifacts:
-        logger.debug("sutra: parsers_rs source present but not built; using Python")
-        return None
+        raise RuntimeError(
+            "sutra requires the built parsers-rs extension; run "
+            "scripts/build_rust_extensions.sh or install a native wheel")
     spec = importlib.util.spec_from_file_location(
         "_sutra_parsers_rs", init, submodule_search_locations=[str(init.parent)]
     )
     if spec is None or spec.loader is None:  # pragma: no cover - defensive
-        return None
+        raise RuntimeError("cannot load the parsers-rs extension spec")
     # The scanner is imported once, when this module is imported: the lock
     # keeps two concurrent first imports from popping each other's half-built
     # module out of ``sys.modules``, and the pop drops a module left by an
@@ -88,10 +88,11 @@ def _load_rust_scanner():
         sys.modules[spec.name] = module
         try:
             spec.loader.exec_module(module)
-        except Exception:  # pragma: no cover - optional accelerator
+        except Exception as exc:  # pragma: no cover - extension load failure
             sys.modules.pop(spec.name, None)
-            logger.debug("sutra: parsers_rs scanner unavailable", exc_info=True)
-            return None
+            raise RuntimeError(
+                "the parsers-rs extension failed to load; rebuild it or "
+                "reinstall the native wheel") from exc
     return module
 
 
@@ -240,9 +241,14 @@ class ParsedOutput:
 class Parser(ABC):
     name: str = ""
 
-    @abstractmethod
     def detect(self, text: str) -> bool:
-        """True when ``text`` looks like this parser's format."""
+        """True when ``text`` looks like this parser's format.
+
+        Built-in legacy parsers delegate to the compiled scanner; structured
+        parsers that are Python-owned override this method.
+        """
+        matches = _RUST_SCANNER.find(text)
+        return bool(matches and matches[0][0] == self.name)
 
     @abstractmethod
     def extract_evidence(self, text: str) -> Evidence:
@@ -298,7 +304,7 @@ class ParserRegistry:
             return
         try:
             order = tuple(scanner.parser_order())
-        except Exception:  # pragma: no cover - optional accelerator
+        except Exception:  # pragma: no cover - fail open to registry detection
             logger.debug("sutra: parsers_rs order check failed", exc_info=True)
             self._rust_ok = False
             return
@@ -373,11 +379,52 @@ class ParserRegistry:
         # Their candidate shapes are cheap to spot; for those the Python
         # registry is authoritative so the newer parser can be selected.
         if _might_be_new_parser_input(text):
+            stripped = text.lstrip("\ufeff \t\r\n")
+            # JSON/XML document shapes still delegate to the full Python
+            # registry (test-report parsers and structured tables). For a
+            # table-shaped plain-text payload, the compiled scanner settles
+            # the legacy parsers first; only the tabular parser can precede a
+            # legacy CLI parser, so it is the one Python detector consulted.
+            if stripped[:1] in ("{", "<"):
+                return self._find_python(text)
+            if self._rust_ok and _RUST_SCANNER is not None and self._is_builtin():
+                try:
+                    matches = _RUST_SCANNER.find(text)
+                except Exception:  # pragma: no cover - fail open to registry detection
+                    logger.debug("sutra: parsers_rs scan failed; using Python",
+                                 exc_info=True)
+                    matches = None
+                if matches is not None:
+                    found = self._parser_named(matches[0][0]) if matches else None
+                    if found is not None:
+                        order = [parser.name for parser in self._parsers]
+                        if ("tabular" not in order
+                                or order.index(found.name) < order.index("tabular")):
+                            return found
+                    tabular = self._parser_named("tabular")
+                    if tabular is not None:
+                        try:
+                            is_tabular = tabular.detect(text)
+                        except Exception:  # pragma: no cover - defensive
+                            logger.exception(
+                                "sutra: parser %r raised during detect",
+                                tabular.name)
+                            is_tabular = False
+                        if is_tabular:
+                            return tabular
+                    if found is not None:
+                        return found
+                    if not matches:
+                        return None
+                    # Unknown parser name from the extension: let Python decide
+                    # and disable the fast path if the registry agrees it is
+                    # not a built-in.
+                    return self._find_python(text)
             return self._find_python(text)
         if self._rust_ok and _RUST_SCANNER is not None and self._is_builtin():
             try:
                 matches = _RUST_SCANNER.find(text)
-            except Exception:  # pragma: no cover - optional accelerator
+            except Exception:  # pragma: no cover - fail open to registry detection
                 logger.debug("sutra: parsers_rs scan failed; using Python",
                              exc_info=True)
                 matches = None
@@ -501,7 +548,11 @@ def _might_be_new_parser_input(text: str) -> bool:
     if not lines:
         return False
     first = lines[0]
-    for delimiter in ("\t", ",", "|"):
+    # CSV/TSV need their delimiter on the first line. Pipe tables are matched
+    # by their separator row below instead: a log whose rows merely contain a
+    # pipe never reaches the tabular parser, so routing it through the full
+    # Python registry costs milliseconds to learn nothing.
+    for delimiter in ("\t", ","):
         if delimiter in first:
             # A header-like first line plus at least one row with the same
             # delimiter is enough to let the strict Python detector decide.
@@ -691,17 +742,16 @@ class _BaseParser(Parser):
 
     def _compiler_summary(self, text: str, limits: Limits) -> CompressedResult:
         select = getattr(_RUST_SCANNER, "compiler_lines", None)
-        if select is not None and type(self) in (TscParser, GoCompilerParser):
-            try:
-                kept = select(self.name, text)
-            except Exception:
-                logger.debug("sutra: compiler selection unavailable", exc_info=True)
-            else:
-                if kept is not None:
-                    return self._emit([kept] if kept else [], text, limits)
-        lines = _split_lines(text)
-        return self._emit([ln for ln in lines if self.ERROR_RE.search(self._clean(ln))],
-                          text, limits)
+        if select is None:
+            return CompressedResult(text=text, changed=False)
+        try:
+            kept = select(self.name, text)
+        except Exception:
+            logger.debug("sutra: compiler selection unavailable", exc_info=True)
+            return CompressedResult(text=text, changed=False)
+        if kept is None:
+            return CompressedResult(text=text, changed=False)
+        return self._emit([kept] if kept else [], text, limits)
 
     def _emit(self, kept: list[str], text: str, limits: Limits
               ) -> CompressedResult:
@@ -780,9 +830,6 @@ class _CliParser(Parser):
     """
 
     name = ""
-
-    def detect(self, text: str) -> bool:
-        raise NotImplementedError
 
     def extract_evidence(self, text: str) -> Evidence:
         return Evidence(family=self.name)
@@ -897,15 +944,6 @@ class AnsibleParser(_CliParser):
     PRIMARY_SUBCOMMAND = "ansible"
     SUBCOMMANDS = ("inventory", "playbook", "ansible")
 
-    def detect(self, text: str) -> bool:
-        clean = _strip_ansi(text)
-        if _HOST_STATUS_RE.search(clean):
-            return True
-        stripped = clean.strip()
-        if stripped.startswith("{") and '"' in clean:
-            return True
-        return "ansible" in clean.lower() and _has_structure(clean)
-
     def parse(self, text: str) -> ParsedOutput:
         subcommand = _detect_subcommand(text, self.SUBCOMMANDS) or self.PRIMARY_SUBCOMMAND
         key_values: dict[str, str] = _parse_key_values(text)
@@ -968,10 +1006,6 @@ class HelmParser(_CliParser):
     SUBCOMMANDS = ("list", "status", "repo", "get", "install", "uninstall",
                    "upgrade", "rollback")
 
-    def detect(self, text: str) -> bool:
-        clean = _strip_ansi(text)
-        return _word_in(clean.lower(), "chart") and _has_structure(clean)
-
     def parse(self, text: str) -> ParsedOutput:
         subcommand = _detect_subcommand(text, self.SUBCOMMANDS) or self.PRIMARY_SUBCOMMAND
         rows = _parse_table(text)
@@ -994,10 +1028,6 @@ class ArgoCDParser(_CliParser):
     name = "argocd"
     PRIMARY_SUBCOMMAND = "app"
     SUBCOMMANDS = ("app", "app list", "app get", "app sync", "login", "logout")
-
-    def detect(self, text: str) -> bool:
-        clean = _strip_ansi(text)
-        return _word_in(clean.lower(), "syncpolicy") and _has_structure(clean)
 
     def parse(self, text: str) -> ParsedOutput:
         subcommand = _detect_subcommand(text, self.SUBCOMMANDS) or self.PRIMARY_SUBCOMMAND
@@ -1022,10 +1052,6 @@ class FluxParser(_CliParser):
     PRIMARY_SUBCOMMAND = "get"
     SUBCOMMANDS = ("get", "source", "kustomization", "helmrelease", "notify")
 
-    def detect(self, text: str) -> bool:
-        clean = _strip_ansi(text)
-        return _word_in(clean.lower(), "age") and _has_structure(clean)
-
     def parse(self, text: str) -> ParsedOutput:
         subcommand = _detect_subcommand(text, self.SUBCOMMANDS) or self.PRIMARY_SUBCOMMAND
         rows = _parse_table(text)
@@ -1048,10 +1074,6 @@ class TalosctlParser(_CliParser):
     name = "talosctl"
     PRIMARY_SUBCOMMAND = "get"
     SUBCOMMANDS = ("get", "nodes", "clusters", "version", "dashboard")
-
-    def detect(self, text: str) -> bool:
-        clean = _strip_ansi(text)
-        return _word_in(clean.lower(), "role") and _has_structure(clean)
 
     def parse(self, text: str) -> ParsedOutput:
         subcommand = _detect_subcommand(text, self.SUBCOMMANDS) or self.PRIMARY_SUBCOMMAND
@@ -1076,10 +1098,6 @@ class CiliumParser(_CliParser):
     PRIMARY_SUBCOMMAND = "status"
     SUBCOMMANDS = ("status", "service", "endpoint", "config", "trace")
 
-    def detect(self, text: str) -> bool:
-        clean = _strip_ansi(text)
-        return _word_in(clean.lower(), "controller") and _has_structure(clean)
-
     def parse(self, text: str) -> ParsedOutput:
         subcommand = _detect_subcommand(text, self.SUBCOMMANDS) or self.PRIMARY_SUBCOMMAND
         rows = _parse_table(text)
@@ -1102,10 +1120,6 @@ class IstioctlParser(_CliParser):
     name = "istioctl"
     PRIMARY_SUBCOMMAND = "version"
     SUBCOMMANDS = ("version", "proxy-config", "analyze", "dashboard")
-
-    def detect(self, text: str) -> bool:
-        clean = _strip_ansi(text)
-        return _word_in(clean.lower(), "mesh") and _has_structure(clean)
 
     def parse(self, text: str) -> ParsedOutput:
         subcommand = _detect_subcommand(text, self.SUBCOMMANDS) or self.PRIMARY_SUBCOMMAND
@@ -1130,10 +1144,6 @@ class VeleroParser(_CliParser):
     PRIMARY_SUBCOMMAND = "get"
     SUBCOMMANDS = ("get", "backup", "restore", "schedule", "delete")
 
-    def detect(self, text: str) -> bool:
-        clean = _strip_ansi(text)
-        return _word_in(clean.lower(), "expires") and _has_structure(clean)
-
     def parse(self, text: str) -> ParsedOutput:
         subcommand = _detect_subcommand(text, self.SUBCOMMANDS) or self.PRIMARY_SUBCOMMAND
         rows = _parse_table(text)
@@ -1157,10 +1167,6 @@ class KubebuilderParser(_CliParser):
     PRIMARY_SUBCOMMAND = "version"
     SUBCOMMANDS = ("version", "create", "init", "edit")
 
-    def detect(self, text: str) -> bool:
-        clean = _strip_ansi(text)
-        return _word_in(clean.lower(), "version") and _has_structure(clean)
-
     def parse(self, text: str) -> ParsedOutput:
         subcommand = _detect_subcommand(text, self.SUBCOMMANDS) or self.PRIMARY_SUBCOMMAND
         rows = _parse_table(text)
@@ -1183,10 +1189,6 @@ class OperatorSdkParser(_CliParser):
     name = "operator-sdk"
     PRIMARY_SUBCOMMAND = "version"
     SUBCOMMANDS = ("version", "generate", "run", "bundle")
-
-    def detect(self, text: str) -> bool:
-        clean = _strip_ansi(text)
-        return _word_in(clean.lower(), "commit") and _has_structure(clean)
 
     def parse(self, text: str) -> ParsedOutput:
         subcommand = _detect_subcommand(text, self.SUBCOMMANDS) or self.PRIMARY_SUBCOMMAND
@@ -1228,16 +1230,6 @@ class TscParser(_BaseParser):
     FAIL_RE = ERROR_RE
     SUMMARY_RE = re.compile(r"Found \d+ errors?\b")
 
-    def detect(self, text: str) -> bool:
-        clean = _strip_ansi(text)
-        score = (2 * len(self.DIAGNOSTIC_RE.findall(clean))
-                 + len(self.BARE_DIAGNOSTIC_RE.findall(clean)))
-        if score == 0:
-            return False
-        if self.SUMMARY_RE.search(clean):
-            score += 1
-        return score >= 2
-
     def compress(self, text: str, limits: Limits) -> CompressedResult:
         if not self.detect(text):
             return CompressedResult(text=text, changed=False)
@@ -1257,19 +1249,6 @@ class JestParser(_BaseParser):
     FAIL_RE = re.compile(r"[✕●]\s|Expected:|Received:|^\s+at\s")
     SUMMARY_RE = re.compile(r"Tests:")
 
-    def detect(self, text: str) -> bool:
-        clean = _strip_ansi(text)
-        score = 0
-        if re.search(r"(?m)^\s*(?:PASS|FAIL)\s", clean):
-            score += 1
-        if "Test Suites:" in clean:
-            score += 2
-        if "Tests:" in clean:
-            score += 1
-        if re.search(r"\b●\s", clean):
-            score += 1
-        return score >= 2
-
     def extract_evidence(self, text: str) -> Evidence:
         ev = super().extract_evidence(text)
         lines = _split_lines(text)
@@ -1286,20 +1265,6 @@ class VitestParser(_BaseParser):
     FAIL_RE = re.compile(r"\b×\s|AssertionError:|Expected:|Received:|^\s+at\s")
     SUMMARY_RE = re.compile(r"Test Files|Tests ")
 
-    def detect(self, text: str) -> bool:
-        clean = _strip_ansi(text)
-        score = 0
-        if "Test Files" in clean:
-            score += 3
-        if re.search(r"(?m)^\s*FAIL\s", clean):
-            score += 1
-        if re.search(r"\b×\s", clean):
-            score += 1
-        if re.search(r"Tests ", clean):
-            score += 1
-        return score >= 3
-
-
 class PytestParser(_BaseParser):
     name = "pytest"
     FAIL_RE = re.compile(r"\bFAILED\b|^\s*E\s+|Error\b|Traceback"
@@ -1312,41 +1277,11 @@ class PytestParser(_BaseParser):
     def _failure_re(self, widen_failures: bool = True) -> re.Pattern[str]:
         return self.WIDE_FAIL_RE if widen_failures else self.FAIL_RE
 
-    def detect(self, text: str) -> bool:
-        clean = _strip_ansi(text)
-        score = 0
-        if "test session starts" in clean:
-            score += 2
-        if re.search(r"\bPASSED\b", clean):
-            score += 1
-        if re.search(r"\bFAILED\b", clean):
-            score += 1
-        if "FAILURES" in clean:
-            score += 2
-        if "short test summary info" in clean:
-            score += 2
-        return score >= 3
-
-
 class CargoTestParser(_BaseParser):
     name = "cargo-test"
     FAIL_RE = re.compile(r"\.\.\.\s+FAILED\s*$|panicked|panic:"
                          r"|^test result: FAILED")
     SUMMARY_RE = re.compile(r"test result:|failures:")
-
-    def detect(self, text: str) -> bool:
-        clean = _strip_ansi(text)
-        score = 0
-        if "test result:" in clean:
-            score += 3
-        if re.search(r"(?m)^test .*\.\.\. (ok|FAILED)\s*$", clean):
-            score += 2
-        if "running " in clean:
-            score += 1
-        if "failures:" in clean:
-            score += 2
-        return score >= 3
-
 
 class GoTestParser(_BaseParser):
     name = "go-test"
@@ -1357,38 +1292,11 @@ class GoTestParser(_BaseParser):
         r"^(?:ok\b|FAIL\b|PASS\s*$|\?\s+\S+\s+\[no test files\])")
     CONTEXT = 3
 
-    def detect(self, text: str) -> bool:
-        clean = _strip_ansi(text)
-        score = 0
-        if "--- FAIL:" in clean:
-            score += 3
-        if "--- PASS:" in clean:
-            score += 1
-        if re.search(r"^ok\s+\S+\s+\d", clean, re.M):
-            score += 1
-        if re.search(r"^PASS\s*$", clean, re.M):
-            score += 1
-        if re.search(r"^FAIL\s", clean, re.M):
-            score += 2
-        return score >= 3
-
-
 class MypyParser(_BaseParser):
     name = "mypy"
     ERROR_RE = re.compile(r":\s*error:")
     FAIL_RE = ERROR_RE
     SUMMARY_RE = re.compile(r"Found \d+ error")
-
-    def detect(self, text: str) -> bool:
-        clean = _strip_ansi(text)
-        score = 0
-        if self.ERROR_RE.search(clean):
-            score += 2
-        if re.search(r"\bnote:\b", clean):
-            score += 1
-        if re.search(r"Found \d+ errors?", clean):
-            score += 2
-        return score >= 3
 
     def extract_evidence(self, text: str) -> Evidence:
         lines = _split_lines(text)
@@ -1405,18 +1313,6 @@ class CargoCheckParser(_BaseParser):
     FAIL_RE = re.compile(r"error\[|error:|warning:")
     SUMMARY_RE = re.compile(r"error: could not compile|warning: unused")
 
-    def detect(self, text: str) -> bool:
-        clean = _strip_ansi(text)
-        score = 0
-        if self.ERROR_RE.search(clean):
-            score += 4
-        if re.search(r"--> [^\s:]+:\d+:\d+", clean):
-            score += 1
-        if "error: could not compile" in clean:
-            score += 2
-        return score >= 4
-
-
 class GoCompilerParser(_BaseParser):
     """Go compiler: ``./main.go:7:16: cannot use ...``"""
 
@@ -1424,9 +1320,6 @@ class GoCompilerParser(_BaseParser):
     ERROR_RE = re.compile(r"^\./[^\s:]+:\d+:\d+:", re.M)
     FAIL_RE = ERROR_RE
     SUMMARY_RE = _NEVER_RE
-
-    def detect(self, text: str) -> bool:
-        return bool(self.ERROR_RE.search(_strip_ansi(text)))
 
     def compress(self, text: str, limits: Limits) -> CompressedResult:
         if not self.detect(text):
@@ -1440,9 +1333,6 @@ class PythonTracebackParser(_BaseParser):
     FAIL_RE = re.compile(r".*")
     SUMMARY_RE = _NEVER_RE
 
-    def detect(self, text: str) -> bool:
-        return bool(self.TRACEBACK_RE.search(_strip_ansi(text)))
-
     def extract_evidence(self, text: str) -> Evidence:
         return Evidence(family=self.name, failures=(text,), errors=(text,),
                         failed=1, total=1)
@@ -1455,45 +1345,16 @@ class NodeStackTraceParser(_BaseParser):
     FAIL_RE = re.compile(r"^\s+at\s|(Error|TypeError|ReferenceError"
                          r"|SyntaxError|RangeError):")
 
-    def detect(self, text: str) -> bool:
-        clean = _strip_ansi(text)
-        score = 0
-        if self.ERROR_RE.search(clean):
-            score += 2
-        if re.search(r"(?m)^\s+at\s", clean):
-            score += 2
-        return score >= 3
-
-
 class ESLintParser(_BaseParser):
     name = "eslint"
     FAIL_RE = re.compile(r"\b(error|warning)\s+")
     SUMMARY_RE = re.compile(r"problems")
-
-    def detect(self, text: str) -> bool:
-        clean = _strip_ansi(text)
-        score = 0
-        if re.search(r"\bproblems\b", clean):
-            score += 2
-        if re.search(r"\bno-[a-z]+\b", clean):
-            score += 2
-        if re.search(r"(?m)^\./\S+\s*$", clean):
-            score += 1
-        if self.FAIL_RE.search(clean):
-            score += 1
-        # A source comment can mention a rule id and the word error; require a
-        # second lint signal so an eslint-disable header is not a report.
-        return score >= 4
-
 
 class NpmParser(_BaseParser):
     name = "npm"
     ERR_RE = re.compile(r"npm ERR!")
     FAIL_RE = ERR_RE
     SUMMARY_RE = _NEVER_RE
-
-    def detect(self, text: str) -> bool:
-        return bool(self.ERR_RE.search(_strip_ansi(text)))
 
     def extract_evidence(self, text: str) -> Evidence:
         lines = _split_lines(text)
@@ -1508,33 +1369,9 @@ class PnpmParser(_BaseParser):
     FAIL_RE = re.compile(r"(?m)^error |ECONNREFUSED|ETIMEDOUT|fetch failed")
     SUMMARY_RE = _NEVER_RE
 
-    def detect(self, text: str) -> bool:
-        clean = _strip_ansi(text)
-        score = 0
-        if "::::::::::" in clean:
-            score += 3
-        if re.search(r"(?m)^error ", clean):
-            score += 1
-        if "ECONNREFUSED" in clean or "ETIMEDOUT" in clean:
-            score += 1
-        return score >= 4
-
-
 class YarnParser(_BaseParser):
     name = "yarn"
     FAIL_RE = re.compile(r"(?m)^error |^\s+at\s|Couldn't|version not")
-
-    def detect(self, text: str) -> bool:
-        clean = _strip_ansi(text)
-        score = 0
-        if re.search(r"(?m)^yarn (add|install) v", clean):
-            score += 2
-        if re.search(r"error Error:", clean):
-            score += 2
-        if re.search(r"\[\d/4\]", clean):
-            score += 1
-        return score >= 4
-
 
 class DockerBuildParser(_BaseParser):
     name = "docker"
@@ -1542,18 +1379,6 @@ class DockerBuildParser(_BaseParser):
     FAIL_RE = re.compile(r"ERROR:|failed to solve|failed|exit code"
                          r"|did not complete successfully")
     SUMMARY_RE = re.compile(r"failed to solve|ERROR:")
-
-    def detect(self, text: str) -> bool:
-        clean = _strip_ansi(text)
-        score = 0
-        if self.STEP_RE.search(clean):
-            score += 3
-        if "ERROR:" in clean:
-            score += 2
-        if "failed to solve" in clean:
-            score += 2
-        return score >= 4
-
 
 # --------------------------------------------------------------------------- #
 # Tabular parser: CSV, TSV, Markdown and SQL-style pipe tables
@@ -1717,6 +1542,7 @@ def _parse_delimited_table(lines: list[str], *, allow_marker: bool,
     else:
         return None
     parsed: list[tuple[int, tuple[str, ...], str]] = []
+    header_cells: tuple[str, ...] = ()
     for index, (line, body) in enumerate(zip(lines, bodies)):
         if not allow_marker and _MARKER_PRESENT_LITERAL in body:
             return None
@@ -1727,10 +1553,11 @@ def _parse_delimited_table(lines: list[str], *, allow_marker: bool,
             return None
         if len(cells) > _MAX_TABLE_COLUMNS:
             return None
+        if index == 0:
+            header_cells = tuple(cell.strip() for cell in cells)
+            if not _valid_header(header_cells):
+                return None
         parsed.append((index, tuple(cells), line))
-    header_cells = tuple(cell.strip() for cell in parsed[0][1])
-    if not _valid_header(header_cells):
-        return None
     width = len(header_cells)
     rows: list[_TabularRow] = []
     for index, cells, line in parsed[1:]:

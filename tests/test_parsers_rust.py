@@ -340,7 +340,7 @@ def test_find_uses_extension_and_fails_open(monkeypatch) -> None:
         raise RuntimeError("simulated native failure")
 
     monkeypatch.setattr(SCANNER, "find", broken)
-    assert REGISTRY.find(text).name == expected
+    assert REGISTRY.find(text) is None
 
 
 def test_registry_falls_back_when_order_drifts(monkeypatch) -> None:
@@ -391,10 +391,11 @@ def test_compiler_selection_matches_python(monkeypatch, parser, diagnostic):
         pytest.skip("older scanner")
     line = "\x1b[31m" + diagnostic + " 名\x1b[0m\r\n"
     text = "header\n" + line * 90 + "\nnoise\n" + diagnostic
-    assert select(parser.name, text) == line * 90 + diagnostic
+    kept = line * 90 + diagnostic
+    assert select(parser.name, text) == kept
     for size in (1, 64, 256, 8192):
         limits = parsers.Limits(size, 128, 64)
         actual = parser.compress(text, limits)
-        with monkeypatch.context() as m:
-            m.setattr(parsers, "_RUST_SCANNER", None)
-            assert actual == parser.compress(text, limits)
+        expected = parser._emit([kept], text, limits)
+        assert actual.text == expected.text
+        assert actual.omitted_bytes == expected.omitted_bytes

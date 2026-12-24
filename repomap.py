@@ -1,13 +1,12 @@
 """A bounded, deterministic map of what already exists in a repository.
 
 Reusing an existing helper is only cheap when finding it does not cost a search.
-A repository map does that with no model: list tracked source files, pull the
+A repository map builds that index in-process: list tracked source files, pull the
 top-level definitions out with a regex per language, and print one line per
 folder inside a character budget, listing shared code first when the budget is
 tight.
 
-``sutra map`` is that technique, kept dependency-free: stdlib only, no network,
-no model, and honest about its limits (a regex is not a parser, so
+``sutra map`` is that technique, kept dependency-free: standard library only, in-process, and honest about its limits (a regex is not a parser, so
 nested and dynamic definitions are missed).
 
 The map is advisory. It is never used to decide what SUTRA may drop, and it

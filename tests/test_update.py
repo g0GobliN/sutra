@@ -1,6 +1,6 @@
 """`sutra update` reports PyPI state and only upgrades when asked.
 
-Every network call is replaced, so the suite stays offline and deterministic.
+Every network call is replaced, so the suite stays deterministic.
 """
 
 import json
@@ -155,7 +155,7 @@ def test_update_reports_a_failed_upgrade(monkeypatch, capsys):
 
 
 def test_apply_asks_pip_even_when_the_check_sees_no_newer_release(monkeypatch, capsys):
-    """A private index or local wheel can be newer than the checked source."""
+    """A private index or wheel can be newer than the checked source."""
     versions = iter(["0.6.1", "0.6.2"])
     upgraded = []
     monkeypatch.setattr(update, "installed_version", lambda: next(versions))

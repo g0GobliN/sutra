@@ -1,0 +1,198 @@
+name: Native wheelhouse
+
+# Manual-only workflow for the single-distribution sutra-agent platform
+# wheels, sdist and Node prebuilds. Nothing here publishes to PyPI or npm:
+# every job produces workflow artifacts only and expires them. Publishing uses
+# the existing sutra-agent project and trusted-publisher approval in release.yml.
+#
+# Each platform wheel bundles all four PyO3 extensions (cp39-abi3); there are
+# no separate sutra-agent-native-* PyPI projects. Linux aarch64 uses GitHub's
+# arm64 runner label; if that runner is not enabled for the repository,
+# replace it with a manylinux/aarch64 container build.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-wheelhouse-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  platform-wheels:
+    name: sutra-agent wheel (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: linux-x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            sdist: "1"
+          - label: linux-aarch64
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            sdist: "0"
+          - label: macos-x86_64
+            os: macos-15-intel
+            target: x86_64-apple-darwin
+            sdist: "0"
+          - label: macos-aarch64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            sdist: "0"
+          - label: windows-x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            sdist: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+          target: ${{ matrix.target }}
+      - name: Build and validate the platform wheel and sdist
+        shell: bash
+        env:
+          SUTRA_BUILD_SDIST: ${{ matrix.sdist }}
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip build setuptools-rust
+          bash scripts/build_native_wheels.sh wheelhouse python
+          python - <<'PY'
+          import hashlib
+          from pathlib import Path
+          folder = Path("wheelhouse")
+          files = sorted(folder.glob("*.whl")) + sorted(folder.glob("*.tar.gz"))
+          lines = [f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}" for path in files]
+          (folder / "SHA256SUMS").write_text("\n".join(lines) + "\n", encoding="utf-8")
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: platform-wheel-${{ matrix.label }}
+          path: |
+            wheelhouse/*.whl
+            wheelhouse/*.tar.gz
+            wheelhouse/SHA256SUMS
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 14
+
+  wheel-smoke:
+    name: smoke ${{ matrix.label }} · Python ${{ matrix.python }}
+    needs: platform-wheels
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {label: linux-x86_64, os: ubuntu-latest, python: "3.11"}
+          - {label: linux-x86_64, os: ubuntu-latest, python: "3.12"}
+          - {label: linux-x86_64, os: ubuntu-latest, python: "3.13"}
+          - {label: linux-x86_64, os: ubuntu-latest, python: "3.14"}
+          - {label: linux-aarch64, os: ubuntu-24.04-arm, python: "3.11"}
+          - {label: linux-aarch64, os: ubuntu-24.04-arm, python: "3.12"}
+          - {label: linux-aarch64, os: ubuntu-24.04-arm, python: "3.13"}
+          - {label: linux-aarch64, os: ubuntu-24.04-arm, python: "3.14"}
+          - {label: macos-x86_64, os: macos-15-intel, python: "3.11"}
+          - {label: macos-x86_64, os: macos-15-intel, python: "3.12"}
+          - {label: macos-x86_64, os: macos-15-intel, python: "3.13"}
+          - {label: macos-x86_64, os: macos-15-intel, python: "3.14"}
+          - {label: macos-aarch64, os: macos-latest, python: "3.11"}
+          - {label: macos-aarch64, os: macos-latest, python: "3.12"}
+          - {label: macos-aarch64, os: macos-latest, python: "3.13"}
+          - {label: macos-aarch64, os: macos-latest, python: "3.14"}
+          - {label: windows-x86_64, os: windows-latest, python: "3.11"}
+          - {label: windows-x86_64, os: windows-latest, python: "3.12"}
+          - {label: windows-x86_64, os: windows-latest, python: "3.13"}
+          - {label: windows-x86_64, os: windows-latest, python: "3.14"}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: platform-wheel-${{ matrix.label }}
+          path: wheelhouse
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install the wheel without Rust and exercise bundled extensions
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet --upgrade pip
+          python -m pip install --quiet "cryptography>=46"
+          python -m pip install --quiet --no-index --no-deps wheelhouse/*.whl
+          sutra --version
+          python - <<'PY'
+          from sutra import engine, language, parsers, prompt
+          import sutra
+          text = "The deployment failed because the database was unreachable. " * 600
+          out, stats = engine.compress(text)
+          assert stats.changed and stats.rule == "head-tail", (stats.rule, len(out))
+          assert language.compress_text("Note that this is verbose.") == "This is verbose."
+          assert parsers._RUST_SCANNER is not None
+          assert prompt._salient("ERROR x\nFAILED y", limit=100) == "ERROR x\nFAILED y"
+          print("installed:", sutra.__version__, sutra.__file__)
+          PY
+
+  node-prebuilds:
+    name: Node prebuild (${{ matrix.triple }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - triple: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+          - triple: aarch64-unknown-linux-gnu
+            os: ubuntu-latest
+          - triple: x86_64-apple-darwin
+            os: macos-15-intel
+          - triple: aarch64-apple-darwin
+            os: macos-latest
+          - triple: x86_64-pc-windows-msvc
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+          target: ${{ matrix.triple }}
+      - name: Install the aarch64 Linux cross linker
+        if: matrix.triple == 'aarch64-unknown-linux-gnu'
+        run: sudo apt-get update -y && sudo apt-get install -y gcc-aarch64-linux-gnu
+        shell: bash
+      - name: Set the cross linker for the aarch64 Linux target
+        if: matrix.triple == 'aarch64-unknown-linux-gnu'
+        run: echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
+        shell: bash
+      - name: Build the binding for ${{ matrix.triple }}
+        run: cargo build --release --manifest-path rust/sutra-node/Cargo.toml --target ${{ matrix.triple }}
+        shell: bash
+      - name: Stage the artifact as sutra_node.node
+        run: |
+          mkdir -p "prebuilds/${{ matrix.triple }}"
+          case "${{ matrix.triple }}" in
+            *-pc-windows-msvc) artifact="rust/sutra-node/target/${{ matrix.triple }}/release/sutra_node.dll" ;;
+            *-apple-darwin) artifact="rust/sutra-node/target/${{ matrix.triple }}/release/libsutra_node.dylib" ;;
+            *) artifact="rust/sutra-node/target/${{ matrix.triple }}/release/libsutra_node.so" ;;
+          esac
+          cp -f "$artifact" "prebuilds/${{ matrix.triple }}/sutra_node.node"
+        shell: bash
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: prebuild-${{ matrix.triple }}
+          path: prebuilds/${{ matrix.triple }}/sutra_node.node
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 14

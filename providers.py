@@ -16,7 +16,7 @@ response body and the explicit accounting model:
 
 Nothing here guesses a field: a missing required count raises ``ValueError``
 with the provider name, and a response that does not look like the named
-provider's shape is rejected. No provider call is made and no price is assumed;
+provider's shape is rejected. The shape is handled in-process without assuming a price;
 feed the result to :func:`cost.price` with caller-supplied rates.
 """
 

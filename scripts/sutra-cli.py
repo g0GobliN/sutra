@@ -5,7 +5,7 @@ For agent environments that can run a subprocess but have no native plugin
 API. Hermes users do not need this — the plugin's middleware and
 ``sutra_restore`` tool already cover that host.
 
-Tool contract (shared with the MCP adapter; see docs/integrations.md):
+Tool contract (shared with the MCP adapter; see docs/integrations/integrations.md):
 
     compress  stdin (or --file) -> one JSON object on stdout
               {changed, output, marker, id, original_bytes, compressed_bytes}
@@ -15,9 +15,9 @@ Tool contract (shared with the MCP adapter; see docs/integrations.md):
               verbatim (status: ok | not_found | expired | too_large |
               unavailable | denied | error); --session-id binds the request to
               the host session that owns the entry, and --unscoped is the
-              explicit local-operator escape for an owned entry without one
+              explicit operator escape for an owned entry without one
     config    the resolved configuration as JSON (no secrets: environment-
-              derived values and local paths only)
+              derived values and paths only)
 
 Exit codes: 0 the operation produced a result (including an explicit
 recovery status — the status IS the contract — and a payload the engine
@@ -60,7 +60,7 @@ RECOVERY_ARG_MAP = {
 
 def _emit(payload: dict, code: int) -> int:
     # ASCII escapes keep the JSON wire valid even when the host's stdout is a
-    # non-UTF-8 locale; the caller gets the same string after json.loads().
+    # non-UTF-8e; the caller gets the same string after json.loads().
     print(json.dumps(payload, ensure_ascii=True))
     return code
 
@@ -133,6 +133,18 @@ def cmd_config(_args: argparse.Namespace) -> int:
     return _emit(sutra.configuration().as_dict(), 0)
 
 
+def cmd_policy(_args: argparse.Namespace) -> int:
+    sutra = load_sutra()
+    cfg = sutra.configuration()
+    policy_mod = getattr(sutra, "policy", None)
+    if policy_mod is None:
+        return _fail("the policy module is unavailable", 1)
+    info = policy_mod.describe(cfg)
+    info["text"] = policy_mod.section(cfg)
+    info["inject"] = policy_mod.carrier_text(cfg)
+    return _emit(info, 0)
+
+
 class _JsonArgumentParser(argparse.ArgumentParser):
     """Usage errors keep the contract: JSON error on stdout, message on stderr."""
 
@@ -165,7 +177,7 @@ def main(argv: list[str] | None = None) -> int:
         help="host session id; an entry owned by another session is denied")
     restore.add_argument(
         "--unscoped", action="store_true",
-        help="explicit local operator escape: allow an owned entry to restore "
+        help="explicit operator escape: allow an owned entry to restore "
              "when no session context is available")
     for cli_name, protocol_name in RECOVERY_ARG_MAP.items():
         if protocol_name == "mode":
@@ -184,6 +196,9 @@ def main(argv: list[str] | None = None) -> int:
 
     config = sub.add_parser("config", help="print the resolved configuration as JSON")
     config.set_defaults(func=cmd_config)
+
+    policy = sub.add_parser("policy", help="print the resolved cost policy as JSON")
+    policy.set_defaults(func=cmd_policy)
 
     args = parser.parse_args(argv)
     try:

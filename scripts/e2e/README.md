@@ -3,8 +3,8 @@
 Proves SUTRA's **integration** — not its compression functions in isolation:
 real Hermes agent loop, real terminal tool, real middleware, real store, and
 `sutra_restore` reached the way a current Hermes host actually exposes it.
-No model provider and no credentials are needed: the scripted model in
-`fake_model.py` *is* the provider, so the whole loop is offline and free.
+The scripted provider in
+`fake_model.py` *is* the provider, so the whole loop is deterministic and free.
 
 ## What it proves
 
@@ -38,7 +38,7 @@ host made, for diffing a failure.
 - This plugin installed and **enabled**: `hermes plugins enable sutra`.
 - Hermes' first-run setup gate needs a non-empty provider key even though the
   scripted endpoint is selected with `--provider custom`. `run.sh` supplies a
-  local placeholder unless `OPENAI_API_KEY` is already set; the model request
+  placeholder unless `OPENAI_API_KEY` is already set; the model request
   still goes only to `127.0.0.1`.
 - The `sutra` toolset enabled for `cli` (`hermes plugins enable` adds it).
 - No discovery wait is required. Measured on a cold gateway restart: the plugin

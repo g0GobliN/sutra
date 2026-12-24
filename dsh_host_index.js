@@ -106,6 +106,32 @@ function seamEnabled(config) {
   return true
 }
 
+const POLICY_MARKER = 'SUTRA cost policy'
+
+function resolvePolicyText(config) {
+  try {
+    const reply = spawnSync(
+      config.python,
+      ['-m', 'sutra', 'policy', '--json'],
+      { env: seamEnvironment(config), encoding: 'utf8', timeout: config.timeoutMs },
+    )
+    if (!reply || reply.status !== 0) return null
+    let parsed
+    try {
+      parsed = JSON.parse(reply.stdout)
+    } catch {
+      return ''
+    }
+    if (parsed && parsed.uniform === true && typeof parsed.inject === 'string') {
+      return parsed.inject
+    }
+    return ''
+  } catch {
+    // Fail open: a policy probe must never break host startup.
+    return null
+  }
+}
+
 function expandHome(value) {
   if (typeof value !== 'string' || value === '') return ''
   if (value !== '~' && !value.startsWith('~/') && !value.startsWith('~\\')) return value
@@ -148,6 +174,16 @@ function envFlag(name, fallback) {
 let nativeCore
 let nativeCorePath = null
 
+function nativeTriple() {
+  const table = {
+    linux: { x64: "x86_64-unknown-linux-gnu", arm64: "aarch64-unknown-linux-gnu" },
+    darwin: { x64: "x86_64-apple-darwin", arm64: "aarch64-apple-darwin" },
+    win32: { x64: "x86_64-pc-windows-msvc" },
+  }
+  const arch = table[process.platform]
+  return arch ? arch[process.arch] : undefined
+}
+
 function loadNativeCore() {
   if (nativeCore !== undefined) return nativeCore
   nativeCore = null
@@ -161,6 +197,13 @@ function loadNativeCore() {
       join(here, 'rust', 'sutra-node', 'sutra_node.node'),
       join(here, '..', 'rust', 'sutra-node', 'sutra_node.node'),
     ]
+    const triple = nativeTriple()
+    if (triple) {
+      candidates.push(
+        join(here, 'prebuilds', triple, 'sutra_node.node'),
+        join(here, 'node_modules', '@sutra', 'core', 'prebuilds', triple, 'sutra_node.node'),
+      )
+    }
     for (const candidate of candidates) {
       if (existsSync(candidate)) {
         nativeCore = createRequire(import.meta.url)(candidate)
@@ -309,7 +352,7 @@ function callNativeWorker(bindingPath, args, timeoutMs) {
   })
 }
 
-// Keep configuration local to this plugin instance. Concurrent first calls
+// Keep configuration scoped to this plugin instance. Concurrent first calls
 // share the lookup, and a transient failure can be retried on the next call.
 function nativeSettings(config) {
   let pending
@@ -344,7 +387,7 @@ async function nativeProcess(config, exec, text, session, limits) {
     'store_max_entry_bytes', 'store_max_bytes', 'store_max_entries', 'search_passes', 'search_budget_ms', 'json_items']
   if (!numbers.every(key => Number.isSafeInteger(limits[key]) && limits[key] >= 0)) return null
   // Session reads need the call index written by process-result. Commands
-  // cannot be replayed and can use the local native store directly.
+  // cannot be replayed and can use the native store directly.
   if (session && exec.arguments !== undefined && !['terminal', 'bash', 'pwsh'].includes(exec.name)) return null
   try {
     const arity = core.processResultArity()
@@ -452,6 +495,34 @@ export function apply(ctx, rawConfig) {
 
   const readSettings = nativeSettings(config)
 
+  // A stable system prompt section whose text the Python seam resolves from
+  // the same mode, policy and variant settings as every other host.
+  if (seamEnabled(config)) {
+    const systemPrompt = typeof ctx.get === 'function'
+      ? ctx.get('systemPrompt')
+      : ctx.systemPrompt
+    if (systemPrompt && typeof systemPrompt.section === 'function') {
+      let cachedPolicy
+      try {
+        systemPrompt.section({
+          name: 'sutra:cost-policy',
+          order: 995,
+          text: () => {
+            if (cachedPolicy === undefined) {
+              const resolved = resolvePolicyText(config)
+              if (resolved === null) return ''
+              cachedPolicy = resolved
+            }
+            return cachedPolicy
+          },
+          interpolate: false,
+        })
+      } catch (error) {
+        ctx.logger?.warn?.(`sutra: policy section not registered: ${String(error)}`)
+      }
+    }
+  }
+
   ctx.on('tools/pre-execute', async (exec, next) => {
     // Ask the store first: a deny means the downstream chain never runs, so
     // computing its decision would be work spent on a call that cannot happen.
@@ -535,7 +606,7 @@ export function apply(ctx, rawConfig) {
   const mcp = typeof ctx.get === 'function' ? ctx.get('mcpManager') : ctx.mcpManager
   if (mcp !== undefined) {
     try {
-      // MCP stdio has no per-call session id, so this local operator process
+      // MCP stdio has no per-call session id, so this operator process
       // is explicitly opted into unscoped recovery; the tool stage still
       // records the host session id on every entry it stores.
       mcp.register('sutra', {

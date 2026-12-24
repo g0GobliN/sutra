@@ -179,7 +179,7 @@ def _scope_data(entry: Entry, store: Store, field: str | None) -> tuple[bytes, i
 
 
 def _unscoped_from_env() -> bool:
-    """The explicit local-operator escape: SUTRA_RESTORE_UNSCOPED=1.
+    """The explicit operator escape: SUTRA_RESTORE_UNSCOPED=1.
 
     An unset or false value keeps the default deny for session-owned entries.
     """
@@ -195,8 +195,7 @@ def _authorization_error(entry: Entry, session_id: str | None,
 
     The tool arguments are untrusted and never name a session; only the host
     adapter's injected ``session_id`` (and an explicit operator unscoped
-    escape) participate. An unowned entry stays usable from unscoped local
-    calls, but a caller that supplies a session cannot claim one.
+    escape) participate. An unowned entry stays usable from unscoped calls, but a caller that supplies a session cannot claim one.
     """
     caller = _session_value(session_id)
     owners = entry.owners
@@ -205,7 +204,7 @@ def _authorization_error(entry: Entry, session_id: str | None,
             return _response(
                 "denied", id=entry.id,
                 note="This entry has no recorded session owner, so a caller with "
-                     "a session id cannot claim it. Restore it from a local call "
+                     "a session id cannot claim it. Restore it from a call "
                      "without session context or re-run the tool.")
         if caller in owners:
             return None
@@ -221,7 +220,7 @@ def _authorization_error(entry: Entry, session_id: str | None,
         "denied", id=entry.id,
         note="This entry is bound to a session and the request carried no "
              "session context. Supply the host session id, or use the explicit "
-             "local recovery escape `sutra restore --unscoped` / "
+             "operator recovery escape `sutra restore --unscoped` / "
              "SUTRA_RESTORE_UNSCOPED=1.")
 
 
@@ -230,7 +229,7 @@ def restore(args: dict | None, *, store: Store | None = None,
     """Handle one retrieval request and return a JSON string.
 
     ``session_id`` is host context, never a tool argument. ``unscoped`` is the
-    explicit local-operator escape for entries owned by a session when the
+    explicit operator escape for entries owned by a session when the
     caller has no session context; SUTRA_RESTORE_UNSCOPED=1 enables the same
     escape by environment. A supplied session is still checked against the
     entry's owners even when ``unscoped`` is set.

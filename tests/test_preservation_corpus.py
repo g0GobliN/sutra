@@ -202,7 +202,7 @@ def test_the_useful_part_survives_every_mode(name, build, required, mode):
 
 @pytest.mark.parametrize("mode", MODES)
 def test_a_diff_is_never_rewritten(mode):
-    """`docs/contract.md` guarantees `diff-kept` byte-identical in every mode.
+    """`docs/reference/contract.md` guarantees `diff-kept` byte-identical in every mode.
 
     Equality, not "the hunks survived": a changed diff is a different patch.
     """
@@ -483,7 +483,7 @@ def test_adaptive_rewrites_restore_byte_for_byte(mode, tmp_path, monkeypatch):
 def test_a_large_payload_names_what_it_elided(mode, tmp_path, monkeypatch):
     """The marker must say how much went and where the bytes can be fetched.
 
-    The format is public: `docs/recovery.md` writes it as a grammar,
+    The format is public: `docs/reference/recovery.md` writes it as a grammar,
     ``"[sutra: partial · " size " bytes elided (" reason ")" … "]"``, so a test
     that pins it is checking the documented contract, not an internal string.
     The engine half is asserted separately: `engine.compress` without a ref

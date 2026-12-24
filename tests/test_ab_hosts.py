@@ -2,7 +2,7 @@
 profile-based arm mapping, usage parsed from the harness' own session store, and
 the OpenCode adapter (plugin-array arm, SQLite usage, part-level evidence).
 
-Hermetic: no model, no ``dsh`` or ``hermes`` binary, no network, and every
+Hermetic checks use deterministic fixtures, no ``dsh`` or ``hermes`` binary, and every
 fixture is written under ``tmp_path``. The usage fixture is a two-step
 ``assistant/message`` store compressed with ``zstandard`` when that module is
 installed, otherwise with the ``zstd`` CLI (``/usr/bin/zstd`` on this box). When

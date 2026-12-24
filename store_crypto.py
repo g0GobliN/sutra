@@ -1,6 +1,6 @@
 """At-rest encryption helpers for the recovery store.
 
-A small local keyring (``sutra-store.key`` beside the store directory) holds
+A small per-store keyring (``sutra-store.key`` beside the store directory) holds
 one or more 32-byte AES-256-GCM keys. Every stored record is a fixed 32-byte
 header followed by ciphertext and its 16-byte authentication tag, with the
 header, entry id, plaintext length and plaintext SHA-256 bound as AAD.

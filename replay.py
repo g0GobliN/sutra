@@ -9,12 +9,12 @@ This module answers that question, and answers it conservatively. A result is
 reused only when every one of these holds:
 
 * the tool is a structured read-only inspection tool, never a command;
-* the call names at least one existing local *file*, so there is something
+* the call names at least one existing *file*, so there is something
   whose freshness can actually be stamped. Directories are refused on purpose:
   a directory's own stamp does not cover the contents of the files inside it,
   so a listing or a recursive search could otherwise replay a stale answer
   after a file changed;
-* no argument is a URL, because remote content can change without a local
+* no argument is a URL, because remote content can change without a filesystem
   stamp noticing;
 * the recording session matches the current one — results never cross sessions;
 * every stamped file still has the same size, mtime and content digest;
@@ -114,7 +114,7 @@ def argument_paths(args: Any) -> list[str]:
 
 
 def _argument_paths(args: Any) -> list[str]:
-    """Existing local paths named by the call's arguments, in stable order."""
+    """Existing paths named by the call's arguments, in stable order."""
     if isinstance(args, str):
         candidates: list[str] = [args] if args and not args.lstrip().startswith("-") else []
     elif isinstance(args, Mapping):
@@ -270,7 +270,7 @@ class Store:
             return Miss(f"{tool_name!r} is a verification tool; verification "
                         "is never answered from a record")
         if _mentions_url(args):
-            return Miss("the call reads remote content that no local stamp covers")
+            return Miss("the call reads remote content that no filesystem stamp covers")
         paths = _file_paths(args, root)
         if not paths:
             return Miss("the call names no existing file whose content can be "

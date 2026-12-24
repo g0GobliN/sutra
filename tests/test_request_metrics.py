@@ -137,6 +137,7 @@ def test_the_middleware_counts_a_request_it_leaves_alone(monkeypatch):
     config = plugin_module("config")
     monkeypatch.setenv("SUTRA_MODE", "balanced")
     monkeypatch.setenv("SUTRA_PROMPT", "1")
+    monkeypatch.setenv("SUTRA_POLICY", "off")
     cfg = config.resolve()
     monkeypatch.setattr(sutra._config, "resolve", lambda: cfg)
     before = _prompt_block()
@@ -155,6 +156,7 @@ def test_the_middleware_counts_a_request_it_leaves_alone(monkeypatch):
 def test_a_disabled_stage_records_nothing(monkeypatch):
     sutra = plugin_module("__init__")
     monkeypatch.setenv("SUTRA_PROMPT", "0")
+    monkeypatch.setenv("SUTRA_POLICY", "off")
     before = _prompt_block()
     assert sutra.request_middleware(request=_request()) is None
     assert _prompt_block()["requests"] == before["requests"]

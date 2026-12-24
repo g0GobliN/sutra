@@ -5,7 +5,7 @@ edition = "2021"
 rust-version = "1.85"
 license = "Apache-2.0"
 publish = false
-description = "Local SUTRA recovery storage"
+description = "The SUTRA recovery storage"
 
 [dependencies]
 aes-gcm = "0.11.1"

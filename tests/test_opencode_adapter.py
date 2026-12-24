@@ -3,7 +3,7 @@
 The plugin is JavaScript, so its protocol behaviour is exercised by a Node
 script against the real Python CLI (no OpenCode process). OpenCode itself
 loads the same generated file; the host-level proof lives in the optional
-scripted-provider run documented in docs/automatic-install.md.
+scripted-provider run documented in docs/guides/automatic-install.md.
 """
 
 import json
@@ -350,8 +350,12 @@ const messages = [
   {{ role: "user", content: [{{ type: "text", text: "continue" }}] }},
 ]
 await sessionHooks.context({{ sessionID: "sess-v2", messages }})
-assert.match(messages[0].content[1].result.value, /\\[sutra: request copy/)
-assert.match(messages[1].content[0].result.value[0].text, /\\[sutra: request copy/)
+assert.ok(messages.some((m) => m.role === "system"
+  && JSON.stringify(m).includes("SUTRA cost policy")))
+const assistantMessages = messages.filter((m) => m.role === "assistant")
+assert.equal(assistantMessages.length, 2)
+assert.match(assistantMessages[0].content[1].result.value, /\\[sutra: request copy/)
+assert.match(assistantMessages[1].content[0].result.value[0].text, /\\[sutra: request copy/)
 console.log("opencode v2 hooks ok")
 """, encoding="utf-8")
     library = tmp_path / "lib"

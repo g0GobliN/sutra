@@ -1,6 +1,6 @@
 manifest_version: 1
 name: sutra
-version: "0.1.2"
+version: "0.1.3"
 description: "Request-wide cost optimizer for Hermes Agent: deterministic tool-result, history, instruction and tool-catalog compression with exact recovery, cache-aware guards and bounded agent guidance."
 provides_middleware:
   - tool_execution

@@ -4,7 +4,7 @@ the expanded 30-task v2 corpus, paired experiment mode
 tool-call / SUTRA-evidence metrics, plus the report's statistical-honesty
 and cost helpers.
 
-Hermetic: no model, no `hermes` host — dry runs and scorer self-checks only.
+Hermetic checks use dry runs and scorer self-checks only.
 """
 
 import importlib.util

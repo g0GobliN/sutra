@@ -79,6 +79,18 @@ def main() -> int:
         sutra.impact.start_adapter("codex")
         if not isinstance(payload, dict):
             return _noop()
+        if payload.get("hook_event_name") == "SessionStart":
+            policy_mod = getattr(sutra, "policy", None)
+            text = policy_mod.carrier_text() if policy_mod is not None else ""
+            if not text:
+                return _noop()
+            sys.stdout.write(json.dumps({
+                "hookSpecificOutput": {
+                    "hookEventName": "SessionStart",
+                    "additionalContext": text,
+                }
+            }, ensure_ascii=True) + "\n")
+            return 0
         if payload.get("hook_event_name") not in (None, "PostToolUse"):
             return _noop()
         tool_name = payload.get("tool_name")

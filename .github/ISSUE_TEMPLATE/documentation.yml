@@ -13,7 +13,7 @@ body:
     attributes:
       label: Where is the problem
       description: File name, section heading, or URL. One location per issue.
-      placeholder: docs/release.md — "Publication model"
+      placeholder: docs/development/release.md — "Publication model"
     validations:
       required: true
   - type: textarea

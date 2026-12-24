@@ -38,6 +38,7 @@ from .ui import (
 
 SERVER_NAME = "sutra"
 HOOK_EVENT = "PostToolUse"
+SESSION_EVENT = "SessionStart"
 HOOK_TIMEOUT_SECONDS = 60
 DOCTOR_CLUE = "sutra-doctor-clue-2f8c"
 DOCTOR_LINES = 3000
@@ -86,12 +87,12 @@ def _same_handler(handler: object, command: str, args: list[str]) -> bool:
             and list(handler.get("args") or []) == list(args))
 
 
-def _handlers(document: dict):
-    """Yield every hook handler object in the PostToolUse groups."""
+def _handlers(document: dict, event: str = HOOK_EVENT):
+    """Yield every hook handler object in one event's groups."""
     hooks = document.get("hooks")
     if not isinstance(hooks, dict):
         return
-    groups = hooks.get(HOOK_EVENT)
+    groups = hooks.get(event)
     if not isinstance(groups, list):
         return
     for group in groups:
@@ -124,56 +125,67 @@ def _is_sutra_handler(handler: object) -> bool:
     return not args and name in {"sutra-hook", "sutra-hook.exe", "sutra-hook.py"}
 
 
-def find_hook(document: dict) -> tuple[str, list[str]] | None:
-    """The first SUTRA PostToolUse handler, whatever Python installed it."""
-    for handler in _handlers(document):
+def find_hook(document: dict, event: str = HOOK_EVENT) -> tuple[str, list[str]] | None:
+    """The first SUTRA handler for one event, whatever Python installed it."""
+    for handler in _handlers(document, event):
         if _is_sutra_handler(handler):
             return handler["command"], list(handler.get("args") or [])
     return None
 
 
-def has_hook(document: dict, command: str, args: list[str]) -> bool:
-    return any(_same_handler(item, command, args) for item in _handlers(document))
+def has_hook(document: dict, command: str, args: list[str],
+             event: str = HOOK_EVENT) -> bool:
+    return any(_same_handler(item, command, args)
+               for item in _handlers(document, event))
 
 
-def add_hook(document: dict, command: str, args: list[str]) -> bool:
-    """Add our PostToolUse handler. Returns True when the document changed.
-
-    A malformed ``hooks`` shape is refused rather than overwritten: the file is
-    the user's, and guessing at a broken structure risks losing other hooks.
-    An existing SUTRA handler is replaced, so upgrading the venv updates the
-    command instead of adding a duplicate.
-    """
-    existing = find_hook(document)
+def _add_event_handler(document: dict, event: str, command: str,
+                       args: list[str]) -> bool:
+    existing = find_hook(document, event)
     if existing == (command, list(args)):
         return False
     if existing is not None:
-        remove_sutra_hooks(document)
+        _remove_matching(document, _is_sutra_handler, event)
     hooks = document.setdefault("hooks", {})
     if not isinstance(hooks, dict):
         raise ValueError('the "hooks" setting is not an object')
-    groups = hooks.setdefault(HOOK_EVENT, [])
+    groups = hooks.setdefault(event, [])
     if not isinstance(groups, list):
-        raise ValueError(f'"hooks.{HOOK_EVENT}" is not an array')
+        raise ValueError(f'"hooks.{event}" is not an array')
     for group in groups:
         if not isinstance(group, dict):
-            raise ValueError(f'"hooks.{HOOK_EVENT}" contains a non-object entry')
+            raise ValueError(f'"hooks.{event}" contains a non-object entry')
         handlers = group.setdefault("hooks", [])
         if not isinstance(handlers, list):
-            raise ValueError(f'"hooks.{HOOK_EVENT}[].hooks" is not an array')
+            raise ValueError(f'"hooks.{event}[].hooks" is not an array')
     # An omitted matcher means every tool; keep it in its own group so other
     # matchers and handlers are untouched.
     groups.append({"hooks": [_handler(command, args)]})
     return True
 
 
-def _remove_matching(document: dict, matches) -> bool:
+def add_hook(document: dict, command: str, args: list[str]) -> bool:
+    """Add our PostToolUse and SessionStart handlers.
+
+    A malformed ``hooks`` shape is refused rather than overwritten: the file
+    is the user's, and guessing at a broken structure risks losing other
+    hooks. An existing SUTRA handler is replaced, so upgrading the venv
+    updates the command instead of adding a duplicate. The SessionStart hook
+    delivers the bounded cost policy and stays silent when SUTRA is off.
+    """
+    changed = _add_event_handler(document, HOOK_EVENT, command, args)
+    changed = _add_event_handler(
+        document, SESSION_EVENT, command, args) or changed
+    return changed
+
+
+def _remove_matching(document: dict, matches, event: str = HOOK_EVENT) -> bool:
     """Remove matching handlers; prune only containers we emptied."""
     changed = False
     hooks = document.get("hooks")
     if not isinstance(hooks, dict):
         return False
-    groups = hooks.get(HOOK_EVENT)
+    groups = hooks.get(event)
     if not isinstance(groups, list):
         return False
     kept_groups = []
@@ -196,23 +208,29 @@ def _remove_matching(document: dict, matches) -> bool:
     if not changed:
         return False
     if kept_groups:
-        hooks[HOOK_EVENT] = kept_groups
+        hooks[event] = kept_groups
     else:
-        hooks.pop(HOOK_EVENT, None)
+        hooks.pop(event, None)
         if not hooks:
             document.pop("hooks", None)
     return True
 
 
-def remove_hook(document: dict, command: str, args: list[str]) -> bool:
+def remove_hook(document: dict, command: str, args: list[str],
+                event: str = HOOK_EVENT) -> bool:
     """Remove exactly the handler built from this command and args."""
     return _remove_matching(
-        document, lambda item: _same_handler(item, command, args))
+        document, lambda item: _same_handler(item, command, args), event)
 
 
 def remove_sutra_hooks(document: dict) -> bool:
     """Remove every SUTRA-owned handler, regardless of interpreter path."""
-    return _remove_matching(document, _is_sutra_handler)
+    changed = False
+    hooks = document.get("hooks")
+    events = list(hooks.keys()) if isinstance(hooks, dict) else [HOOK_EVENT]
+    for event in events:
+        changed = _remove_matching(document, _is_sutra_handler, event) or changed
+    return changed
 
 
 def load_settings(path: pathlib.Path) -> dict:
@@ -228,7 +246,7 @@ def load_settings(path: pathlib.Path) -> dict:
 
 
 def _write_json(path: pathlib.Path, document: dict) -> None:
-    from .installer import _write  # local: installer imports this module lazily
+    from .installer import _write  # avoid import cycle: installer imports this module lazily
 
     text = json.dumps(document, indent=2, ensure_ascii=False) + "\n"
     if path.exists():
@@ -260,7 +278,7 @@ def _run(args: list[str], timeout: int = 60):
 
 
 # The stdio MCP server has no per-call session context, so the installer opts
-# that one local process into explicit unscoped recovery; the hook still stores
+# that one MCP process into explicit unscoped recovery; the hook still stores
 # each entry with the host session id.
 MCP_ENV = {"SUTRA_RESTORE_UNSCOPED": "1"}
 
@@ -536,6 +554,7 @@ def doctor(*, python: str | None = None,
         "client": "claude",
         "settings": str(settings_path()),
         "hook": False,
+        "policy_hook": False,
         "mcp": "not configured",
         "probe": "not run",
         "ok": False,
@@ -561,6 +580,7 @@ def doctor(*, python: str | None = None,
     else:
         command, args = hook
         report["hook"] = has_hook(document, command, args)
+    report["policy_hook"] = has_hook(document, command, args, SESSION_EVENT)
     entry, mcp_detail = _mcp_entry_readonly()
     if entry is not None:
         report["mcp"] = "configured" if _entry_is_sutra(entry) else "different command"
@@ -637,6 +657,7 @@ def format_doctor(report: dict) -> str:
         probe += (f" ({report.get('original_bytes', 0):,} B -> "
                   f"{report.get('compressed_bytes', 0):,} B)")
     return (f"claude: hook={'yes' if report.get('hook') is True else 'no'} "
+            f"policy_hook={'yes' if report.get('policy_hook') is True else 'no'} "
             f"mcp={report.get('mcp')} automatic={'yes' if report.get('ok') else 'no'} "
             f"status={report.get('status')} probe={probe}")
 
@@ -662,10 +683,11 @@ def install(*, python: str | None = None, dry_run: bool = False) -> int:
         # The Claude CLI creates ~/.claude.json even for `mcp get`, so a dry run
         # must not invoke it. Report the intended action instead.
         if changed:
-            print(f"sutra: dry run, {path} would gain the PostToolUse hook "
-                  f"({command} {' '.join(args)})")
+            print(f"sutra: dry run, {path} would gain the PostToolUse and "
+                  f"SessionStart hooks ({command} {' '.join(args)})")
         else:
-            print_success(f"{path} already has the PostToolUse hook; nothing to do")
+            print_success(f"{path} already has the PostToolUse and SessionStart "
+                          f"hooks; nothing to do")
         print(f"sutra: dry run, would run if absent: claude {' '.join(_mcp_add_args(python))}")
         return 0
 
@@ -698,9 +720,10 @@ def install(*, python: str | None = None, dry_run: bool = False) -> int:
             friendly = format_error("write-error", details=str(exc), step1="Run `sutra doctor` to diagnose", step2="Check file permissions and disk space")
             print_error(friendly)
             return 1
-        print_success(f"PostToolUse hook installed in {path}")
+        print_success(f"PostToolUse and SessionStart hooks installed in {path}")
     else:
-        print_success(f"the PostToolUse hook is already installed in {path}; nothing to do")
+        print_success(f"the PostToolUse and SessionStart hooks are already installed "
+                      f"in {path}; nothing to do")
 
     added_mcp = False
     if not existing:

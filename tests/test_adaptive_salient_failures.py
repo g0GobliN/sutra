@@ -67,7 +67,7 @@ def _filler_log(tag: str) -> str:
 
 def _verbose_system() -> str:
     lines = [
-        "You are a careful coding assistant in a local repository.",
+        "You are a careful coding assistant in a repository.",
         "Inspect before editing. Preserve behavior and never guess paths.",
     ]
     lines.extend(

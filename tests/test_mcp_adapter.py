@@ -64,7 +64,7 @@ PAYLOAD = "\n".join(
     + ["mcp fixture line %d with stable padding" % i for i in range(500, 1000)]) + "\n"
 
 
-def test_initialize_lists_both_tools():
+def test_initialize_lists_tools():
     session = McpSession()
     try:
         init = session.request("initialize", request_id=1)
@@ -73,9 +73,10 @@ def test_initialize_lists_both_tools():
         assert init["result"]["serverInfo"]["version"]
         tools = session.request("tools/list", request_id=2)["result"]["tools"]
         names = [tool["name"] for tool in tools]
-        assert names == ["sutra_compress", "sutra_restore"]
+        assert names == ["sutra_compress", "sutra_restore", "sutra_policy"]
         assert "output" in tools[0]["inputSchema"]["required"]
         assert tools[1]["inputSchema"]["required"] == ["id"]
+        assert tools[2]["inputSchema"]["additionalProperties"] is False
     finally:
         assert session.close() == 0
 

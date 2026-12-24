@@ -10,7 +10,7 @@
   <strong>SUTRA sits between your agent and the model, shrinks what it sends — tool outputs, history, instructions, tool catalogs — and restores removed previews byte-for-byte when the agent needs it.</strong>
 </p>
 
-<p align="center"><sub>Local and deterministic. Fail-open. No second model, no compression API call, no API key.</sub></p>
+<p align="center"><sub>Deterministic in-process compression. Fail-open. Exact recovery.</sub></p>
 
 <p align="center">
   <a href="https://pypi.org/project/sutra-agent/"><strong>pip install sutra-agent</strong></a>
@@ -34,14 +34,14 @@
 <td align="center" width="50%">
 <h3>70.8–76.1%</h3>
 <strong>fewer content tokens across six multi-turn coding workloads</strong><br>
-<sub>Python, Go, TypeScript, Rust, SQL, YAML · offline tokenizer · 8 local Hermes sessions: 70.3–71.9% content, 66.1–67.6% rich</sub>
+<sub>Python, Go, TypeScript, Rust, SQL, YAML · tokenizer measurement · 8 recorded Hermes sessions: 70.3–71.9% content, 66.1–67.6% rich</sub>
 </td>
 </tr>
 <tr>
 <td align="center" width="50%">
 <h3>Up to 91.1%</h3>
 <strong>fewer tokens on large tool-heavy requests</strong><br>
-<sub>30,688 → 2,720–2,869 <code>o200k_base</code> tokens · offline fixture · 24/24 exact restores</sub>
+<sub>30,688 → 2,720–2,869 <code>o200k_base</code> tokens · fixture measurement · 24/24 exact restores</sub>
 </td>
 <td align="center" width="50%">
 <h3>Byte-exact</h3>
@@ -66,7 +66,7 @@
   <sub>or the <a href="#install">one-line installer</a> (Linux, macOS, Windows) — one command wires every supported agent</sub>
 </p>
 
-<p align="center"><sub>Offline tokenizer counts (<code>o200k_base</code>) on fixtures and eight local Hermes sessions; live provider-reported list cost on one model for one synthetic four-turn conversation, not subscription billing or a billing forecast. Method, caveats and full tables: <a href="#results">Results</a>.</sub></p>
+<p align="center"><sub>Tokenizer counts (<code>o200k_base</code>) on fixtures and eight recorded Hermes sessions; live provider-reported list cost on one model for one synthetic four-turn conversation, not subscription billing or a billing forecast. Method, caveats and full tables: <a href="#results">Results</a>.</sub></p>
 
 ---
 
@@ -116,7 +116,7 @@ sutra-tui
 
 <p>Restart the relevant agent after installation. Codex CLI also requires a one-time review and trust action in <code>/hooks</code>. The installer backs up files it changes; <code>sutra uninstall</code> removes SUTRA-owned entries.</p>
 
-<p><sub>On platforms without a published <code>cryptography</code> wheel (Intel macOS and 32-bit Windows), see the <a href="docs/troubleshooting.md#platforms-without-a-cryptography-wheel">platform install note</a> before installing.</sub></p>
+<p><sub>On platforms without a published <code>cryptography</code> wheel (Intel macOS and 32-bit Windows), see the <a href="docs/guides/troubleshooting.md#platforms-without-a-cryptography-wheel">platform install note</a> before installing.</sub></p>
 
 ## Why SUTRA
 
@@ -126,10 +126,10 @@ sutra-tui
 |---|---|
 | **Optimize the whole request** | One deterministic controller evaluates tool results, instructions, tool catalogs, older assistant history, older tool results, memory and optional policy guidance against a single immutable baseline. Combined savings are the actual baseline-to-final delta — never summed layer percentages. |
 | **Keep the evidence** | Tool-result elision, history previews, re-previewed older previews and retained instruction previews carry an opaque recovery id; `sutra_restore` returns exact bytes, lines, search hits, full content or a JSON field. |
-| **Recoverable where it matters** | Previews are byte-recoverable through the local store: cited long lines use bounded citation windows, closed fences are kept whole or excerpted with a valid closing fence, and old previews can be re-previewed at the active mode's budgets without losing their existing markers. |
+| **Recoverable where it matters** | Previews are byte-recoverable through the SUTRA store: cited long lines use bounded citation windows, closed fences are kept whole or excerpted with a valid closing fence, and old previews can be re-previewed at the active mode's budgets without losing their existing markers. |
 | **Protect what must stay exact** | Patches and diffs are never rewritten; JSON keeps its shape and validity; tool schemas keep their contract while `$schema` annotations are stripped and description prose is compacted/capped; user task, keep-last window and protocol groups stay intact. |
 | **Price the cache, not just the bytes** | Relative weighted token cost covers uncached input, cached input, cache writes, output, restores and retries. A prefix-changing rewrite pays a cache-invalidation penalty once on the final combined candidate when cache state is supplied, and the final request must beat the baseline objective. With host session state, a warm prefix is replayed byte-for-byte while newly appended messages are optimized. |
-| **Fail open, stay local** | Invalid input, a refused retention, a failed floor or any internal error returns the original unchanged. No network by default, no second model, no key. The optional cache ledger is in-memory and bounded: no disk persistence, no content logging, and no credential access. Optional telemetry is off unless enabled. |
+| **Fail open, in-process** | Invalid input, a refused retention, a failed floor or any internal error returns the original unchanged. Compression runs deterministically in-process; provider credentials are not required for compression. The optional cache ledger is in-memory and bounded: no disk persistence, no content logging, and no credential access. Optional telemetry is off unless enabled. |
 | **Pick your pressure** | `off`, `balanced` (default), `aggressive` or `beast` — one mode switch controls plans, request trimming, hybrid budgets, enhanced parsers and agent guidance. |
 | **One engine, many hosts** | Shared core and policy across Hermes, OpenCode, Claude Code, Codex CLI, DeepSeek Harness, OpenClaw, HTTP proxy, CLI and MCP clients — no per-host compression logic. |
 
@@ -137,9 +137,9 @@ sutra-tui
 
 ## Results
 
-<p><strong>Does it save money? Yes — on the measured workloads below, with the basis stated beside each number.</strong> The headline tiles above come from these tables: live list cost on a synthetic four-turn coding task, the offline six-workload multi-turn coding matrix, the offline full-prompt aggregate over eight local Hermes sessions, the offline request-wide fixture, and the exact-recovery checks. Patches and a large JSON array are intentionally protected and show 0% by design; that protection caps the eight-fixture totals, and the TypeScript workload is the lowest matrix case (63.78% balanced, 66.85% aggressive, 68.61% beast) because its large JSON object and array must stay shape-valid.</p>
+<p><strong>Does it save money? Yes — on the measured workloads below, with the basis stated beside each number.</strong> The headline tiles above come from these tables: live list cost on a synthetic four-turn coding task, the fixture-based six-workload multi-turn coding matrix, the fixture-based full-prompt aggregate over eight recorded Hermes sessions, the request-wide fixture, and the exact-recovery checks. Patches and a large JSON array are intentionally protected and show 0% by design; that protection caps the eight-fixture totals, and the TypeScript workload is the lowest matrix case (63.78% balanced, 66.85% aggressive, 68.61% beast) because its large JSON object and array must stay shape-valid.</p>
 
-<p><sub>Unless marked live, figures below are deterministic offline measurements using <code>o200k_base</code> token counts over serialized payloads. They are not provider bills or live task-quality evidence. Live figures are bounded provider-reported checks on one model, not billing forecasts.</sub></p>
+<p><sub>Unless marked live, figures below are deterministic fixture measurements using <code>o200k_base</code> token counts over serialized payloads. They are not provider bills or live task-quality evidence. Live figures are bounded provider-reported checks on one model, not billing forecasts.</sub></p>
 
 ### Request-wide hybrid optimizer — deterministic combined request
 
@@ -154,11 +154,11 @@ sutra-tui
 
 <p>Checks pass in every active mode: deterministic output; 24/24 marker restores exact; user task unchanged; tool-schema structure unchanged while <code>$schema</code> annotations are removed and descriptions compacted; fenced code intact; cited lines visible; instruction preview restored exact with its directive line visible; an existing preview re-previewed smaller with its marker preserved; single-line cited output restored exact; oversized cited fence closed, cited and restored exact.</p>
 
-<p><sub>Reproduce with <code>python3 bench/hybrid_stack.py --json</code> after installing the benchmark extras in <a href="bench/requirements.txt">bench/requirements.txt</a> (<code>tiktoken</code> supplies the token count). Token counts can vary by a few tokens between environments because host-retainer marker ids are keyed per local store; the fixture normalizes marker ids to a fixed same-length placeholder for token counting while byte counts and recovery checks use the real ids. This is an offline fixture, not a live model run or a billing estimate. Design details: <a href="docs/hybrid-optimizer-design.md">docs/hybrid-optimizer-design.md</a>.</sub></p>
+<p><sub>Reproduce with <code>python3 bench/hybrid_stack.py --json</code> after installing the benchmark extras in <a href="bench/requirements.txt">bench/requirements.txt</a> (<code>tiktoken</code> supplies the token count). Token counts can vary by a few tokens between environments because host-retainer marker ids are keyed per SUTRA store; the fixture normalizes marker ids to a fixed same-length placeholder for token counting while byte counts and recovery checks use the real ids. This is an fixture measurement, not a live model run or a billing estimate. Design details: <a href="docs/architecture/hybrid-optimizer-design.md">docs/architecture/hybrid-optimizer-design.md</a>.</sub></p>
 
-### Full-prompt aggregate — eight local Hermes sessions
+### Full-prompt aggregate — eight recorded Hermes sessions
 
-<p>Aggregate measurement over eight local Hermes sessions with host system prompts and tool catalogs, deterministic offline <code>o200k_base</code> token count; not provider billing or live task-quality evidence. Baseline: content 393,028 tokens, rich 418,184 tokens. Content-only excludes protocol metadata; rich includes <code>tool_calls</code> metadata. Opaque keyed marker ids can shift token counts by a few tokens between local stores.</p>
+<p>Aggregate measurement over eight recorded Hermes sessions with host system prompts and tool catalogs, deterministic <code>o200k_base</code> token count; not provider billing or live task-quality evidence. Baseline: content 393,028 tokens, rich 418,184 tokens. Content-only excludes protocol metadata; rich includes <code>tool_calls</code> metadata. Opaque keyed marker ids can shift token counts by a few tokens between SUTRA stores.</p>
 
 | Mode | Content-only saved | Rich saved | System tokens after | Catalog tokens after |
 |---|---:|---:|---:|---:|
@@ -177,7 +177,7 @@ The system and catalog columns are from one measured run; opaque keyed marker id
 
 ### Deterministic tool-output fixtures
 
-<p>Eight tool-output fixtures, deterministic offline run from <a href="docs/benchmark.md">docs/benchmark.md</a>:</p>
+<p>Eight tool-output fixtures, deterministic fixture run from <a href="docs/development/benchmark.md">docs/development/benchmark.md</a>:</p>
 
 | Fixture | Rule | Before | After | Saved |
 |---|---|---:|---:|---:|
@@ -195,11 +195,11 @@ The system and catalog columns are from one measured run; opaque keyed marker id
 - Excluding the two intentionally preserved payloads, the six compressible fixtures save **95.4% of bytes** and **95.4% of `o200k_base` tokens**.
 - The protected patch and JSON array account for **638,977 of 1,626,501 input bytes** and **223,041 of 585,977 input tokens**; even reducing every other fixture to zero would cap the eight-fixture total at **60.7% of bytes / 61.9% of tokens**. The measured 57.9% / 59.1% is that protected-content floor with useful previews still kept, not a failed compression.
 - Planted clues visible or recovered: **8/8**
-- The patch and JSON-array zeros are intentional protection results, not failed compression. Offline deterministic fixture measurements are not live-agent or provider-billing measurements.
+- The patch and JSON-array zeros are intentional protection results, not failed compression. Deterministic fixture measurements are not live-agent or provider-billing measurements.
 
 ### Deterministic six-workload multi-turn coding matrix
 
-<p>Six deterministic synthetic coding conversations (Python/pytest, Go test, TypeScript/JSON configuration, Rust cargo, SQL migration/deploy log, YAML incident log), four turns each. Active arms run tool-stage <code>core.process_text</code> then request-stage <code>hybrid.optimize_request</code> with an encrypted store and frozen-prefix replay; <code>off</code> sends raw tool outputs and uncompressed requests. Counts are offline <code>o200k_base</code> over serialized requests, not provider billing or live task-quality evidence; opaque keyed marker ids can shift token counts by a few tokens between local stores.</p>
+<p>Six deterministic synthetic coding conversations (Python/pytest, Go test, TypeScript/JSON configuration, Rust cargo, SQL migration/deploy log, YAML incident log), four turns each. Active arms run tool-stage <code>core.process_text</code> then request-stage <code>hybrid.optimize_request</code> with an encrypted store and frozen-prefix replay; <code>off</code> sends raw tool outputs and uncompressed requests. Counts are fixture-based <code>o200k_base</code> over serialized requests, not provider billing or live task-quality evidence; opaque keyed marker ids can shift token counts by a few tokens between SUTRA stores.</p>
 
 | Mode | Content tokens saved vs off | Rich tokens saved vs off | Exact marker restores | Facts recoverable | Prefix exact |
 |---|---:|---:|---:|---:|---:|
@@ -246,7 +246,7 @@ The system and catalog columns are from one measured run; opaque keyed marker id
 
 ### Bounded live single-turn request-wide A/B check
 
-<p>Live on <code>opencode-go/deepseek-v4.1-flash</code>: three small synthetic coding/context tasks (about 26 kB each; 7,093–7,548 provider-reported prompt tokens with <code>off</code>) sent once per mode through the request-wide optimizer with a fresh local store.</p>
+<p>Live on <code>opencode-go/deepseek-v4.1-flash</code>: three small synthetic coding/context tasks (about 26 kB each; 7,093–7,548 provider-reported prompt tokens with <code>off</code>) sent once per mode through the request-wide optimizer with a fresh SUTRA store.</p>
 
 | Mode | Provider prompt tokens | Saved vs off | Provider list cost | Saved vs off | Correct (primary) |
 |---|---:|---:|---:|---:|---:|
@@ -270,7 +270,7 @@ The system and catalog columns are from one measured run; opaque keyed marker id
 
 <p><sub>* The <code>aggressive</code> turn-1 call returned HTTP 200 with <code>finish_reason=stop</code>, null content and 389 completion tokens (278 reasoning tokens); no retry was made to stay inside the 16-call budget. Its outbound turn-1 request had the required facts and needles visible, so this was an empty model response rather than a compression failure. The <code>off</code> turn-1 answer wrapped the requested for-loop header in backticks; the correctness regex accepted it, but it was not the exact requested format.</sub></p>
 
-- **Delivery and recovery:** a local pre-send guard confirmed every outbound request in every arm had its expected facts, needles and recovery markers visible before send. Each active arm restored 22/22 markers exactly from its encrypted v2 store (66/66 across the three active arms) and wrote 7 v2 entries with 0 plaintext needle hits. Tool-stage compression reduced 5 large tool results from 208,061 bytes to 75,334 (<code>balanced</code>) and 57,972 (<code>aggressive</code> and <code>beast</code>).
+- **Delivery and recovery:** a pre-send guard confirmed every outbound request in every arm had its expected facts, needles and recovery markers visible before send. Each active arm restored 22/22 markers exactly from its encrypted v2 store (66/66 across the three active arms) and wrote 7 v2 entries with 0 plaintext needle hits. Tool-stage compression reduced 5 large tool results from 208,061 bytes to 75,334 (<code>balanced</code>) and 57,972 (<code>aggressive</code> and <code>beast</code>).
 - **Prefix and cache:** the previous outbound request was an exact prefix of the next on every T1→T2, T2→T3 and T3→T4 transition in every arm (100% preserved), and T2–T4 replayed the frozen prefix in the active arms. Provider cache hits on T2→T3 were 95.3% (<code>aggressive</code>) and 95.0% (<code>beast</code>).
 - **`beast` failure-line fix:** <code>beast</code> kept both failure lines (<code>orion-7</code> and <code>port 907</code>) in its turn-3 preview and answered <code>TOKEN=orion-7 PORT=907</code>, with the 2,048-byte adaptive cap in place.
 - **Pricing and caveats:** list cost uses DeepSeek V4.1 Flash off-peak rates retrieved 2026-12-17 from <code>api-docs.deepseek.com</code> and the OpenCode Go docs/console: cached hit $0.003/M, cache miss $0.15/M, output $0.60/M; peak is 2× on weekdays 01:00–04:00 and 06:00–10:00 UTC, and this run stayed off-peak. Provider-reported <code>list_cost</code> matched the computed rates on every call; it is not the subscription's actual charge or a billing forecast. One synthetic four-turn conversation, one sample per turn, one model: correctness differences are model stochasticity; warm-cache/provider semantics can vary and peak rates were not exercised.
@@ -287,9 +287,9 @@ The system and catalog columns are from one measured run; opaque keyed marker id
    - **`assistant_history`:** older assistant messages outside `keep_last` get preserve-gated prose compaction and, where strictly smaller, recoverable previews with citation-window excerpts for long cited lines and bounded, syntactically closed excerpts for large closed cited fences. Already-previewed messages can be re-previewed at the active mode's budgets while preserving their existing markers exactly.
    - **`tool_history`:** a bounded extra pass catches older tool results the request-stage cap left untouched, and re-previews existing previews at the mode's budgets. It is a no-op without a retainer.
    - **`memory`:** string memory entries are prose-compacted under the preservation gate, with keys and non-text fields untouched.
-   - **`policy`:** optional terse-output/minimal-code guidance is considered only when explicit expected-output benefit beats the added input and cache cost; it is idempotent and never overrides host, repository or user instructions.
+   - **`policy`:** terse-output/minimal-code guidance is delivered to every supported host while SUTRA is active (default `compact`: lean balanced, tiny aggressive/beast). The hybrid `policy` layer can also insert that text when explicit expected-output benefit beats the added input and cache cost; it is idempotent, skips a request that already carries the policy marker, and never overrides host, repository or user instructions.
 3. **Cost and contract gates decide.** Every non-policy layer must save enough relative weighted tokens and bytes, keep the request smaller and pass preservation; policy guidance is considered only when explicit expected-output benefit clears its added input and cache cost. The controller compares relative weighted token costs — uncached input, cached input, cache writes, output, restores and retries — and charges one cache-invalidation penalty on the final combined candidate (including initial tool-result trimming) when cache state is supplied. With warm session state, the already-sent prefix is replayed byte-for-byte and only appended messages are optimized. The final request must clear the mode's savings floor and beat the baseline objective.
-4. **Store writes happen only after selection.** Preview markers use reserved placeholders during evaluation; originals are retained and markers finalized only after the layer is selected and the final floor passes. Matching host-retainer ids are keyed by a per-store local secret, so they are stable on this installation without exposing a raw content fingerprint; engine recovery ids remain content-addressed truncated SHA-256 hashes. Both are validated as `su_` plus 32 lowercase hex characters. Engine-generated preview notices and host/duplicate markers are compact; a fresh host-marker preview folds the notice and marker into one header line (`[sutra: request copy · id="su_…" sutra_restore]`), and the `[sutra: request copy ·` prefix, id grammar and `sutra_restore` pointer stay stable while older separate marker and notice forms remain recognised.
+4. **Store writes happen only after selection.** Preview markers use reserved placeholders during evaluation; originals are retained and markers finalized only after the layer is selected and the final floor passes. Matching host-retainer ids are keyed by a per-store secret, so they are stable on this installation without exposing a raw content fingerprint; engine recovery ids remain content-addressed truncated SHA-256 hashes. Both are validated as `su_` plus 32 lowercase hex characters. Engine-generated preview notices and host/duplicate markers are compact; a fresh host-marker preview folds the notice and marker into one header line (`[sutra: request copy · id="su_…" sutra_restore]`), and the `[sutra: request copy ·` prefix, id grammar and `sutra_restore` pointer stay stable while older separate marker and notice forms remain recognised.
 5. **The model gets signal, with a way back.** The host receives the smaller request. Markers quote the recovery id; `sutra_restore` serves bounded slices, literal search, field scope or verified full content with session ownership checks. Any error returns the original request or result unchanged.
 
 ## Modes
@@ -322,7 +322,7 @@ sutra mode off             # disable SUTRA completely (same as SUTRA_ENABLED=0)
 sutra mode off --clear     # clear the saved mode selection
 ```
 
-<p>The mode is stored in <code>~/.sutra/mode</code> unless <code>SUTRA_MODE_FILE</code> is set. An explicit <code>SUTRA_MODE</code> environment variable takes precedence; existing <code>SUTRA_SEARCH</code> settings remain supported for migration. Full tables, thresholds and migration: <a href="docs/modes.md">Optimization modes</a> and <a href="docs/hybrid-optimizer-design.md">Hybrid optimizer design</a>.</p>
+<p>The mode is stored in <code>~/.sutra/mode</code> unless <code>SUTRA_MODE_FILE</code> is set. An explicit <code>SUTRA_MODE</code> environment variable takes precedence; existing <code>SUTRA_SEARCH</code> settings remain supported for migration. Full tables, thresholds and migration: <a href="docs/reference/modes.md">Optimization modes</a> and <a href="docs/architecture/hybrid-optimizer-design.md">Hybrid optimizer design</a>.</p>
 
 ## Does it break my agent?
 
@@ -335,9 +335,9 @@ sutra mode off --clear     # clear the saved mode selection
 - **Protected spans:** paths, URLs, commands, identifiers, numbers, negations, error and security terms, code fences, inline code, markers, quotes and templates are validated by the preservation gate before any prose candidate is accepted.
 - **Exact recovery:** tool-result elision, assistant/tool history previews, re-previewed previews and retained instruction previews are byte-recoverable with `sutra_restore` (`bytes`, `lines`, `search`, `full`, `field`). An id is emitted only when the original was actually retained; refusal leaves the message unchanged. Restore enforces recorded session ownership and bounds every response.
 - **Fail-open behaviour:** invalid input, an unexpected payload shape, a layer exception, a refused retention or a candidate that fails the floor/weighted objective returns the original request or tool result unchanged.
-- **Local-first privacy:** compression makes no network calls by default; optional OTLP telemetry is off unless `SUTRA_TELEMETRY=1` and carries no tool output. On POSIX the local store is `0600` files in a `0700` directory (on Windows, user-profile ACLs apply instead of mode bits), encrypted at rest with AES-256-GCM using a random 32-byte key in a separate `0600` key file beside the store (`sutra-store.key`, override with `SUTRA_STORE_KEY_FILE`), and bounded by size/count/TTL. A copied store without its key cannot be read; any process running as the same OS user, a copy that includes the key, and the plaintext metadata (sizes, SHA-256, tool and session labels) remain exposed. Python key/plaintext memory is not zeroized. Set `SUTRA_STORE=0` if you do not want originals retained.
+- **In-process privacy:** in this release compression runs in-process; optional OTLP telemetry is off unless `SUTRA_TELEMETRY=1` and carries no tool output. On POSIX the SUTRA store is `0600` files in a `0700` directory (on Windows, user-profile ACLs apply instead of mode bits), encrypted at rest with AES-256-GCM using a random 32-byte key in a separate `0600` key file beside the store (`sutra-store.key`, override with `SUTRA_STORE_KEY_FILE`), and bounded by size/count/TTL. A copied store without its key cannot be read; any process running as the same OS user, a copy that includes the key, and the plaintext metadata (sizes, SHA-256, tool and session labels) remain exposed. Python key/plaintext memory is not zeroized. Set `SUTRA_STORE=0` if you do not want originals retained.
 
-<p>See <a href="docs/contract.md">the contract</a>, <a href="docs/recovery.md">recovery protocol</a>, <a href="docs/store.md">store operations</a> and <a href="SECURITY.md">security model</a>.</p>
+<p>See <a href="docs/reference/contract.md">the contract</a>, <a href="docs/reference/recovery.md">recovery protocol</a>, <a href="docs/reference/store.md">store operations</a> and <a href="SECURITY.md">security model</a>.</p>
 
 ## Integrations
 
@@ -361,7 +361,7 @@ sutra mode off --clear     # clear the saved mode selection
 
 </div>
 
-<p>The exact mechanisms, tested versions, installation details and host-specific limitations are maintained in the <a href="docs/integrations.md">integration matrix</a>. To install one client only, use <code>sutra install --client hermes|claude|opencode|openchamber|openclaw|codex|dsh</code>.</p>
+<p>The exact mechanisms, tested versions, installation details and host-specific limitations are maintained in the <a href="docs/integrations/integrations.md">integration matrix</a>. To install one client only, use <code>sutra install --client hermes|claude|opencode|openchamber|openclaw|codex|dsh</code>.</p>
 
 ## Configuration
 
@@ -377,17 +377,18 @@ sutra mode off --clear     # clear the saved mode selection
 | `SUTRA_HEAD_BYTES` / `SUTRA_TAIL_BYTES` | by mode | Bytes kept from the start/end of an elided plain-text result: `6144`/`3072` balanced, `4096`/`2048` aggressive, `3072`/`1536` beast; `off` writes nothing so its table values are unused; explicit values override in active modes |
 | `SUTRA_STORE` | `1` | Set to `0` to stop retaining originals and disable recoverable previews |
 | `SUTRA_STORE_TTL_HOURS` | `168` | Original retention lifetime |
-| `SUTRA_STORE_KEY_FILE` | `<store_dir>.key` | Local keyring file for encryption at rest (POSIX 0600, sibling of the store directory by default; Windows relies on user-profile ACLs) |
+| `SUTRA_STORE_KEY_FILE` | `<store_dir>.key` | Store keyring file for encryption at rest (POSIX 0600, sibling of the store directory by default; Windows relies on user-profile ACLs) |
 | `SUTRA_PROMPT` | by mode | `0` disables the request stage in active modes; `off` always disables it |
 | `SUTRA_CACHE_TTL_SECONDS` | `3600` | How long a bounded in-memory frozen prefix stays eligible for replay; `0` disables freezing and replay |
-| `SUTRA_POLICY` | by mode | Advanced override for Hermes session guidance (`off`, `balanced` or `aggressive`) in active modes |
+| `SUTRA_POLICY` | by mode | Advanced override for agent guidance (`off`, `balanced` or `aggressive`) in active modes |
+| `SUTRA_POLICY_VARIANT` | `compact` | Policy text selector: `compact` (lean balanced, tiny aggressive/beast), `standard`, `lean` or `tiny` |
 | `SUTRA_COST_WEIGHT_*` | see docs | Relative hybrid cost weights: `UNCACHED_INPUT=1.0`, `CACHED_INPUT=0.1`, `CACHE_WRITE=1.25`, `OUTPUT=5.0`, `RESTORE=1.0`, `RETRY=1.0` — policy defaults, not provider prices |
 
 </div>
 
-<p><code>SUTRA_MODE</code> controls the full engine: optimizer plans, request-stage trimming, hybrid controller budgets, enhanced parsers and Hermes session guidance. <code>balanced</code> (the default) enables standard guidance and a 25% request-stage savings floor; <code>aggressive</code> and <code>beast</code> enable stronger guidance and deeper trimming. <code>off</code> is a full disable identical to <code>SUTRA_ENABLED=0</code>: no compression, markers, store writes, stats or request edits, and an empty policy section that leaves the prompt byte-identical; restore, stats, doctor, mode and setup keep working. <code>SUTRA_POLICY</code> and <code>SUTRA_PROMPT=0</code> remain advanced explicit overrides in active modes. Policy guidance is bounded, never overrides host or repository instructions, and never tells an agent to skip required work.</p>
+<p><code>SUTRA_MODE</code> controls the full engine: optimizer plans, request-stage trimming, hybrid controller budgets, enhanced parsers and agent guidance on every supported host. <code>balanced</code> (the default) enables the balanced policy level with the lean text and a 25% request-stage savings floor; <code>aggressive</code> and <code>beast</code> enable the aggressive policy level with the tiny text and deeper trimming. <code>off</code> is a full disable identical to <code>SUTRA_ENABLED=0</code>: no compression, markers, store writes, stats or request edits, and an empty policy section that leaves the prompt byte-identical; restore, stats, doctor, mode and setup keep working. <code>SUTRA_POLICY</code>, <code>SUTRA_POLICY_VARIANT</code> and <code>SUTRA_PROMPT=0</code> remain advanced explicit overrides in active modes. Policy guidance is bounded, never overrides host or repository instructions, and never tells an agent to skip required work.</p>
 
-<p>See <a href="docs/configuration.md">all configuration options</a> and <a href="docs/agent-policy.md">agent policy details</a>.</p>
+<p>See <a href="docs/reference/configuration.md">all configuration options</a> and <a href="docs/reference/agent-policy.md">agent policy details</a>.</p>
 
 ## Documentation
 
@@ -395,26 +396,26 @@ sutra mode off --clear     # clear the saved mode selection
 
 | Start here | What it covers |
 |---|---|
-| [Integrations](docs/integrations.md) | Supported clients, mechanisms, evidence and limits |
-| [Optimization modes](docs/modes.md) | Mode selection, effort bounds, hybrid layer pressure and migration |
-| [Hybrid optimizer design](docs/hybrid-optimizer-design.md) | Request-wide controller: layers, weighted cost, cache guard, host seams |
-| [Architecture](docs/architecture.md) | Core engine, storage, recovery, hybrid optimizer and adapters |
-| [Configuration](docs/configuration.md) | Environment variables, defaults and storage bounds |
-| [Recovery](docs/recovery.md) | Markers, restore modes, statuses and paging |
-| [Contract](docs/contract.md) | Behavioural guarantees and their tests |
-| [Benchmark method](docs/benchmark.md) | Fixtures, measurements, limitations and reproduction |
-| [Optimization model](docs/optimization-model.md) | Scoring formulas and implementation map |
-| [Terminal dashboard](docs/tui.md) | `sutra-tui` panels, keys, theme, data sources and limits |
-| [CLI theme](docs/ui.md) | Shared CLI/TUI palette, themed commands, and plain/JSON fallbacks |
-| [Rust engine](docs/rust-engine.md) | What runs natively, how to build it, how to turn it off, and what it measured |
-| [Context intelligence](docs/context-intelligence.md) | Explicit budgeted context selection |
-| [Troubleshooting](docs/troubleshooting.md) | Integration and recovery problems |
+| [Integrations](docs/integrations/integrations.md) | Supported clients, mechanisms, evidence and limits |
+| [Optimization modes](docs/reference/modes.md) | Mode selection, effort bounds, hybrid layer pressure and migration |
+| [Hybrid optimizer design](docs/architecture/hybrid-optimizer-design.md) | Request-wide controller: layers, weighted cost, cache guard, host seams |
+| [Architecture](docs/architecture/architecture.md) | Core engine, storage, recovery, hybrid optimizer and adapters |
+| [Configuration](docs/reference/configuration.md) | Environment variables, defaults and storage bounds |
+| [Recovery](docs/reference/recovery.md) | Markers, restore modes, statuses and paging |
+| [Contract](docs/reference/contract.md) | Behavioural guarantees and their tests |
+| [Benchmark method](docs/development/benchmark.md) | Fixtures, measurements, limitations and reproduction |
+| [Optimization model](docs/architecture/optimization-model.md) | Scoring formulas and implementation map |
+| [Terminal dashboard](docs/reference/tui.md) | `sutra-tui` panels, keys, theme, data sources and limits |
+| [CLI theme](docs/reference/ui.md) | Shared CLI/TUI palette, themed commands, and plain/JSON fallbacks |
+| [Rust engine](docs/architecture/rust-engine.md) | What runs natively, how it is built, what Python still owns, and what it measured |
+| [Context intelligence](docs/architecture/context-intelligence.md) | Explicit budgeted context selection |
+| [Troubleshooting](docs/guides/troubleshooting.md) | Integration and recovery problems |
 | [Security](SECURITY.md) | Threat model and responsible disclosure |
 | [Contributing](CONTRIBUTING.md) | Development workflow and pull-request expectations |
 
 </div>
 
-<p>The complete documentation index is in <a href="docs/README.md">docs/README.md</a>. Benchmark fixtures, measurements, limitations and reproduction are in <a href="docs/benchmark.md">docs/benchmark.md</a>; the frozen live-model A/B protocols and measured pairs are in <a href="docs/ab-benchmark.md">docs/ab-benchmark.md</a>. CI also uploads per-Python benchmark reports as workflow artifacts.</p>
+<p>The complete documentation index is in <a href="docs/README.md">docs/README.md</a>. Benchmark fixtures, measurements, limitations and reproduction are in <a href="docs/development/benchmark.md">docs/development/benchmark.md</a>; the frozen live-model A/B protocols and measured pairs are in <a href="docs/development/ab-benchmark.md">docs/development/ab-benchmark.md</a>. CI also uploads per-Python benchmark reports as workflow artifacts.</p>
 
 ## Development
 
@@ -426,7 +427,7 @@ python -m pytest -q
 ruff check .
 ```
 
-<p>For benchmark reproduction, install the benchmark extras listed in <a href="bench/requirements.txt">bench/requirements.txt</a> and follow <a href="docs/benchmark.md">docs/benchmark.md</a>.</p>
+<p>For benchmark reproduction, install the benchmark extras listed in <a href="bench/requirements.txt">bench/requirements.txt</a> and follow <a href="docs/development/benchmark.md">docs/development/benchmark.md</a>.</p>
 
 ## License
 

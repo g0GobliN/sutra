@@ -137,8 +137,8 @@ CONDITIONS: dict[str, dict[str, Any]] = {
 
 CFG_FIELDS = (
     "max_bytes", "head_bytes", "tail_bytes", "store_enabled",
-    "store_max_entry_bytes", "policy_mode", "reuse", "reuse_min_bytes",
-    "enabled", "store_dir",
+    "store_max_entry_bytes", "policy_mode", "policy_variant", "reuse",
+    "reuse_min_bytes", "enabled", "store_dir",
 )
 
 

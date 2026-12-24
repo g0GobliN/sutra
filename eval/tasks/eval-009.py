@@ -24,7 +24,7 @@ acceptance_criteria = [
     "condition A keeps policy mode off with an empty section",
     "condition B keeps policy mode off with an empty section",
     "condition C exposes balanced guidance to reuse helpers or contracts and avoid dependencies",
-    "no live model behaviour is claimed by this check",
+    "the check validates prompt text only",
 ]
 
 expected_behavior = {
@@ -101,5 +101,5 @@ def verify(rep: dict[str, Any]) -> dict[str, bool]:
     return checks
 
 
-env_overrides = {}
+env_overrides = {"SUTRA_POLICY_VARIANT": "standard"}
 repeated_steps = False

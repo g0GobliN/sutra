@@ -57,7 +57,7 @@ body:
     attributes:
       label: Model and provider
       description: Model/provider used for the test; never paste an API key or account secret.
-      placeholder: provider/model (or local model)
+      placeholder: provider/model (or scripted provider)
     validations:
       required: true
   - type: dropdown
@@ -101,7 +101,7 @@ body:
     id: savings
     attributes:
       label: Token / savings observations
-      description: Note whether the number is a provider-reported token count, an offline tokenizer count, byte counts from `sutra stats`/logs/TUI, or an estimate; include before/after if available. Never paste provider keys.
+      description: Note whether the number is a provider-reported token count, a tokenizer measurement count, byte counts from `sutra stats`/logs/TUI, or an estimate; include before/after if available. Never paste provider keys.
       render: text
       placeholder: |
         Example: provider-reported prompt tokens 20,000 -> 12,000 on one task

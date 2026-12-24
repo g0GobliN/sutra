@@ -89,22 +89,111 @@ fn shape_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"\d+").unwrap())
 }
 
-/// True when the text uses only LF breaks and characters the Python
-/// `splitlines()` and byte slicing agree on (mirror of `elide::simple_breaks`).
-fn simple_breaks(text: &str) -> bool {
-    !text.chars().any(|c| {
-        matches!(
+/// Python's line-break characters for `str.splitlines()`.
+fn is_py_line_break(c: char) -> bool {
+    matches!(
+        c,
+        '\n' | '\r' | '\u{0b}' | '\u{0c}' | '\u{1c}' | '\u{1d}'
+            | '\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+    )
+}
+
+fn py_is_space(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '\u{1c}'..='\u{1f}')
+}
+
+fn py_trim(text: &str) -> &str {
+    text.trim_matches(py_is_space)
+}
+
+/// Python's `str.splitlines()` without terminators.
+fn py_splitlines(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    if text.is_empty() {
+        return out;
+    }
+    let bytes = text.as_bytes();
+    let mut start = 0usize;
+    let mut index = 0usize;
+    while index < bytes.len() {
+        let ch = text[index..].chars().next().expect("valid boundary");
+        let width = ch.len_utf8();
+        if is_py_line_break(ch) {
+            out.push(&text[start..index]);
+            index += width;
+            if ch == '\r' && index < bytes.len() && bytes[index] == b'\n' {
+                index += 1;
+            }
+            start = index;
+        } else {
+            index += width;
+        }
+    }
+    if start < bytes.len() {
+        out.push(&text[start..]);
+    }
+    out
+}
+
+/// Python's `_line_numbers_addressable`: no exotic line breaks and no lone CR.
+fn line_numbers_addressable(text: &str) -> bool {
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if matches!(
             c,
-            '\r' | '\u{0b}'
-                | '\u{0c}'
-                | '\u{1c}'
-                | '\u{1d}'
-                | '\u{1e}'
-                | '\u{85}'
-                | '\u{2028}'
-                | '\u{2029}'
-        )
-    })
+            '\u{0b}' | '\u{0c}' | '\u{1c}' | '\u{1d}' | '\u{1e}'
+                | '\u{85}' | '\u{2028}' | '\u{2029}'
+        ) {
+            return false;
+        }
+        if c == '\r' && chars.peek() != Some(&'\n') {
+            return false;
+        }
+    }
+    true
+}
+
+/// Python's `_line_base(raw, offset)` in `engine.py`.
+fn line_base(raw: &[u8], offset: usize) -> usize {
+    if offset <= 0 {
+        return 0;
+    }
+    let prefix_bytes = &raw[..offset.min(raw.len())];
+    let mut exotic = false;
+    let mut i = 0usize;
+    while i < prefix_bytes.len() {
+        let b = prefix_bytes[i];
+        if matches!(b, 0x0b | 0x0c | 0x1c..=0x1e) {
+            exotic = true;
+            break;
+        }
+        if b == b'\r' && prefix_bytes.get(i + 1) != Some(&b'\n') {
+            exotic = true;
+            break;
+        }
+        if b == 0xc2 && prefix_bytes.get(i + 1) == Some(&0x85) {
+            exotic = true;
+            break;
+        }
+        if b == 0xe2
+            && prefix_bytes.get(i + 1) == Some(&0x80)
+            && matches!(prefix_bytes.get(i + 2), Some(0xa8) | Some(0xa9))
+        {
+            exotic = true;
+            break;
+        }
+        i += 1;
+    }
+    if !exotic {
+        return prefix_bytes.iter().filter(|&&b| b == b'\n').count();
+    }
+    let prefix = String::from_utf8_lossy(prefix_bytes);
+    let lines = py_splitlines(&prefix);
+    let count = lines.len();
+    match prefix.chars().last() {
+        Some(last) if is_py_line_break(last) => count,
+        _ => count.saturating_sub(1),
+    }
 }
 
 fn end_at_or_before(raw: &[u8], at: usize) -> usize {
@@ -238,66 +327,157 @@ fn dedupe_marker(
     }
 }
 
-/// `engine.collapse_repeats` for LF-only text.
-fn collapse_repeats(
+/// `engine.collapse_repeats`.
+pub fn collapse_repeats(
     text: &str,
     ref_id: Option<&str>,
     ref_field: Option<&str>,
-    line_base: usize,
+    line_base_offset: usize,
     line_numbers: bool,
+    keep: usize,
 ) -> String {
     if text.is_empty() {
         return String::new();
     }
-    let keep = 2usize;
-    let addressable = ref_id.is_some() && line_numbers;
+    let keep = keep.max(1);
+    let addressable =
+        ref_id.is_some() && line_numbers && line_numbers_addressable(text);
+    let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let mut out = String::with_capacity(text.len());
     let mut run_line: Option<&str> = None;
     let mut run_len = 0usize;
+    let mut run_term = nl;
     let mut run_start = 0usize;
     let mut line_no = 0usize;
-    let bytes = text.as_bytes();
-    let mut start = 0usize;
-    while start < bytes.len() {
-        let end = match bytes[start..].iter().position(|&b| b == b'\n') {
-            Some(offset) => start + offset + 1,
-            None => bytes.len(),
-        };
-        let line = &text[start..end];
-        start = end;
+    for line in text.split_inclusive('\n') {
         line_no += 1;
-        let body = line.trim_end_matches('\n');
+        let body = line.trim_end_matches(['\r', '\n']);
+        let term = &line[body.len()..];
         if Some(body) == run_line {
             run_len += 1;
+            if !term.is_empty() {
+                run_term = term;
+            }
             if run_len <= keep {
                 out.push_str(line);
             }
             continue;
         }
-        if let Some(previous) = run_line {
+        if let Some(_) = run_line {
             if run_len > keep {
-                let first = addressable.then(|| line_base + run_start + keep);
+                let first = addressable.then(|| line_base_offset + run_start + keep);
                 out.push_str(&dedupe_marker(run_len - keep, ref_id, ref_field, first));
-                out.push('\n');
+                out.push_str(run_term);
             }
-            let _ = previous;
         }
         run_line = Some(body);
         run_len = 1;
         run_start = line_no;
+        run_term = if term.is_empty() { nl } else { term };
         out.push_str(line);
     }
-    if run_len > keep {
-        let first = addressable.then(|| line_base + run_start + keep);
+    if run_line.is_some() && run_len > keep {
+        let first = addressable.then(|| line_base_offset + run_start + keep);
         out.push_str(&dedupe_marker(run_len - keep, ref_id, ref_field, first));
-        out.push('\n');
+        out.push_str(run_term);
     }
     out
 }
 
+/// Prompt preview salient lines: marker/file-line filters, rarity ordering and
+/// the same byte budget as the request stage. Mirrors `prompt._salient`.
+pub fn preview_salient_text(body: &str, limit: usize) -> String {
+    if limit == 0 || body.is_empty() {
+        return String::new();
+    }
+    static FILE_LINE: OnceLock<Regex> = OnceLock::new();
+    let file_line = FILE_LINE
+        .get_or_init(|| Regex::new(r#"File "[^"\n]{1,256}", line \d{1,7}"#).unwrap());
+    let markers = [
+        "Traceback (most recent call last)",
+        "FAILED",
+        "ERROR",
+        "CRITICAL",
+        "FATAL",
+        "PANIC",
+        "--- FAIL:",
+        "Error:",
+        "assert ",
+    ];
+    let mut matched: Vec<String> = Vec::new();
+    for line in py_splitlines(body) {
+        if line.is_empty() {
+            continue;
+        }
+        if !markers.iter().any(|marker| line.contains(marker))
+            && !file_line.is_match(line)
+        {
+            continue;
+        }
+        let count = line.chars().count();
+        let fragment: String = line.chars().take(SALIENT_LINE_BYTES).collect();
+        if count > SALIENT_LINE_BYTES {
+            matched.push(format!("{fragment}{SALIENT_CUT_MARK}"));
+        } else {
+            matched.push(fragment);
+        }
+    }
+    if matched.is_empty() {
+        return String::new();
+    }
+    let keys: Vec<String> = matched.iter().map(|line| shape(line)).collect();
+    let mut counts: std::collections::HashMap<&str, usize> =
+        std::collections::HashMap::new();
+    for key in &keys {
+        *counts.entry(key.as_str()).or_insert(0) += 1;
+    }
+    let mut ordered: Vec<usize> = (0..matched.len())
+        .filter(|&index| counts[keys[index].as_str()] == 1)
+        .collect();
+    ordered.extend(
+        (0..matched.len()).filter(|&index| counts[keys[index].as_str()] > 1),
+    );
+    let mut kept: Vec<&str> = Vec::new();
+    let mut total = 0usize;
+    for index in ordered {
+        let line = matched[index].as_str();
+        let cost = line.len() + 1;
+        if total + cost > limit {
+            break;
+        }
+        kept.push(line);
+        total += cost;
+    }
+    kept.join("\n")
+}
+
+/// Public `engine._shape` wrapper.
+pub fn shape_line(line: &str) -> String {
+    shape(line)
+}
+
+/// Public `engine._cut_line` wrapper.
+pub fn cut_line_text(line: &str) -> String {
+    let count = line.chars().count();
+    let head: String = line.chars().take(SALIENT_LINE_BYTES).collect();
+    cut_line(&head, count > SALIENT_LINE_BYTES)
+}
+
+/// Public `engine._salient_middle` wrapper for the default and traceback
+/// patterns only; callers with other regexes are not part of this surface.
+pub fn salient_middle_text(
+    body: &str,
+    limit: usize,
+    traceback: bool,
+    widen_failures: bool,
+    suppressed: bool,
+) -> String {
+    salient_middle(body, limit, suppressed, traceback, widen_failures)
+}
+
 /// `engine._shape`.
 fn shape(line: &str) -> String {
-    let stripped = line.trim();
+    let stripped = py_trim(line);
     let replaced = shape_re().replace_all(stripped, "#");
     replaced.chars().take(160).collect()
 }
@@ -350,8 +530,8 @@ fn salient_middle(
     let mut matched: Vec<(String, bool)> = Vec::new();
     // Stream the omitted region. A newline-dense input can have millions
     // of lines even when there are no failures to quote.
-    for line in body.split_terminator('\n') {
-        if line.trim().is_empty() || !pattern.is_match(line) {
+    for line in py_splitlines(body) {
+        if py_trim(line).is_empty() || !pattern.is_match(line) {
             continue;
         }
         let mut rest = line.chars();
@@ -410,6 +590,31 @@ pub fn elide_middle(
     )
 }
 
+/// Generic elision with traceback frame quoting, matching `_elide_middle`
+/// called with `_TRACEBACK_LINE_RE`.
+pub fn elide_middle_traceback(
+    text: &str,
+    head_bytes: usize,
+    tail_bytes: usize,
+    reason: &str,
+    ref_id: Option<&str>,
+    ref_field: Option<&str>,
+    ttl_hours: u32,
+    widen_failures: bool,
+) -> (String, usize, bool) {
+    elide(
+        text,
+        head_bytes,
+        tail_bytes,
+        reason,
+        ref_id,
+        ref_field,
+        ttl_hours,
+        true,
+        widen_failures,
+    )
+}
+
 /// A traceback may quote unique frames, never arbitrary error prose from
 /// the middle of a chained exception.
 pub fn compress_traceback(
@@ -428,8 +633,6 @@ pub fn compress_traceback(
         || !text.contains("Traceback (most recent call last):")
         || !traceback_re().is_match(text)
         || text.trim_start().starts_with(['{', '['])
-        || !simple_breaks(text)
-        || text.contains('\u{1f}') || text.contains('\x1b')
     {
         return None;
     }
@@ -497,11 +700,11 @@ fn elide(
     if !traceback && !tail_raw.is_empty() {
         let tail_text = std::str::from_utf8(tail_raw).expect("kept slices are UTF-8");
         let clean = ansi_re().replace_all(tail_text, "");
-        let mut tail_lines = clean
-            .split_terminator('\n')
-            .rev()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
+        let mut tail_lines = py_splitlines(&clean)
+            .into_iter()
+            .map(py_trim)
+            .filter(|s| !s.is_empty())
+            .rev();
         let last = tail_lines.next().unwrap_or_default();
         suppressed = tail_lines.next().is_some()
             && failure_re(widen_failures).is_match(last)
@@ -545,13 +748,18 @@ fn elide(
     let head = std::str::from_utf8(&head_owned).expect("kept head is UTF-8");
     let tail = std::str::from_utf8(tail_raw).expect("kept tail is UTF-8");
     let clean_head_text = ansi_re().replace_all(head, "").into_owned();
-    let clean_head = collapse_repeats(&clean_head_text, ref_id, ref_field, 0, true);
+    let clean_head = collapse_repeats(&clean_head_text, ref_id, ref_field, 0, true, 2);
     let clean_tail_text = ansi_re().replace_all(tail, "").into_owned();
-    let tail_ok = !clean_tail_text.is_empty() && !clean_tail_text.starts_with('\n');
-    let line_base = raw[..end].iter().filter(|&&b| b == b'\n').count();
-    let clean_tail = collapse_repeats(&clean_tail_text, ref_id, ref_field, line_base, tail_ok);
+    let tail_ok = !clean_tail_text.is_empty()
+        && !clean_tail_text
+            .chars()
+            .next()
+            .is_some_and(is_py_line_break);
+    let base_lines = line_base(raw, end);
+    let clean_tail = collapse_repeats(&clean_tail_text, ref_id, ref_field, base_lines, tail_ok, 2);
     let deduped = clean_head != head || clean_tail != tail;
 
+    let nl = if head_owned.ends_with(b"\r\n") { "\r\n" } else { "\n" };
     let line = marker_line(
         omitted,
         reason,
@@ -563,12 +771,14 @@ fn elide(
         end,
     );
     let sep_before = if !clean_head.is_empty() && !clean_head.ends_with('\n') {
-        "\n"
+        nl
     } else {
         ""
     };
-    let sep_after = if !clean_tail.is_empty() && !clean_tail.starts_with('\n') {
-        "\n"
+    let sep_after = if !clean_tail.is_empty()
+        && !clean_tail.chars().next().is_some_and(is_py_line_break)
+    {
+        nl
     } else {
         ""
     };
@@ -608,9 +818,6 @@ pub fn compress_plain(
     // checked before the size tests: a small payload is still a payload the
     // Python engine may rewrite with a formatting pass, so its bytes cannot be
     // answered from here whatever the budget says.
-    if !simple_breaks(text) || text.contains('\u{1f}') {
-        return None;
-    }
     if original <= max_bytes {
         return Some(unchanged("none"));
     }
@@ -735,7 +942,12 @@ mod tests {
         assert!(plan.text.contains("rare.py"));
         assert!(!plan.text.contains("ERROR hidden"));
         assert!(plan.text.ends_with("ValueError: final\n"));
-        assert!(compress_traceback(&raw.replace('\n', "\r\n"), 12000, 3000, 2000, None, None, 0).is_none());
+        let crlf = compress_traceback(
+            &raw.replace('\n', "\r\n"), 12000, 3000, 2000, None, None, 0,
+        )
+        .expect("CRLF traceback is compressed from the same plan");
+        assert!(crlf.text.contains("rare.py"));
+        assert!(crlf.text.ends_with("ValueError: final\r\n"));
     }
 
     #[test]

@@ -5,7 +5,7 @@ recovery id normalized away (each surface retains its own original, so the
 ids legitimately differ), the compressed output and every contract field are
 byte-identical across surfaces, and each surface's own id round-trips to the
 exact original. This is the equivalence the adapter contract promises
-(docs/integrations.md).
+(docs/integrations/integrations.md).
 """
 
 import json

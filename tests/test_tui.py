@@ -511,7 +511,7 @@ def test_dashboard_hero_and_next_steps_show_measured_savings(
     assert "rewrites 2 (1 tool-result + 1 request-stage)" in body
     assert "request stage 1,000 B removed (20.0%), 1 rewrite" in body
     assert "token estimate ~1,000 (4 B/token heuristic; not billing)" in body
-    assert "source: local measured log bytes, not provider billing" in body
+    assert "source: measured log bytes, not provider billing" in body
     assert "◆ Next steps" in body
     assert "All good — your next rewrite will show here." in body
     assert "Quick keys: r refresh · m modes · d doctor" in body
@@ -581,7 +581,7 @@ def test_dashboard_empty_hero_is_honest(offline, tmp_path, monkeypatch):
     assert "◆ Savings at a glance" in body
     assert f"[{tui.progress_bar(0.0)}] 0.0% smaller" in body
     assert "No measured savings yet" in body
-    assert "source: local measured log bytes, not provider billing" in body
+    assert "source: measured log bytes, not provider billing" in body
     assert "█" not in body
 
 
@@ -1496,7 +1496,7 @@ def test_short_path_redacts_unix_and_windows_homes(monkeypatch):
         assert tui.redact_text("see /home/alice/.config/x") == "see ~/.config/x"
     with mock.patch.object(tui, "home_dir", return_value=Path("C:/Users/alice")):
         assert tui.short_path("C:/Users/alice") == "~"
-        assert tui.short_path("C:/Users/alice/AppData/Local/x") == "~/AppData/Local/x"
+        assert tui.short_path("C:/Users/alice/AppData/The/x") == "~/AppData/The/x"
         assert tui.short_path("C:\\Users\\alice\\repos") == "~\\repos"
         assert tui.short_path("C:/Users/alice/repos/x") == "~/repos/x"
         assert tui.short_path("D:/work") == "D:/work"

@@ -104,5 +104,5 @@ def verify(rep: dict[str, Any]) -> dict[str, bool]:
     return checks
 
 
-env_overrides = {}
+env_overrides = {"SUTRA_POLICY_VARIANT": "standard"}
 repeated_steps = False

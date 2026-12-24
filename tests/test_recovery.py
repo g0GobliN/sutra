@@ -49,7 +49,7 @@ def test_a_preexisting_loose_store_directory_is_tightened(sutra, tmp_path):
     """Regression: 0700 was only applied when the directory was created.
 
     A store made by an older version, or pre-created in a shared parent, kept
-    its traversable mode and leaked every entry name to any local user.
+    its traversable mode and leaked every entry name to any other user.
     """
     directory = tmp_path / "store"
     directory.mkdir()

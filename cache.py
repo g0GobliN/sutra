@@ -7,7 +7,7 @@ would inflate every savings claim:
 ===== ====================== ==================================================
 Layer What it is             Status in SUTRA
 ===== ====================== ==================================================
-1     local result cache     Implemented in ``store.py`` + ``reuse.py``
+1     result cache     Implemented in ``store.py`` + ``reuse.py``
                              (SHA-256 keyed originals, TTL, size caps)
 2     context cache          ``context.py`` selects items under a budget, but a
                              result hook cannot see the conversation, so nothing
@@ -23,7 +23,7 @@ Layer What it is             Status in SUTRA
                              cache is wired, and no embedding model is called
 ===== ====================== ==================================================
 
-The provider prompt cache is *not* the local result cache. Money is only saved
+The provider prompt cache is *not* the result cache. Money is only saved
 by the first when the provider reports cached input tokens; this project never
 claims that.
 
@@ -95,7 +95,7 @@ LAYERS: tuple[dict[str, str], ...] = (
         "keyed_by": "would need embeddings",
         "invalidated_by": "n/a",
         "note": "near-duplicate detection exists, a semantic cache is not wired, "
-                "and no model is called",
+                "and runs deterministically in-process",
     },
 )
 

@@ -1,4 +1,4 @@
-"""A local forwarding proxy for hosts whose only request boundary is a base URL.
+"""A forwarding proxy for hosts whose only request boundary is a base URL.
 
 Some hosts do not expose a hook that receives the assembled request, but they do
 let the user point the client at another endpoint — Claude Code honours
@@ -16,12 +16,12 @@ reported, and that reading never feeds back into what the client receives. It
 also never keeps a "fallback" copy of the request anywhere — if rewriting fails
 for any reason the original bytes are forwarded instead, once.
 
-The proxy is opt-in and local by default: ``127.0.0.1`` only, because a proxy
+The proxy is opt-in and bound to ``127.0.0.1`` by default, because a proxy
 that accepts unauthenticated traffic on a public interface would be a worse
 problem than the one it solves.
 
 Session headers are client-supplied and the cache ledger is process memory
-keyed by host, profile, store, upstream, provider, model and session. A local
+keyed by host, profile, store, upstream, provider, model and session. A loopback
 client that reuses another session's header can at most pollute that row's
 warm/cold bookkeeping (no content crosses); it cannot replay another session's
 bytes because the raw-prefix hash still has to match the current request.
@@ -40,7 +40,7 @@ from typing import Any, Callable
 
 from . import cache_state as _cache_state
 from . import config as _config
-from . import metrics, prompt as _prompt
+from . import metrics, policy as _policy, prompt as _prompt
 
 #: Path suffixes whose body carries a conversation this package models: the
 #: Anthropic Messages endpoint and the OpenAI chat endpoint. A host's base URL
@@ -245,7 +245,9 @@ def rewrite_body(body: bytes, cfg: Any, retain: Callable[[str], str | None],
     total on purpose: a proxy that can turn a working client into a broken one
     would cost more than it saves.
     """
-    if not body or not cfg.enabled or not cfg.prompt_enabled or cfg.mode == "off":
+    if not body or not cfg.enabled or cfg.mode == "off":
+        return body, None
+    if not cfg.prompt_enabled and not _policy.uniform_enabled(cfg):
         return body, None
     try:
         request = json.loads(body)
@@ -256,63 +258,91 @@ def rewrite_body(body: bytes, cfg: Any, retain: Callable[[str], str | None],
     model = request.get("model") if isinstance(request.get("model"), str) else ""
     state = None
     scope = _cache_state.config_signature(cfg)
+    current = request
+    changed = False
+    reason = None
+    policy_added = False
+    decision = None
     if (ledger is not None and session_id and model
             and getattr(cfg, "cache_ttl_seconds", 0) > 0):
         state = ledger.request_state(provider, model, session_id, request,
                                      scope=scope, namespace=namespace)
-    try:
-        if session_id:
-            bind = getattr(retain, "for_session", None)
-            if callable(bind):
-                retain = bind(session_id)
-        if prepare is _prompt.prepare:
-            from . import hybrid as _hybrid
+    if cfg.prompt_enabled:
+        try:
+            if session_id:
+                bind = getattr(retain, "for_session", None)
+                if callable(bind):
+                    retain = bind(session_id)
+            if prepare is _prompt.prepare:
+                from . import hybrid as _hybrid
 
-            decision = _hybrid.optimize_request(
-                request,
-                cfg=cfg,
-                retain=retain,
-                min_saving_percent=cfg.prompt_min_saving_percent,
-                cached_prefix_tokens=state.cached_prefix_tokens if state else 0,
-                cache_state=state,
-            )
-        else:
-            decision = prepare(
-                request,
-                keep_last=cfg.prompt_keep_last,
-                min_message_bytes=cfg.prompt_min_message_bytes,
-                min_request_bytes=cfg.prompt_min_request_bytes,
-                max_messages=cfg.prompt_max_messages,
-                head_bytes=cfg.prompt_preview_head if cfg.prompt_preview else 0,
-                tail_bytes=cfg.prompt_preview_tail if cfg.prompt_preview else 0,
-                min_saving_percent=cfg.prompt_min_saving_percent,
-                retain=retain,
-            )
-    except Exception:  # a policy failure must not break the client's request
-        return body, None
+                decision = _hybrid.optimize_request(
+                    request,
+                    cfg=cfg,
+                    retain=retain,
+                    min_saving_percent=cfg.prompt_min_saving_percent,
+                    cached_prefix_tokens=state.cached_prefix_tokens if state else 0,
+                    cache_state=state,
+                )
+            else:
+                decision = prepare(
+                    request,
+                    keep_last=cfg.prompt_keep_last,
+                    min_message_bytes=cfg.prompt_min_message_bytes,
+                    min_request_bytes=cfg.prompt_min_request_bytes,
+                    max_messages=cfg.prompt_max_messages,
+                    head_bytes=cfg.prompt_preview_head if cfg.prompt_preview else 0,
+                    tail_bytes=cfg.prompt_preview_tail if cfg.prompt_preview else 0,
+                    min_saving_percent=cfg.prompt_min_saving_percent,
+                    retain=retain,
+                )
+            if decision.changed and decision.request is not None:
+                current = decision.request
+                changed = True
+                reason = decision.reason
+        except Exception:  # a policy failure must not break the client's request
+            decision = None
     try:
-        metrics.record_request_rewrite(decision, mode=cfg.mode)
-    except Exception:
+        injected = _policy.inject_request(
+            current, cfg,
+            provider="anthropic" if provider == "anthropic" else "openai")
+        if injected is not None:
+            current = injected
+            changed = True
+            policy_added = True
+            reason = reason or "appended policy guidance"
+    except Exception:  # carrier failure fails open without dropping the rewrite
         pass
+    if decision is not None:
+        try:
+            metrics.record_request_rewrite(decision, mode=cfg.mode)
+        except Exception:
+            pass
+    if not changed:
+        if session_id and ledger is not None:
+            ledger.record_sent(
+                provider, model, session_id, request, request,
+                replayed=bool(state and state.matched), scope=scope,
+                namespace=namespace)
+        return body, None
     sent_request = request
     new_body = body
-    reason = None
-    if decision.changed and decision.request is not None:
-        try:
-            encoded = json.dumps(decision.request, ensure_ascii=False,
-                                 separators=(",", ":")).encode("utf-8")
-        except (TypeError, ValueError):
-            encoded = None
-        if encoded is not None and len(encoded) < len(body):
-            sent_request = decision.request
-            new_body = encoded
-            reason = decision.reason
+    reason_out = None
+    try:
+        encoded = json.dumps(current, ensure_ascii=False,
+                             separators=(",", ":")).encode("utf-8")
+    except (TypeError, ValueError):
+        encoded = None
+    if encoded is not None and (len(encoded) < len(body) or policy_added):
+        sent_request = current
+        new_body = encoded
+        reason_out = reason or "request rewritten"
     if ledger is not None and session_id and model:
         ledger.record_sent(
             provider, model, session_id, request, sent_request,
             replayed=bool(state and state.matched), scope=scope,
             namespace=namespace)
-    return new_body, reason
+    return new_body, reason_out
 
 
 class Handler(http.server.BaseHTTPRequestHandler):

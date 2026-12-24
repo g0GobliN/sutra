@@ -138,7 +138,7 @@ def test_doctor_separates_an_unattached_copy_from_a_missing_one(tmp_path):
 def test_doctor_reports_what_the_stage_has_actually_saved(tmp_path):
     """A wired bundle is not a working stage.
 
-    The preset defect produced a healthy doctor line while no model tool call
+    The preset defect produced a healthy doctor line while the scripted model made no tool call
     ever reached the seam, so the doctor reports the seam's own log instead of
     implying that wiring means saving.
     """

@@ -58,6 +58,7 @@ def test_off_adds_no_prompt_text(monkeypatch):
 @pytest.mark.parametrize("mode", ["balanced", "aggressive"])
 def test_enabled_modes_produce_bounded_identified_guidance(monkeypatch, mode):
     monkeypatch.setenv("SUTRA_POLICY", mode)
+    monkeypatch.setenv("SUTRA_POLICY_VARIANT", "standard")
     text = policy.section()
     assert text.startswith(f"SUTRA cost policy (mode: {mode})")
     assert "Managed by SUTRA" in text
@@ -85,6 +86,7 @@ def test_enabled_modes_produce_bounded_identified_guidance(monkeypatch, mode):
 
 
 def test_aggressive_is_stricter_but_never_permissive(monkeypatch):
+    monkeypatch.setenv("SUTRA_POLICY_VARIANT", "standard")
     monkeypatch.setenv("SUTRA_POLICY", "balanced")
     balanced = policy.section()
     monkeypatch.setenv("SUTRA_POLICY", "aggressive")
@@ -123,11 +125,14 @@ def test_policy_level_is_derived_from_the_optimization_mode(
 def test_default_installation_gets_balanced_guidance(monkeypatch):
     monkeypatch.delenv("SUTRA_MODE", raising=False)
     monkeypatch.delenv("SUTRA_POLICY", raising=False)
+    monkeypatch.delenv("SUTRA_POLICY_VARIANT", raising=False)
     cfg = config.resolve()
     assert cfg.mode == "balanced"
     assert cfg.policy_mode == "balanced"
     assert policy.mode(cfg) == "balanced"
-    assert policy.section(cfg).startswith("SUTRA cost policy (mode: balanced)")
+    assert policy.variant(cfg) == "compact"
+    assert policy.section(cfg) == policy.LEAN_BALANCED_TEXT
+    assert policy.carrier_text(cfg) == policy.LEAN_BALANCED_TEXT
 
 
 def test_explicit_policy_override_applies_only_in_active_modes(monkeypatch):
@@ -260,6 +265,7 @@ def test_a_host_without_the_request_stage_still_gets_compression(monkeypatch):
 
 
 def test_balanced_guides_terse_output_and_minimal_code(monkeypatch):
+    monkeypatch.setenv("SUTRA_POLICY_VARIANT", "standard")
     monkeypatch.setenv("SUTRA_POLICY", "balanced")
     text = policy.section()
     assert len(text) <= policy.MAX_SECTION_CHARS
@@ -274,6 +280,7 @@ def test_balanced_guides_terse_output_and_minimal_code(monkeypatch):
 
 
 def test_aggressive_strengthens_minimalism_and_keeps_the_safety_floor(monkeypatch):
+    monkeypatch.setenv("SUTRA_POLICY_VARIANT", "standard")
     monkeypatch.setenv("SUTRA_POLICY", "aggressive")
     text = policy.section()
     assert len(text) <= policy.MAX_SECTION_CHARS

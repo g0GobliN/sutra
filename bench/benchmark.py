@@ -21,7 +21,7 @@ median, the min/max spread, and the environment (Python, platform, CPUs, RAM,
 load, git SHA, timestamp) so the number can be judged.
 
 What is *not* measured here: model input tokens, provider cost and task
-success — those need a live model and a task harness; see docs/benchmark.md.
+success — those need a live model and a task harness; see docs/development/benchmark.md.
 No token number in this repository is derived from a byte count.
 """
 
@@ -196,7 +196,7 @@ def measure_recovery() -> "list[dict]":
 def environment() -> "dict":
     """The conditions a reader needs to decide whether a timing is comparable.
 
-    Collected without network access and without failing the run: a platform
+    Collected in-process and without failing the run: a platform
     that lacks ``/proc`` or ``git`` simply records ``None`` for that field.
     """
     info: dict = {

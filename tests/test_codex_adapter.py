@@ -131,7 +131,10 @@ def test_install_preserves_other_hooks_and_is_idempotent(isolated, monkeypatch, 
     assert codex.install(python=sys.executable) == 0
     document = _read_hooks()
     assert document["description"] == "mine"
-    assert document["hooks"]["SessionStart"] == existing["hooks"]["SessionStart"]
+    assert document["hooks"]["SessionStart"][0] == existing["hooks"]["SessionStart"][0]
+    assert any("sutra-codex-hook.py" in handler["command"]
+               for group in document["hooks"]["SessionStart"]
+               for handler in group["hooks"])
     assert document["hooks"]["PostToolUse"][0] == existing["hooks"]["PostToolUse"][0]
     assert len(document["hooks"]["PostToolUse"]) == 2
     backups = list(_hooks().parent.glob("hooks.json.bak-*"))
@@ -251,6 +254,7 @@ def test_doctor_is_limited_until_the_hook_is_trusted(isolated, monkeypatch):
     report = codex.doctor(python=sys.executable)
     assert report["ok"] is True
     assert report["status"] == "limited"
+    assert report["policy_hook"] is True
     assert report["automatic"] is False
     assert report["trusted"] is None
     assert "run /hooks" in report["probe"]

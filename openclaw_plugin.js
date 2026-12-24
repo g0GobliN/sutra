@@ -102,6 +102,39 @@ function seamEnabled() {
   return true
 }
 
+const POLICY_MARKER = "SUTRA cost policy"
+
+const policyCache = new Map()
+
+function policyKey(sessionId) {
+  return JSON.stringify([
+    process.env.SUTRA_POLICY_VARIANT || "",
+    process.env.SUTRA_POLICY || "",
+    process.env.SUTRA_MODE || "",
+    process.env.SUTRA_ENABLED || "",
+    process.env.SUTRA_MODE_FILE || "",
+    sessionId || "",
+  ])
+}
+
+function policyTextFor(sessionId) {
+  if (!seamEnabled()) return Promise.resolve("")
+  const key = policyKey(sessionId)
+  if (policyCache.has(key)) return policyCache.get(key)
+  const pending = run(["policy", "--json"], "").then(
+    (raw) => {
+      const parsed = parse(raw)
+      if (parsed && parsed.uniform === true && typeof parsed.inject === "string") {
+        return parsed.inject
+      }
+      return ""
+    },
+    () => "",
+  )
+  policyCache.set(key, pending)
+  return pending
+}
+
 // --- the compiled core, when it is installed -------------------------------
 //
 // Spawning Python costs ~214 ms per call on a 1,400-line tool result; the same
@@ -111,6 +144,16 @@ function seamEnabled() {
 // missing accelerator must never change a result or fail a tool call.
 let nativeCore
 let nativeCorePath = null
+function nativeTriple() {
+  const table = {
+    linux: { x64: "x86_64-unknown-linux-gnu", arm64: "aarch64-unknown-linux-gnu" },
+    darwin: { x64: "x86_64-apple-darwin", arm64: "aarch64-apple-darwin" },
+    win32: { x64: "x86_64-pc-windows-msvc" },
+  }
+  const arch = table[process.platform]
+  return arch ? arch[process.arch] : undefined
+}
+
 function loadNativeCore() {
   if (nativeCore !== undefined) return nativeCore
   nativeCore = null
@@ -124,6 +167,13 @@ function loadNativeCore() {
       join(here, "rust", "sutra-node", "sutra_node.node"),
       join(here, "..", "rust", "sutra-node", "sutra_node.node"),
     ]
+    const triple = nativeTriple()
+    if (triple) {
+      candidates.push(
+        join(here, "prebuilds", triple, "sutra_node.node"),
+        join(here, "node_modules", "@sutra", "core", "prebuilds", triple, "sutra_node.node"),
+      )
+    }
     for (const candidate of candidates) {
       if (!existsSync(candidate)) continue
       const loaded = require(candidate)
@@ -926,6 +976,21 @@ const entry = {
     // stop it. Only a deny from the seam blocks; the plugin itself decides
     // nothing from a tool's name, so a write, a command or a verification call
     // is never stopped unless the index proves an exact repeat of a read.
+    api.on("before_prompt_build", async (event, hookCtx) => {
+      try {
+        if (!seamEnabled()) return
+        const existing = event && typeof event.systemPrompt === "string"
+          ? event.systemPrompt
+          : ""
+        if (existing.includes(POLICY_MARKER)) return
+        const text = await policyTextFor(sessionOf(hookCtx))
+        if (!text) return
+        return { appendSystemContext: text }
+      } catch {
+        // Fail open: policy delivery must never block prompt construction.
+      }
+    })
+
     api.on("before_tool_call", async (event, hookCtx) => {
       const callId = callIdOf(event, hookCtx)
       if (callId) rememberCallArguments(callId, argumentsOf(event))
@@ -1194,6 +1259,6 @@ Object.defineProperty(module.exports, "Sutra", {
 // for the same reason as `Sutra`: a host that walks the entry's keys must see only
 // the plugin contract.
 Object.defineProperty(module.exports, "_probe", {
-  value: { loadNativeCore, readSeamLimits, nativeCompress, compressOnce, decodeStdout },
+  value: { loadNativeCore, readSeamLimits, nativeCompress, compressOnce, decodeStdout, policyTextFor },
   enumerable: false,
 })

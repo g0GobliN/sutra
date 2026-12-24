@@ -3,7 +3,7 @@
 The script is invoked exactly as Codex invokes a command hook: one JSON event on
 stdin and one JSON object on stdout. This is hook-level proof. The real-host
 proof (Codex 0.166.0 with a scripted Responses provider) is recorded in
-docs/automatic-install.md; the second model request contained only the hook's
+docs/guides/automatic-install.md; the next model request contained only the hook's
 replacement text, not the original tool output.
 """
 

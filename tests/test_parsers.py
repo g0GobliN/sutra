@@ -864,15 +864,20 @@ def test_ansible_inventory_parses_json_key_values():
     assert out.key_values["all"].startswith("{")
 
 
-def test_compiler_fallback_for_older_or_failing_extensions(monkeypatch):
+def test_compiler_requires_the_native_scanner(monkeypatch):
     class Broken:
+        def find(self, text):
+            raise RuntimeError("unavailable")
+
         def compiler_lines(self, name, text):
             raise RuntimeError("unavailable")
 
     diagnostic = "app.ts: error TS2451: duplicate\n"
     text = "compiling\n" + diagnostic
-    for scanner in (None, object(), Broken()):
+    for scanner in (None, object()):
         monkeypatch.setattr(parsers, "_RUST_SCANNER", scanner)
-        result = parsers.TscParser().compress(text, Limits(512, 128, 64))
-        assert result.text == diagnostic
-        assert result.omitted_bytes == len("compiling\n")
+        with pytest.raises(AttributeError):
+            parsers.TscParser().compress(text, Limits(512, 128, 64))
+    monkeypatch.setattr(parsers, "_RUST_SCANNER", Broken())
+    with pytest.raises(RuntimeError):
+        parsers.TscParser().compress(text, Limits(512, 128, 64))

@@ -257,6 +257,7 @@ def _config_with(**changes):
 
     import sutra_plugin
 
+    changes.setdefault("policy_mode", "off")
     return dataclasses.replace(sutra_plugin.configuration(), **changes)
 
 

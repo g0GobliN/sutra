@@ -443,6 +443,20 @@ fn looks_like_test_or_log(text: &str) -> bool {
     test_log_line_re().find_iter(&clean).take(2).count() >= 2
 }
 
+/// ASCII-only wrapper matching Python's regex classes exactly. Non-ASCII or
+/// the four information separators return `None`.
+pub fn looks_like_test_or_log_ascii(text: &str) -> Option<bool> {
+    if !text.is_ascii() || text.bytes().any(|b| (0x1c..=0x1f).contains(&b)) {
+        return None;
+    }
+    Some(looks_like_test_or_log(text))
+}
+
+/// Python `_looks_like_test_or_log(work)` on text already stripped of ANSI.
+pub fn looks_like_test_or_log_exact(work: &str) -> bool {
+    test_log_line_re().find_iter(work).take(2).count() >= 2
+}
+
 /// True when balanced-mode Python would apply its lower adaptive result cap
 /// to this payload (a test/log-shaped plain payload or an adaptive parser).
 pub fn adaptive_result_possible(text: &str) -> bool {
@@ -454,6 +468,109 @@ pub fn adaptive_result_possible(text: &str) -> bool {
         }
     }
     looks_like_test_or_log(text)
+}
+
+/// Result of applying the balanced mode's adaptive test/log cap before the
+/// pipeline runs. Mirrors `engine._compress_impl`'s decision order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BalancedLimit {
+    /// Run the pipeline with this effective byte budget.
+    Use(usize),
+    /// Python leaves the payload unchanged (small payload).
+    Unchanged,
+    /// Shape needs the Python seam (JSON/XML/unknown Unicode or scan failure).
+    Decline,
+}
+
+const BALANCED_ADAPTIVE_CAP: usize = 4_096;
+
+/// The effective byte budget for a reproducible `balanced` configuration.
+///
+/// `max_bytes` is the configured cap. Returns `Unchanged` when Python would
+/// return the original untouched, `Use(budget)` when the pipeline should run
+/// with `budget` (possibly the lower adaptive cap), and `Decline` when this
+/// helper cannot prove the shape matches Python (the caller falls back).
+pub fn balanced_limit(text: &str, max_bytes: usize) -> BalancedLimit {
+    let original = text.len();
+    let cap = BALANCED_ADAPTIVE_CAP;
+    if original <= max_bytes && original <= cap {
+        return BalancedLimit::Unchanged;
+    }
+    // When the payload already exceeds `max_bytes`, the adaptive cap only
+    // applies if it is lower than the configured budget.
+    let check_shape = if original <= max_bytes {
+        true
+    } else {
+        cap < max_bytes
+    };
+    if !check_shape {
+        return BalancedLimit::Use(max_bytes);
+    }
+    let clean = crate::scan::strip_ansi_text(text);
+    let work = clean.as_ref();
+    let trimmed = crate::wording::py_trim(work);
+    if trimmed.is_empty() || crate::patch::looks_like_patch(work) {
+        return if original <= max_bytes {
+            BalancedLimit::Unchanged
+        } else {
+            BalancedLimit::Use(max_bytes)
+        };
+    }
+    if work
+        .split('\n')
+        .any(|line| line.starts_with("Traceback (most recent call last):"))
+    {
+        return if original <= max_bytes {
+            BalancedLimit::Unchanged
+        } else {
+            BalancedLimit::Use(max_bytes)
+        };
+    }
+    // XML reports and JSON objects are never plain TEXT in Python: their
+    // parsers/JSON branch own them. The pipeline itself declines an object it
+    // cannot model, so passing the configured budget is safe.
+    if trimmed.starts_with('{') {
+        return BalancedLimit::Use(max_bytes);
+    }
+    if trimmed.starts_with('<') {
+        return BalancedLimit::Decline;
+    }
+    if trimmed.starts_with('[') {
+        if serde_json::from_str::<serde_json::Value>(trimmed).is_ok() {
+            return BalancedLimit::Use(max_bytes);
+        }
+        // Python's JSON reader accepts NaN/Infinity, which serde_json rejects;
+        // if such a document also looks like a log, do not guess whether
+        // Python classifies it as JSON or TEXT.
+        if (trimmed.contains("NaN") || trimmed.contains("Infinity"))
+            && matches!(looks_like_test_or_log_ascii(work), Some(true) | None)
+        {
+            return BalancedLimit::Decline;
+        }
+    }
+    let parser_name = match scan::try_find(text) {
+        Some(found) => found.first().map(|(name, _)| name.clone()),
+        None => return BalancedLimit::Decline,
+    };
+    let parser_adaptive = parser_name
+        .as_deref()
+        .is_some_and(|name| ADAPTIVE_PARSERS.contains(&name));
+    let log_adaptive = match looks_like_test_or_log_ascii(work) {
+        Some(value) => value,
+        None => return BalancedLimit::Decline,
+    };
+    if parser_adaptive || log_adaptive {
+        let effective = max_bytes.min(cap);
+        if original <= effective {
+            BalancedLimit::Unchanged
+        } else {
+            BalancedLimit::Use(effective)
+        }
+    } else if original <= max_bytes {
+        BalancedLimit::Unchanged
+    } else {
+        BalancedLimit::Use(max_bytes)
+    }
 }
 
 /// A decline delegates to the compatibility path. The original stays authoritative.
@@ -527,6 +644,27 @@ fn candidate(original: &str, plan: Plan, id: String) -> Option<Candidate> {
         return None;
     }
     Some(Candidate { plan, id })
+}
+
+#[test]
+fn balanced_limit_models_the_adaptive_cap() {
+    let cap = BALANCED_ADAPTIVE_CAP;
+    let log = "2026-01-01T00:00:00Z INFO worker line\n".repeat(400);
+    assert!(log.len() > 4_096);
+    assert_eq!(balanced_limit(&log, 24_576), BalancedLimit::Use(cap));
+    let prose = "An ordinary prose sentence that is long enough to compress.\n".repeat(500);
+    assert!(prose.len() > 4_096 && prose.len() > 24_576);
+    assert_eq!(balanced_limit(&prose, 24_576), BalancedLimit::Use(24_576));
+    let short = "tiny";
+    assert_eq!(balanced_limit(short, 24_576), BalancedLimit::Unchanged);
+    let between = "An ordinary prose sentence.\n".repeat(200);
+    assert!(between.len() > cap && between.len() <= 24_576);
+    assert_eq!(balanced_limit(&between, 24_576), BalancedLimit::Unchanged);
+    let progress = "[00000/08000] Compiling src/module_0.c\n".repeat(200);
+    assert_eq!(balanced_limit(&progress, 24_576), BalancedLimit::Use(cap));
+    let json = format!("{{\"a\": \"{}\"}}", "x".repeat(30_000));
+    assert_eq!(balanced_limit(&json, 24_576), BalancedLimit::Use(24_576));
+    assert_eq!(balanced_limit(&format!("{}\n", json.trim()), 24_576), BalancedLimit::Use(24_576));
 }
 
 #[test]
