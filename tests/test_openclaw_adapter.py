@@ -90,6 +90,42 @@ def test_install_names_the_plugin_in_the_host_config(paths):
     assert again["plugins"]["allow"].count("sutra") == 1
 
 
+def test_install_grants_conversation_access_and_uninstall_removes_it(paths):
+    """OpenClaw gates prompt hooks behind an explicit plugin config entry."""
+    root, config_dir, config = paths
+    plugin = openclaw.plugin_path(config_dir)
+    assert openclaw.install(python="/opt/python", home=root / "home",
+                            config_path=config_dir) == 0
+    value = json.loads(config.read_text(encoding="utf-8"))
+    entry = value["plugins"]["entries"]["sutra"]
+    assert entry["hooks"]["allowConversationAccess"] is True
+    assert value["theme"] == "dark"
+
+    # A config that already names the plugin and allows it, but predates the
+    # permission, is completed instead of being reported as nothing to do.
+    del value["plugins"]["entries"]
+    config.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
+    assert openclaw.install(python="/opt/python", home=root / "home",
+                            config_path=config_dir) == 0
+    repaired = json.loads(config.read_text(encoding="utf-8"))
+    assert repaired["plugins"]["entries"]["sutra"]["hooks"]["allowConversationAccess"] is True
+
+    # Doctor names the missing permission instead of passing an inert install.
+    del repaired["plugins"]["entries"]
+    config.write_text(json.dumps(repaired, indent=2) + "\n", encoding="utf-8")
+    check = openclaw._config_check(plugin, config_dir)
+    assert check["status"] == "fail"
+    assert "allowConversationAccess" in check["detail"]
+
+    assert openclaw.install(python="/opt/python", home=root / "home",
+                            config_path=config_dir) == 0
+    assert openclaw.uninstall(config_path=config_dir) == 0
+    after = json.loads(config.read_text(encoding="utf-8"))
+    assert "entries" not in after["plugins"]
+    assert str(plugin) not in after["plugins"]["load"]["paths"]
+    assert after["theme"] == "dark"
+
+
 def test_uninstall_takes_the_config_entries_back(paths):
     root, config_dir, config = paths
     path = openclaw.plugin_path(config_dir)
@@ -1269,7 +1305,9 @@ def test_the_config_check_requires_the_file_it_was_given(tmp_path, monkeypatch):
     config_dir.mkdir()
     canonical = openclaw.plugin_path(config_dir)
     (config_dir / "openclaw.json").write_text(json.dumps(
-        {"plugins": {"load": {"paths": [str(canonical)]}, "allow": ["sutra"]}}) + "\n",
+        {"plugins": {"load": {"paths": [str(canonical)]}, "allow": ["sutra"],
+                     "entries": {"sutra": {"hooks": {
+                         "allowConversationAccess": True}}}}}) + "\n",
         encoding="utf-8")
     monkeypatch.setenv("SUTRA_OPENCLAW_CONFIG", str(config_dir))
 

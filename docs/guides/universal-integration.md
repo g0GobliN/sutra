@@ -101,10 +101,14 @@ OpenClaw loads a config-tree plugin with CommonJS `require()`, so the generated
 plugin is CommonJS. OpenClaw 2026.12.x reads static contracts from the sibling
 `openclaw.plugin.json` manifest, so `sutra install --client openclaw` writes
 `<config>/plugins/sutra.js` and `<config>/openclaw.plugin.json` (declaring
-`contracts.tools: ["sutra_restore"]` and
-`contracts.agentToolResultMiddleware: ["openclaw"]`), and adds the plugin path
-to `plugins.load.paths` and the plugin id to `plugins.allow`; a file that is
-not named and allowed there is not loaded. The plugin wires these hooks and the
+`contracts.tools: ["sutra_restore"]`,
+`contracts.agentToolResultMiddleware: ["openclaw"]` and
+`contracts.conversationAccess: ["read"]`), and adds the plugin path to
+`plugins.load.paths`, the plugin id to `plugins.allow` and
+`plugins.entries.sutra.hooks.allowConversationAccess: true` for the
+`before_prompt_build` prompt hook; a file that is not named and allowed there
+is not loaded, and without the conversation-access entry OpenClaw 2026.12.4
+skips the prompt hook. The plugin wires these hooks and the
 recovery tool:
 
 - `agentToolResultMiddleware`: the async pre-model transform that compresses
@@ -227,8 +231,9 @@ integrated merely because its config file exists:
   probe;
 - OpenCode is automatic only when the generated plugin is present; the doctor
   additionally exercises the generated contract;
-- OpenClaw is automatic only when the generated plugin exists and the host
-  config names it in `plugins.load.paths` and allows it in `plugins.allow`;
+- OpenClaw is automatic only when the generated plugin exists, the host config
+  names it in `plugins.load.paths`, allows it in `plugins.allow` and grants
+  `plugins.entries.sutra.hooks.allowConversationAccess`;
 - Codex is automatic only after the `PostToolUse` hook is installed and Codex
   has recorded the one-time `/hooks` trust review; before that it is MCP-only;
 - DeepSeek Harness is automatic only after the bundle is copied, attached to
@@ -244,7 +249,7 @@ integrated merely because its config file exists:
 | Hermes | restart the gateway so middleware reloads | disable plugin, remove generated plugin directory |
 | Claude Code | start a new session | remove SUTRA-owned `PostToolUse` and `SessionStart` hooks, remove the user-scope MCP entry |
 | OpenCode | restart OpenCode | remove generated plugin, remove SUTRA MCP entry if present |
-| OpenClaw | restart OpenClaw | remove generated plugin and its `plugins.load.paths` entry; `plugins.allow` is left alone |
+| OpenClaw | restart OpenClaw | remove generated plugin, its `plugins.load.paths` entry and the `plugins.entries.sutra` conversation-access entry; `plugins.allow` is left alone |
 | Codex | start a new Codex session; run `/hooks` once to trust the SUTRA hooks | remove the SUTRA `PostToolUse` and `SessionStart` entries and `codex mcp remove sutra` |
 | DeepSeek Harness | restart DeepSeek Harness once so the bundle loads | `sutra uninstall --client dsh` removes the bundle, the profile dependency and the preset entry; it works without the `dsh` binary |
 
