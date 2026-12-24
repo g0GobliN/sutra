@@ -157,6 +157,30 @@ def test_production_uses_oidc_and_the_protected_environment():
     assert "inputs.target == 'pypi'" in production
 
 
+def test_promotion_jobs_ignore_the_skipped_build_ancestor():
+    """Promoting a rehearsal artifact skips build; implicit success() would skip
+    every downstream job because the skipped build is in the needs chain."""
+    jobs = _job_blocks()
+    requirements = {
+        "smoke": [],
+        "publish-testpypi": ["needs.smoke.result == 'success'"],
+        "verify-testpypi": ["needs.publish-testpypi.result == 'success'"],
+        "publish-pypi": ["needs.verify-testpypi.result == 'success'",
+                         "inputs.target == 'pypi'"],
+        "verify-pypi": ["needs.publish-pypi.result == 'success'"],
+    }
+    for name, extra in requirements.items():
+        conditions = [line for line in jobs[name].splitlines()
+                      if re.match(r"^ {4}if:", line)]
+        assert len(conditions) == 1, f"{name} needs an explicit status condition"
+        condition = conditions[0]
+        assert "!cancelled()" in condition, f"{name} must not use implicit success()"
+        assert "needs.bundle.result == 'success'" in condition, (
+            f"{name} must ignore the skipped build ancestor when promoting")
+        for text in extra:
+            assert text in condition, f"{name} must check {text}"
+
+
 def test_a_rehearsal_artifact_can_be_promoted_without_rebuilding():
     text = WORKFLOW.read_text(encoding="utf-8")
     assert "artifact_run_id:" in text, (
