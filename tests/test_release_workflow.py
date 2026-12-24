@@ -190,6 +190,18 @@ def test_the_pypi_verification_checks_served_files_and_retries():
     assert "digests" in verify and "sha256" in verify
 
 
+def test_the_smoke_sdist_build_finds_rust_when_home_is_overridden():
+    smoke = _job_blocks()["smoke"]
+    assert "HOME: ${{ runner.temp }}/home" in smoke, (
+        "the sdist smoke step still isolates HOME")
+    assert smoke.count("RUSTUP_HOME: ${{ runner.temp }}/rustup") == 1, (
+        "smoke must pin one RUSTUP_HOME shared by the install and build steps")
+    assert smoke.count("CARGO_HOME: ${{ runner.temp }}/cargo") == 1, (
+        "smoke must pin one CARGO_HOME shared by the install and build steps")
+    assert "rustup default stable" in smoke
+    assert "pip install --quiet dist/*.tar.gz" in smoke
+
+
 def test_post_publish_index_polling_is_bounded_to_twenty_minutes_with_logs():
     for name in ("verify-testpypi", "verify-pypi"):
         verify = _job_blocks()[name]
