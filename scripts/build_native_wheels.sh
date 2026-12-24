@@ -43,8 +43,12 @@ fi
 if [ "${SUTRA_BUILD_SDIST:-1}" != "0" ]; then
     "$python_bin" -m build --sdist --no-isolation --outdir "$outdir" "$repo_root"
 fi
-"$python_bin" -m build --wheel --no-isolation --outdir "$outdir" \
-    "${platform_args[@]}" "$repo_root"
+if [ "${#platform_args[@]}" -gt 0 ]; then
+    "$python_bin" -m build --wheel --no-isolation --outdir "$outdir" \
+        "${platform_args[@]}" "$repo_root"
+else
+    "$python_bin" -m build --wheel --no-isolation --outdir "$outdir" "$repo_root"
+fi
 
 "$python_bin" "$repo_root/scripts/check_native_lockstep.py" "$outdir"
 "$python_bin" "$repo_root/scripts/verify_dist.py" "$outdir"
