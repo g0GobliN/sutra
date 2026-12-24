@@ -118,10 +118,10 @@ def test_update_reports_an_unreleased_build(monkeypatch, capsys):
 def test_update_handles_an_unreachable_pypi(monkeypatch, capsys):
     _stub(monkeypatch)
 
-    def deterministic():
+    def offline():
         raise URLError("network is unreachable")
 
-    monkeypatch.setattr(update, "latest_version", deterministic)
+    monkeypatch.setattr(update, "latest_version", offline)
     assert cli._update([]) == 2
     assert "could not check for updates" in capsys.readouterr().err
 
