@@ -80,8 +80,14 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python }}
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
       - name: Install dependencies
         run: pip install tiktoken zstandard
+      - name: Build the Rust extensions
+        run: ./scripts/build_rust_extensions.sh
       - name: Run benchmarks
         run: python3 bench/run_benchmarks.py
       - name: Verify artifacts
