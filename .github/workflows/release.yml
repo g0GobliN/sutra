@@ -252,6 +252,8 @@ jobs:
     timeout-minutes: 30
     env:
       VERSION: ${{ needs.bundle.outputs.version }}
+      RUSTUP_HOME: ${{ runner.temp }}/rustup
+      CARGO_HOME: ${{ runner.temp }}/cargo
     strategy:
       fail-fast: false
       matrix:
