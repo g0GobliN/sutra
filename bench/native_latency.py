@@ -47,6 +47,7 @@ import math
 import os
 import statistics
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -601,8 +602,9 @@ def _apply_resolved_limits() -> None:
         MAX_BYTES = int(resolved.max_bytes)
         HEAD_BYTES = int(resolved.head_bytes)
         TAIL_BYTES = int(resolved.tail_bytes)
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"native_latency: could not resolve mode limits "
+              f"({type(exc).__name__}: {exc}); using defaults", file=sys.stderr)
 
 
 def main(argv=None):
