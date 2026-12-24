@@ -113,8 +113,9 @@ probe that times out leaves the executable as evidence and reports the timeout.
 
 `sutra install --client hermes` copies the native plugin from the installed
 Python package into `$HERMES_HOME/plugins/sutra` (or `~/.hermes/plugins/sutra`),
-writes a generated marker, runs `hermes plugins validate <dir>`, and then
-`hermes plugins enable sutra`. An existing SUTRA plugin is backed up by
+including the required native extension packages under `rust/` because Hermes
+loads plugins in its own isolated interpreter, writes a generated marker, runs
+`hermes plugins validate <dir>`, and then `hermes plugins enable sutra`. An existing SUTRA plugin is backed up by
 renaming it; a foreign plugin or symlink is refused. The installer restores the
 old directory if validation or enablement fails. Restart the gateway so the
 middleware is loaded. `sutra uninstall --client hermes` disables and removes only
@@ -329,10 +330,15 @@ driven; the managed OpenCode v2 server it launches is the process under test.
 `<config>/plugins/sutra.js` and its sibling `<config>/openclaw.plugin.json`
 manifest. OpenClaw 2026.12.x reads static contracts from the manifest, not from
 the JavaScript entry: it declares `id: "sutra"`, `contracts.tools:
-["sutra_restore"]`, `contracts.agentToolResultMiddleware: ["openclaw"]` and
+["sutra_restore"]`, `contracts.agentToolResultMiddleware: ["openclaw"]`,
+`contracts.conversationAccess: ["read"]` and
 direct-catalog `toolMetadata` profiles (`coding`, `messaging`, `full`). Without
 it the host rejects the tool registration and cannot attach the tool-result
-middleware. An existing manifest that is not valid JSON or whose `id` is not
+middleware or run the prompt hook. The installer also writes
+`plugins.load.paths`, `plugins.allow: ["sutra"]` and
+`plugins.entries.sutra.hooks.allowConversationAccess: true`, because OpenClaw
+2026.12.4 requires the explicit conversation-access permission for a
+non-bundled plugin's `before_prompt_build` hook. An existing manifest that is not valid JSON or whose `id` is not
 `sutra` is refused and left untouched; a reinstall updates only a SUTRA-owned
 manifest. The config directory defaults to `~/.openclaw`, can be redirected
 with `SUTRA_OPENCLAW_CONFIG`, and otherwise follows the parent of
@@ -375,10 +381,12 @@ installed before OpenClaw and is picked up when OpenClaw starts. The generated
 file embeds the configuring interpreter and the dedicated store home; a
 reinstall updates only a SUTRA-generated file and leaves a backup, while a
 foreign `sutra.js` is refused. `sutra uninstall --client openclaw` removes the
-generated `sutra.js`, its SUTRA-owned `openclaw.plugin.json` manifest and the
-load path from the host config; it leaves a foreign manifest and `plugins.allow`
-alone, because the id is a permission rather than a loader and a second tree may
-rely on it.
+generated `sutra.js`, its SUTRA-owned `openclaw.plugin.json` manifest, the load
+path and the `plugins.entries.sutra` conversation-access entry from the host
+config; it leaves a foreign manifest and `plugins.allow` alone, because the id
+is a permission rather than a loader and a second tree may rely on it. The
+`doctor` `config` check reports the missing permission instead of passing an
+install whose prompt hook cannot run.
 
 The generated plugin registers these hooks and the recovery tool:
 

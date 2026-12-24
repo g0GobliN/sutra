@@ -241,6 +241,25 @@ def _names_plugin(value: dict, target: str | pathlib.Path) -> bool:
     return any(isinstance(item, str) and _same_path(item, target) for item in paths)
 
 
+def _conversation_access_granted(value: dict) -> bool:
+    """True when the config lets the plugin's prompt hooks read conversation."""
+    try:
+        block = value["plugins"]
+        entries = block["entries"]
+        entry = entries[PLUGIN_ID]
+        hooks = entry["hooks"]
+    except (KeyError, TypeError):
+        return False
+    return isinstance(hooks, dict) and hooks.get("allowConversationAccess") is True
+
+
+def _config_grants_conversation_access(file: pathlib.Path) -> bool:
+    try:
+        return _conversation_access_granted(_load_config(file))
+    except (OSError, ValueError):
+        return False
+
+
 def _same_path(item: str, target: str | pathlib.Path) -> bool:
     """True when two spellings name the same file.
 
@@ -420,6 +439,22 @@ def _apply_registration(value: dict, target: pathlib.Path) -> bool:
     if PLUGIN_ID not in allow:
         allow.append(PLUGIN_ID)
         changed = True
+    # OpenClaw requires explicit conversation access for a non-bundled
+    # plugin's prompt hooks; without this entry before_prompt_build never runs.
+    entries = block.setdefault("entries", {})
+    if not isinstance(entries, dict):
+        raise ValueError("the config's plugins.entries value is not an object")
+    entry = entries.setdefault(PLUGIN_ID, {})
+    if not isinstance(entry, dict):
+        raise ValueError(
+            f"the config's plugins.entries.{PLUGIN_ID} value is not an object")
+    hooks = entry.setdefault("hooks", {})
+    if not isinstance(hooks, dict):
+        raise ValueError(
+            f"the config's plugins.entries.{PLUGIN_ID}.hooks value is not an object")
+    if hooks.get("allowConversationAccess") is not True:
+        hooks["allowConversationAccess"] = True
+        changed = True
     return changed
 
 
@@ -443,10 +478,24 @@ def _apply_removal(value: dict, target: pathlib.Path) -> bool:
         return False
     kept = [item for item in paths
             if not (isinstance(item, str) and _same_path(item, target))]
-    if len(kept) == len(paths):
-        return False
-    load["paths"] = kept
-    return True
+    changed = len(kept) != len(paths)
+    if changed:
+        load["paths"] = kept
+    entries = block.get("entries")
+    if isinstance(entries, dict):
+        entry = entries.get(PLUGIN_ID)
+        if isinstance(entry, dict):
+            hooks = entry.get("hooks")
+            if isinstance(hooks, dict) and "allowConversationAccess" in hooks:
+                del hooks["allowConversationAccess"]
+                changed = True
+                if not hooks:
+                    entry.pop("hooks", None)
+                if not entry:
+                    entries.pop(PLUGIN_ID, None)
+                if not entries:
+                    block.pop("entries", None)
+    return changed
 
 
 def register(config_path: str | pathlib.Path | None = None, *, path: pathlib.Path | None = None) -> tuple[bool, str]:
@@ -647,7 +696,8 @@ def install(*, dry_run: bool = False, python: str | None = None,
     # it installed and never loaded or missing the middleware contract.
     up_to_date = existed and current == text
     manifest_up_to_date = manifest_existed and manifest_current == manifest_text
-    if up_to_date and manifest_up_to_date and _config_names_plugin(file, path):
+    if (up_to_date and manifest_up_to_date and _config_names_plugin(file, path)
+            and _config_grants_conversation_access(file)):
         print_info(f"sutra: {path} already has the current OpenClaw plugin; nothing to do")
         return 0
     # Prove the config can take the entry before anything is written: a read
@@ -1187,13 +1237,18 @@ def _config_check(plugin: pathlib.Path, config_path: str | pathlib.Path | None =
     named = _names_plugin(value, plugin)
     allow = block.get("allow")
     allowed = isinstance(allow, list) and PLUGIN_ID in allow
-    if named and allowed:
-        return _check("config", "pass", f"{file} names the plugin and allows {PLUGIN_ID}")
+    conversation_access = _conversation_access_granted(value)
+    if named and allowed and conversation_access:
+        return _check("config", "pass",
+                      f"{file} names the plugin, allows {PLUGIN_ID} and grants "
+                      "conversation access")
     missing = []
     if not named:
         missing.append("plugins.load.paths")
     if not allowed:
         missing.append("plugins.allow")
+    if not conversation_access:
+        missing.append(f"plugins.entries.{PLUGIN_ID}.hooks.allowConversationAccess")
     return _check("config", "fail", f"{file} is missing {', '.join(missing)}"
                   + ("" if config_path is not None else
                      "; a different directory may have been given to `sutra install`"))

@@ -62,6 +62,17 @@ def _fake_runner(monkeypatch, *, validate=0, enable=0, show="Status: enabled\n")
     return calls
 
 
+def test_install_copies_the_required_native_extensions(isolated, monkeypatch, capsys):
+    _fake_runner(monkeypatch)
+    assert hermes.install() == 0
+    target = hermes.plugin_dir()
+    for package, crate in hermes.NATIVE_PACKAGES:
+        native = target / "rust" / crate / "python" / package
+        assert (native / "__init__.py").is_file()
+        assert (list(native.glob("_native*.so")) or list(native.glob("_native*.pyd"))), (
+            f"{package} must ship with the copied plugin for Hermes' isolated interpreter")
+
+
 def test_install_copies_the_native_plugin_and_enables_it(isolated, monkeypatch, capsys):
     calls = _fake_runner(monkeypatch)
     target = hermes.plugin_dir()

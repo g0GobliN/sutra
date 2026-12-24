@@ -12,7 +12,7 @@ stored output, escape the store directory, or make a protected payload
 (diff, patch, traceback) lose content.
 
 Supported versions: the latest published release. At the time of writing that is
-`0.1.3`, declared on `main` as `sutra-agent`. Older lines are not patched.
+`0.1.4`, declared on `main` as `sutra-agent`. Older lines are not patched.
 
 ## What is stored, and where
 
@@ -23,7 +23,7 @@ Supported versions: the latest published release. At the time of writing that is
 | Encryption keyring | sibling `$HERMES_HOME/cache/sutra-store.key` (override `SUTRA_STORE_KEY_FILE`) | version, active key id, 32-byte keys in hex; never inside the store directory by default | until you remove or rotate it |
 | Savings log | `$HERMES_HOME/cache/sutra-stats.jsonl` | rule, byte counts, duration, id, stored flag; rewritten results only | rotated at 5 MiB, one old file kept |
 
-Compression in 0.1.3 runs deterministically in-process; provider API keys are
+Compression in 0.1.4 runs deterministically in-process; provider API keys are
 not read or needed for compression. Optional OpenTelemetry export is off unless
 you set `SUTRA_TELEMETRY=1`; when enabled it sends metrics (rule/status labels,
 byte counts, ratios and latency) to the configured OTLP endpoint, never tool

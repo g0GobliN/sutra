@@ -510,7 +510,7 @@ SUTRA's parser framework allows extending compression to specific CLI output:
 - [Benchmark docs](../development/benchmark.md): Methodology and results
 - [Contract docs](../reference/contract.md): Correctness guarantees and tests
 - [ADR 0001: One ModePolicy seam](../adr/0001-mode-policy-seam.md): Why one table owns every mode-controlled feature
-- [ADR 0002: Python reference engine with optional Rust accelerators](../adr/0002-python-reference-rust-accelerators.md): Historical rationale; 0.1.3 makes the bundled Rust extensions required
+- [ADR 0002: Python reference engine with optional Rust accelerators](../adr/0002-python-reference-rust-accelerators.md): Historical rationale; 0.1.4 makes the bundled Rust extensions required
 - [ADR 0003: Hybrid request-wide cost optimizer](../adr/0003-hybrid-cost-optimizer.md): Why request-wide optimization is one cache-aware, preserving controller
 - [Hybrid optimizer design](hybrid-optimizer-design.md): Layers, weighted cost, greedy control and host seams
 - [Glossary](../../GLOSSARY.md): Shared domain terms for modes, policy, recovery, adapters and the seam

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.3 (unreleased)
+## 0.1.4 (unreleased)
 
 ### Added
 
@@ -10,6 +10,13 @@
 ### Changed
 
 - Documentation is organized into topic subfolders (`guides/`, `reference/`, `architecture/`, `integrations/`, `development/`) with `docs/README.md` as the index; relative links, code references and workflow paths are updated.
+
+### Fixed
+
+- OpenCode 1.19.6 also calls the plugin's `setup()` with its V1 context (no session hook) while loading; the generated plugin now switches to V2 policy delivery only after the V2 `session.hook("context")` carrier is registered, so `experimental.chat.system.transform` continues to deliver the default-on cost policy exactly once on every main request. Previously only the first (title-generator) request received the policy.
+- The OpenClaw installer now writes `plugins.entries.sutra.hooks.allowConversationAccess: true` in the host config, which OpenClaw 2026.12.4 requires for a non-bundled plugin's `before_prompt_build` prompt hook; `sutra doctor --client openclaw` checks the permission and `sutra uninstall --client openclaw` removes the entry it wrote. Previously the policy carrier was silent on a live OpenClaw install even though tool-result compression worked.
+- When an OpenChamber / OpenCode v2 `context` request has no system message, the generated plugin now inserts the cost-policy system message with content blocks (`[{type: "text", text}]`) instead of a bare string. The v2 server maps message content as an array, so the bare string failed request preparation before any model call; the policy is now delivered once and the live session completes.
+- `sutra install --client hermes` now copies the required native extension packages (`core_rs`, `engine_rs`, `language_rs`, `parsers_rs`) into the Hermes plugin under `rust/`; Hermes loads the plugin in its own isolated interpreter, so the copied tool stage previously failed open without them. `sutra doctor --client hermes` compares the copied native files as part of the deployment check.
 
 ## 0.1.2 - 2026-12-23
 

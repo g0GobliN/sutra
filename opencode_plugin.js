@@ -192,7 +192,9 @@ function injectPolicyIntoMessages(messages, text) {
       parts: [{ type: "text", text }],
     })
   } else {
-    messages.unshift({ role: "system", content: text })
+    // OpenCode v2 messages carry content blocks; a string content makes the
+    // server's request preparation throw when it maps the content array.
+    messages.unshift({ role: "system", content: [{ type: "text", text }] })
   }
 }
 
@@ -1061,7 +1063,6 @@ const SutraPluginDefinition = {
     return pluginHooks()
   },
   async setup(ctx) {
-    v2Setup = true
     const hooks = pluginHooks()
     try {
       if (ctx && ctx.tool && typeof ctx.tool.transform === "function") {
@@ -1098,6 +1099,10 @@ const SutraPluginDefinition = {
           const text = await policyTextFor(sessionId)
           if (text) injectPolicyIntoMessages(event.messages, text)
         })
+        // Only a host that registered the V2 context carrier skips the V1
+        // system transform. OpenCode 1.19.6 also calls setup() with its V1
+        // context (no session hook) while loading plugins.
+        v2Setup = true
       }
     } catch {
       // A host without the context hook still gets the tool stage.
