@@ -267,6 +267,8 @@ def request_middleware(*, request: Any = None, session_id: str | None = None,
                 and not _policy_section_registered):
             injected_request = policy.inject_request(request, cfg)
         current = injected_request if injected_request is not None else request
+        # SUTRA_PROMPT controls request trimming only; the policy carrier still
+        # delivers guidance when the host never registered a prompt section.
         if not cfg.prompt_enabled:
             if injected_request is not None:
                 return {

@@ -531,7 +531,7 @@ assert.equal(messages.filter((m) => JSON.stringify(m).includes("SUTRA cost polic
 const messages2 = [{{ role: "system", content: "base" }}, {{ role: "user", content: "hi" }}]
 await sessionHooks.context({{ sessionID: "s3", messages: messages2 }})
 assert.equal(messages2[0].content, "base\\n\\n" + expected)
-console.log("opencode uniform ok")
+process.stdout.write("opencode uniform ok")
 """
     result = _node_run(body, env, tmp_path)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -557,7 +557,7 @@ await plugin.default.setup(ctx)
 const messages = [{{ role: "user", content: "hi" }}]
 await sessionHooks.context({{ sessionID: "s2", messages }})
 assert.deepEqual(messages, [{{ role: "user", content: "hi" }}])
-console.log("opencode off ok")
+process.stdout.write("opencode off ok")
 """
     off = _node_run(body_off, gate_off, tmp_path)
     assert off.returncode == 0, off.stdout + off.stderr
@@ -597,7 +597,7 @@ Promise.resolve(hooks["before_prompt_build"](
     { systemPrompt: "base\\n\\n" + process.env.EXPECTED }, { sessionKey: "s1" }
   )
   assert.equal(second, undefined)
-  console.log("openclaw uniform ok")
+  process.stdout.write("openclaw uniform ok")
 }).catch((error) => { console.error(error); process.exit(1) })
 """
     result = _node_run(script, env, tmp_path)
@@ -620,7 +620,7 @@ Promise.resolve(hooks["before_prompt_build"](
   { systemPrompt: "base", messages: [] }, { sessionKey: "s1" }
 )).then((result) => {
   assert.equal(result, undefined)
-  console.log("openclaw off ok")
+  process.stdout.write("openclaw off ok")
 }).catch((error) => { console.error(error); process.exit(1) })
 """
     off = _node_run(off_script, off_env, tmp_path)
@@ -668,7 +668,7 @@ assert.equal(section.name, "sutra:cost-policy")
 assert.equal(section.interpolate, false)
 assert.equal(section.text({}), process.env.EXPECTED)
 assert.equal(section.text({}), process.env.EXPECTED)
-console.log("dsh uniform ok")
+process.stdout.write("dsh uniform ok")
 """
     env["SUTRA_PYTHON"] = sys.executable
     result = _node_run(script, env, tmp_path)
@@ -696,7 +696,7 @@ apply(context, {
   minTextBytes: 8,
 })
 assert.equal(section, null)
-console.log("dsh off ok")
+process.stdout.write("dsh off ok")
 """
     off = _node_run(off_script, off_env, tmp_path)
     assert off.returncode == 0, off.stdout + off.stderr
