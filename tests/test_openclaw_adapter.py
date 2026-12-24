@@ -125,6 +125,26 @@ def test_install_grants_conversation_access_and_uninstall_removes_it(paths):
     assert str(plugin) not in after["plugins"]["load"]["paths"]
     assert after["theme"] == "dark"
 
+    # Uninstall removes only the permission hook under sutra: unrelated keys
+    # in entries.sutra and entries belonging to other plugins survive.
+    value = json.loads(config.read_text(encoding="utf-8"))
+    value["plugins"]["entries"] = {
+        "sutra": {"enabled": True, "hooks": {"allowConversationAccess": False, "custom": 1}},
+        "other": {"config": {"keep": True}},
+    }
+    config.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
+    assert openclaw.install(python="/opt/python", home=root / "home",
+                            config_path=config_dir) == 0
+    after_install = json.loads(config.read_text(encoding="utf-8"))
+    assert after_install["plugins"]["entries"]["sutra"]["hooks"]["allowConversationAccess"] is True
+    assert after_install["plugins"]["entries"]["sutra"]["hooks"]["custom"] == 1
+    assert openclaw.uninstall(config_path=config_dir) == 0
+    after_uninstall = json.loads(config.read_text(encoding="utf-8"))
+    assert after_uninstall["plugins"]["entries"] == {
+        "sutra": {"enabled": True, "hooks": {"custom": 1}},
+        "other": {"config": {"keep": True}},
+    }
+
 
 def test_uninstall_takes_the_config_entries_back(paths):
     root, config_dir, config = paths

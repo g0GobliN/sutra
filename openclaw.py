@@ -486,7 +486,7 @@ def _apply_removal(value: dict, target: pathlib.Path) -> bool:
         entry = entries.get(PLUGIN_ID)
         if isinstance(entry, dict):
             hooks = entry.get("hooks")
-            if isinstance(hooks, dict) and hooks.get("allowConversationAccess") is True:
+            if isinstance(hooks, dict) and "allowConversationAccess" in hooks:
                 del hooks["allowConversationAccess"]
                 changed = True
                 if not hooks:
