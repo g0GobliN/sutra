@@ -11,8 +11,6 @@ name: Native wheelhouse
 # replace it with a manylinux/aarch64 container build.
 
 on:
-  push:
-    branches: [release/0.1.3]
   workflow_dispatch:
 
 permissions:
