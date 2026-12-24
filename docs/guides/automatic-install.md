@@ -113,8 +113,9 @@ probe that times out leaves the executable as evidence and reports the timeout.
 
 `sutra install --client hermes` copies the native plugin from the installed
 Python package into `$HERMES_HOME/plugins/sutra` (or `~/.hermes/plugins/sutra`),
-writes a generated marker, runs `hermes plugins validate <dir>`, and then
-`hermes plugins enable sutra`. An existing SUTRA plugin is backed up by
+including the required native extension packages under `rust/` because Hermes
+loads plugins in its own isolated interpreter, writes a generated marker, runs
+`hermes plugins validate <dir>`, and then `hermes plugins enable sutra`. An existing SUTRA plugin is backed up by
 renaming it; a foreign plugin or symlink is refused. The installer restores the
 old directory if validation or enablement fails. Restart the gateway so the
 middleware is loaded. `sutra uninstall --client hermes` disables and removes only
