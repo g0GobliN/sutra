@@ -252,8 +252,6 @@ jobs:
     timeout-minutes: 30
     env:
       VERSION: ${{ needs.bundle.outputs.version }}
-      RUSTUP_HOME: ${{ runner.temp }}/rustup
-      CARGO_HOME: ${{ runner.temp }}/cargo
     strategy:
       fail-fast: false
       matrix:
@@ -270,7 +268,11 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Install the Rust toolchain for the sdist build
+        env:
+          HOME: ${{ runner.temp }}/home
         run: |
+          set -euo pipefail
+          mkdir -p "$HOME"
           rustup toolchain install stable --profile minimal
           rustup default stable
       # Both artifacts are installed, because an sdist that cannot build a

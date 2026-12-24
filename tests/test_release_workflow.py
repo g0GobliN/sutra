@@ -192,12 +192,13 @@ def test_the_pypi_verification_checks_served_files_and_retries():
 
 def test_the_smoke_sdist_build_finds_rust_when_home_is_overridden():
     smoke = _job_blocks()["smoke"]
-    assert "HOME: ${{ runner.temp }}/home" in smoke, (
-        "the sdist smoke step still isolates HOME")
-    assert smoke.count("RUSTUP_HOME: ${{ runner.temp }}/rustup") == 1, (
-        "smoke must pin one RUSTUP_HOME shared by the install and build steps")
-    assert smoke.count("CARGO_HOME: ${{ runner.temp }}/cargo") == 1, (
-        "smoke must pin one CARGO_HOME shared by the install and build steps")
+    assert smoke.count("HOME: ${{ runner.temp }}/home") == 3, (
+        "every smoke step must share the isolated HOME so the installed "
+        "Rust toolchain remains visible to the sdist build")
+    assert "RUSTUP_HOME:" not in smoke and "CARGO_HOME:" not in smoke, (
+        "runner context is only available step-level, so toolchain paths "
+        "must come from the shared step HOME")
+    assert smoke.count('mkdir -p "$HOME"') == 2
     assert "rustup default stable" in smoke
     assert "pip install --quiet dist/*.tar.gz" in smoke
 
