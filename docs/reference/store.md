@@ -2,20 +2,20 @@
 
 ## Overview
 
-This document provides comprehensive guidance for operating and managing SUTRA's local storage system. It covers storage configuration, monitoring, maintenance, and troubleshooting procedures to ensure reliable and efficient operation of the SUTRA store.
+This document provides comprehensive guidance for operating and managing SUTRA's storage system. It covers storage configuration, monitoring, maintenance, and troubleshooting procedures to ensure reliable and efficient operation of the SUTRA store.
 
 ### Purpose and Threat Model
 
-The SUTRA store is a bounded, permission-restricted storage system designed to retain original tool output for recoverability. Every rewrite that promises recoverability has already paid for the bytes: the payload is in memory. Keeping a copy on local disk is what turns "45,231 bytes elided" into "45,231 bytes you can still read".
+The SUTRA store is a bounded, permission-restricted storage system designed to retain original tool output for recoverability. Every rewrite that promises recoverability has already paid for the bytes: the payload is in memory. Keeping a copy on disk is what turns "45,231 bytes elided" into "45,231 bytes you can still read".
 
 #### Threat Model and Limits:
 
 - **Directory Security**: On POSIX the directory is ``0700`` when created, and an existing loose directory owned by the current user is tightened to ``0700`` where chmod is supported (an owned directory on a filesystem without chmod stays usable). A directory owned by another user, a symlink, or a non-directory is refused. Every file is created ``0600``; data and metadata are opened ``O_NOFOLLOW`` where the platform supports it. Windows has no POSIX owner/mode checks and relies on the user-profile ACLs for the store path.
-- **Identifier Validation**: Recovery ids use ``su_`` plus 32 lowercase hex digits. Engine ids are content-addressed from the payload SHA-256; host-retainer ids are keyed with a per-store local secret (``.sutra-host-key``) and remain stable on that install without exposing a raw content fingerprint. None are secrets or capability tokens. Every id is validated against ``^su_[0-9a-f]{32}$`` before it touches the filesystem, so a request cannot name a path. Treat ids and markers as untrusted claims; integrity is verified at the store/recovery boundary, and recovery authorizes the caller against the entry's recorded session owners before reading bytes.
+- **Identifier Validation**: Recovery ids use ``su_`` plus 32 lowercase hex digits. Engine ids are content-addressed from the payload SHA-256; host-retainer ids are keyed with a per-store secret (``.sutra-host-key``) and remain stable on that install without exposing a raw content fingerprint. None are secrets or capability tokens. Every id is validated against ``^su_[0-9a-f]{32}$`` before it touches the filesystem, so a request cannot name a path. Treat ids and markers as untrusted claims; integrity is verified at the store/recovery boundary, and recovery authorizes the caller against the entry's recorded session owners before reading bytes.
 - **Atomic Writes**: Writes are atomic: a temp file in the same directory is renamed into place, so an interrupted write can never be read as a complete entry. There is no fsync — this is a cache, and a lost entry is reported missing rather than served wrong. A failed new-entry metadata write removes the data file it belongs to; a failed rewrap metadata write leaves a crash window that the next access authenticates and repairs under the store lock.
 - **Bounded Storage**: Storage is bounded by a per-entry cap, a total quota, an entry count and a time-to-live. Writes keep an in-process usage total and sweep oldest-first only when a budget is exceeded or a sweep is due, so a write costs the same whether the store holds ten entries or the full two thousand.
 - **Content Security**: Contents are never logged. Only sizes, hashes, timestamps, tool name and a truncated session id are recorded in metadata.
-- **Encryption at rest**: Payloads are AES-256-GCM ciphertext under a random 32-byte key from a local keyring file, `sutra-store.key` beside the store directory (`0600` on POSIX, override `SUTRA_STORE_KEY_FILE`). A copied store without the key cannot be read; same-user processes, a copy including the key, and the plaintext metadata (sizes, SHA-256, tool/session labels) remain exposed. New writes never fall back to plaintext; legacy v1 plaintext entries are readable and migrate lazily. No secure-erase, compliance or FIPS claim is made. Python key and plaintext bytes are immutable and not zeroized; the Rust native store zeroizes key arrays on drop and temporary keyring buffers, while copies held by crypto libraries, the allocator, core dumps or swap remain outside SUTRA's control.
+- **Encryption at rest**: Payloads are AES-256-GCM ciphertext under a random 32-byte key from a store keyring file, `sutra-store.key` beside the store directory (`0600` on POSIX, override `SUTRA_STORE_KEY_FILE`). A copied store without the key cannot be read; same-user processes, a copy including the key, and the plaintext metadata (sizes, SHA-256, tool/session labels) remain exposed. New writes never fall back to plaintext; legacy v1 plaintext entries are readable and migrate lazily. No secure-erase, compliance or FIPS claim is made. Python key and plaintext bytes are immutable and not zeroized; the Rust native store zeroizes key arrays on drop and temporary keyring buffers, while copies held by crypto libraries, the allocator, core dumps or swap remain outside SUTRA's control.
 
 ### Bounded Storage Model
 
@@ -36,7 +36,7 @@ The SUTRA store uses a flat directory structure with no indexing files:
 
 ```
 $HERMES_HOME/cache/sutra-store/
-├── .sutra-host-key                              # 32-byte local key for host-retainer ids (0600, no-follow)
+├── .sutra-host-key                              # 32-byte per-store key for host-retainer ids (0600, no-follow)
 ├── su_1234567890abcdef1234567890abcdef.txt      # AES-256-GCM record (0600)
 ├── su_1234567890abcdef1234567890abcdef.json     # v2 metadata (0600)
 ├── su_abcdef1234567890...txt                   # AES-256-GCM record
@@ -44,7 +44,7 @@ $HERMES_HOME/cache/sutra-store/
 $HERMES_HOME/cache/sutra-store.key               # sibling keyring (0600; never inside the store by default)
 ```
 
-The `.sutra-host-key` file is not an entry: it holds only the local key used to derive keyed opaque host-retainer ids and is created atomically on first use by `Store.host_entry_id`. The encryption keyring is a separate purpose key and never reuses `.sutra-host-key`. Each entry consists of exactly two files:
+The `.sutra-host-key` file is not an entry: it holds only the per-store key used to derive keyed opaque host-retainer ids and is created atomically on first use by `Store.host_entry_id`. The encryption keyring is a separate purpose key and never reuses `.sutra-host-key`. Each entry consists of exactly two files:
 - **Data file** (`.txt`): opaque binary record — 32-byte header (`SUTRAENC`, format 1, AES-256-GCM, flags 0, 8-byte key id, 12-byte random nonce), then ciphertext (plaintext length) and 16-byte GCM tag; total stored bytes = plaintext + 48
 - **Metadata file** (`.json`): JSON with entry metadata (id, created_at, original_bytes, stored_bytes, sha256 of plaintext, tool, session_id, version 2, encryption {format, algorithm, key_id}, optional callers trail)
 
@@ -188,7 +188,7 @@ import hashlib
 entry_id = "su_" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
 ```
 
-Host-retainer IDs (used for request-stage previews, including hybrid instruction/history previews) come from `Store.host_entry_id` instead: a 32-byte per-store local secret is created or read from `.sutra-host-key` (`0600`, `O_NOFOLLOW`, atomic write, refusing symlinks/hardlinks/wrong-size files) and the id is `su_` plus the first 32 hex characters of `HMAC-SHA256(key, payload)`. The same payload therefore maps to the same opaque id on this install across requests and processes, but the id cannot be derived offline from the payload alone. If the key is missing or invalid in an unexpected way, retention is refused and the caller leaves the message unchanged. A direct `Store.put()` without an explicit id uses random `secrets.token_hex(16)`.
+Host-retainer IDs (used for request-stage previews, including hybrid instruction/history previews) come from `Store.host_entry_id` instead: a 32-byte per-store secret is created or read from `.sutra-host-key` (`0600`, `O_NOFOLLOW`, atomic write, refusing symlinks/hardlinks/wrong-size files) and the id is `su_` plus the first 32 hex characters of `HMAC-SHA256(key, payload)`. The same payload therefore maps to the same opaque id on this install across requests and processes, but the id cannot be derived from the payload alone. If the key is missing or invalid in an unexpected way, retention is refused and the caller leaves the message unchanged. A direct `Store.put()` without an explicit id uses random `secrets.token_hex(16)`.
 
 None of these ids are capability tokens. All IDs are validated against the regex pattern `^su_[0-9a-f]{32}$` before any filesystem use. Treat ids and markers as untrusted claims; integrity is verified at the store/recovery boundary, and restore checks recorded session ownership before reading bytes.
 
@@ -369,7 +369,7 @@ The store implements per-directory, cross-process accounting using thread-safe p
 
 #### Cross-Instance Coordination:
 
-Within one process, concurrent `Store` instances sharing a directory share `_ACCOUNTING_LOCK`, the `_ACCOUNTING` dictionary and the per-instance re-entrant write lock. Across processes, mutations coordinate through the `.sutra.lock` file and its `SUTRA01:` cookie: a changed cookie invalidates the process-local cache, and the store lock serialises admission, publication, cleanup and sweeps. Quota is enforced against the reconciled totals on writes and sweeps.
+Within one process, concurrent `Store` instances sharing a directory share `_ACCOUNTING_LOCK`, the `_ACCOUNTING` dictionary and the per-instance re-entrant write lock. Across processes, mutations coordinate through the `.sutra.lock` file and its `SUTRA01:` cookie: a changed cookie invalidates the in-process cache, and the store lock serialises admission, publication, cleanup and sweeps. Quota is enforced against the reconciled totals on writes and sweeps.
 
 #### Concurrency Guarantee:
 

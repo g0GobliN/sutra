@@ -104,7 +104,7 @@ DeepSeek Harness, MCP." The homepage is `https://sutra-alive.vercel.app/`.
 Fifteen topics are set: `agent-tools`, `ai-agents`, `claude-code`, `cli`,
 `codex`, `context-compression`, `cost-optimization`, `cursor`,
 `developer-tools`, `llm`, `mcp`, `open-source`, `prompt-caching`, `python` and
-`token-optimization`. The headline range refers to the deterministic offline and
+`token-optimization`. The headline range refers to the deterministic and
 full-prompt measurements; it is not a statistical billing forecast or a claim
 about broad live task quality.
 

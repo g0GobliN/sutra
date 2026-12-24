@@ -23,7 +23,7 @@ Design rules, in priority order:
 3. **Fail open.** Any unexpected shape, parse error or exception returns the
    original result untouched.
 4. **Measurable.** Every decision is counted, every rewrite appends a line to a
-   local savings log, and every retained original is a file the agent can ask
+   savings log, and every retained original is a file the agent can ask
    for by id.
 
 Configuration comes from the environment so it can be tuned without a code
@@ -47,7 +47,7 @@ change:
   SUTRA_STORE_MAX_ENTRY_BYTES   largest single original retained (default 32 MiB)
   SUTRA_STORE_MAX_ENTRIES       most originals retained (default 2000)
   SUTRA_RECOVERY_MAX_BYTES      response cap for sutra_restore (default 8192)
-  SUTRA_RESTORE_UNSCOPED        "1" allows an explicit local unscoped restore of
+  SUTRA_RESTORE_UNSCOPED        "1" allows an explicit unscoped restore of
                                 a session-owned entry when no session context
                                 exists (default unset: deny)
   SUTRA_POLICY                  off|balanced|aggressive session guidance override (default: by mode)
@@ -199,7 +199,7 @@ def tool_execution(*, next_call, tool_name: str | None = None, args: Any = None,
     This is the one shipped pre-dispatch boundary, so it is the only place
     where Ponytail can skip work rather than shrink it afterwards. Reuse is
     attempted first and is deliberately narrow: a structured read-only tool, a
-    named local path, an unchanged dependency stamp, the same session and an
+    named path, an unchanged dependency stamp, the same session and an
     entry inside its TTL (``replay.py`` documents the full list). Anything
     unproven falls through to ``next_call``, which runs before any try block so
     a downstream tool error still propagates unchanged.
@@ -428,7 +428,7 @@ def register(ctx) -> None:
     try:
         impact.start()
     except (OSError, RuntimeError):
-        logger.warning("sutra: local impact reporting could not start")
+        logger.warning("sutra: impact reporting could not start")
 
 
 __all__ = [

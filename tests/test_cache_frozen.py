@@ -20,7 +20,7 @@ PROVIDER = "opencode-go"
 
 def _verbose_system() -> str:
     return "\n".join([
-        "You are a careful coding assistant in a local repository.",
+        "You are a careful coding assistant in a repository.",
         "Inspect before editing. Preserve behavior and never guess paths.",
         *[f"- Note that you should inspect component_{i:02d} carefully in order "
           f"to confirm its behavior at this point in time without guessing."

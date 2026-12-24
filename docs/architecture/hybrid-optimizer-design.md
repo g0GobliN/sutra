@@ -1,6 +1,6 @@
 # Hybrid request-wide cost optimizer
 
-**Status:** implemented and validated offline plus bounded live provider checks
+**Status:** implemented and validated with deterministic fixtures plus bounded live provider checks
 (a single-turn request-wide A/B and a realistic four-turn pipeline A/B, one
 model); broad live behavioural and billing effects remain unmeasured. This
 document describes the current controller, preservation and recovery boundaries,
@@ -518,12 +518,12 @@ Key details:
   final floor accept the request; a refused retention or placeholder collision
   returns the original request. A partial multi-message failure after selection
   can leave only a bounded orphan entry in the store.
-- Host-retainer ids come from the store's per-directory local key
+- Host-retainer ids come from the store's per-directory per-store key
   (`Store.host_entry_id`): HMAC-SHA256 over the payload, truncated to 32 hex
   characters and prefixed with `su_`. The key lives in the store directory as a
   `0600`, `O_NOFOLLOW` file, is created atomically on first use, and is never
   derived from the payload; the same payload therefore maps to the same opaque
-  id on this install but cannot be derived offline. Engine recovery ids stay
+  id on this install but cannot be derived. Engine recovery ids stay
   content-addressed truncated SHA-256 hashes. Both are identifiers, not
   capability tokens; restore checks integrity and recorded session ownership.
 - Exceptions inside any layer are caught and recorded as a refusal for that
@@ -567,7 +567,7 @@ The implementation is covered by:
   `tests/test_opencode_request_stage.py` — request-stage byte-identity, compact
   markers and legacy id grammar, policy, proxy and OpenCode contracts.
 
-Offline benchmark: `bench/hybrid_stack.py` builds a representative request with
+Deterministic benchmark: `bench/hybrid_stack.py` builds a representative request with
 verbose instructions (including a compact fenced directive block), nested
 tool-schema descriptions, older assistant history including short, medium,
 answered, cited and already-previewed turns, old tool results beyond the
@@ -583,8 +583,8 @@ python3 bench/hybrid_stack.py
 python3 bench/hybrid_stack.py --json
 ```
 
-It is deterministic and runs in-process; it makes no provider call, billing
-claim or live task-success claim. The current recorded numbers are kept in the README
+It is deterministic and runs in-process; it is a fixture measurement, not a
+billing or live task-success claim. The current recorded numbers are kept in the README
 and CHANGELOG rather than duplicated here.
 
 ## 10. Risks, trade-offs and non-goals

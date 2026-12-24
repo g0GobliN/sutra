@@ -1,6 +1,6 @@
 # Terminal dashboard
 
-`sutra-tui` is a full-screen terminal dashboard over SUTRA's local state. It
+`sutra-tui` is a full-screen terminal dashboard over SUTRA's on-disk state. It
 shows the resolved configuration, host integrations, durable savings logs,
 recovery store, mode policy table, settings summary and the live Doctor report
 in one frame, and lets you select and apply the optimization mode interactively.
@@ -37,11 +37,11 @@ visible panels and `8` or `?` opens Help.
 ## Savings at a glance and Next steps
 
 The Dashboard opens with a Savings at a glance hero built only from the
-durable local logs. It shows the measured bytes saved, the percent smaller
+durable logs. It shows the measured bytes saved, the percent smaller
 with a block bar, the before-to-after totals, tool-result and request-stage
 rewrite counts, request-stage bytes removed, and a rough token estimate that is
 explicitly labelled as a 4 B/token heuristic (not billing). The source line
-states that the numbers are local measured log bytes, not provider billing.
+states that the numbers are measured log bytes, not provider billing.
 The Savings panel tells the same story in more detail, with proportional bars
 and share percentages for each rule, tool and mode, plus the top rule and top
 tool by saved bytes.
@@ -177,7 +177,7 @@ show the doctor command to run.
 
 Data is cached per refresh; press `r` to read everything again. The dashboard
 uses the core package and its one runtime dependency (PyCA `cryptography` for
-store encryption); it spawns no network client.
+store encryption); it reads only on-disk state.
 
 The Settings panel shows the store key file path; the Store panel reads the
 sibling `sutra-store.key` presence only through store metadata and never displays
@@ -188,7 +188,7 @@ key bytes or original payloads.
 - Durable logs record bytes, rule, tool and mode; they do not record provider
   billing, token prices or session costs. The token estimate is a labelled
   4 B/token heuristic and must not be read as measured provider tokens.
-- Process-local counters in a host process (restores, observed provider usage)
+- In-process counters in a host process (restores, observed provider usage)
   are not on disk and are not shown; the Savings panel covers the durable logs.
 - Original tool output is deliberately never shown. Use `sutra restore` for a
   recovery id printed by `sutra logs`.

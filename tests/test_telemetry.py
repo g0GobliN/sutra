@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-# Ensure we import the local sutra package
+# Ensure we import the sutra package
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from sutra import config

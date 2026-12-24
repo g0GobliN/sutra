@@ -14,7 +14,7 @@ Task-oriented pages for installing, running and maintaining SUTRA.
 | [faq.md](guides/faq.md) | Short answers on cost, privacy, recovery, supported agents, modes, measured savings, platform requirements and native runtime |
 | [automatic-install.md](guides/automatic-install.md) | What `sutra install` changes for each client, with backups and rollback |
 | [universal-integration.md](guides/universal-integration.md) | Host-API evidence: which hook each agent documents, including Codex's PostToolUse feedback contract |
-| [upgrade-and-uninstall.md](guides/upgrade-and-uninstall.md) | Update checks and `--apply`, manual and source upgrades, per-client uninstall, what is removed and kept, local cleanup paths |
+| [upgrade-and-uninstall.md](guides/upgrade-and-uninstall.md) | Update checks and `--apply`, manual and source upgrades, per-client uninstall, what is removed and kept, cleanup paths |
 | [migration.md](guides/migration.md) | Moving from legacy `SUTRA_SEARCH` installs and older modes to the unified mode setting |
 | [troubleshooting.md](guides/troubleshooting.md) | Restore statuses, plugin state, removal and common failures |
 
@@ -71,7 +71,7 @@ Benchmarks, releases and repository operations.
 |---|---|
 | [benchmark.md](development/benchmark.md) | Fixtures, method, timings, memory and reproduction |
 | [ab-benchmark.md](development/ab-benchmark.md) | The frozen live-model A/B protocols: v1 (8 tasks, default), v2 (30 tasks) and v3 (6 large-result tasks), with measured pairs, provider-token checks, a bounded single-turn request-wide A/B and a realistic four-turn pipeline A/B |
-| [eval-harness.md](development/eval-harness.md) | Development-only eval harness: three-condition A/B/C task runner and model-free replay; not shipped in the installed wheel |
+| [eval-harness.md](development/eval-harness.md) | Development-only eval harness: three-condition A/B/C task runner and scripted replay; not shipped in the installed wheel |
 | [competitive-analysis.md](development/competitive-analysis.md) | Source-backed comparison with Caveman and Ponytail: architecture, capabilities, adopt/adapt/retain/reject decisions and remaining optional work |
 | [release.md](development/release.md) | Trusted Publishing, versioning, TestPyPI rehearsal and production approval |
 | [versioning.md](development/versioning.md) | Public compatibility rules, version sources and release-line conventions |

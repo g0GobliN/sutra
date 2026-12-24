@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        SUTRA is deterministic and offline on purpose. Proposals that summarise with a
+        SUTRA uses deterministic in-process compression. Proposals that summarise with a
         model, rewrite content, or add a dependency are out of scope — see CONTRIBUTING.md.
   - type: textarea
     id: problem

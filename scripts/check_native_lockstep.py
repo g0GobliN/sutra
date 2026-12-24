@@ -59,7 +59,7 @@ def main(argv: list[str] | None = None) -> int:
     if not any(req.startswith("setuptools-rust") for req in requires):
         fail("pyproject.toml: build-system must require setuptools-rust")
     if build_system.get("build-backend") != "backend":
-        fail("pyproject.toml: build-backend must be the local backend shim")
+        fail("pyproject.toml: build-backend must be the backend shim")
     if "build_support" not in build_system.get("backend-path", []):
         fail("pyproject.toml: build backend-path must include build_support")
     if not (ROOT / "build_support" / "backend.py").is_file():

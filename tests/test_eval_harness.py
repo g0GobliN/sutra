@@ -1,4 +1,4 @@
-"""The model-free replay harness: deterministic, lossless and honest about modes."""
+"""The scripted replay harness: deterministic, lossless and honest about modes."""
 
 import pathlib
 import sys

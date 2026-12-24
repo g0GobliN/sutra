@@ -170,7 +170,7 @@ whenever dependencies do not cross the budget decision.
 - Near-duplicate grouping compares against the group's first id, so chained
   variants can split into more than one group. Dropping is opt-in and reported,
   which bounds the consequence.
-- There is no persistence layer here: `Context` is in-memory. The local result
+- There is no persistence layer here: `Context` is in-memory. The result
   store in `store.py` remains the only on-disk cache.
 
 ## Using it

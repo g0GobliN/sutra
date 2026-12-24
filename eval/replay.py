@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Run the model-free Hermes cost replay and write a machine-readable summary.
+"""Run the scripted Hermes cost replay and write a machine-readable summary.
 
     python3 eval/replay.py [--quick] [--output PATH]
 
-No model is called, no provider credit is spent, and no network request is
+The replay stays in-process and makes no billing claim;
 made. ``--quick`` runs the first two workloads in every mode; the full run is
 eight workloads.
 """

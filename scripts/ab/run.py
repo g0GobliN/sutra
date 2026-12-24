@@ -6,7 +6,7 @@ and objective scorers, provider-reported usage read from each host's own
 session store. Every started session is recorded, pass or fail.
 
     scripts/ab/run.py --arm on --out results/on     # run all 8 tasks
-    scripts/ab/run.py --selfcheck                   # validate scorers, no model
+    scripts/ab/run.py --selfcheck                   # validate scorers only
     scripts/ab/run.py --dry-run --arm on            # mechanics only, no sessions
 
 The arm is state the operator sets (`hermes plugins disable/enable sutra` plus a

@@ -12,7 +12,7 @@ Each parser implements the :class:`Parser` contract::
     compress(text, limits)       -- deterministic byte-bounded compression
     fallback(text)               -- the input, unchanged, when nothing is certain
 
-All matching is line/regex based: no LLM, no new runtime dependencies. Every
+All matching is line/regex based and uses only the standard library. Every
 parser fails open -- an exception inside a parser is treated as "not this
 format" and the original text falls through to the existing head-tail
 compressor (see ``engine._compress_impl``).

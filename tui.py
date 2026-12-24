@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A terminal dashboard over SUTRA's local state.
+"""A terminal dashboard over SUTRA's on-disk state.
 
 SUTRA's core and adapters do the work; this shows what they resolved and
 recorded and lets you switch the optimization mode from one screen: the
@@ -286,7 +286,7 @@ def _rewrite_count(count) -> str:
 def savings_summary(report=None, request=None, error: str = "") -> dict:
     """Combine the durable tool-result and request-stage reports honestly.
 
-    The logs measure bytes rewritten or removed locally; they are not provider
+    The logs measure bytes rewritten or removed; they are not provider
     billing. The token figure is a labelled heuristic derived from those bytes.
     """
     report = report or {}
@@ -453,7 +453,7 @@ def next_steps_lines(config_obj, report, request, hosts, info,
 
 def _dashboard_hero_lines(summary: dict, savings_error: str = "") -> list[str]:
     """The savings-at-a-glance block at the top of the Dashboard."""
-    source = "  source: local measured log bytes, not provider billing"
+    source = "  source: measured log bytes, not provider billing"
     if savings_error:
         return [
             "◆ Savings at a glance — unavailable",
@@ -535,7 +535,7 @@ def _host_configured(row: dict) -> bool:
 
 
 def _dashboard_host_row(row: dict) -> dict:
-    """Copy an adapter row and give its hook-trust flag a dashboard-local name.
+    """Copy an adapter row and give its hook-trust flag a dashboard-specific name.
 
     The Codex adapter calls the hook-trust state ``trusted``. The dashboard
     stores it under ``hook_trust`` in its own row so the raw adapter mapping
@@ -785,7 +785,7 @@ def savings_lines(config_obj=None) -> list[str]:
         f"{_rewrite_count(summary['request_records'])}",
         f"  token estimate ~{summary['token_estimate']:,} "
         f"({BYTES_PER_TOKEN_ESTIMATE} B/token heuristic; not billing)",
-        "  source: local measured log bytes; not provider billing",
+        "  source: measured log bytes; not provider billing",
     ])
 
     lines.append("")
@@ -1568,9 +1568,9 @@ def help_lines() -> list[str]:
         "  Modes                mode_policy.MODE_POLICIES and the mode file",
         "  Doctor               the live `sutra doctor` report, on demand",
         "",
-        "Savings numbers are measured local log bytes rewritten or removed,",
+        "Savings numbers are measured log bytes rewritten or removed,",
         "not provider billing. The token estimate is a 4 B/token heuristic,",
-        "not measured provider tokens; process-local provider counters are",
+        "not measured provider tokens; in-process provider counters are",
         "not on disk and are not shown.",
         "",
         "The dashboard only reads, except choosing a mode writes the mode file",
@@ -1756,7 +1756,7 @@ def side_width_for(width: int) -> int:
         return SIDE_WIDTH_MID
     return SIDE_WIDTH
 def palette() -> dict[str, str]:
-    """The active palette; kept local so callers can patch ``tui.truecolour``."""
+    """The active palette; kept module-level so callers can patch ``tui.truecolour``."""
     return PALETTE_TRUE if truecolour() else PALETTE_256
 
 

@@ -940,7 +940,7 @@ def test_napi_surface_matches_the_engine(env, name, text, tool):
 
 
 def test_process_result_surface_uses_reported_byte_counts(monkeypatch):
-    """The explain DTO's counters, not locally recomputed lengths, are compared."""
+    """The explain DTO's counters, not lengths recomputed in this test, are compared."""
     from types import SimpleNamespace
 
     report = {

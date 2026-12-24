@@ -160,7 +160,7 @@ the user's task and repository rules win.
 The policy is not free: the section is part of the system prompt and is charged
 on every turn of the session. The development replay harness `eval/replay.py`
 (see [eval-harness.md](../development/eval-harness.md)) measures those tokens exactly from the
-section text. The model-free replay cannot measure whether the guidance changes
+section text. The scripted replay cannot measure whether the guidance changes
 behaviour, so it reports the policy's prompt cost separately and does not claim
 a net saving from it.
 

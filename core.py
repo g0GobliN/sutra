@@ -524,8 +524,8 @@ def restore(args: dict | None, *, store: Any = None, session_id: str | None = No
     """The recovery protocol through the same seam; adapters expose it as a tool.
 
     ``session_id`` is host context (never a tool argument) used to bind the
-    restore to the entry's owning session; ``unscoped`` is the explicit local
-    operator escape.
+    restore to the entry's owning session; ``unscoped`` is the explicit operator
+    escape.
     """
     return recovery.restore(args, store=store, session_id=session_id,
                             unscoped=unscoped)

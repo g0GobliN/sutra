@@ -78,7 +78,7 @@ pip install "sutra-agent[telemetry]"
 
 All three settings are also available on `config.Config` and can be set programmatically.
 
-OpenTelemetry export is separate from the opt-in local Impact collector.
+OpenTelemetry export is separate from the opt-in Impact collector.
 `SUTRA_IMPACT=1` records content-free aggregate counters for `sutra impact
 report` under `SUTRA_IMPACT_DIR/impact.db` (default `~/.sutra/impact/impact.db`;
 non-Hermes hosts also need to be named in `SUTRA_IMPACT_HOSTS`), and data is
@@ -90,7 +90,7 @@ uploaded only after an explicit `sutra impact enroll`. See
 When `telemetry_enabled=False` (the default):
 - No OpenTelemetry modules are imported
 - No background threads are started
-- No network connections are made
+- Network access stays off
 - `get_telemetry()` returns a `_NoopTelemetry` instance
 - `compress()`, `store.get()`, and `store.prune()` call that seam, whose methods return immediately
 - There are no OpenTelemetry imports or exporter branches in the compression or store hot paths
@@ -206,7 +206,7 @@ telemetry = get_telemetry(cfg)
 telemetry.record_compression(1000, 500, "head-tail", 1.5, 50)
 telemetry.record_recovery("ok")
 telemetry.record_strategy("head-tail")
-# No exceptions, no network calls
+# Pure in-process logic
 
 # For integration tests with real OTel, enable and use a test exporter
 ```

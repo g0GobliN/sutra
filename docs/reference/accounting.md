@@ -73,17 +73,17 @@ overhead. Net savings are `0.039`, and efficiency is `4 / 0.169`.
   from the benchmark-only extra (`bench/requirements.txt`), records the tokenizer
   it used, and is labelled a tokenizer measurement rather than a provider's
   billed usage. A provider's own counters, when a payload carries them, always
-  win over a local count.
+  win over an in-process count.
 - `estimated_baseline` records whether the counterfactual was measured or
   estimated. The CLI never sets it on its own.
 
 ## What is still not available
 
-There is no provider call in this module, so the provider's own usage metadata
+This module runs in-process, so the provider's own usage metadata
 must be supplied by the host (`--billed-input`, `--cached`, `--output`,
 `--provider-ms`) or read from a saved response body with
 `--usage-file response.json --provider anthropic` (parsing in `providers.py`,
-shapes in [provider-matrix.md](provider-matrix.md)). The project's measured, model-free numbers live in
+shapes in [provider-matrix.md](provider-matrix.md)). The project's measured fixture numbers live in
 [benchmark.md](../development/benchmark.md) and the repository
 [eval harness](../development/eval-harness.md); the frozen live A/B protocols in
 [ab-benchmark.md](../development/ab-benchmark.md) have not been run.

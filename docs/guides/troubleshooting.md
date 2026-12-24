@@ -80,7 +80,7 @@ hermes plugins remove sutra
 `remove` takes the plugin directory name shown by `hermes plugins list`. If
 the plugin was copied or symlinked into place instead, delete that directory —
 `$HERMES_HOME/plugins/sutra` (usually `~/.hermes/plugins/sutra`), or
-`./.hermes/plugins/sutra` for a project-local install — and restart Hermes.
+`./.hermes/plugins/sutra` for a project install — and restart Hermes.
 
 Removal does not delete retained output or its log. To remove those as well:
 

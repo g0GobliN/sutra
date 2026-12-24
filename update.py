@@ -81,9 +81,9 @@ def _pypi_latest(timeout: float = TIMEOUT_SECONDS) -> str:
 def latest_version(timeout: float = TIMEOUT_SECONDS) -> str:
     """The newest version available to this environment.
 
-    pip's resolver answers first, so an enterprise index or a local wheel
+    pip's resolver answers first, so an enterprise index or a wheel file
     directory is reported accurately. PyPI is the fallback when pip cannot
-    resolve (no pip, an offline resolver error, an unreadable report).
+    resolve (no pip, a resolver error, an unreadable report).
     """
     resolved = _pip_latest()
     if resolved is not None:
@@ -107,7 +107,7 @@ def is_newer(candidate: str, current: str) -> bool:
 
 
 def is_source_checkout() -> bool:
-    """True when pip installed this distribution from a local checkout.
+    """True when pip installed this distribution from a source checkout.
 
     An editable (or otherwise file-sourced) install cannot be upgraded with
     pip without discarding the checkout, so ``sutra update --apply`` refuses.

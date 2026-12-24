@@ -346,7 +346,7 @@ function callNativeWorker(bindingPath, args, timeoutMs) {
   })
 }
 
-// Keep configuration local to this plugin instance. Concurrent first calls
+// Keep configuration scoped to this plugin instance. Concurrent first calls
 // share the lookup, and a transient failure can be retried on the next call.
 function nativeSettings(config) {
   let pending
@@ -381,7 +381,7 @@ async function nativeProcess(config, exec, text, session, limits) {
     'store_max_entry_bytes', 'store_max_bytes', 'store_max_entries', 'search_passes', 'search_budget_ms', 'json_items']
   if (!numbers.every(key => Number.isSafeInteger(limits[key]) && limits[key] >= 0)) return null
   // Session reads need the call index written by process-result. Commands
-  // cannot be replayed and can use the local native store directly.
+  // cannot be replayed and can use the native store directly.
   if (session && exec.arguments !== undefined && !['terminal', 'bash', 'pwsh'].includes(exec.name)) return null
   try {
     const arity = core.processResultArity()
@@ -596,7 +596,7 @@ export function apply(ctx, rawConfig) {
   const mcp = typeof ctx.get === 'function' ? ctx.get('mcpManager') : ctx.mcpManager
   if (mcp !== undefined) {
     try {
-      // MCP stdio has no per-call session id, so this local operator process
+      // MCP stdio has no per-call session id, so this operator process
       // is explicitly opted into unscoped recovery; the tool stage still
       // records the host session id on every entry it stores.
       mcp.register('sutra', {

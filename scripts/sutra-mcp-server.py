@@ -28,7 +28,7 @@ Semantics:
   - MCP stdio has no per-call session id, and a model-supplied session_id in
     tool arguments is ignored. An entry owned by a session therefore answers
     `denied` unless the operator explicitly starts this process with
-    SUTRA_RESTORE_UNSCOPED=1 for local unscoped recovery.
+    SUTRA_RESTORE_UNSCOPED=1 for unscoped recovery.
   - Lifecycle: EOF on stdin ends the server cleanly; no background threads,
     so shutdown cannot corrupt the store.
 
@@ -172,7 +172,7 @@ def handle(sutra, line: str) -> str | None:
                      "error": "missing required argument: id"}), isError=True)
             # No per-call session exists on stdio and model-supplied session
             # arguments are never read. Only the operator's environment can
-            # opt this process into unscoped local recovery.
+            # opt this process into unscoped recovery.
             return _result(request_id, sutra.core.restore(arguments))
         return _error(request_id, -32602, f"unknown tool: {name}")
     return _error(request_id, -32601, f"method not found: {method}")

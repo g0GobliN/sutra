@@ -1,6 +1,6 @@
 """End-to-end telemetry failure tests through the real CLI.
 
-These tests use the optional OpenTelemetry stack and a local HTTP server.  The
+These tests use the optional OpenTelemetry stack and a loopback HTTP server.  The
 normal CI test jobs install the ``telemetry`` extra so the CLI takes the real
 exporter path rather than the missing-dependency fallback.
 """

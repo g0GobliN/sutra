@@ -65,7 +65,7 @@ def _database():
                 )
             """)
             # Older releases recorded only Hermes. Serialize the upgrade
-            # across independently started hooks sharing one local store.
+            # across independently started hooks sharing one SUTRA store.
             if not any(row[1] == "integration" for row in db.execute("PRAGMA table_info(batches)")):
                 db.execute("BEGIN IMMEDIATE")
                 if not any(row[1] == "integration" for row in db.execute("PRAGMA table_info(batches)")):
@@ -136,7 +136,7 @@ def _origin(value: str) -> str:
 
 
 def _post(origin: str, path: str, payload: dict, token: str | None = None) -> dict:
-    # Local collection and reports do not need an HTTP client.
+    # Impact collection and reports do not need an HTTP client.
     try:
         from urllib.request import HTTPRedirectHandler, Request, build_opener
     except ImportError as exc:
@@ -339,16 +339,16 @@ def cli(argv: list[str]) -> int:
 
     parser = argparse.ArgumentParser(prog="sutra impact")
     sub = parser.add_subparsers(dest="action", required=True)
-    local = sub.add_parser("report", help="Read locally collected impact measurements")
-    local.add_argument("--days", type=int, choices=range(1, 31), default=7,
-                       metavar="1-30")
-    local.add_argument("--json", action="store_true")
+    report_cmd = sub.add_parser("report", help="Read collected impact measurements")
+    report_cmd.add_argument("--days", type=int, choices=range(1, 31), default=7,
+                            metavar="1-30")
+    report_cmd.add_argument("--json", action="store_true")
     enroll = sub.add_parser("enroll", help="Opt in to upload future aggregates")
     enroll.add_argument("url")
     sub.add_parser("status", help="Show the enrollment and collection status")
     sub.add_parser("sync", help="Send up to 50 queued batches for the active enrollment")
     sub.add_parser("preview", help="Show a sanitized aggregate payload")
-    sub.add_parser("disconnect", help="Stop uploads and locally remove credentials")
+    sub.add_parser("disconnect", help="Stop uploads and remove credentials")
     args = parser.parse_args(argv)
     try:
         import sqlite3
@@ -387,12 +387,12 @@ def cli(argv: list[str]) -> int:
                 try:
                     _post(entry[0], "/v1/disconnect", {}, entry[1])
                 except (OSError, ValueError):
-                    print("Disconnected locally. Ask the organization operator to revoke the server credential.")
+                    print("Disconnected. Ask the organization operator to revoke the server credential.")
                     return 0
             print("Disconnected.")
         else:
             if args.action == "status" and not _path().is_file():
-                print("No enrollment. Local collection is available.")
+                print("No enrollment. Impact collection is available.")
                 _collection_hint()
                 return 0
             with _database() as db:
@@ -414,5 +414,5 @@ def cli(argv: list[str]) -> int:
     except URLError:
         parser.exit(1, "SUTRA Impact: could not connect to Enterprise.\n")
     except (ValueError, OSError, sqlite3.Error, EOFError):
-        parser.exit(1, "SUTRA Impact: invalid input or local storage unavailable.\n")
+        parser.exit(1, "SUTRA Impact: invalid input or storage unavailable.\n")
     return 0

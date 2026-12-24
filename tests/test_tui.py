@@ -26,7 +26,7 @@ def _fresh_cache():
 
 
 @pytest.fixture
-def offline(monkeypatch):
+def deterministic(monkeypatch):
     """No subprocess or real host probing unless the test asks for it."""
     monkeypatch.setattr(tui, "raw_host_rows", lambda: [])
     monkeypatch.setattr(tui, "manual_host_rows", lambda: [])
@@ -106,7 +106,7 @@ def test_colours_opt_out_with_no_color_or_dumb_terminal(monkeypatch):
 # ------------------------------------------------------------------- screen
 
 @pytest.mark.parametrize("width,height", [(80, 24), (120, 30), (40, 12)])
-def test_frame_is_exactly_the_terminal_size(offline, width, height):
+def test_frame_is_exactly_the_terminal_size(deterministic, width, height):
     text = tui.render(sample_view(), width, height, colour=False)
     lines = plain_text(text).split("\r\n")
     assert len(lines) == height
@@ -114,7 +114,7 @@ def test_frame_is_exactly_the_terminal_size(offline, width, height):
         assert len(line) == width, repr(line)
 
 
-def test_header_panels_and_footer(offline):
+def test_header_panels_and_footer(deterministic):
     text = plain_text(tui.render(sample_view(), 120, 24, colour=False))
     assert text.startswith("┌")
     assert "● SUTRA" in text
@@ -131,7 +131,7 @@ def test_header_panels_and_footer(offline):
     assert "q quit" in narrow and "? keys" in narrow
 
 
-def test_modes_footer_mentions_selection_and_apply(offline):
+def test_modes_footer_mentions_selection_and_apply(deterministic):
     view = sample_view(panel=tui.MODES_PANEL, body=["▸ off", "  balanced"])
     text = plain_text(tui.render(view, 120, 24, colour=False))
     assert "↑↓ select" in text
@@ -139,7 +139,7 @@ def test_modes_footer_mentions_selection_and_apply(offline):
     assert "m mode picker" in text
 
 
-def test_colour_can_be_disabled_and_uses_the_palette_when_enabled(offline):
+def test_colour_can_be_disabled_and_uses_the_palette_when_enabled(deterministic):
     coloured = tui.render(sample_view(), 80, 20, colour=True)
     assert "38;" in coloured and "48;" in coloured
     bare = tui.render(sample_view(), 80, 20, colour=False)
@@ -147,7 +147,7 @@ def test_colour_can_be_disabled_and_uses_the_palette_when_enabled(offline):
     assert "\x1b[H" in bare
 
 
-def test_body_cut_not_wrapped_and_small_window_clamps(offline):
+def test_body_cut_not_wrapped_and_small_window_clamps(deterministic):
     text = plain_text(tui.render(sample_view(body=["x" * 400]), 70, 18,
                                  colour=False))
     for line in text.split("\r\n"):
@@ -158,7 +158,7 @@ def test_body_cut_not_wrapped_and_small_window_clamps(offline):
     assert all(len(line) == 40 for line in lines)
 
 
-def test_selection_mark_in_body_is_brass(offline):
+def test_selection_mark_in_body_is_brass(deterministic):
     view = sample_view(panel=tui.MODES_PANEL, body=["▸ off", "  balanced"])
     with mock.patch.object(tui, "truecolour", return_value=True):
         drawn = tui.render(view, 90, 20, colour=True)
@@ -166,7 +166,7 @@ def test_selection_mark_in_body_is_brass(offline):
     assert "▸" in plain_text(drawn)
 
 
-def test_prompt_and_message_replace_the_footer(offline):
+def test_prompt_and_message_replace_the_footer(deterministic):
     prompt = sample_view(prompt="mode: ", buffer="beast")
     assert "mode: beast" in plain_text(tui.render(prompt, 80, 20, colour=False))
     secret = sample_view(prompt="key: ", buffer="hideme", secret=True)
@@ -195,7 +195,7 @@ def test_picker_body_filters_and_marks_selection():
 
 # ---------------------------------------------------------------- dashboard
 
-def test_dashboard_summary_from_temp_config_logs_and_hosts(offline, tmp_path,
+def test_dashboard_summary_from_temp_config_logs_and_hosts(deterministic, tmp_path,
                                                            monkeypatch):
     stats = tmp_path / "stats.jsonl"
     stats.write_text(
@@ -214,7 +214,7 @@ def test_dashboard_summary_from_temp_config_logs_and_hosts(offline, tmp_path,
     monkeypatch.setenv("SUTRA_STATS_FILE", str(stats))
     monkeypatch.setenv("SUTRA_MAX_BYTES", "12345")
     monkeypatch.setenv("SUTRA_STORE_DIR", str(tmp_path / "store"))
-    offline.setattr(tui, "raw_host_rows", lambda: [
+    deterministic.setattr(tui, "raw_host_rows", lambda: [
         {"client": "claude", "binary": True, "hook": True,
          "mcp": "configured", "automatic": True}])
     tui.clear_cache()
@@ -234,7 +234,7 @@ def test_dashboard_summary_from_temp_config_logs_and_hosts(offline, tmp_path,
     assert "1,000 B" in body  # request-stage removed
 
 
-def test_dashboard_next_step_when_nothing_configured_or_recorded(offline):
+def test_dashboard_next_step_when_nothing_configured_or_recorded(deterministic):
     lines = tui.dashboard_lines()
     body = "\n".join(lines)
     assert "No tool-result" not in body  # dashboard shows totals, not the panel
@@ -243,8 +243,8 @@ def test_dashboard_next_step_when_nothing_configured_or_recorded(offline):
 
 
 def test_dashboard_next_step_when_hosts_exist_but_no_records(
-        offline, monkeypatch):
-    offline.setattr(tui, "raw_host_rows", lambda: [
+        deterministic, monkeypatch):
+    deterministic.setattr(tui, "raw_host_rows", lambda: [
         {"client": "opencode", "binary": True, "plugin": "installed",
          "mcp": "configured", "automatic": True}])
     tui.clear_cache()
@@ -256,7 +256,7 @@ def test_dashboard_next_step_when_hosts_exist_but_no_records(
 # ------------------------------------------------------------------- hosts
 
 def test_host_rows_and_lines_show_integration_state(
-        offline, tmp_path, monkeypatch):
+        deterministic, tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     # Windows resolves ~ from USERPROFILE; POSIX from HOME. Pin both so the
@@ -266,7 +266,7 @@ def test_host_rows_and_lines_show_integration_state(
     settings = str(home / ".claude" / "settings.json")
     broken_path = str(home / "x")
     evidence_path = str(home / ".cursor" / "mcp.json")
-    offline.setattr(tui, "raw_host_rows", lambda: [
+    deterministic.setattr(tui, "raw_host_rows", lambda: [
         {"client": "claude", "binary": True, "hook": True,
          "mcp": "configured", "automatic": True,
          "settings": settings},
@@ -281,7 +281,7 @@ def test_host_rows_and_lines_show_integration_state(
          "attached": True, "preset": "wired", "copy": "current"},
         {"client": "broken", "error": f"cannot read {broken_path}"},
     ])
-    offline.setattr(tui, "manual_host_rows", lambda: [
+    deterministic.setattr(tui, "manual_host_rows", lambda: [
         {"client": "cursor", "manual": True, "installed": True,
          "tier": "mcp-only", "mechanism": "MCP server",
          "evidence": [f"config {evidence_path}"]}])
@@ -309,13 +309,13 @@ def test_host_rows_and_lines_show_integration_state(
 
 
 def test_codex_trusted_is_allowlisted_in_plain_and_json(
-        offline, tmp_path, monkeypatch, capsys):
+        deterministic, tmp_path, monkeypatch, capsys):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("SUTRA_MODE_FILE", str(home / "mode"))
     secret = "sk-live-secret-token-value"
-    offline.setattr(tui, "raw_host_rows", lambda: [
+    deterministic.setattr(tui, "raw_host_rows", lambda: [
         {"client": "codex", "binary": True, "hook": "installed",
          "trusted": secret, "mcp": "configured", "automatic": False,
          "tier": "automatic"}])
@@ -334,7 +334,7 @@ def test_codex_trusted_is_allowlisted_in_plain_and_json(
     assert secret not in json_out
 
 
-def test_hosts_empty_and_broken_adapter_fail_open(offline, monkeypatch):
+def test_hosts_empty_and_broken_adapter_fail_open(deterministic, monkeypatch):
     body = "\n".join(tui.host_lines())
     assert "No supported host detected." in body
     monkeypatch.setattr(tui, "manual_host_rows", lambda: [])
@@ -387,7 +387,7 @@ def test_savings_log_parser_handles_rotated_records_and_request_stage(
     assert "2,000 B removed" in body
 
 
-def test_savings_empty_and_unreadable_log_are_readable(offline, tmp_path,
+def test_savings_empty_and_unreadable_log_are_readable(deterministic, tmp_path,
                                                       monkeypatch):
     missing = tmp_path / "missing.jsonl"
     monkeypatch.setenv("SUTRA_STATS_FILE", str(missing))
@@ -486,7 +486,7 @@ def test_progress_bar_is_exact_and_clamped(pct, width, expected):
 
 
 def test_dashboard_hero_and_next_steps_show_measured_savings(
-        offline, tmp_path, monkeypatch):
+        deterministic, tmp_path, monkeypatch):
     home, _stats, _request = _seed_logs(
         tmp_path, monkeypatch,
         records=[{"at": "2026-12-21T08:30:00Z", "tool": "terminal",
@@ -497,7 +497,7 @@ def test_dashboard_hero_and_next_steps_show_measured_savings(
                           "session": "s1", "before": 5000, "after": 4000,
                           "saved": 1000}])
     monkeypatch.setenv("SUTRA_MODE", "aggressive")
-    offline.setattr(tui, "raw_host_rows", lambda: [
+    deterministic.setattr(tui, "raw_host_rows", lambda: [
         {"client": "opencode", "binary": True, "plugin": "installed",
          "mcp": "configured", "automatic": True}])
     tui.clear_cache()
@@ -511,7 +511,7 @@ def test_dashboard_hero_and_next_steps_show_measured_savings(
     assert "rewrites 2 (1 tool-result + 1 request-stage)" in body
     assert "request stage 1,000 B removed (20.0%), 1 rewrite" in body
     assert "token estimate ~1,000 (4 B/token heuristic; not billing)" in body
-    assert "source: local measured log bytes, not provider billing" in body
+    assert "source: measured log bytes, not provider billing" in body
     assert "◆ Next steps" in body
     assert "All good — your next rewrite will show here." in body
     assert "Quick keys: r refresh · m modes · d doctor" in body
@@ -521,7 +521,7 @@ def test_dashboard_hero_and_next_steps_show_measured_savings(
 
 
 def test_savings_panel_story_bars_shares_and_request_stage(
-        offline, tmp_path, monkeypatch):
+        deterministic, tmp_path, monkeypatch):
     home, _stats, _request = _seed_logs(tmp_path, monkeypatch)
     tui.clear_cache()
     body = "\n".join(tui.savings_lines())
@@ -560,7 +560,7 @@ def test_savings_panel_story_bars_shares_and_request_stage(
 
 
 def test_savings_empty_state_explains_what_appears_and_how_to_start(
-        offline, tmp_path, monkeypatch):
+        deterministic, tmp_path, monkeypatch):
     _seed_logs(tmp_path, monkeypatch, records=[], request_records=[])
     tui.clear_cache()
     body = "\n".join(tui.savings_lines())
@@ -574,14 +574,14 @@ def test_savings_empty_state_explains_what_appears_and_how_to_start(
     assert "█" not in body and "░" not in body
 
 
-def test_dashboard_empty_hero_is_honest(offline, tmp_path, monkeypatch):
+def test_dashboard_empty_hero_is_honest(deterministic, tmp_path, monkeypatch):
     _seed_logs(tmp_path, monkeypatch, records=[], request_records=[])
     tui.clear_cache()
     body = "\n".join(tui.dashboard_lines())
     assert "◆ Savings at a glance" in body
     assert f"[{tui.progress_bar(0.0)}] 0.0% smaller" in body
     assert "No measured savings yet" in body
-    assert "source: local measured log bytes, not provider billing" in body
+    assert "source: measured log bytes, not provider billing" in body
     assert "█" not in body
 
 
@@ -660,7 +660,7 @@ def test_next_steps_cover_each_state():
 
 
 def test_dashboard_guidance_wiring_for_disabled_and_low_savings(
-        offline, tmp_path, monkeypatch):
+        deterministic, tmp_path, monkeypatch):
     monkeypatch.setenv("SUTRA_ENABLED", "0")
     tui.clear_cache()
     body = "\n".join(tui.dashboard_lines())
@@ -676,7 +676,7 @@ def test_dashboard_guidance_wiring_for_disabled_and_low_savings(
                   "duration_ms": 1.0}],
         request_records=[])
     monkeypatch.setenv("SUTRA_MODE", "balanced")
-    offline.setattr(tui, "raw_host_rows", lambda: [
+    deterministic.setattr(tui, "raw_host_rows", lambda: [
         {"client": "opencode", "binary": True, "plugin": "installed",
          "mcp": "configured", "automatic": True}])
     tui.clear_cache()
@@ -693,10 +693,10 @@ def test_dashboard_guidance_wiring_for_disabled_and_low_savings(
 @pytest.mark.parametrize("width,height", [(40, 12), (80, 24), (120, 30)])
 @pytest.mark.parametrize("colour", [False, True])
 def test_rendered_frame_with_savings_content_is_exact(
-        offline, tmp_path, monkeypatch, width, height, colour):
+        deterministic, tmp_path, monkeypatch, width, height, colour):
     home, _stats, _request = _seed_logs(tmp_path, monkeypatch)
     monkeypatch.setenv("SUTRA_MODE", "aggressive")
-    offline.setattr(tui, "raw_host_rows", lambda: [
+    deterministic.setattr(tui, "raw_host_rows", lambda: [
         {"client": "opencode", "binary": True, "plugin": "installed",
          "mcp": "configured", "automatic": True}])
     tui.clear_cache()
@@ -722,9 +722,9 @@ def test_rendered_frame_with_savings_content_is_exact(
 
 
 def test_plain_and_json_with_savings_keep_redaction(
-        offline, tmp_path, monkeypatch, capsys):
+        deterministic, tmp_path, monkeypatch, capsys):
     home, _stats, _request = _seed_logs(tmp_path, monkeypatch)
-    offline.setattr(tui, "raw_host_rows", lambda: [
+    deterministic.setattr(tui, "raw_host_rows", lambda: [
         {"client": "opencode", "binary": True, "plugin": "installed",
          "mcp": "configured", "automatic": True}])
     secret = "sk-live-secret-token-value"
@@ -965,7 +965,7 @@ def test_settings_redacts_home_and_secrets_with_env_hints(tmp_path,
         assert expected in body
 
 
-def test_settings_rows_keep_label_and_value_separated(offline):
+def test_settings_rows_keep_label_and_value_separated(deterministic):
     lines = tui.settings_lines()
     replay = [line for line in lines if "Replay max result bytes" in line]
     assert replay == [
@@ -1002,14 +1002,14 @@ def test_doctor_panel_plain_fallback_and_live_report_redaction(
     assert "[redacted]" in text
 
 
-def test_doctor_failure_does_not_crash(offline):
-    offline.setattr(tui, "doctor_report", tui.doctor_report)
-    offline.setattr(tui, "run_doctor",
+def test_doctor_failure_does_not_crash(deterministic):
+    deterministic.setattr(tui, "doctor_report", tui.doctor_report)
+    deterministic.setattr(tui, "run_doctor",
                     lambda: (_ for _ in ()).throw(RuntimeError("doctor broke")))
     tui.clear_cache()
     lines = tui.doctor_report()
     assert "doctor could not run: RuntimeError: doctor broke" in "\n".join(lines)
-    offline.setattr(tui, "panel_lines", tui.panel_lines)
+    deterministic.setattr(tui, "panel_lines", tui.panel_lines)
     body = tui.panel_lines("Doctor")
     assert any("doctor could not run" in line for line in body)
 
@@ -1035,7 +1035,7 @@ def test_decode_key_and_windows_table():
         "up", "down", "left", "right", "pageup", "pagedown", "home", "end"}
 
 
-def test_keys_switch_panels_scroll_refresh_and_quit(offline):
+def test_keys_switch_panels_scroll_refresh_and_quit(deterministic):
     view = tui.view_of()
     for key, expected in ((("1"), "Dashboard"), ("2", "Hosts"),
                           ("3", "Savings"), ("4", "Store"), ("5", "Modes"),
@@ -1075,7 +1075,7 @@ def test_keys_switch_panels_scroll_refresh_and_quit(offline):
     assert view["message"] == "read again"
 
 
-def test_refresh_reads_changed_config_again(offline, monkeypatch):
+def test_refresh_reads_changed_config_again(deterministic, monkeypatch):
     view = tui.view_of()
     assert ("Current mode: balanced" in "\n".join(view["body"])
             or "mode              balanced" in "\n".join(view["body"]).lower()
@@ -1086,7 +1086,7 @@ def test_refresh_reads_changed_config_again(offline, monkeypatch):
     assert "beast (explicit)" in tui.status_line()
 
 
-def test_scrolling_when_content_fits_keeps_offset_and_frame(offline):
+def test_scrolling_when_content_fits_keeps_offset_and_frame(deterministic):
     view = tui.view_of()
     view["height"] = 60
     view = tui.load(view)
@@ -1098,7 +1098,7 @@ def test_scrolling_when_content_fits_keeps_offset_and_frame(offline):
     assert tui.render(view, 100, 60, colour=False) == before
 
 
-def test_long_panel_scroll_clamps_and_resize_reclamps(offline):
+def test_long_panel_scroll_clamps_and_resize_reclamps(deterministic):
     view = tui.view_of()
     view = tui.apply_key(view, "8")  # Help
     view["height"] = 12
@@ -1129,7 +1129,7 @@ def test_long_panel_scroll_clamps_and_resize_reclamps(offline):
     assert view["offset"] <= max(0, len(view["body"]) - taller_visible)
 
 
-def test_run_dashboard_stores_terminal_height_before_keys(offline, monkeypatch):
+def test_run_dashboard_stores_terminal_height_before_keys(deterministic, monkeypatch):
     seen = []
     real_apply = tui.apply_key
 
@@ -1163,7 +1163,7 @@ def test_run_dashboard_stores_terminal_height_before_keys(offline, monkeypatch):
     assert seen == [("down", 18), ("q", 18)]
 
 
-def test_modes_panel_arrows_select_mark_and_autoscroll(offline):
+def test_modes_panel_arrows_select_mark_and_autoscroll(deterministic):
     view = tui.view_of()
     view["height"] = 12
     view = tui.apply_key(view, "5")
@@ -1191,7 +1191,7 @@ def test_modes_panel_arrows_select_mark_and_autoscroll(offline):
                    for line in view["body"])
 
 
-def test_selectable_panel_arrows_scroll_at_the_last_row(offline):
+def test_selectable_panel_arrows_scroll_at_the_last_row(deterministic):
     view = tui.view_of()
     view["height"] = 12
     view = tui.apply_key(view, "5")
@@ -1220,7 +1220,7 @@ def test_selectable_panel_arrows_scroll_at_the_last_row(offline):
 
 
 @pytest.mark.parametrize("mode,index", list(zip(tui.MODE_NAMES, range(4))))
-def test_modes_panel_enter_applies_each_mode(offline, tmp_path, monkeypatch,
+def test_modes_panel_enter_applies_each_mode(deterministic, tmp_path, monkeypatch,
                                              mode, index):
     mode_file = tmp_path / "mode"
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -1247,7 +1247,7 @@ def test_modes_panel_enter_applies_each_mode(offline, tmp_path, monkeypatch,
     assert f"mode {mode} (file)" in tui.status_line()
 
 
-def test_modes_panel_enter_dry_run_does_not_write(offline, tmp_path,
+def test_modes_panel_enter_dry_run_does_not_write(deterministic, tmp_path,
                                                   monkeypatch):
     mode_file = tmp_path / "mode"
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -1265,7 +1265,7 @@ def test_modes_panel_enter_dry_run_does_not_write(offline, tmp_path,
     assert "▸ aggressive" in "\n".join(view["body"])
 
 
-def test_modes_panel_enter_reports_save_error(offline, tmp_path, monkeypatch):
+def test_modes_panel_enter_reports_save_error(deterministic, tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("SUTRA_MODE_FILE", str(tmp_path / "mode"))
     view = tui.view_of()
@@ -1277,7 +1277,7 @@ def test_modes_panel_enter_reports_save_error(offline, tmp_path, monkeypatch):
     assert "not saved: disk full" in view["message"]
 
 
-def test_load_resets_selection_when_panel_changes(offline):
+def test_load_resets_selection_when_panel_changes(deterministic):
     view = tui.view_of()
     view = tui.apply_key(view, "5")
     view = tui.apply_key(view, "down")
@@ -1296,7 +1296,7 @@ def test_load_resets_selection_when_panel_changes(offline):
     assert settings["selected"] == 0
 
 
-def test_modes_panel_config_error_has_no_selection_or_apply(offline, tmp_path,
+def test_modes_panel_config_error_has_no_selection_or_apply(deterministic, tmp_path,
                                                              monkeypatch):
     mode_file = tmp_path / "mode"
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -1319,7 +1319,7 @@ def test_modes_panel_config_error_has_no_selection_or_apply(offline, tmp_path,
         tui.clear_cache()
 
 
-def test_mode_picker_navigation_updates_modes_selection(offline, tmp_path,
+def test_mode_picker_navigation_updates_modes_selection(deterministic, tmp_path,
                                                         monkeypatch):
     mode_file = tmp_path / "mode"
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -1347,7 +1347,7 @@ def test_mode_picker_navigation_updates_modes_selection(offline, tmp_path,
     assert "beast  — current" in body
 
 
-def test_settings_selection_enter_and_mode_row_picker(offline, tmp_path,
+def test_settings_selection_enter_and_mode_row_picker(deterministic, tmp_path,
                                                       monkeypatch):
     mode_file = tmp_path / "mode"
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -1392,8 +1392,8 @@ def test_settings_selection_enter_and_mode_row_picker(offline, tmp_path,
     assert view["selected"] == count - 1
 
 
-def test_hosts_panel_selection_and_enter_message(offline, monkeypatch):
-    offline.setattr(tui, "raw_host_rows", lambda: [
+def test_hosts_panel_selection_and_enter_message(deterministic, monkeypatch):
+    deterministic.setattr(tui, "raw_host_rows", lambda: [
         {"client": "claude", "binary": True, "hook": True,
          "mcp": "configured", "automatic": True},
         {"client": "codex", "binary": True, "hook": "installed",
@@ -1422,7 +1422,7 @@ def test_hosts_panel_selection_and_enter_message(offline, monkeypatch):
     assert "▸ codex" in frame
 
 
-def test_prompt_and_picker_key_handling(offline, monkeypatch):
+def test_prompt_and_picker_key_handling(deterministic, monkeypatch):
     view = tui.view_of()
     view["prompt"] = "name: "
     view["buffer"] = ""
@@ -1462,7 +1462,7 @@ def test_prompt_and_picker_key_handling(offline, monkeypatch):
     assert ctrl.get("quit") is True
 
 
-def test_help_lists_the_key_bindings_and_sources(offline):
+def test_help_lists_the_key_bindings_and_sources(deterministic):
     body = "\n".join(tui.help_lines())
     for phrase in ("1-8", "Tab", "PgUp", "Home / End", "r ", "d ",
                    "mode picker", "select a row", "apply the selected mode",
@@ -1496,14 +1496,14 @@ def test_short_path_redacts_unix_and_windows_homes(monkeypatch):
         assert tui.redact_text("see /home/alice/.config/x") == "see ~/.config/x"
     with mock.patch.object(tui, "home_dir", return_value=Path("C:/Users/alice")):
         assert tui.short_path("C:/Users/alice") == "~"
-        assert tui.short_path("C:/Users/alice/AppData/Local/x") == "~/AppData/Local/x"
+        assert tui.short_path("C:/Users/alice/AppData/The/x") == "~/AppData/The/x"
         assert tui.short_path("C:\\Users\\alice\\repos") == "~\\repos"
         assert tui.short_path("C:/Users/alice/repos/x") == "~/repos/x"
         assert tui.short_path("D:/work") == "D:/work"
 
 
 def test_plain_output_has_no_escape_sequences_and_never_shows_home(
-        offline, tmp_path, monkeypatch, capsys):
+        deterministic, tmp_path, monkeypatch, capsys):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
@@ -1523,7 +1523,7 @@ def test_plain_output_has_no_escape_sequences_and_never_shows_home(
     assert str(home) not in out
 
 
-def test_snapshot_logs_an_unresolved_mode_file_path(offline, tmp_path,
+def test_snapshot_logs_an_unresolved_mode_file_path(deterministic, tmp_path,
                                                     monkeypatch, caplog):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("SUTRA_MODE_FILE", str(tmp_path / "mode"))
@@ -1539,7 +1539,7 @@ def test_snapshot_logs_an_unresolved_mode_file_path(offline, tmp_path,
     assert "could not resolve the mode file path" in caplog.text
 
 
-def test_json_output_is_redacted_and_serialisable(offline, tmp_path,
+def test_json_output_is_redacted_and_serialisable(deterministic, tmp_path,
                                                  monkeypatch, capsys):
     home = tmp_path / "home"
     home.mkdir()
@@ -1557,7 +1557,7 @@ def test_json_output_is_redacted_and_serialisable(offline, tmp_path,
     assert str(home) not in json.dumps(data)
 
 
-def test_json_output_omits_telemetry_endpoint_value(offline, tmp_path,
+def test_json_output_omits_telemetry_endpoint_value(deterministic, tmp_path,
                                                     monkeypatch, capsys):
     home = tmp_path / "home"
     home.mkdir()
@@ -1639,14 +1639,14 @@ def test_python_m_sutra_tui_help_and_no_curses_import(tmp_path):
     assert probe.stdout.strip() == "[]"
 
 
-def test_sutra_cli_tui_alias_plain(tmp_path, capsys, offline):
+def test_sutra_cli_tui_alias_plain(tmp_path, capsys, deterministic):
     cli = plugin_module("cli")
     assert cli.main(["tui", "--plain"]) == 0
     out = capsys.readouterr().out
     assert "== Dashboard ==" in out and "== Doctor ==" in out
 
 
-def test_no_color_flag_reaches_the_interactive_dashboard(offline, monkeypatch):
+def test_no_color_flag_reaches_the_interactive_dashboard(deterministic, monkeypatch):
     class Tty:
         def isatty(self):
             return True
@@ -1667,7 +1667,7 @@ def test_no_color_flag_reaches_the_interactive_dashboard(offline, monkeypatch):
 # ------------------------------------------------------------- platform
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX pty key test")
-def test_posix_key_reading_handles_escape_and_utf8(offline):
+def test_posix_key_reading_handles_escape_and_utf8(deterministic):
     import pty
     import tty
 

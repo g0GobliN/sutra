@@ -24,7 +24,7 @@ case "$python_bin" in
     *) python_bin=$(command -v "$python_bin") ;;
 esac
 
-# Local test runs leave Python bytecode beside package sources; setuptools
+# The test runs leave Python bytecode beside package sources; setuptools
 # copies package directories verbatim, and verify_dist rejects caches.
 find "$repo_root" -type d -name target -prune -o -type d -name __pycache__ \
     -prune -exec rm -rf {} +

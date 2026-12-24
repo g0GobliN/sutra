@@ -1,7 +1,7 @@
 """Deterministic prompt-contract scorers for the optional policy guidance.
 
 The scorers inspect the exact policy section text produced by ``policy.py``.
-They call no model and make no claim that an agent followed the guidance in a
+They run in-process and make no claim that an agent followed the guidance in a
 live run; they verify that the prompt contract itself is present and bounded.
 """
 

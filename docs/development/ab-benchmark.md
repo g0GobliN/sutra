@@ -623,7 +623,7 @@ Three things this establishes, and two it does not:
 This narrow check measures the whole request-wide optimizer, not just the tool
 result: three small synthetic coding/context tasks (about 26 kB each; 7,093–
 7,548 provider-reported prompt tokens with `off`) were optimized once per mode
-with a fresh local store and sent to `opencode-go/deepseek-v4.1-flash`.
+with a fresh SUTRA store and sent to `opencode-go/deepseek-v4.1-flash`.
 Provider-reported prompt tokens and provider list cost:
 
 | Mode | Provider prompt tokens | Change vs off | Provider list cost | Change vs off | Correct (primary) |
@@ -682,7 +682,7 @@ compression failure. The `off` turn-1 answer wrapped the requested for-loop
 header in backticks; the correctness regex accepted it, but it was not the
 exact requested format.
 
-- **Delivery and recovery:** a local pre-send guard confirmed every outbound
+- **Delivery and recovery:** a pre-send guard confirmed every outbound
   request in every arm had its expected facts, needles and recovery markers
   visible before send. Each active arm restored 22/22 markers exactly from its
   encrypted v2 store (66/66 across the three active arms) and wrote 7 v2 entries
@@ -730,7 +730,7 @@ arms) once results exist.
 
 ## What this protocol deliberately does not do
 
-- No scoring by plausibility; no model-judged grading.
+- No scoring by plausibility; deterministic scoring only.
 - No concurrency; no cherry-picking sessions after the fact; every started
   session appears in the results, pass or fail.
 - No claims about tasks outside the selected protocol's task set.

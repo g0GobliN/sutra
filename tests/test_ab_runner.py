@@ -4,7 +4,7 @@ the expanded 30-task v2 corpus, paired experiment mode
 tool-call / SUTRA-evidence metrics, plus the report's statistical-honesty
 and cost helpers.
 
-Hermetic: no model, no `hermes` host — dry runs and scorer self-checks only.
+Hermetic checks use dry runs and scorer self-checks only.
 """
 
 import importlib.util
@@ -331,10 +331,10 @@ def test_a_session_id_is_read_from_either_stream():
     silently dropped the usage row from every result."""
     module = run
     stdout = "the answer\n"
-    stderr = "\nsession_id: local-abc123\n"
+    stderr = "\nsession_id:-abc123\n"
     match = module.SESSION_RE.search(stdout + "\n" + stderr)
     assert match and match.group(1) == "local-abc123"
-    assert module.SESSION_RE.search("Session: local-def456\n").group(1) == "local-def456"
+    assert module.SESSION_RE.search("Session:-def456\n").group(1) == "local-def456"
 
 
 def test_a_request_rewrite_is_attributed_to_its_session(tmp_path, monkeypatch):

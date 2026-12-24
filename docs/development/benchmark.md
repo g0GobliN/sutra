@@ -12,7 +12,7 @@ It does not answer "how much money does this save" or "does the agent finish the
 task". Those need a live model and a task harness; see *Not measured* below.
 Separate bounded live checks are recorded in [README Results](../../README.md#results)
 and [ab-benchmark.md](ab-benchmark.md), including single-turn and four-turn
-request-wide checks; this page's fixture measurement makes no provider call.
+request-wide checks; this page describes fixture measurements run in-process.
 
 ## Fixtures
 
@@ -47,7 +47,7 @@ rejected it, is recorded in [json-array-preview.md](../reference/json-array-prev
 - Compression runs through `sutra.compress`; recovery runs through the real
   middleware path (`compress_result`) against a real store in a fresh
   `HERMES_HOME`, then `recovery.restore`.
-- Everything is single-process, offline, and deterministic except the timings.
+- Everything is single-process and deterministic except the timings.
 - The byte and recovery measurements are deterministic and are checked against
   a fresh run by `verify_artifacts()` on every generation.
 
@@ -212,7 +212,7 @@ costs about 700 bytes.
 
 ### Multi-turn coding matrix
 
-A separate deterministic offline matrix covers six synthetic four-turn coding
+A separate deterministic matrix covers six synthetic four-turn coding
 conversations: Python/pytest, Go tests, TypeScript/JSON configuration, Rust
 cargo tests, SQL migration/deploy log and YAML incident logs. Active arms run
 the tool stage (`core.process_text`) then the request-wide controller
@@ -221,7 +221,7 @@ the tool stage (`core.process_text`) then the request-wide controller
 over serialized requests; they are not provider billing or live task-quality
 evidence, and this matrix is separate from the committed eight-fixture
 payloads. Opaque keyed marker ids can shift token counts by a few tokens
-between local stores.
+between SUTRA stores.
 
 | Mode | Content tokens saved vs off | Rich tokens saved vs off | Exact marker restores | Facts recoverable | Prefix exact |
 |---|---:|---:|---:|---:|---:|
@@ -256,7 +256,7 @@ uses deterministic synthetic workloads and `tiktoken` from
 ### Measurement matrix
 
 Each harness answers a different slice of the savings question; run them from
-the repository root and keep offline tokenizer counts separate from
+the repository root and keep tokenizer counts separate from
 provider-reported prompt tokens and billing.
 
 | Harness | Command | Measures | Network |
@@ -268,15 +268,15 @@ provider-reported prompt tokens and billing.
 | Mode table | `python3 bench/modes.py` | Fixtures and generated synthetic payloads across `off`/`balanced`/`aggressive`/`beast` with restore status | none |
 | Marginal passes | `python3 bench/passes.py` | Whether extra optimizer passes or a second run save more | none |
 | Request-stage caps | `python3 bench/request_stage.py --json` | Request-stage trimming latency, allocation and bytes removed per mode | none |
-| Recorded requests | `python3 bench/replay_requests.py --source ~/.hermes/sessions --json` | Recorded request bodies from a local host: bytes removed, recoverable/untouched checks | none |
-| Session stores | `python3 bench/replay_sessions.py --limit 200 --min-messages 6 --json` | Local host session conversations: bytes removed per mode, restore/identity checks, latency | none |
+| Recorded requests | `python3 bench/replay_requests.py --source ~/.hermes/sessions --json` | Recorded request bodies from a host: bytes removed, recoverable/untouched checks | none |
+| Session stores | `python3 bench/replay_sessions.py --limit 200 --min-messages 6 --json` | Host session conversations: bytes removed per mode, restore/identity checks, latency | none |
 | Hermes workload replay | `python3 eval/replay.py` | Eight fixed tool-call workloads: baseline/output/balanced/aggressive context tokens, clue visibility, exact restores | none |
 | Three-condition eval | `python3 eval/run_harness.py run --reps 1` then `compare` | A/B/C conditions across `eval/tasks/` with per-task metrics and checks | none |
 | Native path timing | `python3 scripts/bench_rust_paths.py --runs 3 --json` | Native vs Python engine paths; reports missing extensions as unavailable | none |
 
 Live provider checks are separate bounded runs on one model and record
 provider-reported prompt tokens and the published list-cost basis; they are not
-part of the offline commands above.
+part of the fixture commands above.
 
 ### Cost
 
@@ -388,10 +388,10 @@ slice, a refused `full`) are tens of milliseconds. See
 
 ## Host-path latency (measured 2026-11-01)
 
-Source checkout, Python 3.13 on Linux, isolated local store, default limits,
+Source checkout, Python 3.13 on Linux, isolated SUTRA store, default limits,
 median of three runs. `core.process_text` is the shared seam; the hook figure
 is a subprocess invocation of the installed Claude hook with the event JSON on
-stdin. No model or provider was contacted.
+stdin. The run stays in-process.
 
 | Input | Compressed | Saved | Core compress | Restore | Hook subprocess |
 |---:|---:|---:|---:|---:|---:|
@@ -479,9 +479,9 @@ so the measured gain is zero — that is the expected result, not a failure, and
 the mode costs at most about 15 ms there because it runs on the already-reduced
 text.
 
-What this does **not** measure: provider cost. There is no provider call and no
-authoritative usage or price, so the artifact reports `"cost": "unavailable"`.
-A tokenizer count is not a bill.
+What this does **not** measure: provider cost. Provider billing needs
+provider-reported usage and prices, so the artifact reports
+`"cost": "unavailable"`. A tokenizer count is not a bill.
 
 ## Marginal passes and rerun idempotence
 

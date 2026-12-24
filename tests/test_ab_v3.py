@@ -5,7 +5,7 @@ results that reach the model are a few hundred bytes and SUTRA never rewrites
 them. Protocol v3 states the file and the command, so one 26-49 KB result
 lands in the conversation and the whole-task comparison exercises SUTRA.
 
-Hermetic: fixtures, scorers and self-checks only; no model and no host.
+Hermetic checks use fixtures, scorers and self-checks only.
 """
 
 import hashlib

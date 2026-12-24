@@ -1274,7 +1274,7 @@ def _redundancy(argv: list[str]) -> int:
         description=("Classify whether repeated tool work may be reused "
                      "(SAFE_TO_REUSE), needs revalidation, or must execute. "
                      "Verification commands always must execute. Reads and "
-                     "writes a local JSON ledger; runs nothing."))
+                     "writes a JSON ledger; runs nothing."))
     parser.add_argument("action", choices=("check", "record", "forget"))
     parser.add_argument("--key", default=None,
                         help="call key from redundancy.call_fingerprint")

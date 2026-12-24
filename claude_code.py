@@ -246,7 +246,7 @@ def load_settings(path: pathlib.Path) -> dict:
 
 
 def _write_json(path: pathlib.Path, document: dict) -> None:
-    from .installer import _write  # local: installer imports this module lazily
+    from .installer import _write  # avoid import cycle: installer imports this module lazily
 
     text = json.dumps(document, indent=2, ensure_ascii=False) + "\n"
     if path.exists():
@@ -278,7 +278,7 @@ def _run(args: list[str], timeout: int = 60):
 
 
 # The stdio MCP server has no per-call session context, so the installer opts
-# that one local process into explicit unscoped recovery; the hook still stores
+# that one MCP process into explicit unscoped recovery; the hook still stores
 # each entry with the host session id.
 MCP_ENV = {"SUTRA_RESTORE_UNSCOPED": "1"}
 

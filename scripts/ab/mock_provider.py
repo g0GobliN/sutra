@@ -1,7 +1,7 @@
-"""A local OpenAI-shaped model that asks for one tool call, then answers.
+"""A OpenAI-shaped model that asks for one tool call, then answers.
 
 The point is to exercise a host's real session loop — its tool execution, its
-adapter hook, its request assembly — on a machine with no provider credential.
+adapter hook, its request assembly — with the scripted provider.
 The model is fake; the host, the tool, the hook and the request the host finally
 sends are real. Nothing here claims a model-quality measurement.
 
@@ -160,7 +160,7 @@ LOOPBACK_NAMES = {"127.0.0.1", "localhost", "::1"}
 def _loopback(peer: str, host_header: str) -> bool:
     """Whether both the connecting peer and the Host header are loopback.
 
-    The peer check is the one that matters: a page in a local browser can send
+    The peer check is the one that matters: a page in a browser can send
     any ``Host`` it likes, but it still connects from a loopback address on this
     machine, so the server is for a host launched beside it, not a public service.
     """

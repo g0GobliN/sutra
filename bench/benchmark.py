@@ -196,7 +196,7 @@ def measure_recovery() -> "list[dict]":
 def environment() -> "dict":
     """The conditions a reader needs to decide whether a timing is comparable.
 
-    Collected without network access and without failing the run: a platform
+    Collected in-process and without failing the run: a platform
     that lacks ``/proc`` or ``git`` simply records ``None`` for that field.
     """
     info: dict = {

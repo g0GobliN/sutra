@@ -184,7 +184,7 @@ def test_a_host_produced_result_is_retained_and_its_id_restores_the_bytes(pair):
     lookup = handle.get(ids[0])
     assert lookup.status == "ok"
     assert b"Traceback (most recent call last)" in handle.read_bytes(lookup.entry)
-    # Without a session header the entry stays unowned: an unscoped local
+    # Without a session header the entry stays unowned: an unscoped
     # restore works as before and a session-aware caller cannot claim it.
     restored = json.loads(recovery.restore(
         {"id": ids[0], "mode": "full", "max_bytes": 65_536},

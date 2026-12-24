@@ -20,7 +20,7 @@ contract](../reference/contract.md), [the security model](../../SECURITY.md).
 | Query input | At most 200 characters; regex metacharacters have no special meaning |
 | Result shape | Exact lines with headers, or an explicit clipped byte window |
 | Work bounds | One entry at most `SUTRA_STORE_MAX_ENTRY_BYTES` (32 MiB default); returned content ≤64 KiB; at most 20 matching lines |
-| Locality | Retrieval runs in-process and uses only the standard library; in this release it makes no network requests or model calls. The package's single runtime dependency is `cryptography>=46` for encrypted store records. Optional telemetry is separate, off by default, and never receives tool output. |
+| Execution | Retrieval runs in-process and uses only the standard library. The package's single runtime dependency is `cryptography>=46` for encrypted store records. Optional telemetry is separate, off by default, and never receives tool output. |
 | Determinism | Same entry and request produce the same response |
 | Integrity | `mode=full` reports the store's SHA-256 check; byte offsets are exact |
 
@@ -41,15 +41,15 @@ different contract, not another query option.
 
 The candidate designs all carry a cost the current architecture does not pay:
 
-1. **A local embedding index.** Requires model weights or a new runtime
+1. **An in-process embedding index.** Requires model weights or a new runtime
    dependency, an index lifecycle, storage and cleanup, and a pinned model
    version for reproducibility. Tool output can contain secrets; an index would
    duplicate that exposure, even though the retained store is now encrypted
-   with a local key file, unless it is encrypted or held only in memory.
+   with a per-store key file, unless it is encrypted or held only in memory.
 2. **Query expansion through a model.** Requires a provider call, credentials,
    variable latency and a new prompt-injection surface. The current retrieval
    surface makes no live-model claim and runs without model calls.
-3. **Lexical proxies (stemming, synonyms, token overlap).** Local and cheaper,
+3. **Lexical proxies (stemming, synonyms, token overlap).** Simpler and cheaper,
    but still not semantic. It would add ambiguity and ranking behavior without
    evidence that the extra surface improves real task outcomes.
 
@@ -65,11 +65,10 @@ call would consume that budget before any evidence is returned.
 
 Semantic retrieval can be reconsidered when all of these are true:
 
-- an offline, pinned local model exists and the installation remains free of
-  network calls;
+- a pinned, bundled model exists and the feature remains self-contained;
 - the index has explicit size, retention and cleanup rules, and its contents
   follow the store's key and permission model (AES-256-GCM at rest with a
-  `0600` local key file, or an equally explicit local-key design);
+  `0600` per-store key file, or an equally explicit per-store key design);
 - the protocol labels results as approximate and still supplies exact
   byte/line addresses for the returned text;
 - the mode is opt-in, never the default, and cannot displace the exact modes;

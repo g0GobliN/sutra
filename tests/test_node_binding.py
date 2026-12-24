@@ -472,7 +472,7 @@ def test_json_byte_identical_at_every_budget(tmp_path, max_bytes):
     document budget, matching the defect's limits (max_bytes=4096 head=2048
     tail=1024).
     """
-    import dataclasses  # noqa: E402  (kept local to avoid import-order churn)
+    import dataclasses  # noqa: E402  (kept to avoid import-order churn)
     store = tmp_path / "store"
     text = _read_file_document(1200)
     head_bytes = max_bytes // 2

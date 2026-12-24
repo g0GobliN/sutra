@@ -1,7 +1,7 @@
 """Bounded, permission-restricted store for original tool output.
 
 Every rewrite that promises recoverability has already paid for the bytes: the
-payload is in memory. Keeping a copy on local disk is what turns "45,231 bytes
+payload is in memory. Keeping a copy on disk is what turns "45,231 bytes
 elided" into "45,231 bytes you can still read".
 
 Threat model and limits:
@@ -12,8 +12,8 @@ Threat model and limits:
   ``0600`` and opened ``O_NOFOLLOW`` (data and metadata alike).
 - Recovery ids use ``su_`` plus 32 lowercase hex digits: engine ids may be
   content-addressed from the payload SHA-256, while host-retainer ids are
-  keyed with a per-store local secret so the id is stable on this install but
-  cannot be derived offline from the payload. They are identifiers, not
+  keyed with a per-store secret so the id is stable on this install but
+  cannot be derived from the payload. They are identifiers, not
   capability tokens. Every id is validated against ``^su_[0-9a-f]{32}$``
   before it touches the filesystem, so a request cannot name a path. Treat ids
   and markers as untrusted claims; integrity is verified at the store/recovery
@@ -375,7 +375,7 @@ class Store:
         }
 
     def _load_host_key(self) -> bytes | None:
-        """Read the local host-retainer key without following symlinks."""
+        """Read the host-retainer key without following symlinks."""
         path = os.path.join(self.dir, _HOST_KEY_FILENAME)
         try:
             fd = os.open(path, os.O_RDONLY | O_NOFOLLOW
@@ -413,7 +413,7 @@ class Store:
         return data
 
     def host_entry_id(self, text: str) -> str | None:
-        """Stable opaque entry id keyed by this store directory's local key."""
+        """Stable opaque entry id keyed by this store directory's per-store key."""
         if not self.config.enabled or not isinstance(text, str):
             return None
         try:
@@ -454,7 +454,7 @@ class Store:
     def _require_private_dir(self) -> None:
         """Enforce 0700 on an existing directory, not only at creation.
 
-        A directory made by an older version, or pre-created by another local
+        A directory made by an older version, or pre-created by another
         user in a shared parent such as ``/tmp``, must not be trusted: a
         world-traversable store leaks the entry names, and an attacker-owned
         one can swap files under us. If ownership cannot be verified, the
@@ -463,7 +463,7 @@ class Store:
         Some filesystems (single-user mounts, certain FUSE or network
         filesystems) do not support permission changes at all; on them the mode
         bits reported by stat are advisory rather than real access control, and
-        there is no other local user to leak entry names to. Since ownership is
+        there is no other user to leak entry names to. Since ownership is
         verified above, an unsupported chmod is not a reason to refuse to
         operate: the store retains originals there instead of being silently
         unavailable.

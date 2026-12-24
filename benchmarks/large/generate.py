@@ -17,7 +17,7 @@ actually see:
 - mixed ANSI-coloured output                                        (plain text)
 
 Everything here is synthetic: generated in-process with a fixed seed, no real
-user data, no network. Run this script twice and `git status` stays clean --
+user data. Run this script twice and `git status` stays clean --
 the bytes are deterministic.
 
 Each ``*.txt`` ships next to a ``*.sidecar.json`` in the existing style

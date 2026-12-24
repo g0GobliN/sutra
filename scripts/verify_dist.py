@@ -5,7 +5,7 @@
 `sutra-agent` distribution carries its runtime modules, adapter scripts, plugin
 data and all four compiled Rust extension packages in one platform-specific
 wheel; the sdist carries the Rust workspace needed to build them; no
-development artifact, cache, local path or separate native wheel requirement
+development artifact, cache, path or separate native wheel requirement
 came along; and, with ``--check-index``, the version is not already on PyPI.
 
 Usage:
@@ -105,7 +105,7 @@ def _scan_text(names: list[str], reader, problems: list[str], where: str) -> Non
             continue
         for marker in markers:
             if marker and marker in text:
-                _fail(problems, f"{where}: {name} embeds the local path {marker!r}")
+                _fail(problems, f"{where}: {name} embeds the path {marker!r}")
 
 
 def _check_forbidden(names: list[str], problems: list[str], where: str) -> None:

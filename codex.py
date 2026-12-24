@@ -379,7 +379,7 @@ def _remove_hook(*, dry_run: bool) -> tuple[int, bool]:
 
 # -- MCP ---------------------------------------------------------------------
 
-# MCP stdio has no per-call session id, so the installer opts that local
+# MCP stdio has no per-call session id, so the installer opts that stdio
 # process into explicit unscoped recovery; the hook still records the host
 # session id on each entry it stores.
 MCP_ENV = {"SUTRA_RESTORE_UNSCOPED": "1"}

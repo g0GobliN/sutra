@@ -70,7 +70,7 @@ configuration. `--dry-run` (`-DryRun`) prints the actions without writing.
 
 ### Source checkout (editable or directory install)
 
-`sutra update` detects a local checkout and prints:
+`sutra update` detects a source checkout and prints:
 
 ```
 this is a source checkout (editable install); update it with `git pull`
@@ -157,7 +157,7 @@ if you no longer need it (`~/.sutra-venv` by default, or the path in
 `SUTRA_VENV`). If you installed from a checkout, remove the checkout and your
 editable install (`python -m pip uninstall sutra-agent`) as usual.
 
-### Remove retained data and local state (optional)
+### Remove retained data and on-disk state (optional)
 
 Uninstall leaves retained originals, the encryption key, the savings log, the
 saved mode and installer backups in place so you can decide what to keep.

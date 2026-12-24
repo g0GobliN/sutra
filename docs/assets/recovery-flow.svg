@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="920" viewBox="0 0 1440 920" role="img" aria-label="SUTRA recovery flow: marker id and scope to sutra_restore modes bytes, lines, search, full and field, session ownership, encrypted v2 local store, and bounds of 128 MiB total, 32 MiB per entry, 2000 entries and 168 hour TTL">
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="920" viewBox="0 0 1440 920" role="img" aria-label="SUTRA recovery flow: marker id and scope to sutra_restore modes bytes, lines, search, full and field, session ownership, encrypted v2 SUTRA store, and bounds of 128 MiB total, 32 MiB per entry, 2000 entries and 168 hour TTL">
 <defs>
 <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#2563eb"/></marker>
 <marker id="arrow-slate" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/></marker>
@@ -44,12 +44,12 @@
 <text x="954" y="246" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">Matching owner session → allowed</text>
 <text x="954" y="269" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">Mismatched or missing caller session → denied</text>
 <text x="954" y="292" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="9.6" fill="#1d4ed8">sutra restore --unscoped</text>
-<text x="954" y="311" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.8" fill="#475569">local operator escape, or SUTRA_RESTORE_UNSCOPED=1</text>
+<text x="954" y="311" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.8" fill="#475569">operator escape, or SUTRA_RESTORE_UNSCOPED=1</text>
 <text x="954" y="334" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.6" fill="#64748b">caller session is injected by the host, never by model args</text>
 
 <!-- Row 2 -->
 <rect x="44" y="420" width="720" height="240" rx="14" fill="#f8fafc" stroke="#cbd5e1"/>
-<text x="64" y="449" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="14" font-weight="800" fill="#0f172a">Encrypted local store (v2)</text>
+<text x="64" y="449" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="14" font-weight="800" fill="#0f172a">Encrypted SUTRA store (v2)</text>
 <text x="64" y="467" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.4" fill="#64748b">in-process, per-profile; retrieval uses only the standard library</text>
 <text x="68" y="500" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">• AES-256-GCM ciphertext with authenticated record header</text><text x="68" y="522" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">• AAD binds entry id, plaintext length and SHA-256</text><text x="68" y="544" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">• sibling keyring sutra-store.key (POSIX 0600); override SUTRA_STORE_KEY_FILE</text><text x="68" y="566" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">• metadata stays plaintext: size, hash, tool, session, timestamp</text><text x="68" y="588" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">• tamper or wrong/missing key fails closed; no new plaintext writes</text><text x="68" y="610" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">• legacy v1 plaintext entries migrate lazily; old backups are not erased</text><text x="68" y="632" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">• scoped to one Hermes profile under $HERMES_HOME/cache/sutra-store/</text>
 
@@ -58,7 +58,7 @@
 
 <rect x="804" y="420" width="592" height="240" rx="14" fill="#f8fafc" stroke="#cbd5e1"/>
 <text x="824" y="449" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="14" font-weight="800" fill="#0f172a">Hard bounds (defaults)</text>
-<text x="824" y="467" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.4" fill="#64748b">enforced on the local store and restore response</text>
+<text x="824" y="467" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.4" fill="#64748b">enforced on the SUTRA store and restore response</text>
 <rect x="824" y="484" width="132" height="64" rx="10" fill="#ffffff" stroke="#dbe3ee"/>
 <text x="890" y="512" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="17" font-weight="900" fill="#1d4ed8">128 MiB</text>
 <text x="890" y="532" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="9.6" fill="#64748b">total store</text>

@@ -215,7 +215,7 @@ and host lifecycle adapters.
 ### Recovery
 
 - **SUTRA** retains originals in an atomic, permission-protected bounded store
-  encrypted at rest with AES-256-GCM and a local sibling keyring, with TTL,
+  encrypted at rest with AES-256-GCM and a per-store sibling keyring, with TTL,
   quotas, SHA-256 verification and session ownership; `sutra_restore`
   returns explicit statuses and supports `bytes`, `lines`, literal `search`,
   `full` and JSON-pointer `field` scopes with response caps. Search is
@@ -238,8 +238,8 @@ and host lifecycle adapters.
   Patches never change; protected spans (code fences, inline code, URLs,
   paths, commands, negations, security/error terms, identifiers; numbers by
   count) must survive every candidate; JSON re-parses; restore is session-bound
-  with an explicit local opt-out; storage is bounded and encrypted at rest with
-  a local key file whose custody limits (same-user access, full-home copy,
+  with an explicit opt-out; storage is bounded and encrypted at rest with
+  a per-store key file whose custody limits (same-user access, full-home copy,
   plaintext metadata, legacy backups) are documented (`docs/reference/contract.md`,
   `SECURITY.md`).
 - **Caveman** defines safety classes S0–S4 with unknown classes failing closed;
@@ -259,7 +259,7 @@ and host lifecycle adapters.
 ### Token economics
 
 - **SUTRA** reports payload bytes and separate `o200k_base` tokenizer counts,
-  distinguishes offline measurements from live/provider evidence, counts
+  distinguishes deterministic measurements from live/provider evidence, counts
   recovery calls, and observes provider-reported usage without controlling
   provider cache flags. Its README reports provider-reported prompt-token
   reductions on one 38 KB log task per host (`opencode-go/deepseek-v4.1-flash`):
@@ -276,7 +276,7 @@ and host lifecycle adapters.
 - **Ponytail** reports a 39-task Claude Code agentic run with −45% output
   tokens and −26% cost versus no skill, with its own caveats: on OpenAI
   reasoning models the always-on ruleset made runs more expensive because
-  input and reasoning tokens outweighed saved code; a small local model showed
+  input and reasoning tokens outweighed saved code; a small open-weight model showed
   no stable code-size gain; one benchmark configuration disables shell
   execution and measures code delivered rather than debug/review loops
   (`benchmarks/results/2026-10-07-agentic.md`,
@@ -317,7 +317,7 @@ and host lifecycle adapters.
   Code and Codex are post-call hooks with MCP recovery; MCP and CLI are
   explicit/manual; the proxy is a separate opt-in request boundary
   (`docs/integrations/integrations.md`, `docs/reference/capability-matrix.md`).
-- **Caveman** integrates as a local proxy/gateway, SDKs, CLI, MCP server,
+- **Caveman** integrates as a proxy/gateway, SDKs, CLI, MCP server,
   wasm, editor extensions and agent hooks/skills. Its proxy owns request
   rewriting and recovery-tool injection; hooks and skills handle session mode
   and response style (`docs/technical/architecture.md`,
@@ -330,9 +330,9 @@ and host lifecycle adapters.
 ### Performance
 
 - **SUTRA**'s deterministic eight-fixture benchmark records 57.9% payload-byte
-  reduction and 59.1% `o200k_base` token reduction offline, with stage-separated
+  reduction and 59.1% `o200k_base` token reduction in the fixture measurement, with stage-separated
   timing, load policy, heap and RSS reported separately, and a request-stage
-  replay on recorded and stored conversations; a separate offline whole-request
+  replay on recorded and stored conversations; a separate deterministic whole-request
   hybrid-stack benchmark reports bytes, tokens, per-layer deltas and exact
   marker recovery (`docs/development/benchmark.md`, `docs/integrations/integrations.md`,
   `bench/hybrid_stack.py`, `docs/architecture/hybrid-optimizer-design.md`).
@@ -361,7 +361,7 @@ and host lifecycle adapters.
   hidden checks, deterministic correctness/safety gates, instrument selftests
   with good/bad references before spending API budget, rubric-checked LLM
   judges, mutation checks for whether agent-written tests catch bugs, paired sign tests
-  and bootstrap intervals, and offline rescoring of kept workspaces
+  and bootstrap intervals, and deterministic rescoring of kept workspaces
   (`benchmarks/agentic/*`, `benchmarks/results/2026-10-07-agentic.md`). Its
   main limits are one-model dominance, model-dependent cost effects and a
   no-shell configuration that leaves debug/tool-loop cost unmeasured.
@@ -404,7 +404,7 @@ and host lifecycle adapters.
 Costs are rough engineering estimates with tests; benefits must be measured,
 not assumed. Every candidate must keep `off` and existing modes
 byte-identical, fail open, emit no marker without a verified retained original,
-and stay model-free and deterministic.
+and stay deterministic and in-process.
 
 | Idea | Source reference | SUTRA equivalent / difference | Expected benefit | Risks | Implementation cost | Measurable criterion | Decision |
 |---|---|---|---|---|---|---|---|
@@ -430,9 +430,9 @@ and stay model-free and deterministic.
 | Full learned `trim2` model port | Caveman `engine/trim2/*`, `docs/technical/trim-2.md` | SUTRA has deterministic heuristics/context scoring, no embedded ML model | Strong query-aware line savings on code/logs | 3.57 MB model asset, Go/runtime weight, drift, unproven on SUTRA corpus | High for full port; low for heuristic subset | Full port: parity/golden fixtures and quality/latency budgets; subset: clue retention no worse, query-refusal tests | **Reject full model port; adapt deterministic query refusal and code rails** |
 | Provider behavioral levers and product surfaces | Caveman provider `clear_thinking`, effort/TTL levers, `mcp/codemode`, `browse`, `engine/pixel`, hosted routing | Outside SUTRA's deterministic middleware scope; changes model behavior or adds provider-specific state | Potential savings on those surfaces | Behavioral model changes, provider/model gating, extra dependencies, non-deterministic claims | High | Separate product decision with provider-specific billing evidence; no fit to current SUTRA contract | **Reject / out of scope** |
 | Response-style skill, prompt terseness and always-on instructions | Caveman `skills/caveman/SKILL.md`; Ponytail `skills/ponytail/SKILL.md`, benchmark arms | SUTRA has bounded deterministic wording (`language.py`, `prose.py`) and bounded mode-derived policy guidance (enabled by default in `balanced` as a host session section, `SUTRA_POLICY` advanced override); the hybrid request layer can add the same static guidance only when explicit output benefit pays for it. There is no response-style skill or always-on per-turn prompt injection | Could reduce output tokens or code volume on some models | Input/reasoning token overhead; model/provider-dependent (OpenAI reasoning runs cost more); prompt can drop safety guards unless explicit; not deterministic | Low text, medium live validation | Only if paired live eval shows net lower tokens/cost with no correctness/safety regression and prompt cost reported separately | **Reject default prompt terseness; retain deterministic wording and cost-gated mode-derived policy guidance** |
-| Hidden-check tasks, instrument selftests, completeness/mutation checks and paired statistics | Ponytail `benchmarks/agentic/*`, results `2026-10-07-agentic.md`; Caveman `engine/evals/*` | SUTRA has deterministic fixtures, replay, paired A/B protocols and host evidence, but fewer policy-behaviour tasks and no mutation/completeness scorers | Turns guidance changes into measurable decisions; catches stub/shallow "less code" wins | Eval effort; overfitting wording to fixtures; live spend only if run | Medium; offline scorers low cost | New offline task fixtures + scorers selftest good/bad without API; paired live run reports prompt cost separately and treatment does not regress completeness/safety | **Adapt — add focused fixtures/scorers; keep policy mode-controlled** |
+| Hidden-check tasks, instrument selftests, completeness/mutation checks and paired statistics | Ponytail `benchmarks/agentic/*`, results `2026-10-07-agentic.md`; Caveman `engine/evals/*` | SUTRA has deterministic fixtures, replay, paired A/B protocols and host evidence, but fewer policy-behaviour tasks and no mutation/completeness scorers | Turns guidance changes into measurable decisions; catches stub/shallow "less code" wins | Eval effort; overfitting wording to fixtures; live spend only if run | Medium; deterministic scorers low cost | New deterministic task fixtures + scorers selftest good/bad without API; paired live run reports prompt cost separately and treatment does not regress completeness/safety | **Adapt — add focused fixtures/scorers; keep policy mode-controlled** |
 | Host-portable frozen instruction distribution | Ponytail `hooks/ponytail-instructions.js`, `docs/agent-portability.md` | SUTRA policy text is one Python source but injected only where host exposes a frozen section API; no CLI export or per-host frozen wiring beyond Hermes | Makes mode-derived guidance available host-independently without duplicating wording | Per-turn injection cost; duplicate instructions with repo rules; host API differences | Low–medium | Export text equals policy section; `off` empty; adapter default output byte-identical; freeze per conversation rather than per turn | **Adapt — export single source; freeze per conversation; no per-turn injection** |
-| Levels, slash commands, shortcut debt ledger, review/report skills and task-to-PR loops | Ponytail `SKILL.md` levels, `skills/ponytail-debt`, `skills/ponytail-review`, `skills/ponytail-audit`, `skills/ponytail-task-to-pr` | SUTRA already has compression modes; debt/review/PR workflows are outside middleware and some require GitHub/LLM-in-loop | Maintainability or review convenience in suitable hosts | Adds output tokens, workflow mandates, autonomy/GitHub side effects; conflicts with model-free middleware scope | Medium–high | Not part of runtime behavior; if ever built, separate opt-in workflow with its own tests | **Reject as SUTRA runtime; keep optional external practice** |
+| Levels, slash commands, shortcut debt ledger, review/report skills and task-to-PR loops | Ponytail `SKILL.md` levels, `skills/ponytail-debt`, `skills/ponytail-review`, `skills/ponytail-audit`, `skills/ponytail-task-to-pr` | SUTRA already has compression modes; debt/review/PR workflows are outside middleware and some require GitHub/LLM-in-loop | Maintainability or review convenience in suitable hosts | Adds output tokens, workflow mandates, autonomy/GitHub side effects; conflicts with deterministic in-process middleware scope | Medium–high | Not part of runtime behavior; if ever built, separate opt-in workflow with its own tests | **Reject as SUTRA runtime; keep optional external practice** |
 
 ## What is already implemented and what remains optional
 

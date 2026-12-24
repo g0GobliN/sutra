@@ -1,9 +1,9 @@
-"""Deterministic, model-free replay of representative Hermes workloads.
+"""Deterministic, scripted replay of representative Hermes workloads.
 
 This harness answers a narrower question than a live A/B: what does SUTRA
 change about the *tool-result context* an agent would read, and does every
-required clue survive? It calls no model, spends no provider credits and makes
-no provider-token or task-success claim.
+required clue survive? It runs in-process; billing and task success are not
+measured or claimed.
 
 For each workload it replays a fixed, recorded sequence of tool calls through
 the real shared core, store and recovery seam under a temporary
@@ -358,7 +358,7 @@ def environment_info() -> dict[str, Any]:
         "sutra_version": getattr(sutra, "__version__", None),
         "git_commit": _git_commit(),
         "tokenizer": tokenizer_note(),
-        "model": "none (model-free replay; no provider call)",
+        "model": "scripted replay (in-process)",
     }
 
 
@@ -477,7 +477,7 @@ def run_all(workloads: Iterable[Workload],
                 "system prompt and user text are excluded because they are "
                 "identical across modes and are not what SUTRA controls"),
             "tool_calls": "fixed by the recorded workload; identical across modes",
-            "cost": "unavailable: no provider call, no authoritative usage or price",
+            "cost": "unavailable: in-process replay has no authoritative usage or price",
             "policy_behaviour": (
                 "not modelled: the same tool sequence is replayed in every mode"),
         },

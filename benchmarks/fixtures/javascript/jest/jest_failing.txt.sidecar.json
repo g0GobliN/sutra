@@ -19,5 +19,5 @@
     "1 failed"
   ],
   "toolchain_available": true,
-  "notes": "Real jest output. jest was installed locally via npm (network available)."
+  "notes": "Real jest output. jest was installed via npm (network available)."
 }

@@ -23,12 +23,12 @@ Supported versions: the latest published release. At the time of writing that is
 | Encryption keyring | sibling `$HERMES_HOME/cache/sutra-store.key` (override `SUTRA_STORE_KEY_FILE`) | version, active key id, 32-byte keys in hex; never inside the store directory by default | until you remove or rotate it |
 | Savings log | `$HERMES_HOME/cache/sutra-stats.jsonl` | rule, byte counts, duration, id, stored flag; rewritten results only | rotated at 5 MiB, one old file kept |
 
-Compression in 0.1.3 runs deterministically in-process: it needs no provider
-API key and makes no network requests or model calls by default. Optional
-OpenTelemetry export is off unless you set `SUTRA_TELEMETRY=1`; when enabled it
-sends metrics (rule/status labels, byte counts, ratios and latency) to the
-configured OTLP endpoint, never tool output or stored originals. The stats log
-never contains tool output; the metadata file never contains tool output.
+Compression in 0.1.3 runs deterministically in-process; provider API keys are
+not read or needed for compression. Optional OpenTelemetry export is off unless
+you set `SUTRA_TELEMETRY=1`; when enabled it sends metrics (rule/status labels,
+byte counts, ratios and latency) to the configured OTLP endpoint, never tool
+output or stored originals. The stats log never contains tool output; the
+metadata file never contains tool output.
 
 **The agent policy is static SUTRA text.** It is authored in `policy.py`, is
 never built from tool output or user input, and is never written to disk. It is
@@ -44,11 +44,12 @@ for existence, size, hash and TTL. A failed check falls back to normal
 compression.
 
 **The store can contain secrets**, because tool output does. Payloads are
-encrypted at rest with AES-256-GCM under a random 32-byte key in a local
+encrypted at rest with AES-256-GCM under a random 32-byte key in a per-store
 keyring file (`sutra-store.key` beside the store directory, `0600` on POSIX,
 override `SUTRA_STORE_KEY_FILE`). A copied store directory or backup without the key
 files cannot be decrypted, and tampering with the ciphertext, header or AAD
-fails authentication. The protection is limited: the key is a local file, so
+fails authentication. The protection is limited: the key is a separate file
+beside the store, so
 any process running as the same OS user can read it, and a full-home or disk
 copy that includes both the store and the key can decrypt everything. The
 metadata stays plaintext and leaks sizes, SHA-256 hashes, tool names, session
@@ -98,7 +99,7 @@ compression still works.
   into another file.
 - **Ids** use `su_` plus 32 lowercase hex characters: engine ids are
   content-addressed (the first 128 bits of the payload SHA-256), while
-  host-retainer ids are keyed with a per-store local secret (`.sutra-host-key`,
+  host-retainer ids are keyed with a per-store secret (`.sutra-host-key`,
   `0600`, no-follow) as a truncated HMAC-SHA256 so they stay stable on this
   install without exposing a raw content fingerprint. None are secrets or
   capability tokens. Ids are validated against `^su_[0-9a-f]{32}$` before any
@@ -127,7 +128,7 @@ compression still works.
   cache ledger is keyed by host, profile, store, upstream (proxy), provider,
   model and session, and the frozen prefix is still gated by the exact raw
   prefix hash. On the loopback proxy, session headers are client-supplied: a
-  local client that reuses another session's header can at most pollute that
+  client that reuses another session's header can at most pollute that
   row's warm/cold bookkeeping (no content is returned or disclosed); auth
   headers are never read.
 - **Host-persisted output (Claude Code)**: a large Bash/PowerShell result may
@@ -166,7 +167,7 @@ bytes only, never parses it as instructions, and never runs it.
 
 ## Known limitations
 
-- **Local key custody.** The keyring is a sibling local file; same-user
+- **Per-store key custody.** The keyring is a sibling file; same-user
   processes can read it and a home-directory backup that includes both files
   can decrypt the store. Metadata, sizes, hashes, tool/session labels and old
   plaintext backups or free blocks remain exposed. There is no secure-erase,
@@ -193,8 +194,8 @@ bytes only, never parses it as instructions, and never runs it.
   keyring byte buffers, but copies held by crypto libraries, the allocator,
   core dumps or swap are outside SUTRA's control. There is no memory-locking or
   process-isolation claim.
-- **Timing side channels** on the store are not addressed; local access is
-  assumed.
+- **Timing side channels** on the store are not addressed; same-user
+  filesystem access is assumed.
 - **No per-caller audit trail.** Restores are counted by outcome in
   `metrics_snapshot()`, but not attributed to a user or session; the stats log
   records rewrites, not a history of retrievals.

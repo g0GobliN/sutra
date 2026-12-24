@@ -11,8 +11,7 @@ This benchmark runs the optimizer with 1, 2, 3 and 4 passes on the fixtures from
 o200k tokens each pass adds, and then feeds the result back through the same
 optimizer to measure the second-run (idempotence) gain.
 
-It is a tokenizer and wall-clock measurement: no provider call, no model, no
-cost claim. It writes ``bench/passes.json``.
+It is an in-process tokenizer and wall-clock measurement without a billing claim. It writes ``bench/passes.json``.
 """
 
 from __future__ import annotations

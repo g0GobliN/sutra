@@ -184,7 +184,7 @@ The bundle (`dsh_host_index.js`) wires the stages the harness exposes:
   only when `config.native` or `SUTRA_NODE_NATIVE=1` is set. Otherwise
   it calls `python -m sutra process-result` with a 4-second timeout and
   replaces only the text blocks that changed.
-- Recovery: `mcpManager.register` starts `python -m sutra.mcp` as a local stdio
+- Recovery: `mcpManager.register` starts `python -m sutra.mcp` as a stdio
   server with `SUTRA_RESTORE_UNSCOPED=1`, so the marker's id can be exchanged
   for the exact stored bytes.
 - No request-stage hook is claimed: the harness exposes an `agent/request`
@@ -273,7 +273,7 @@ The host proofs recorded in [automatic-install.md](automatic-install.md) and
 [integrations.md](../integrations/integrations.md) use scripted providers; they verify the host
 path and bytes, not live-model quality or billing.
 
-A host loop can also be reproduced on a machine with no provider credential.
+A host loop can also be reproduced against the scripted provider.
 `scripts/ab/mock_provider.py` serves an OpenAI-shaped stream that asks for one
 tool call and then answers, and records what the host actually sent:
 
@@ -308,8 +308,8 @@ with the numbers, so a claim can be traced to a session:
 | DeepSeek Harness tool stage | `sutra install --client dsh`, then real sessions in the harness | 22 rewrites over 245.2 KB of tool output, 125.5 KB removed (51.2 %); `bash` 21 of them at 51.7 %, `read` 1 at 2.7 %; `sutra doctor --client dsh` reads the seam's log and reports `stage=saved rewrites=22 saved=125.6 KB` |
 | Claude Code hook | `claude_code.doctor()` through the installed hook | compressed and restored 73,893 → 18,637 bytes; the host reported the MCP server connected |
 | Claude Code live turn | `claude -p` on a 24,376-byte traceback | **not run**: the host answered `Failed to authenticate: OAuth session expired` |
-| OpenCode, Codex, OpenClaw installed packages | installed with SUTRA (`opencode 1.19.6`, `codex-cli 0.171.0`, `OpenClaw 2026.11.6`; plugins written, Codex hook awaiting `/hooks` trust) | **no live model turn in that run**: Codex token refresh failed, the stored OpenCode Go tokens returned 403, and no provider key was configured. Later recorded evidence is in [integrations.md](../integrations/integrations.md) and the rows below |
-| Claude Code and Codex scripted-provider host proofs | isolated config, real Bash tool, local scripted provider (recorded in [integrations.md](../integrations/integrations.md) and [automatic-install.md](automatic-install.md)) | Claude Code 2.1.268: 70,888 B → 18,645 B model-facing, restored through MCP; Codex 0.166.0: 10,110 B → 4,837 B, omitted line restored |
+| OpenCode, Codex, OpenClaw installed packages | installed with SUTRA (`opencode 1.19.6`, `codex-cli 0.171.0`, `OpenClaw 2026.11.6`; plugins written, Codex hook awaiting `/hooks` trust) | **scripted host checks only in that run**: Codex token refresh failed, the stored OpenCode Go tokens returned 403, and the provider key was unset. Later recorded evidence is in [integrations.md](../integrations/integrations.md) and the rows below |
+| Claude Code and Codex scripted-provider host proofs | isolated config, real Bash tool, scripted provider (recorded in [integrations.md](../integrations/integrations.md) and [automatic-install.md](automatic-install.md)) | Claude Code 2.1.268: 70,888 B → 18,645 B model-facing, restored through MCP; Codex 0.166.0: 10,110 B → 4,837 B, omitted line restored |
 | OpenCode 1.19.6 real-model tool loop and provider-token check | recorded in [integrations.md](../integrations/integrations.md) and [README.md](../../README.md) | tool results 36,001 B → 18,671 B and 55,687 B → 18,585 B; the model answered the buried key from compressed text. The README live provider-token table reports one large-result task per host on `opencode-go/deepseek-v4.1-flash` (OpenCode Python core 28,479 → 23,702 prompt tokens; not a billing forecast) |
 | OpenChamber 2.11.1 / OpenCode v2 2.6.6 isolated host run | recorded in [automatic-install.md](automatic-install.md#openchamber), [integrations.md](../integrations/integrations.md) and [host-validation.md](../integrations/host-validation.md) | 43,719 B fixture with real `shell` tool: balanced 3,251 B (92.56%), aggressive/beast 1,202 B (97.25%), direct `sutra_restore` 781 B `status: ok` with clue, exact restore SHA-256 matched, V2 `context` request stage 2,978 B, `SUTRA_ENABLED=0` unchanged |
 | OpenCode host loop, scripted provider | `scripts/ab/mock_provider.py` (OpenAI-shaped SSE asking for one `bash` call), `opencode run` with `XDG_DATA_HOME` isolated to a fresh database | the host executed the command (36,001 bytes) and its next request carried the tool message at **18,671 bytes with `[sutra: partial … id=su_…]`**; `sutra_restore` was in the advertised tool list and the original was on disk under `~/.sutra/cache/sutra-store/` |

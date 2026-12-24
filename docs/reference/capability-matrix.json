@@ -1373,7 +1373,7 @@
       "id": "recovery",
       "name": "recovery (sutra_restore; TTL / size limits)",
       "group": "Safety / recovery",
-      "what_full": "sutra_restore protocol with statuses ok/not_found/expired/too_large/unavailable/denied/error; modes bytes/lines/search/full/field; response capped (default 8 KiB, hard 64 KiB); max 5 matches (hard 20); TTL 168 h default; store entry cap 32 MiB. Restore is session-bound: the caller's host-supplied session must match an owner (writer session_id or callers[] session on reuse); mismatches are denied before scope bytes are read, with explicit --unscoped / SUTRA_RESTORE_UNSCOPED=1 local escape for owned entries with no caller session.",
+      "what_full": "sutra_restore protocol with statuses ok/not_found/expired/too_large/unavailable/denied/error; modes bytes/lines/search/full/field; response capped (default 8 KiB, hard 64 KiB); max 5 matches (hard 20); TTL 168 h default; store entry cap 32 MiB. Restore is session-bound: the caller's host-supplied session must match an owner (writer session_id or callers[] session on reuse); mismatches are denied before scope bytes are read, with explicit --unscoped / SUTRA_RESTORE_UNSCOPED=1 operator escape for owned entries with no caller session.",
       "surfaces": {
         "engine": {
           "status": "full",
@@ -1387,7 +1387,7 @@
         },
         "mcp": {
           "status": "full",
-          "evidence": "scripts/sutra-mcp-server.py:142 sutra_restore -> sutra.core.restore (:150) without reading session args; operator env SUTRA_RESTORE_UNSCOPED opts local stdio into unscoped recovery",
+          "evidence": "scripts/sutra-mcp-server.py:142 sutra_restore -> sutra.core.restore (:150) without reading session args; operator env SUTRA_RESTORE_UNSCOPED opts stdio into unscoped recovery",
           "note": ""
         },
         "hermes": {
@@ -1397,7 +1397,7 @@
         },
         "claude_code": {
           "status": "partial",
-          "evidence": "hook stores entries with the payload session_id (scripts/sutra-claude-code-hook.py:138); recovery is via the separately installed MCP server whose installer sets SUTRA_RESTORE_UNSCOPED=1 for local stdio (claude_code.py:265-270)",
+          "evidence": "hook stores entries with the payload session_id (scripts/sutra-claude-code-hook.py:138); recovery is via the separately installed MCP server whose installer sets SUTRA_RESTORE_UNSCOPED=1 for stdio (claude_code.py:265-270)",
           "note": "the hook does not expose sutra_restore"
         },
         "openclaw": {
@@ -1417,7 +1417,7 @@
         },
         "dsh": {
           "status": "partial",
-          "evidence": "dsh_host_index.js:342 mcpManager.register sutra_restore backed by `python -m sutra.mcp` with SUTRA_RESTORE_UNSCOPED=1 for the local stdio boundary",
+          "evidence": "dsh_host_index.js:342 mcpManager.register sutra_restore backed by `python -m sutra.mcp` with SUTRA_RESTORE_UNSCOPED=1 for the stdio boundary",
           "note": "host registers `sutra_restore` in-process; the restore call goes to `python -m sutra.mcp`"
         },
         "napi": {

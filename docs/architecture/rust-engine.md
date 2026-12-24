@@ -253,7 +253,7 @@ without a Rust toolchain.
 - Publishing uses the existing `sutra-agent` PyPI trusted publisher
   (`release.yml`, protected `pypi`/`testpypi` environments); no new PyPI
   project or publisher entry is needed.
-- Local Linux x86_64 proof (CPython 3.13): `scripts/build_native_wheels.sh`
+- Linux x86_64 proof (CPython 3.13): `scripts/build_native_wheels.sh`
   built `sutra_agent-0.1.3-cp39-abi3-manylinux_2_34_x86_64.whl` plus
   `sutra_agent-0.1.3.tar.gz`; a clean venv plain
   `pip install --no-index --find-links wheelhouse sutra-agent` installed only

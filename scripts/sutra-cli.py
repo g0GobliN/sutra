@@ -15,9 +15,9 @@ Tool contract (shared with the MCP adapter; see docs/integrations/integrations.m
               verbatim (status: ok | not_found | expired | too_large |
               unavailable | denied | error); --session-id binds the request to
               the host session that owns the entry, and --unscoped is the
-              explicit local-operator escape for an owned entry without one
+              explicit operator escape for an owned entry without one
     config    the resolved configuration as JSON (no secrets: environment-
-              derived values and local paths only)
+              derived values and paths only)
 
 Exit codes: 0 the operation produced a result (including an explicit
 recovery status — the status IS the contract — and a payload the engine
@@ -60,7 +60,7 @@ RECOVERY_ARG_MAP = {
 
 def _emit(payload: dict, code: int) -> int:
     # ASCII escapes keep the JSON wire valid even when the host's stdout is a
-    # non-UTF-8 locale; the caller gets the same string after json.loads().
+    # non-UTF-8e; the caller gets the same string after json.loads().
     print(json.dumps(payload, ensure_ascii=True))
     return code
 
@@ -177,7 +177,7 @@ def main(argv: list[str] | None = None) -> int:
         help="host session id; an entry owned by another session is denied")
     restore.add_argument(
         "--unscoped", action="store_true",
-        help="explicit local operator escape: allow an owned entry to restore "
+        help="explicit operator escape: allow an owned entry to restore "
              "when no session context is available")
     for cli_name, protocol_name in RECOVERY_ARG_MAP.items():
         if protocol_name == "mode":

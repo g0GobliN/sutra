@@ -1,6 +1,6 @@
 # Development eval harnesses
 
-The `eval/` directory contains development-only, model-free harnesses used to
+The `eval/` directory contains development-only, deterministic harnesses used to
 check SUTRA's deterministic behavior. They live in the repository checkout and
 are not shipped in the installed wheel. `sutra eval` delegates to
 `eval/run_harness.py` only from a repository checkout; an installed package
@@ -66,7 +66,7 @@ The harness clamps repetitions to at most 5.
 through the real SUTRA seam. Tasks `eval-009` … `eval-011` are prompt-contract
 checks for the mode-derived policy guidance (`eval/policy_scorers.py`): they
 score the exact section text for helper reuse, root-cause investigation and the
-safety floor, and make no live model claim.
+safety floor.
 
 Each task declares `evidence_level`; the harness computes `evidence_achieved`
 from the run:
@@ -76,7 +76,7 @@ from the run:
 - **TESTED** — at least one rep passed
 - **IMPLEMENTED** — code path exists, not validated by this run
 
-## Model-free Hermes replay (`eval/replay.py`)
+## Scripted Hermes replay (`eval/replay.py`)
 
 ```sh
 python3 eval/replay.py            # all eight workloads

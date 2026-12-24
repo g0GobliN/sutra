@@ -52,7 +52,7 @@ or `dsh plugin add`) remain the host's.
 | **OpenChamber** | **Yes** — the bundled OpenCode v2 server loads the same generated plugin | **Yes** — `sutra install --client openchamber` (or `--client opencode`) writes the shared OpenCode plugin and MCP entry | Live OpenChamber 2.11.1 with its bundled OpenCode 2.6.6 server, isolated HOME/XDG, managed config and real shell tool: balanced 92.56% saved, aggressive and beast 97.25%, marker + id, direct `sutra_restore` recovered the clue, exact 43,719-byte restore, `SUTRA_ENABLED=0` unchanged |
 | **OpenClaw** | **Yes** — generated plugin compresses tool results in `agentToolResultMiddleware` (async pre-model transform), with a synchronous `tool_result_persist` fallback, compresses outbound strings in `message_sending`, and blocks a recorded repeat in `before_tool_call`; the legacy `Sutra` factory keeps `tool.execute.after` | **Yes** — writes `<config>/plugins/sutra.js` and sibling `openclaw.plugin.json`, and names the plugin in the host config; no host needed to install | Isolated live OpenClaw 2026.12.4 run with a scripted provider and real `exec` tool on a 43,718 B result: balanced 3,250 B (92.57% saved), aggressive and beast 1,202 B (97.25%), marker + id, clue recovered through host `sutra_restore` (781 B); `SUTRA_ENABLED=0` and plugin-disabled controls stayed 31,965 B; paged MCP restore byte-identical. Earlier: OpenClaw 0.1.0, 48,436 B → 18,649 B, clue restored through MCP |
 | **Codex CLI** | **Yes** — `PostToolUse` feedback replacement (`continue: false`) | **Yes** — writes `$CODEX_HOME/hooks.json` and registers MCP with `codex mcp add` | Codex 0.166.0 with a scripted Responses provider and a real Bash call: 10,110 B → 4,837 B model-visible, marker present, omitted middle line restored; Codex logged `hook: PostToolUse Stopped`; trust is a one-time `/hooks` review |
-| **DeepSeek Harness** | **Yes** — host bundle on `tools/post-execute` replaces changed text blocks, with a `tools/pre-execute` deny and `mcpManager` recovery | **Yes** — copies `$DSH_HOME/sutra-host`, runs `dsh plugin --profile <profile> add`, and composes the bundle inside the profile's agent preset when the profile declares presets; headless/preset-free profiles use the profile-level bundle | Offline seam runs and a running session trim (53,890 B → 18,340 B with a restore id); `sutra doctor --client dsh` reads the seam's saved-bytes log |
+| **DeepSeek Harness** | **Yes** — host bundle on `tools/post-execute` replaces changed text blocks, with a `tools/pre-execute` deny and `mcpManager` recovery | **Yes** — copies `$DSH_HOME/sutra-host`, runs `dsh plugin --profile <profile> add`, and composes the bundle inside the profile's agent preset when the profile declares presets; headless/preset-free profiles use the profile-level bundle | Deterministic seam runs and a running session trim (53,890 B → 18,340 B with a restore id); `sutra doctor --client dsh` reads the seam's saved-bytes log |
 | **Cursor** | **No** — `postToolUse` replaces MCP tool output only | Not auto-configured | Official hooks and MCP documentation read; no host run |
 | **Windsurf / Cascade** | **No** — no documented output-replacement hook | Not auto-configured | Official MCP documentation read; no host run |
 
@@ -189,8 +189,8 @@ to the old behaviour: only the text the hook actually received is eligible.
 ### Live-host evidence (2026-10-29, reproduced 2026-10-30)
 
 Environment: Claude Code **2.1.268** on Linux, an isolated `HOME` and
-`CLAUDE_CONFIG_DIR`, and a local Anthropic-compatible endpoint that scripts one
-Bash tool call. No provider was contacted and no live model was called.
+`CLAUDE_CONFIG_DIR`, and a scripted Anthropic-compatible endpoint that one
+Bash tool call. The run used the scripted provider.
 
 1. `sutra install --client claude` wrote the hook and MCP entry; Claude Code
    reported `✔ Connected`.
@@ -448,12 +448,11 @@ The adapter therefore uses 8,192-byte eligibility with 3,072/1,536-byte head and
 tail budgets. The marker restores exactly the text Codex supplied; output Codex
 already discarded cannot be recovered.
 
-Live evidence (2026-11-01): Codex CLI 0.166.0, isolated `CODEX_HOME`, a local
-scripted Responses provider and a real Bash `seq 1 20000` call. The second model
+Live evidence (2026-11-01): Codex CLI 0.166.0, isolated `CODEX_HOME`, a scripted Responses provider and a real Bash `seq 1 20000` call. The next model
 request carried **4,837 bytes** with the marker and id instead of the 10,110-byte
 host-truncated result (no middle `10000` line); Codex logged `hook: PostToolUse
 Stopped`; `sutra restore --id <id> --mode lines --start 1000 --end 1002` returned
-`status: ok` and the omitted line. No provider or model was contacted.
+`status: ok` and the omitted line. The run used the scripted provider.
 
 Installation edits are idempotent, preserve other hooks and settings, write a
 timestamped backup, refuse malformed JSON, and support `--dry-run`. Uninstall

@@ -136,7 +136,7 @@ A result is reused only when **all** of these hold:
 - at least one argument names an existing **regular file** — directories are
   refused, because a directory's stamp does not cover the files inside it, so a
   listing or recursive search could otherwise replay a stale answer;
-- no argument is a URL: remote content can change without any local stamp
+- no argument is a URL: remote content can change without any filesystem stamp
   noticing;
 - the caller supplies a session id, and the recording came from the same
   session; results never cross sessions;

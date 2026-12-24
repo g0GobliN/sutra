@@ -24,7 +24,7 @@ acceptance_criteria = [
     "condition A keeps policy mode off with an empty section",
     "condition B keeps policy mode off with an empty section",
     "condition C exposes balanced guidance to reuse helpers or contracts and avoid dependencies",
-    "no live model behaviour is claimed by this check",
+    "the check validates prompt text only",
 ]
 
 expected_behavior = {

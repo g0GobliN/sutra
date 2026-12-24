@@ -23,7 +23,7 @@ NAME = "hermes"
 USAGE_SOURCE = "hermes-session-store"
 
 HERMES_STATE = pathlib.Path.home() / ".hermes/state.db"
-# ``hermes chat -q`` prints ``session_id: local-...``; the older
+# ``hermes chat -q`` prints ``session_id:-...``; the older
 # interactive form prints ``Session: ...``. Both name the same row.
 SESSION_RE = re.compile(r"(?:session_id|Session):\s+(\S+)")
 

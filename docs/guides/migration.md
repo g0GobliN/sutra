@@ -28,7 +28,7 @@ process and [configuration.md](../reference/configuration.md) for every setting.
 Existing store entries stay readable and keep their permissions; a pre-existing
 store directory is tightened to `0700` on use. Legacy v1 plaintext entries are
 migrated lazily on read/first write or with `Store.migrate_legacy()`: each is
-re-encrypted with a fresh nonce under the local keyring, preserving id,
+re-encrypted with a fresh nonce under the store keyring, preserving id,
 created_at, sha256, original_bytes, tool, session_id, callers and ownership.
 Migration runs data first and metadata last; a crash between the two is
 completed on the next access. Key rewrap follows the same data-then-metadata
@@ -124,7 +124,7 @@ python3 bench/benchmark.py --check   # verifies existing bench/ artifacts
 
 `bench/benchmark.py --check` verifies the generated artifacts in `bench/`; on a
 fresh checkout run `python3 bench/benchmark.py` once first if the files are
-absent. `python3 bench/hybrid_stack.py` reproduces the offline request-wide
+absent. `python3 bench/hybrid_stack.py` reproduces the deterministic request-wide
 combined-stack numbers. `python3 scripts/ab/run.py --selfcheck` validates all
 A/B protocol scorers without model calls.
 

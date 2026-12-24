@@ -25,7 +25,7 @@ python3 -m venv .venv
 .venv/bin/pip install pytest ruff
 .venv/bin/python -m pytest tests -q
 .venv/bin/python bench/benchmark.py      # optional: refreshes deterministic fixture artifacts
-.venv/bin/python bench/hybrid_stack.py   # optional: refreshes the offline combined-stack benchmark
+.venv/bin/python bench/hybrid_stack.py   # optional: refreshes the deterministic combined-stack benchmark
 ```
 
 If you have Hermes installed, also run the loader the way Hermes does:
@@ -62,7 +62,7 @@ boundaries, `codeql.yml` analyzes the Python sources, and
 `dependency-review.yml` fails a pull request that introduces a high or critical
 advisory. None of them need anything from you beyond a normal pull request.
 
-Run the same commands locally before opening it: `python -m pytest tests -q` and
+Run the same commands in your checkout before opening it: `python -m pytest tests -q` and
 `ruff check .`. The release workflow is manual (`workflow_dispatch`) and only
 publishes from a tag; you do not need to touch it. What each workflow enforces, and which protections
 live in repository settings rather than in these files, is recorded in

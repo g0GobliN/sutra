@@ -97,7 +97,7 @@ the parity rules in this repository treat it as one.
 ## Validations performed
 
 Live evidence in this repository has two forms: direct host runs described
-below, and host proofs captured from a real host process with a scripted local
+below, and host proofs captured from a real host process with a scripted
 provider (Claude Code 2.1.268, Codex 0.166.0, OpenCode 1.19.5/1.19.6,
 OpenChamber 2.11.1 bundled OpenCode 2.6.6, OpenClaw 0.1.0 and OpenClaw
 2026.12.4) recorded in
@@ -142,7 +142,7 @@ installation rather than through a fake seam, using the same 43,719-byte,
 
 Fixture: a 43,719-byte, 700-line synthetic log with a planted clue at line 350
 and two failure lines at lines 351–352. Each host ran in an isolated home and
-config directory against a local scripted provider and a real tool call; no
+config directory against a scripted provider and a real tool call; no
 paid model call was made. Tested at `main` commit `ac4f57e` (`sutra 0.1.1`),
 with OpenClaw re-run after the 2026.12.4 fix at commit `07f0685`.
 
@@ -175,7 +175,7 @@ with OpenClaw re-run after the 2026.12.4 fix at commit `07f0685`.
   the hook, so SUTRA only receives that text. Of the 10,108 B: balanced →
   3,294 B, aggressive and beast → 1,244 B; restore returned 10,108 bytes
   identical to the pre-hook payload. The clue line was already discarded by
-  Codex before the hook. The hook requires trust: the vetted local hook was run
+  Codex before the hook. The hook requires trust: the vetted hook was run
   with `--dangerously-bypass-hook-trust`, and the interactive `/hooks` review
   was not exercised.
 - **DeepSeek Harness 0.2.2-rc.5** — balanced 43,719 → 3,251 B, aggressive and
@@ -230,13 +230,12 @@ earlier behavior, when off still ran base head/tail compression.
 
 ### Other recorded host evidence
 
-- **Claude Code 2.1.268** — isolated config, real Bash tool and a local scripted
+- **Claude Code 2.1.268** — isolated config, real Bash tool and a scripted
   Anthropic-compatible provider: a 70,888-byte persisted result reached the
   model-facing request as 18,645 bytes and restored through MCP; the hook probe
   compressed and restored 73,893 → 18,637 bytes. A live model turn was not
   completed in that record because the host's OAuth session had expired.
-- **Codex CLI 0.166.0** — isolated `CODEX_HOME`, real Bash call and a local
-  scripted Responses provider: 10,110 B → 4,837 B model-visible, marker present,
+- **Codex CLI 0.166.0** — isolated `CODEX_HOME`, real Bash call and a scripted Responses provider: 10,110 B → 4,837 B model-visible, marker present,
   omitted line restored through MCP; Codex logged `PostToolUse Stopped`. The
   one-time `/hooks` trust review is required before the hook runs.
 - **OpenCode 1.19.5 / 1.19.6** — fixed tool stage with a scripted provider and

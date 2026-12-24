@@ -79,7 +79,7 @@
 <text x="942" y="646" font-family="'DejaVu Sans Mono', 'Menlo', monospace" font-size="9.6" fill="#1e293b">   start=12283, end=202756)]</text>
 <text x="930" y="700" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="12.5" font-weight="800" fill="#1d4ed8">208,894 B → 18,663 B (91.1% smaller)</text>
 <text x="930" y="720" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#1e3a8a">The omitted range restores byte-for-byte on demand;</text>
-<text x="930" y="737" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#1e3a8a">the original is retained 168h in the encrypted local store.</text>
+<text x="930" y="737" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#1e3a8a">the original is retained 168h in the encrypted SUTRA store.</text>
 <text x="930" y="758" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="8.8" fill="#64748b">retrieve call shows the id abbreviated for layout</text>
 
 <text x="44" y="822" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="12.5" font-weight="800" fill="#2563eb">3 · Shape contracts</text>

@@ -1,4 +1,4 @@
-# Local environments, caches and build output
+# Environments, caches and build output
 .venv/
 venv/
 env/
@@ -23,7 +23,7 @@ dist/
 # produces a tree that `git add -A` would stage.
 rust/target/
 
-# Secrets and local configuration
+# Secrets and configuration
 .env
 .env.*
 !.env.example
@@ -45,7 +45,7 @@ Thumbs.db
 *.log
 *.tmp
 
-# Runtime artifacts produced by local runs of the tools
+# Runtime artifacts produced by tool runs
 compressed.json
 detect.txt
 doctor.json

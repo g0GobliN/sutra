@@ -1,4 +1,4 @@
-"""A local forwarding proxy for hosts whose only request boundary is a base URL.
+"""A forwarding proxy for hosts whose only request boundary is a base URL.
 
 Some hosts do not expose a hook that receives the assembled request, but they do
 let the user point the client at another endpoint — Claude Code honours
@@ -16,12 +16,12 @@ reported, and that reading never feeds back into what the client receives. It
 also never keeps a "fallback" copy of the request anywhere — if rewriting fails
 for any reason the original bytes are forwarded instead, once.
 
-The proxy is opt-in and local by default: ``127.0.0.1`` only, because a proxy
+The proxy is opt-in and bound to ``127.0.0.1`` by default, because a proxy
 that accepts unauthenticated traffic on a public interface would be a worse
 problem than the one it solves.
 
 Session headers are client-supplied and the cache ledger is process memory
-keyed by host, profile, store, upstream, provider, model and session. A local
+keyed by host, profile, store, upstream, provider, model and session. A loopback
 client that reuses another session's header can at most pollute that row's
 warm/cold bookkeeping (no content crosses); it cannot replay another session's
 bytes because the raw-prefix hash still has to match the current request.

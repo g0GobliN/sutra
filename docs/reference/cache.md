@@ -3,20 +3,20 @@
 A cache can sit in five places between a tool result and a reader. This page
 states which of them SUTRA owns, what each keys on, what invalidates it, and the
 arithmetic a caller can use before trusting one. The distinction that matters most: a
-**provider prompt cache** is not the **local result cache**, and money is only
+**provider prompt cache** is not the **result cache**, and money is only
 saved by the first when the provider reports cached input tokens.
 
 ## The five layers
 
 | Layer | Status | Stores | Keyed by | Invalidated by |
 |---|---|---|---|---|
-| Local result | **implemented** (`store.py`, `store_crypto.py`, `reuse.py`) | encrypted originals keyed by SHA-256 | content hash | TTL, size caps, content mismatch, delete, key loss |
+| Result cache | **implemented** (`store.py`, `store_crypto.py`, `reuse.py`) | encrypted originals keyed by SHA-256 | content hash | TTL, size caps, content mismatch, delete, key loss |
 | Context | library only (`context.py`) | nothing automatically | item ids and hashes | dependency snapshot |
 | Tool result | **implemented where a pre-dispatch frame exists** (`replay.py`) | read-only tool results, served by the Hermes `tool_execution` middleware | call fingerprint plus a hash/mtime/size stamp of every file named | changed dependency, expiry, session end, size caps |
 | Provider prompt | **observed and prefix-stabilized** (`providers.py`, `cache_state.py`) | the provider keeps the prefix; SUTRA keeps an in-memory snapshot of the prefix it last sent | provider-specific prefix; the SUTRA ledger is keyed by `(namespace, provider, model, session_id)` where namespace covers host, profile, store and proxy upstream | provider policy; cold-miss observation, TTL, raw prefix mismatch, new session/model, config/mode change |
 | Semantic | **not implemented** | nothing | would need embeddings | n/a |
 
-Local result cache detail: entries are AES-256-GCM encrypted payloads plus
+Result cache detail: entries are AES-256-GCM encrypted payloads plus
 plaintext metadata (v2) and a sibling keyring file (`sutra-store.key`, `0600`,
 override `SUTRA_STORE_KEY_FILE`), capped by count, total stored bytes (including
 48 B/entry) and per-entry plaintext bytes, pruned by TTL. A lookup returns `ok`,
@@ -95,7 +95,7 @@ provider or optimization mode/configuration changes, when the raw prefix no
 longer matches, or when freezing is disabled; the next request then gets one
 full optimization pass and freezes the new output.
 
-On the loopback HTTP proxy, session headers are client-supplied. A local client
+On the loopback HTTP proxy, session headers are client-supplied. A client
 that reuses another session's header value can at most cause state pollution
 (warm/cold bookkeeping) for that namespace/provider/model/session row: it
 cannot replay another session's content because the exact raw-prefix hash is
@@ -176,8 +176,7 @@ reported as such rather than being given a flattering number.
 
 - A cache key includes provider, model, tool, tool version, config version and
   dependencies, so no entry can leak across a version or provider change.
-- There is no cross-user sharing: metadata has no user identity, and the local
-  store is per user.
+- There is no cross-user sharing: metadata has no user identity, and the SUTRA store is per user.
 - Validation state is explicit; an `unverified` entry is not usable.
 - Nothing in this module calls a provider or measures a token. It is
   arithmetic and metadata; the measurements live in
@@ -200,9 +199,9 @@ none of them is available today:
 
 | Requirement | Why it is unmet |
 |---|---|
-| An exactness check after similarity | Needs to prove the two requests are *equivalent*, not close. No local model does that, and a threshold is a probability, not a proof. |
+| An exactness check after similarity | Needs to prove the two requests are *equivalent*, not close. No deterministic heuristic does that, and a threshold is a probability, not a proof. |
 | Dependency equality | The stored entry's file/version/config stamps must still match. That part exists (`cache.Metadata.dependencies`), but it answers "unchanged?", not "same question?". |
-| Freshness and session isolation | A near-duplicate match across sessions would leak one user's tool output into another's answer. The local store has no cross-session sharing, and a semantic index would have to prove it does not either. |
+| Freshness and session isolation | A near-duplicate match across sessions would leak one user's tool output into another's answer. The SUTRA store has no cross-session sharing, and a semantic index would have to prove it does not either. |
 | Invalidation on dependency drift | A semantic index cannot invalidate precisely: it stores vectors, not the stamps that would show a file changed. |
 | Economics | Without a hit rate, `C_w + N·C_r < N·C_n` cannot be evaluated. An index build also costs on every write, not only on reads. |
 | No side effects | A cached *action* is never acceptable. Only read-only results could ever qualify — the same rule `replay.py` already applies. |
@@ -218,10 +217,10 @@ What the project does instead, in the order a caller would meet it:
    detection only ever **reports** overlap — it never removes an item on the
    strength of a similarity score.
 
-Revisit conditions, all required: an offline, pinned local embedder; exact
+Revisit conditions, all required: a deterministic, pinned bundled embedder; exact
 verification of the candidate pair after retrieval (not a similarity threshold);
 per-entry dependency stamps stored beside the vector; session- and
-user-scoped indexes with the same isolation the local store has; measured hit
+user-scoped indexes with the same isolation the SUTRA store has; measured hit
 rate and cost; a labelled "approximate" result shape; and an A/B task evaluation
 showing better outcomes with no correctness regression. Until then a repeated
 question executes again, which is slower and always right.

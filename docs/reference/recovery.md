@@ -5,7 +5,7 @@ It exists so that a shortened tool result is never mistaken for a complete one,
 and so that the removed bytes can be fetched without trusting the model to
 invent them.
 
-![Recovery overview: a marker carries an id and scope; sutra_restore supports bytes, lines, search, full and field modes under session ownership checks against an encrypted v2 local store bounded to 128 MiB total, 32 MiB per entry, 2,000 entries and 168 hour TTL](../assets/recovery-flow.png)
+![Recovery overview: a marker carries an id and scope; sutra_restore supports bytes, lines, search, full and field modes under session ownership checks against an encrypted v2 SUTRA store bounded to 128 MiB total, 32 MiB per entry, 2,000 entries and 168 hour TTL](../assets/recovery-flow.png)
 
 ## 1. Identity
 
@@ -18,10 +18,10 @@ su_0123456789abcdef0123456789abcdef
 `su_` plus 32 lowercase hex characters. Engine recovery ids are the first 128
 bits of the SHA-256 of the payload's UTF-8 bytes: deterministic and
 content-addressed, so the same payload maps to the same id. Host-retainer ids
-used by request-stage previews are keyed with a per-store local secret
+used by request-stage previews are keyed with a per-store secret
 (`.sutra-host-key`) and derived as a truncated HMAC-SHA256, so the same payload
 maps to a stable opaque id on this install without exposing a raw content
-fingerprint or being derivable offline from the payload. Neither kind is a
+fingerprint or being derived from the payload. Neither kind is a
 secret or a capability token. The id is the only handle the model ever sees; it
 contains no path, no session and no timestamp. Requests are validated against
 `^su_[0-9a-f]{32}$` before any filesystem path is constructed, so an id cannot
@@ -40,9 +40,9 @@ on it: the writer's `session_id` in metadata plus every `session_id` in the
 caller session id that matches an owner is allowed; a mismatched session, or a
 caller session supplied for an entry with no recorded session, is refused with
 `denied` before any scope bytes are read. An entry with no recorded session
-remains restorable by a local unscoped caller (no session context), while a
+remains restorable by an unscoped caller (no session context), while a
 session-owned entry with no caller session is denied by default unless the
-operator uses the explicit local escape (`sutra restore --unscoped` or
+operator uses the explicit operator escape (`sutra restore --unscoped` or
 `SUTRA_RESTORE_UNSCOPED=1`). The tool arguments never carry a session id; host
 adapters inject it from host context.
 
@@ -193,11 +193,11 @@ own session context: the Hermes handler reads its `session_id` context kwarg,
 the CLI takes `--session-id ID`, and the OpenCode/OpenClaw restore tools pass
 the session from their tool context when the host exposes one (otherwise the
 request carries no session and an owned entry denies). The CLI's `--unscoped` flag and the
-`SUTRA_RESTORE_UNSCOPED=1` environment variable are the explicit local-operator
+`SUTRA_RESTORE_UNSCOPED=1` environment variable are the explicit operator
 escape for an owned entry when no session context is available; a supplied
 session that does not match an owner is still denied. The raw stdio MCP server
 has no per-call session id and ignores any session id in model arguments;
-installers that register it for a local host opt that process into unscoped
+installers that register it for stdio opt that process into unscoped
 recovery explicitly.
 
 `search` is a literal substring scan over lines. There is no regular
@@ -342,7 +342,7 @@ Without supplied bytes, `verify(entry)` still reads the file once itself.
 | `expired` | retained once, deleted by the TTL or quota (or vanished mid-read) | re-run the tool narrower |
 | `too_large` | the scope exceeds the returned-content cap | ask for a range or a literal search |
 | `unavailable` | storage is disabled (`SUTRA_STORE=0`), or the store key/encryption support is unavailable for an encrypted entry | re-run the tool narrower, or restore the key file |
-| `denied` | the caller session is missing or does not match an owner, or a caller session cannot claim an unowned entry; no content or size fields are returned | restore from the owning session, or use the explicit local escape (`--unscoped` / `SUTRA_RESTORE_UNSCOPED=1`) when no session context exists |
+| `denied` | the caller session is missing or does not match an owner, or a caller session cannot claim an unowned entry; no content or size fields are returned | restore from the owning session, or use the explicit operator escape (`--unscoped` / `SUTRA_RESTORE_UNSCOPED=1`) when no session context exists |
 | `error` | malformed request (bad id, bad pointer, oversized query) | fix the arguments |
 
 ## 6. Failure matrix
@@ -362,9 +362,9 @@ Without supplied bytes, `verify(entry)` still reads the file once itself.
 | malformed id | `error` |
 | caller session mismatches the entry's owners | `denied`; no content, size or offsets returned |
 | caller session supplied for an unowned entry | `denied` (an unowned entry cannot be claimed) |
-| session-owned entry, caller session absent, escape unset | `denied`; set `--unscoped` / `SUTRA_RESTORE_UNSCOPED=1` for explicit local recovery |
+| session-owned entry, caller session absent, escape unset | `denied`; set `--unscoped` / `SUTRA_RESTORE_UNSCOPED=1` for explicit operator recovery |
 | session-owned entry, caller session absent, escape set | allowed (the caller-supplied session check still applies if a session is also given) |
-| unowned entry, no caller session | allowed (existing unscoped local flows) |
+| unowned entry, no caller session | allowed (existing unscoped flows) |
 | handler exception | `error` with the class name and a 200-character message; never raised into the agent loop |
 | byte range splits a UTF-8 character | `error`; no content is returned and the caller is told which offset is not a boundary |
 | search finds a query inside a clipped long line | the clip is centred on the original match, so the returned block contains the query |
@@ -374,8 +374,8 @@ Without supplied bytes, `verify(entry)` still reads the file once itself.
 `$HERMES_HOME/cache/sutra-store/` (or `SUTRA_STORE_DIR`):
 
 ```
-../sutra-store.key local keyring: version 1, active_key_id, 32-byte keys, 0600 (sibling of store)
-.sutra-host-key    local 32-byte key for keyed host-retainer ids, 0600, no-follow
+../sutra-store.key store keyring: version 1, active_key_id, 32-byte keys, 0600 (sibling of store)
+.sutra-host-key    per-store 32-byte key for keyed host-retainer ids, 0600, no-follow
 su_<32 hex>.txt    AES-256-GCM record (32-byte header + ciphertext + 16-byte tag, 0600)
 su_<32 hex>.json   v2 metadata: {id, created_at, original_bytes, stored_bytes, sha256, tool, session_id, version: 2, encryption: {format: 1, algorithm: "aes-256-gcm", key_id}, callers?}, 0600
 ```
@@ -465,7 +465,7 @@ difference is the contract, stated in the snapshot itself.
    work, no execution. Case-insensitive search escapes the literal query
    before matching it.
 3. Ids are validated against the fixed format; they are deterministic or
-   locally keyed handles, not secrets or capability tokens, and no
+   per-store keyed handles, not secrets or capability tokens, and no
    caller-supplied path reaches the filesystem.
 4. Entries are per-profile and readable only by the profile's user. Recovery
    additionally binds a restore to the session owners recorded on the entry:
@@ -480,13 +480,13 @@ difference is the contract, stated in the snapshot itself.
    sizes or offsets.
 6. The MCP stdio server cannot identify a per-call session from the protocol and
    never reads a session id from model arguments. Entries owned by a session
-   answer `denied` unless the operator explicitly starts that local MCP process
+   answer `denied` unless the operator explicitly starts that MCP process
    with `SUTRA_RESTORE_UNSCOPED=1`; installers that register the stdio server for
    a host with session-owned entries set that environment on the server entry.
-   The trade-off is explicit: MCP stdio recovery is an unscoped local channel
+   The trade-off is explicit: MCP stdio recovery is an unscoped stdio channel
    when opted in, not session-bound.
 7. The store can hold secrets, because tool output does. Payloads are encrypted
-   at rest (AES-256-GCM with a local sibling key file, 0600), metadata stays
+   at rest (AES-256-GCM with a per-store sibling key file, 0600), metadata stays
    plaintext, and legacy plaintext backups are not erased; losing the key loses
    the cached entries. See [../SECURITY.md](../../SECURITY.md).
 

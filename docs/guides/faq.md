@@ -34,13 +34,13 @@ when it cannot prove a rewrite safe. See
 
 Compression runs deterministically in-process through the Python orchestrator
 and its required native Rust hot-path extensions, with fail-open behavior and
-exact recovery. In 0.1.3 the compression path makes no network requests and does
-not call a model or require a provider API key; the agent policy is static text
-delivered to the host. Network activity is limited to what you explicitly
-invoke: optional telemetry when you set `SUTRA_TELEMETRY=1`, opt-in Impact
-collection and upload after `sutra impact enroll` with `SUTRA_IMPACT=1`,
-`sutra update` checking the package index, or `sutra proxy` forwarding your
-host's requests to the upstream you configure. See
+exact recovery. In 0.1.3 provider API keys are not read or needed for
+compression, and the agent policy is static text delivered to the host. Network
+activity in this release comes from what you explicitly invoke: optional
+telemetry when you set `SUTRA_TELEMETRY=1`, opt-in Impact collection and upload
+after `sutra impact enroll` with `SUTRA_IMPACT=1`, `sutra update` checking the
+package index, or `sutra proxy` forwarding your host's requests to the upstream
+you configure. See
 [SECURITY.md](../../SECURITY.md), [telemetry](../reference/telemetry.md) and
 [configuration](../reference/configuration.md).
 
@@ -85,9 +85,9 @@ through `sutra_restore` (or the CLI `sutra restore --id <id> ...`):
 Responses are paged through `next`, and `search` is a literal scan, not a
 regular expression. Restoration checks the entry's recorded session owners:
 a matching caller session is allowed, a mismatched supplied session is denied,
-and an owned entry with no caller session is denied unless the local operator
+and an owned entry with no caller session is denied unless the operator
 uses `sutra restore --unscoped` or `SUTRA_RESTORE_UNSCOPED=1`. The raw stdio MCP
-server has no per-call session id; installers that register a local stdio MCP
+server has no per-call session id; installers that register a stdio MCP
 entry (Claude Code, Codex, OpenCode/OpenChamber and DeepSeek Harness) configure it with
 `SUTRA_RESTORE_UNSCOPED=1` so hook-owned entries remain recoverable. Statuses
 are `ok`, `not_found`, `expired`, `too_large`,
@@ -166,17 +166,16 @@ in [ab-benchmark.md](../development/ab-benchmark.md) and [benchmark.md](../devel
   rates retrieved 2026-12-17, not subscription billing; one synthetic
   conversation, one sample per turn and one model are not a billing forecast,
   and peak rates were not exercised.
-- **Offline deterministic fixtures:** `o200k_base` token counts, not provider
+- **Deterministic fixture measurements:** `o200k_base` token counts, not provider
   bills or live task-quality evidence. The request-wide fixture fell 30,688 →
-  2,720–2,869 tokens (up to 91.1% fewer, 24/24 exact restores); eight local
-  Hermes sessions saved 70.34–71.89% of content tokens and 66.10–67.57% of rich
+  2,720–2,869 tokens (up to 91.1% fewer, 24/24 exact restores); eight recorded Hermes sessions saved 70.34–71.89% of content tokens and 66.10–67.57% of rich
   tokens; a six-workload four-turn coding matrix saved 70.75–76.08% of content
   tokens across balanced–beast (TypeScript 63.78–68.61% because its large JSON
   object and array are protected); tool-output fixtures saved 57.9% of bytes
   (59.1% of tokens), with a patch and an 8,000-item JSON array at 0% by design.
   Those two protected payloads alone cap the eight-fixture total at 60.7% of
   bytes / 61.9% of tokens, while the six compressible fixtures save 95.4% /
-  95.4%. Token counts can vary by a few tokens between local stores because
+  95.4%. Token counts can vary by a few tokens between SUTRA stores because
   keyed marker ids differ.
 - **Bounded balanced-log check:** one synthetic single-turn deploy-log request
   on the same model cut provider prompt tokens from 17,267 to 1,680 (−90.3%,
@@ -240,7 +239,7 @@ Rust. The Node binding is built from source too and is not published to npm.
 
 There is no `[native]` extra and the old `SUTRA_RUST_*` diagnostic switches are
 gone. Linux x86_64/aarch64, macOS x86_64/aarch64 and Windows x64 platform
-wheels are built by the manual `native-wheelhouse.yml` workflow; local Linux
+wheels are built by the manual `native-wheelhouse.yml` workflow; Linux
 x86_64 proof installs one wheel from the wheelhouse. See
 [rust engine](../architecture/rust-engine.md).
 
@@ -298,15 +297,15 @@ need first. See [upgrade and uninstall](upgrade-and-uninstall.md),
 ## 14. Is telemetry on? Does SUTRA collect data?
 
 Telemetry is **off by default**: no OpenTelemetry modules are imported, no
-background threads start and no network connections are made unless you set
+background threads start and outbound network activity comes only from optional telemetry you enable
 `SUTRA_TELEMETRY=1`. When enabled, OTLP metrics carry rule/status labels, byte
 counts, ratios and latency to the configured endpoint — never tool output or
-stored originals. The local savings log also contains no tool output. The
+stored originals. The savings log also contains no tool output. The
 optional telemetry dependencies are installed with
 `pip install "sutra-agent[telemetry]"`.
 
 SUTRA Impact is a separate opt-in: `SUTRA_IMPACT=1` collects content-free
-aggregate counters locally in `SUTRA_IMPACT_DIR/impact.db` (default
+aggregate counters in `SUTRA_IMPACT_DIR/impact.db` (default
 `~/.sutra/impact/impact.db`; non-Hermes hosts also need naming in
 `SUTRA_IMPACT_HOSTS`), and uploads only after `sutra impact enroll`. See
 [telemetry](../reference/telemetry.md), [SECURITY.md](../../SECURITY.md) and

@@ -180,7 +180,7 @@ def _insert_member(text: str, obj_open: int, members, close: int,
 
 
 def _ensure_restore_env(text: str, existing) -> tuple[str, bool]:
-    """Ensure SUTRA's own entry opts its local MCP process into recovery.
+    """Ensure SUTRA's own entry opts its MCP process into recovery.
 
     Only the `environment` member of the `sutra` entry is touched: other
     servers, comments and bytes elsewhere in a JSONC config stay where they are.

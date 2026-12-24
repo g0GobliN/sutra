@@ -155,7 +155,7 @@ Describe user-visible behaviour, not the internal sequence of commits.
 5. Merge the pull request. The release is built from a tag on the merged commit,
    so the merged tree is what users receive.
 
-## Building and validating locally
+## Building and validating from a checkout
 
 The same checks CI runs can be reproduced before tagging:
 
@@ -172,14 +172,14 @@ sha256sum -c SHA256SUMS
 `verify_dist.py` inspects the archives rather than their metadata. It requires
 every runtime module, bundled adapter script, `plugin.yaml` and
 `opencode_plugin.js` in the wheel; it rejects tests, caches, benchmark and probe
-trees, and absolute local paths; and it checks that metadata
+trees, and absolute paths; and it checks that metadata
 declares `License-Expression: Apache-2.0`, that the only unconditional runtime
 requirement is `cryptography>=46` (anything else is rejected), and that the four
 console entry points exist. With `--check-index` it asks PyPI
 whether that version already exists and fails the build before an upload could be
 rejected halfway.
 
-A successful local run ends with:
+A successful run ends with:
 
 ```text
 OK sutra_agent-X.Y.Z-cp39-abi3-<platform>.whl ... and sutra_agent-X.Y.Z.tar.gz are a sutra-agent X.Y.Z release
@@ -324,7 +324,7 @@ silently.
   the table above with the publisher on the index and with the `environment:`
   names in `.github/workflows/release.yml`. Environment names are compared
   exactly, including case.
-- **The package job fails on contents.** Run `scripts/verify_dist.py` locally; it
+- **The package job fails on contents.** Run `scripts/verify_dist.py` in your checkout; it
   names the missing or unexpected file. A new runtime module or bundled asset
   must be added to `RUNTIME_MODULES` or `PACKAGE_DATA` in that script and to
   `[tool.setuptools.package-data]` in `pyproject.toml` in the same change.

@@ -1,4 +1,4 @@
-"""Offline tests for the E2E harness's scripted-model turn machine.
+"""Deterministic tests for the E2E harness's scripted-model turn machine.
 
 ``scripts/e2e/fake_model.py`` is the executable form of the integration
 contract (compress -> marker -> tool_search -> bridge sutra_restore -> ok).

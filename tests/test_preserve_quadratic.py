@@ -1,7 +1,7 @@
 """Two preserve patterns backtrack quadratically on newline-free text.
 
 Real traffic proved this, not a synthetic benchmark: classifying the 222 payloads
-in the local store took **224 seconds**, 99% of it in `preserve._analyse`, with a
+in the SUTRA store took **224 seconds**, 99% of it in `preserve._analyse`, with a
 worst case of 4 seconds for a 50 kB payload. The two culprits:
 
 * `_CODE_FENCE` is `.*?` between a starting fence and a closing one. Text with

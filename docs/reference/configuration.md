@@ -14,14 +14,14 @@ the process. Defaults are a disk and context commitment, not just tuning knobs.
 | `SUTRA_STATS_MAX_BYTES` | `5242880` | rotate the log at this size (one `.1` file is kept) |
 | `SUTRA_STORE` | `1` | `0` stops retaining originals; content-eliding rewrites are then returned unchanged |
 | `SUTRA_STORE_DIR` | `$HERMES_HOME/cache/sutra-store` | where originals are retained |
-| `SUTRA_STORE_KEY_FILE` | `<SUTRA_STORE_DIR>.key` | local keyring file for encryption at rest; expanduser/absolute, POSIX `0600` (Windows user-profile ACLs), sibling of the store by default |
+| `SUTRA_STORE_KEY_FILE` | `<SUTRA_STORE_DIR>.key` | store keyring file for encryption at rest; expanduser/absolute, POSIX `0600` (Windows user-profile ACLs), sibling of the store by default |
 | `SUTRA_STORE_TTL_HOURS` | `168` | age at which a retained original expires (7 days) |
 | `SUTRA_STORE_MAX_BYTES` | `134217728` | total size of the store (128 MiB) |
 | `SUTRA_STORE_MAX_ENTRY_BYTES` | `33554432` | largest single original retained (32 MiB) |
 | `SUTRA_STORE_MAX_ENTRIES` | `2000` | most originals retained |
 | `SUTRA_RECOVERY_MAX_BYTES` | `8192` | default response cap for `sutra_restore` (64 KiB hard maximum) |
 | `SUTRA_RECOVERY_MAX_MATCHES` | `5` | default matching lines per search (20 hard maximum) |
-| `SUTRA_RESTORE_UNSCOPED` | unset | explicit local-operator escape: `1` allows restoring a session-owned entry when no caller session context is supplied; never bypasses a mismatched supplied session. Off by default (deny) |
+| `SUTRA_RESTORE_UNSCOPED` | unset | explicit operator escape: `1` allows restoring a session-owned entry when no caller session context is supplied; never bypasses a mismatched supplied session. Off by default (deny) |
 | `SUTRA_POLICY` | by mode | advanced explicit override for agent guidance: `off`, `balanced` or `aggressive`; unset derives from `SUTRA_MODE` (`off`→`off`, `balanced`→`balanced`, `aggressive`/`beast`→`aggressive`) |
 | `SUTRA_POLICY_VARIANT` | `compact` | policy text selector while SUTRA is active: `standard` (1,957/2,410 chars), `lean` (1,124/1,210 chars; 218/230 tokens), `tiny` (751/869 chars; 148/166 tokens), or `compact` (lean balanced, tiny aggressive/beast); an unrecognised value warns once and uses `compact`; ignored in full `off` state |
 | `SUTRA_REUSE` | `1` | replace an exact repeat with a marker quoting the earlier id |
@@ -59,15 +59,15 @@ the process. Defaults are a disk and context commitment, not just tuning knobs.
 | `SUTRA_TELEMETRY` | `0` | enable OpenTelemetry export; see [telemetry.md](telemetry.md) |
 | `SUTRA_TELEMETRY_ENDPOINT` | `http://localhost:4318/v1/metrics` | OTLP HTTP metrics endpoint |
 | `SUTRA_TELEMETRY_SAMPLE_RATE` | `1.0` | trace sampling ratio from `0.0` to `1.0`; metrics are not downsampled, and `0.0` disables both metric recording and spans |
-| `SUTRA_IMPACT` | unset | set to `1` to collect local aggregate impact measurements for `sutra impact`; any other value or unset leaves collection off |
-| `SUTRA_IMPACT_DIR` | `~/.sutra/impact` | directory holding the local Impact aggregate database `impact.db` |
+| `SUTRA_IMPACT` | unset | set to `1` to collect aggregate impact measurements for `sutra impact`; any other value or unset leaves collection off |
+| `SUTRA_IMPACT_DIR` | `~/.sutra/impact` | directory holding the Impact aggregate database `impact.db` |
 | `SUTRA_IMPACT_HOSTS` | unset | comma-separated host names allowed to collect beyond Hermes (`codex`, `claude-code`, `mcp`); Hermes needs no entry |
 | `SUTRA_JSON_ITEMS` | retired | ignored; a warning is logged if set |
 
 The `SUTRA_IMPACT*`, `SUTRA_OPENCODE_CONFIG` and `SUTRA_PYTHONPATH` rows are
 read by the impact collector, installer and DeepSeek Harness adapter rather than
 `config.py`. `SUTRA_IMPACT_HOSTS` matches the integration names exactly and is
-only consulted when `SUTRA_IMPACT=1`; all three impact settings are local
+only consulted when `SUTRA_IMPACT=1`; all three impact settings are
 collection controls, and upload requires explicit enrollment with `sutra impact
 enroll` (see [telemetry.md](telemetry.md) and [faq.md](../guides/faq.md)).
 
@@ -152,7 +152,7 @@ bits are not enforced and the user-profile ACLs apply. Symlink/owner/`nlink`
 checks and `O_NOFOLLOW` are POSIX guarantees; Windows uses `lstat` regular-file
 checks. Ids are validated against `^su_[0-9a-f]{32}$` before any path is built.
 Engine recovery ids are deterministic truncated SHA-256 content hashes;
-host-retainer ids are keyed with a per-store local secret (`.sutra-host-key`,
+host-retainer ids are keyed with a per-store secret (`.sutra-host-key`,
 `0600`, no-follow on POSIX) as a truncated HMAC-SHA256 so they stay stable on
 this install without exposing a raw content fingerprint; a direct `Store.put()`
 without an explicit id uses random `secrets.token_hex(16)`. None of these are
@@ -185,7 +185,7 @@ A restore is also bound to the entry's recorded session owners: a supplied
 caller session must match an owner, a session-owned entry with no caller session
 is denied by default, and an unowned entry cannot be claimed by a supplied
 session. `sutra restore --unscoped` or `SUTRA_RESTORE_UNSCOPED=1` is the explicit
-local escape for an owned entry when no session context is available; it never
+operator escape for an owned entry when no session context is available; it never
 overrides a mismatched supplied session. The raw MCP stdio server has no
 per-call session context and ignores session arguments from the model.
 
@@ -292,7 +292,7 @@ safety:
   mandatory_context: true # context items marked mandatory are never dropped
   probability_cutoff: 0   # no probabilistic exclusion at any setting
 cache:
-  local_result: true      # SUTRA_STORE and the SUTRA_STORE_* bounds
+  result_cache: true      # SUTRA_STORE and the SUTRA_STORE_* bounds
   tool_result: explicit   # redundancy.py; a host must ask
   provider_prompt: unobservable
 accounting:

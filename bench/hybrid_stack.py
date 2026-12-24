@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""Measure SUTRA's request-wide hybrid optimizer end to end, offline.
+"""Measure SUTRA's request-wide hybrid optimizer end to end, deterministic.
 
 Builds one representative provider request (verbose instructions, a tool
 catalog with nested schema descriptions, older assistant history including
 short/medium replies, old tool results beyond the request-stage cap, memory
 and a protected task), runs every mode through ``hybrid.optimize_request`` with a fresh store,
 and reports bytes, ``o200k_base`` tokens, relative weighted cost, applied
-layers, recovery verification and unchanged-field checks. Deterministic and
-offline: no provider call or billing claim.
+layers, recovery verification and unchanged-field checks. It runs in-process and is deterministic, with no billing claim.
 """
 from __future__ import annotations
 
@@ -292,7 +291,7 @@ def main(argv=None) -> int:
             out_text = json.dumps(output, ensure_ascii=False, sort_keys=True)
             after_bytes = len(out_text.encode("utf-8"))
             import re
-            # Marker ids are keyed per local store; normalize them to one
+            # Marker ids are keyed per SUTRA store; normalize them to one
             # fixed same-length placeholder so token counts stay reproducible.
             fixed_id = "su_1b32c28cb38c05480eccc1bd60ff9702"
             stable_before = re.sub(r"su_[0-9a-f]{32}", fixed_id, before_text)
@@ -403,7 +402,7 @@ def main(argv=None) -> int:
                         request["messages"][oversized_fence_index]["content"])),
             })
     report = {
-        "method": "deterministic offline request-level measurement; no provider call or billing claim",
+        "method": "deterministic in-process request-level measurement; no billing claim",
         "tokenizer": estimator,
         "request_bytes": baseline_bytes,
         "rows": rows,

@@ -312,7 +312,7 @@ def _print_table(payload: dict[str, object]) -> None:
                   f"{row['byte_reduction_pct']:.2f}% | {tokens_cell} | "
                   f"{cut_cell} | {row['restore_status'] or '-'} | "
                   f"{trace['chosen'] or '-'} |")
-    print("\nLocal measurements only: bytes are exact, tokens are o200k counts "
+    print("\nMeasurements only: bytes are exact, tokens are o200k counts "
           "of the text the model would read. No provider cost claim.")
 
 

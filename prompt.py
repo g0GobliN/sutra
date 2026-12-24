@@ -290,10 +290,10 @@ class _HostRetainer:
 
 
 def host_retainer(*, session_id: str | None = None, store: Any = None):
-    """Return ``retain(text) -> marker | None`` backed by the local store.
+    """Return ``retain(text) -> marker | None`` backed by the SUTRA store.
 
     The store is resolved on first use, so a request with nothing to shorten
-    pays nothing. Entry ids are keyed with a per-store local secret so they stay
+    pays nothing. Entry ids are keyed with a per-store secret so they stay
     stable across requests and processes on this install while not exposing a
     raw content fingerprint. Every failure — store disabled, missing or corrupt
     key, quota exceeded, entry too large, I/O error — returns ``None``, and the
