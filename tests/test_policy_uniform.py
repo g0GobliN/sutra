@@ -524,7 +524,7 @@ await plugin.default.setup(ctx)
 const messages = [{{ role: "user", content: [{{ type: "text", text: "hi" }}] }}]
 await sessionHooks.context({{ sessionID: "s2", messages }})
 assert.equal(messages[0].role, "system")
-assert.equal(messages[0].content, expected)
+assert.deepEqual(messages[0].content, [{{ type: "text", text: expected }}])
 await sessionHooks.context({{ sessionID: "s2", messages }})
 assert.equal(messages.filter((m) => JSON.stringify(m).includes("SUTRA cost policy")).length, 1)
 // Appending to an existing system message also keeps one copy.

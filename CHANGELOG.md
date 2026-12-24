@@ -15,6 +15,7 @@
 
 - OpenCode 1.19.6 also calls the plugin's `setup()` with its V1 context (no session hook) while loading; the generated plugin now switches to V2 policy delivery only after the V2 `session.hook("context")` carrier is registered, so `experimental.chat.system.transform` continues to deliver the default-on cost policy exactly once on every main request. Previously only the first (title-generator) request received the policy.
 - The OpenClaw installer now writes `plugins.entries.sutra.hooks.allowConversationAccess: true` in the host config, which OpenClaw 2026.12.4 requires for a non-bundled plugin's `before_prompt_build` prompt hook; `sutra doctor --client openclaw` checks the permission and `sutra uninstall --client openclaw` removes the entry it wrote. Previously the policy carrier was silent on a live OpenClaw install even though tool-result compression worked.
+- When an OpenChamber / OpenCode v2 `context` request has no system message, the generated plugin now inserts the cost-policy system message with content blocks (`[{type: "text", text}]`) instead of a bare string. The v2 server maps message content as an array, so the bare string failed request preparation before any model call; the policy is now delivered once and the live session completes.
 
 ## 0.1.2 - 2026-12-23
 

@@ -192,7 +192,9 @@ function injectPolicyIntoMessages(messages, text) {
       parts: [{ type: "text", text }],
     })
   } else {
-    messages.unshift({ role: "system", content: text })
+    // OpenCode v2 messages carry content blocks; a string content makes the
+    // server's request preparation throw when it maps the content array.
+    messages.unshift({ role: "system", content: [{ type: "text", text }] })
   }
 }
 
