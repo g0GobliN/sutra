@@ -1,69 +1,78 @@
 # Terminal dashboard
 
-`sutra-tui` is a full-screen terminal dashboard over SUTRA's on-disk state. It
-shows the resolved configuration, host integrations, durable savings logs,
-recovery store, mode policy table, settings summary and the live Doctor report
-in one frame, and lets you select and apply the optimization mode interactively.
+Running `sutra` with no subcommand opens a full-screen terminal dashboard over
+SUTRA's on-disk state. It shows the resolved configuration, host integrations,
+durable savings logs, recovery store, mode policy table, settings summary and
+the live Doctor report in one frame, and lets you select and apply the
+optimization mode interactively. There is no separate dashboard command; `sutra`
+is the entry point.
 
 ```bash
-sutra-tui              # interactive dashboard
-sutra-tui --plain      # print every panel and exit (pipes, logs, CI)
-sutra tui --plain      # the same command through the sutra CLI
-sutra-tui --json       # machine-readable, redacted state
-sutra-tui --no-color   # no colour escape sequences
-sutra-tui --dry-run    # mode picker explains but never writes
+sutra                  # interactive dashboard
+sutra --plain          # print every data panel and exit (pipes, logs, CI)
+sutra --json           # one redacted machine-readable JSON document
+sutra --accessible     # flat labelled linear report, no box art or colour
+sutra --ascii          # ASCII glyphs only
+sutra --no-color       # no colour escape sequences (NO_COLOR also works)
+sutra --theme dark|light|auto|ansi|mono
+sutra --dry-run        # mode picker explains but never writes
 ```
 
-The console scripts `sutra-tui` and `sutra tui` are equivalent. `--plain` and
-`--json` never write anything. When stdout or stdin is not a terminal, the
-dashboard prints the plain panels and exits 0 instead of waiting for keys.
+`--plain`, `--json` and `--accessible` never write anything. When stdout or
+stdin is not a terminal, bare `sutra` prints the plain panels and exits 0
+instead of waiting for keys. `sutra --help` prints the CLI usage and
+`sutra --version` prints the version.
 
 ## Panels
 
 Use `1`-`8`, `Tab` or the left/right arrows to change panel. `1`-`7` select the
-visible panels and `8` or `?` opens Help.
+seven data panels and `8` or `?` opens Help. Below 52 columns the panel list is
+hidden and the content title shows the current position (`1/8 Dashboard`).
 
 | Panel | Shows |
 |---|---|
-| **Dashboard** | A "Savings at a glance" hero first: measured saved bytes, percent smaller, block bar, before-to-after scale, rewrite counts, request-stage savings and a labelled rough token estimate; then a dynamic "Next steps" guidance block, followed by enabled state, resolved mode and source, policy level, request-stage state and floor, optimizer passes and plans, reuse, adaptive cap, enhanced parsers, store state, host count and savings/log/path totals |
-| **Hosts** | One line per supported host from the integration status rows: binary, hook, plugin, MCP, automatic processing and trust state, plus manual MCP-only clients when detected |
-| **Savings** | The combined measured story ("You saved X (Y%) across N rewrites"), block bars for before/after/smaller, top rule and top tool, by-rule and by-tool rows with proportional bars and share percentages, a request-stage headline with before/after bars and per-mode bars, and a get-started empty state; rotated-log, unreadable, partial, fail-open, latency and span details stay at the bottom |
-| **Store** | Recovery store enabled state, entry count and bytes, quota and TTL bounds, redacted path, and the newest entry metadata (never original contents) |
-| **Modes** | Current mode and source, environment-override notice, and the full mode table with plans, passes, reuse, request-stage caps and savings floor, adaptive cap, policy level and enhanced parsers; `off`, `balanced`, `aggressive` and `beast` are selectable rows |
-| **Settings** | The resolved configuration fields with environment-variable hints and home-redacted paths; the telemetry endpoint value is never shown, only that it is configured; rows are selectable and Mode can be changed through the picker |
-| **Doctor** | The live `sutra doctor` output, run on demand; plain mode prints the command to run instead |
-| **Help** | Every key, the Dashboard/Savings display summary and the data source and limits behind each panel |
+| **Dashboard** | A distinct state hero first — "Welcome to SUTRA" on a fresh install (three setup steps), "Waiting for your first rewrite" when hosts are configured but no records exist, "Savings at a glance" with one dominant saved figure, percent smaller, block bar, before-to-after totals, rewrite counts, request-stage savings, a labelled 4 B/token heuristic and the source line "measured log bytes, not provider billing", or a log-unreadable error with the `sutra stats` check — followed by up to three dynamic Next steps, then configuration, request/optimizer details, store state, host count and savings/log paths |
+| **Hosts** | One line per integration status row: binary, hook, plugin, MCP, automatic processing and trust state, plus manual MCP-only clients when detected. OpenChamber is only counted as configured when OpenChamber itself is detected; a shared OpenCode plugin is labelled "OpenCode plugin also used by openchamber (not detected)". Lists the supported host scope (7 clients) |
+| **Savings** | The combined measured story ("You saved X (Y%) across N rewrites"), block bars for before/after/smaller, top rule and top tool, by-rule and by-tool rows with proportional bars and share percentages, a request-stage headline with before/after bars and per-mode bars, and a get-started empty state; an unreadable log shows an error with `sutra stats`, and rotated-log, unreadable, partial, fail-open, latency and span details stay at the bottom |
+| **Store** | Recovery store enabled state, entry count and bytes, quota and TTL bounds, redacted path, and the newest entry metadata (never original contents). A path that exists but is not a directory (or has a non-directory/unwritable parent) reports unavailable with the reason instead of "not created yet"; near-quota shows an explicit warning and the limit/TTL controls; disabled store marks existing entries as historical |
+| **Modes** | Current mode and source, environment-override notice, and the full mode table with plans, passes, reuse, request-stage caps and savings floor, adaptive cap, policy level and enhanced parsers; `off`, `balanced`, `aggressive` and `beast` are selectable rows with the current mode marked `— current` |
+| **Settings** | The resolved configuration fields with environment-variable hints and home-redacted paths. Paths are placed near the top after General and the panel states that it is read-only: only Mode is an action (Enter opens the mode picker); other rows name the environment variable to change. Telemetry shows the default localhost endpoint unless `SUTRA_TELEMETRY_ENDPOINT` is set, in which case only "configured (value not shown)" appears |
+| **Doctor** | The live `sutra doctor` checks, run on demand in the background; opening Doctor or pressing `d` shows an immediate static "Running Doctor…" state with `Esc` cancel and stays responsive. Reports use TUI-native rows with per-client verdicts (working, needs attention, not detected, not installed, failed), wrapped detail text (no raw ASCII report borders), and an overall verdict that never claims healthy beside a partial row |
+| **Help** | Every key, panel summary, savings and data-source limits, and all display/non-interactive options |
 
 ## Savings at a glance and Next steps
 
-The Dashboard opens with a Savings at a glance hero built only from the
-durable logs. It shows the measured bytes saved, the percent smaller
-with a block bar, the before-to-after totals, tool-result and request-stage
-rewrite counts, request-stage bytes removed, and a rough token estimate that is
-explicitly labelled as a 4 B/token heuristic (not billing). The source line
-states that the numbers are measured log bytes, not provider billing.
-The Savings panel tells the same story in more detail, with proportional bars
-and share percentages for each rule, tool and mode, plus the top rule and top
-tool by saved bytes.
+The Dashboard opens with a state-specific hero built only from the durable
+logs and resolved state. The normal state shows the measured saved bytes as one
+dominant human-readable figure with its percent, a block bar, the exact kept
+bytes, before-to-after totals, rewrite counts, request-stage savings, and a
+rough token estimate explicitly labelled as a 4 B/token heuristic (not
+billing). The source line states that the numbers are measured log bytes, not
+provider billing. Fresh-install, waiting-for-first-rewrite, log-unreadable and
+low-balanced-savings states are visually distinct; an `off` state adds a
+historical-totals notice instead of presenting old numbers as live.
 
-The "Next steps" block is derived from the observed state, never invented. In
-priority order it reports:
+The "Next steps" block is derived from the observed state, never invented, and
+shows at most three items. In priority order it reports:
 
-- the savings log could not be read, with the `sutra stats` check;
-- `SUTRA_ENABLED=0` disables optimization, and how to re-enable it;
+- the savings log could not be read (unreadable file list or corrupt lines
+  with no valid records), with the `sutra stats` check, then press `r`;
+- why SUTRA is off, matched to the actual source: the mode file says `off`
+  (`m` or `sutra mode balanced`), `SUTRA_MODE=off` in the environment (unset it
+  or use another mode), or genuinely `SUTRA_ENABLED=0` (unset it or set it to
+  1);
 - no host is configured, suggesting `sutra setup` or `sutra install --all`;
-- hosts exist but no records yet, pointing at a configured agent and `sutra logs`;
-- unreadable log lines or partial/fail-open record notes to check;
-- the recovery store is unavailable, disabled with `SUTRA_STORE=0`, or near its
-  entry/byte quota, with the limit or TTL setting to inspect;
+- hosts exist but no records yet, pointing at a configured agent and
+  `sutra logs`;
+- unreadable skipped log lines or partial/fail-open record notes to check;
+- the recovery store is unavailable (with the reason and `SUTRA_STORE_DIR`),
+  disabled with `SUTRA_STORE=0`, or near its entry/byte quota (with
+  `SUTRA_STORE_MAX_ENTRIES` and `SUTRA_STORE_TTL_HOURS`);
 - balanced mode is below 50% combined measured savings, suggesting `m` to try
   aggressive or beast (deeper, slower);
 - otherwise "All good — your next rewrite will show here."
 
-A final line always shows the quick keys: `r` refresh, `m` modes, `d` doctor.
-When the Savings logs are empty, the Savings panel explains that before/after
-sizes and rule/tool/mode breakdowns will appear after rewrites and lists the
-steps: `sutra setup`, use a configured agent, and `sutra logs`.
+The old duplicated Quick keys line is gone; key hints live only in the footer.
 
 ## Keys
 
@@ -74,68 +83,86 @@ steps: `sutra setup`, use a configured agent, and `sutra logs`.
 | `PgUp` `PgDn` | Scroll by one screen, clamped to the panel content |
 | `Home` / `End`, `g` / `G` | First or last visible position, clamped to the panel content |
 | `r` | Read everything again (clears the per-refresh cache) |
-| `d` | Run the live Doctor report |
+| `d` | Run the live Doctor report in the background (Esc cancels) |
 | `m` | Open the modal mode picker from any panel |
 | `Enter` | On Modes: apply the selected mode; on Settings: open the mode picker on the Mode row; on Hosts: show that host's `sutra doctor` command; in a picker: select |
 | Typing in a picker | Filter items case-insensitively |
-| `Esc` | Cancel a picker or quit |
+| `Esc` | Cancel a picker or prompt; in Help return to the previous panel. Outside a picker or Help it does not quit the dashboard |
 | `?` | Open Help |
 | `q`, `Ctrl-C` | Quit |
 
-Scrolling is viewport-aware: panels move only when their content is taller
-than the visible body rows, and the offset is clamped to the last full page of
-content, so pressing `↓` on a panel that fits never shifts the frame or leaves
-blank rows. Resizing the terminal recomputes the visible rows and clamps the
-offset.
+The POSIX key decoder reads full CSI and SS3 sequences, including
+`\x1b[5~`/`\x1b[6~` (PgUp/PgDn), `\x1b[1~`/`\x1b[7~`/`\x1b[OH`/
+`\x1b[H` (Home), `\x1b[4~`/`\x1b[8~`/`\x1b[OF`/`\x1b[F` (End) and modifier
+variants. Unrecognised escape sequences are ignored instead of being treated
+as Escape/quit; only a lone ESC is Escape. Windows reads the same keys through
+`msvcrt`.
+
+Scrolling is viewport-aware: prose wraps at word boundaries with a hanging
+indent, offsets are clamped in display rows, and the title row shows an
+overflow cue (`↓ N more`, `↑ N above` or `↑↓ start-end/total`) whenever content
+extends beyond the viewport. Resizing the terminal redraws and clears the
+screen immediately without waiting for a key press. The panel body updates to
+the new geometry and the offset is re-clamped.
 
 On the Modes panel, `↑`/`↓` or `j`/`k` move the `▸` selection across `off`,
 `balanced`, `aggressive` and `beast`, and the view scrolls to keep the selected
 mode visible. At the first or last mode, the same keys scroll the rest of the
-panel content instead. The current mode is marked `— current`. Pressing `Enter` saves
-the selected mode through `config.write_mode` to `~/.sutra/mode` (or
+panel content instead. The current mode is marked `— current`. Pressing `Enter`
+saves the selected mode through `config.write_mode` to `~/.sutra/mode` (or
 `SUTRA_MODE_FILE`) and refreshes the mode marker and cached configuration.
-`m` opens the same modes as a modal filtered picker from any panel, including
-the picker keys `↑`/`↓`, `j`/`k`, `PgUp`/`PgDn`, `Home`/`End`, typing to filter,
-and `Enter` to choose.
+`m` opens the modal mode picker from any panel: its title names the mode file
+it writes (or says dry run: nothing will be written), the current mode is
+marked `— current`, descriptions wrap, an explicit `SUTRA_MODE` override is
+noted, Enter on a filter with no matches keeps the picker open with a
+"No matches — Esc cancel" footer, and `--dry-run` never writes.
 
 If `SUTRA_MODE` is set explicitly in the environment it still takes precedence
-over the mode file; the dashboard says so after saving. `--dry-run` explains
-the write without writing, and `--plain` and `--json` never write the mode
-file.
+over the mode file; the dashboard says so after saving. `--dry-run` also shows
+a persistent `DRY RUN` badge in the status strip.
 
-On the Settings panel the selected row is highlighted with `▸`; `Enter` on the
-Mode row opens the mode picker, while other rows show a message naming the
+On the Settings panel the selected row is highlighted with `▸`; only the Mode
+row is an action, while other rows show a read-only message naming the
 environment variable to set. On the Hosts panel `Enter` shows the selected
 host's `sutra doctor --client <name>` command; the dashboard never runs
 installs or uninstalls itself.
 
-## Theme and platform support
+## Layout, branding and accessibility
 
-The screen and the human-facing `sutra` CLI share one theme: the same palette,
-roles, border family and fallback rules. See [ui.md](ui.md) for the full
-description of themed commands, `NO_COLOR` and JSON/non-TTY fallbacks.
+The frame identity is the compact notched-block tile mark derived from the
+SUTRA logo (`▙▝ SUTRA`, or `#+ SUTRA` under `--ascii`) with `sutra alive` on the
+right of the brand row. The brand promise "Cut your coding agent's token costs
+by 60–90% on measured workloads" is shown only when it fits whole; below that
+width it is hidden rather than clipped. A single live status strip follows,
+separate from footer actions: it includes `DRY RUN` when applicable, enabled
+state, savings summary (or unreadable warning), mode and source, host count
+and rewrite count, picked in whole-token tiers that never cut a token in half.
+Below 17 rows the promise row and inner rule are omitted so the content pane
+keeps at least five rows at the 40×12 minimum.
 
-The screen uses the same palette and layout family as the SUTRA terminal mark:
-an indigo field, parchment ink, brass accent and muted shadow, in box-drawn
-panels with the ` ● SUTRA ` seal and ` sutra alive ` header.
+The footer is tiered programmatically: `? keys` and `q quit` are always
+visible at 40 columns and above; `Tab panel` and `r refresh` join at 60
+columns; the mode picker hint and panel-specific selection/apply hints join at
+80-100 columns; wider terminals get the full contextual row. At terminal sizes
+below 40×12 the dashboard shows a "Terminal too small (need 40×12). Resize, or
+run `sutra --plain`." fallback sized to the real terminal instead of clamping
+and wrapping. On wide terminals the content measure is capped (112 columns,
+centred in the pane) while the frame keeps the terminal width.
 
-- **True colour** (`COLORTERM=truecolor` or `24bit`, or a truecolor `TERM`):
-  background `48;2;25;25;47`, ink `38;2;236;229;205`, brass `38;2;214;178;94`,
-  muted `38;2;128;123;152`.
-- **256-colour fallback**: background `48;5;17`, ink `38;5;230`, brass
-  `38;5;179`, muted `38;5;103`.
-- **No colour**: `NO_COLOR`, `--no-color`, or `TERM=dumb` outside a Windows
-  console draws the same frame without colour escapes.
-
-The dashboard uses plain ANSI sequences and reads keys with `msvcrt` on
-Windows and `termios` elsewhere; it does not import or require `curses`. On
-Windows it enables virtual-terminal processing and switches the console code
-page to UTF-8 only when needed, restoring the previous code page on exit. The
-alternate screen and cursor are restored on the way out. The minimum frame is
-40×12 columns and every line is exactly the terminal width. Below 52 columns
-the panel list is hidden so the content pane keeps the width; from 52 to 95
-columns the list is 14 columns wide, and 20 columns at 96 and above. Section
-headings (`◆`) and block bars use the brass accent when colour is enabled.
+Section headings (`◆`), selection markers (`▸`), status words (`on`/`off`,
+`saved`, `unreadable`, `needs attention`) and glyph cues (`✓`, `!`, `✗`) carry
+meaning without colour. Colours come from the shared theme (see
+[ui.md](ui.md)) with semantic success/warning/error/info tokens; `--theme`
+selects dark, light, auto, ansi or mono. `auto` uses `SUTRA_TUI_THEME`,
+`COLORFGBG` or `SUTRA_TUI_BACKGROUND` and falls back to the dark brand.
+`NO_COLOR` and `--no-color` disable all colour regardless of theme. `--ascii`
+keeps every glyph in 7-bit ASCII, and `--accessible` prints a flat labelled
+linear report (no box drawing, no colour, no key loop) suitable for screen
+readers and pipes. The dashboard uses plain ANSI sequences and reads keys with
+`msvcrt` on Windows and `termios` elsewhere; it does not import or require
+`curses`. On Windows it enables virtual-terminal processing and switches the
+console code page to UTF-8 only when needed, restoring the previous code page
+on exit. The alternate screen and cursor are restored on the way out.
 
 ## Data sources and limits
 
@@ -151,10 +178,14 @@ show the doctor command to run.
   endpoint value omitted from the Settings panel and `--json` config object.
 - **Hosts** — `sutra.cli._rows()` plus read-only discovery for manual
   MCP-only clients. Missing or broken adapters are reported on their row
-  instead of failing the panel.
+  instead of failing the panel. OpenChamber is only counted as configured when
+  OpenChamber evidence or its executable exists; a shared OpenCode plugin row
+  is labelled not detected.
 - **Savings** — `metrics.read_savings_log` and `metrics.read_request_log` over
   the configured JSONL logs (including the `.1` rotated companion). A missing
-  log shows a no-records message; malformed lines are counted as unreadable.
+  log shows a no-records message; unreadable files are listed from
+  `unreadable_files` and malformed lines are counted as unreadable, with a log
+  error and the `sutra stats` check instead of a "no savings" claim.
   Records hold sizes, rule, tool and recovery id, never tool output. The
   combined Dashboard/Savings figures add the two durable logs: saved bytes are
   tool-result `saved_bytes` plus request-stage `saved`, and the combined
@@ -165,23 +196,29 @@ show the doctor command to run.
   token estimate is `round(saved_bytes / 4)` and is labelled as a heuristic,
   not measured provider tokens or billing; no prices or session costs are
   invented.
-- **Store** — `store.store_from_env().usage()` for entry count and bytes, and
-  a bounded read of entry metadata files only. Original data files and their
-  contents are never read or displayed. Store failures are shown as
-  unavailable rather than raised.
+- **Store** — `store.store_from_env().usage()` for entry count and bytes,
+  path validation (existing non-directory path, non-directory or unwritable
+  parent), and a bounded read of entry metadata files only. Original data
+  files and their contents are never read or displayed. Store failures are
+  shown as unavailable with the reason rather than raised.
 - **Modes** — `mode_policy.MODE_POLICIES` plus the resolved mode and source.
-- **Doctor** — the in-process `sutra doctor` report, captured and redacted
-  with `redact.redact_secrets` and home-path redaction. It runs only when the
-  Doctor panel is opened or `d` is pressed, not at startup, and never runs in
-  `--plain` or `--json` output.
+- **Doctor** — the structured `sutra doctor` reports collected by
+  `cli._doctor_reports()` and formatted by the dashboard, redacted with
+  `redact.redact_secrets` and home-path redaction. It runs only when the
+  Doctor panel is opened or `d` is pressed, in a background thread with a
+  static "Running Doctor…" state and `Esc` cancel; it never runs in `--plain`,
+  `--accessible` or `--json` output (those print the command instead).
 
 Data is cached per refresh; press `r` to read everything again. The dashboard
 uses the core package and its one runtime dependency (PyCA `cryptography` for
 store encryption); it reads only on-disk state.
 
-The Settings panel shows the store key file path; the Store panel reads the
-sibling `sutra-store.key` presence only through store metadata and never displays
-key bytes or original payloads.
+`--plain` prints the seven data panels with `== Panel ==` headings and no
+interactive key hints; `--json` adds `next_steps` and a `doctor` not-run object
+to the redacted state and includes `unreadable_files` under savings. The
+Settings panel shows the store key file path; the Store panel reads the
+sibling `sutra-store.key` presence only through store metadata and never
+displays key bytes or original payloads.
 
 ## Limitations
 
@@ -192,11 +229,13 @@ key bytes or original payloads.
   are not on disk and are not shown; the Savings panel covers the durable logs.
 - Original tool output is deliberately never shown. Use `sutra restore` for a
   recovery id printed by `sutra logs`.
-- The screen is line-oriented: long paths and rows are clipped to the content
-  pane rather than wrapped. Use a wider terminal or `--plain`/`--json` to read
-  full values.
+- Prose wraps and the grid stays exact, but a single token wider than the pane
+  (for example a very long path) is char-broken at the pane edge rather than
+  overflowing; use a wider terminal or `--plain`/`--json` for the full value.
 - Settings fields cannot be edited in place; press `Enter` on a row to see the
   environment variable to change, or use the Modes panel or mode picker to
   change the mode file.
 - Mode selection changes future resolutions; running hosts pick the new mode
   up on their next tool result.
+- `--accessible` is a flat linear report and does not run an interactive key
+  loop; mode changes use the interactive `sutra` dashboard.

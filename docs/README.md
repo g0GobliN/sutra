@@ -37,7 +37,7 @@ Settings, contracts and the interfaces SUTRA exposes.
 | [custom-parsers.md](reference/custom-parsers.md) | The parser contract and runtime registration with `register_parser()` |
 | [capability-matrix.md](reference/capability-matrix.md) | Per-surface capability matrix and evidence, with its companion [capability-matrix.json](reference/capability-matrix.json) |
 | [diagnostics.md](reference/diagnostics.md) | `sutra explain`: which Rust extensions loaded, the stage order, and where the store and logs live, with home paths redacted |
-| [tui.md](reference/tui.md) | `sutra-tui`: the terminal dashboard over configuration, hosts, savings, store, modes and Doctor |
+| [tui.md](reference/tui.md) | `sutra`: the terminal dashboard over configuration, hosts, savings, store, modes and Doctor |
 | [ui.md](reference/ui.md) | The shared CLI/TUI theme: palette, themed commands, `NO_COLOR`, JSON and non-TTY fallbacks |
 | [telemetry.md](reference/telemetry.md) | Optional OTLP metrics, trace sampling, failure behavior and privacy boundary |
 | [json-array-preview.md](reference/json-array-preview.md) | Why a safe generic array preview is deferred |

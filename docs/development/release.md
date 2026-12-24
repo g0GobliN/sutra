@@ -23,7 +23,7 @@ who can approve the protected `pypi` environment (see
 |---|---|
 | Distribution name | `sutra-agent` |
 | Import package | `sutra` |
-| Console commands | `sutra`, `sutra-mcp`, `sutra-hook`, `sutra-tui` |
+| Console commands | `sutra`, `sutra-mcp`, `sutra-hook` |
 | Repository | [`g0GobliN/sutra`](https://github.com/g0GobliN/sutra) |
 | Publishing workflow | `.github/workflows/release.yml` |
 | Production environment | `pypi` |

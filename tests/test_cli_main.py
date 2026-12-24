@@ -104,10 +104,37 @@ def test_version_prints_version_and_exits_zero(capsys):
     assert "sutra" in out and cli.__version__ in out
 
 
-def test_help_without_args_prints_usage_and_exits_zero(capsys):
-    assert cli.main([]) == 0
+def test_help_prints_usage_and_bare_sutra_prints_plain_dashboard(capsys,
+                                                                 monkeypatch,
+                                                                 tmp_path):
+    assert cli.main(["--help"]) == 0
     out = capsys.readouterr().out
     assert "usage:" in out.lower() and "install" in out
+    # In a non-TTY test capture, bare `sutra` falls back to the plain
+    # dashboard instead of waiting for keys.
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert cli.main([]) == 0
+    out = capsys.readouterr().out
+    assert "== Dashboard ==" in out and "== Doctor ==" in out
+    assert "usage:" not in out.lower()
+
+
+def test_bare_sutra_routes_tui_flags_and_removed_tui_subcommand(capsys,
+                                                                 monkeypatch):
+    seen = []
+    tui_module = plugin_module("tui")
+    monkeypatch.setattr(tui_module, "main",
+                        lambda argv=None, prog="sutra": seen.append(
+                            (list(argv or []), prog)) or 0)
+    for argv in ([], ["--plain"], ["--json"], ["--no-color"],
+                 ["--dry-run"], ["--theme", "light"], ["--ascii"],
+                 ["--accessible"]):
+        assert cli.main(argv) == 0
+        assert seen[-1] == (list(argv), "sutra")
+    assert cli.main(["tui"]) == 2
+    assert "unknown command" in capsys.readouterr().err
+    assert cli.main(["--version"]) == 0
+    assert "sutra" in capsys.readouterr().out
 
 
 def test_unknown_command_exits_two(capsys):

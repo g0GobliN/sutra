@@ -84,7 +84,7 @@ curl -fsSL https://raw.githubusercontent.com/g0GobliN/sutra/main/scripts/install
 irm https://raw.githubusercontent.com/g0GobliN/sutra/main/scripts/install.ps1 | iex
 ```
 
-<p>One command finds your agents, wires the supported ones and verifies the install. Restart your agent. Run <code>sutra-tui</code> to see what it saves.</p>
+<p>One command finds your agents, wires the supported ones and verifies the install. Restart your agent. Run <code>sutra</code> to see what it saves.</p>
 
 <p>Or run the steps by hand (requires Python 3.11 or newer):</p>
 
@@ -109,8 +109,11 @@ sutra setup
 sutra doctor
 
 # Open the terminal dashboard, or print it as text
-sutra-tui
+sutra
+sutra --plain
 ```
+
+<p>Running <code>sutra</code> with no subcommand opens the interactive dashboard; in a pipe or without a TTY the same command prints the plain panels and exits. Use <code>sutra --help</code> for every subcommand.</p>
 
 <p>The installers create <code>~/.sutra-venv</code> and run <code>sutra install</code> automatically. They verify the CLI and wire every detected supported agent host. If no supported host is detected yet, the package still installs and prints the command to run once a host is available. Pass <code>--no-integrations</code> on Linux/macOS (<code>-NoIntegrations</code> on Windows, or <code>SUTRA_NO_INTEGRATIONS=1</code>) to install the package only.</p>
 
@@ -405,7 +408,7 @@ sutra mode off --clear     # clear the saved mode selection
 | [Contract](docs/reference/contract.md) | Behavioural guarantees and their tests |
 | [Benchmark method](docs/development/benchmark.md) | Fixtures, measurements, limitations and reproduction |
 | [Optimization model](docs/architecture/optimization-model.md) | Scoring formulas and implementation map |
-| [Terminal dashboard](docs/reference/tui.md) | `sutra-tui` panels, keys, theme, data sources and limits |
+| [Terminal dashboard](docs/reference/tui.md) | `sutra` dashboard panels, keys, theme, data sources and limits |
 | [CLI theme](docs/reference/ui.md) | Shared CLI/TUI palette, themed commands, and plain/JSON fallbacks |
 | [Rust engine](docs/architecture/rust-engine.md) | What runs natively, how it is built, what Python still owns, and what it measured |
 | [Context intelligence](docs/architecture/context-intelligence.md) | Explicit budgeted context selection |

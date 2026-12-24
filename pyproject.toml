@@ -54,7 +54,6 @@ Issues = "https://github.com/g0GobliN/sutra/issues"
 sutra = "sutra.cli:main"
 sutra-mcp = "sutra.mcp:main"
 sutra-hook = "sutra.hook:main"
-sutra-tui = "sutra.tui:main"
 
 [tool.setuptools]
 packages = ["sutra", "core_rs", "engine_rs", "language_rs", "parsers_rs"]

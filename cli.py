@@ -44,7 +44,7 @@ from .ui import (
 # Commands whose stdout is a data channel, not human-facing output: theming
 # them would corrupt restored bytes or machine JSON.
 _MACHINE_OUTPUT_COMMANDS = frozenset({
-    "tui", "compress", "restore", "shorten-results",
+    "compress", "restore", "shorten-results",
     "process-result", "pre-execute", "optimize-request",
 })
 
@@ -59,6 +59,10 @@ MANUAL_CLIENTS = ("cursor", "windsurf")
 USAGE = """sutra {version}
 
 usage:
+  sutra [--plain] [--json] [--accessible] [--ascii] [--no-color]
+        [--theme dark|light|auto|ansi|mono] [--dry-run]
+        (bare `sutra` opens the terminal dashboard over config, hosts, savings,
+         store, modes and doctor; non-TTY input prints the plain panels and exits)
   sutra install [--client hermes|claude|opencode|openchamber|openclaw|codex|dsh]... [--all] [--config PATH] [--dry-run] [--json]
   sutra uninstall [--client hermes|claude|opencode|openchamber|openclaw|codex|dsh]... [--all] [--config PATH] [--dry-run] [--json]
   sutra detect [--client NAME]... [--json]   (read-only client discovery)
@@ -89,8 +93,6 @@ usage:
   sutra context [--file PATH] [--budget N] [--unit tokens|bytes] [--near-duplicates] [--json]
   sutra cache [--json] [--write-cost W --read-cost R --miss-cost M --reuses N]
   sutra stats [--file PATH] [--json]   (aggregate the durable savings log)
-  sutra tui [--plain] [--json] [--no-color] [--dry-run]
-        (terminal dashboard over config, hosts, savings, store, modes and doctor)
   sutra impact report [--days N] [--json]   (show opt-in impact measurements)
   sutra impact sync                         (send queued aggregates for an active enrollment)
   sutra proxy [--host H] [--port P] [--upstream URL] [--verbose]
@@ -762,17 +764,15 @@ def _manual_client_report(client: str) -> dict:
     }
 
 
-@redacts_output
-def _doctor(as_json: bool = False, clients: list[str] | None = None,
-            out_reports: list | None = None) -> int:
-    """Probe each host and report, redacted before anything reaches the terminal."""
+def _doctor_reports(clients: list[str] | None = None) -> list[dict]:
+    """Collect the structured ``sutra doctor`` reports without printing."""
     import shutil
 
     from . import claude_code, codex, dsh, hermes, opencode, openclaw
 
     selected = clients or ["claude", "opencode", "openchamber", "hermes",
                            "codex", "openclaw", "dsh"]
-    reports = []
+    reports: list[dict] = []
     for client in selected:
         try:
             if client in MANUAL_CLIENTS:
@@ -823,6 +823,15 @@ def _doctor(as_json: bool = False, clients: list[str] | None = None,
         if isinstance(report, dict) and "ok" not in report:
             report["ok"] = not report.get("error") \
                 and report.get("status") in ("ok", "pass")
+    return reports
+
+
+@redacts_output
+def _doctor(as_json: bool = False, clients: list[str] | None = None,
+            out_reports: list | None = None) -> int:
+    """Probe each host and report, redacted before anything reaches the terminal."""
+    from . import claude_code, codex, dsh, hermes, opencode, openclaw
+    reports = _doctor_reports(clients)
     if out_reports is not None:
         out_reports.extend(reports)
     failed_count = sum(
@@ -2631,11 +2640,19 @@ def _explain(argv: list[str]) -> int:
     return 0
 
 
+_TUI_FLAGS = frozenset({"--plain", "--json", "--no-color", "--dry-run",
+                        "--theme", "--ascii", "--accessible"})
+
+
 def _theme_enabled(argv: list[str]) -> bool:
     """Theme human-facing output when colours are appropriate."""
-    if _json_env() or "--json" in argv:
+    if (not argv or _json_env() or "--json" in argv
+            or "--accessible" in argv):
         return False
-    return not (argv and argv[0] in _MACHINE_OUTPUT_COMMANDS)
+    if argv[0] in _TUI_FLAGS or any(
+            item.startswith("--theme=") for item in argv):
+        return False
+    return argv[0] not in _MACHINE_OUTPUT_COMMANDS
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -2691,12 +2708,6 @@ def _doctor_command(argv: list[str]) -> int:
     return _doctor(as_json=args.json, clients=args.client)
 
 
-def _run_tui(argv: list[str]) -> int:
-    from . import tui
-
-    return tui.main(argv, prog="sutra tui")
-
-
 def _run_impact(argv: list[str]) -> int:
     from .impact import cli as impact_cli
 
@@ -2730,7 +2741,6 @@ def _command_handler(command: str):
         "cache": _cache,
         "cost": _cost,
         "stats": _stats,
-        "tui": _run_tui,
         "impact": _run_impact,
         "shorten-results": _shorten_results,
         "optimize-request": _optimize_request,
@@ -2748,13 +2758,19 @@ def _command_handler(command: str):
 
 
 def _main(argv: list[str]) -> int:
-    if not argv or argv[0] in _HELP_COMMANDS:
+    if not argv:
+        from . import tui
+        return tui.main([], prog="sutra")
+    if argv[0] in _HELP_COMMANDS:
         print(USAGE.format(version=__version__))
         return 0
     command, rest = argv[0], argv[1:]
     if command in _VERSION_COMMANDS:
         print(f"sutra {__version__}")
         return 0
+    if command.startswith("-"):
+        from . import tui
+        return tui.main(argv, prog="sutra")
     if command in ("install", "uninstall"):
         return _parse_install(argv)
     if command in _SCRIPT_COMMANDS:
