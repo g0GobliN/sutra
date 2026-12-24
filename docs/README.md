@@ -82,7 +82,7 @@ Benchmarks, releases and repository operations.
 | Document | Answers |
 |---|---|
 | [adr/0001-mode-policy-seam.md](adr/0001-mode-policy-seam.md) | Why one `ModePolicy` seam owns every mode-controlled feature |
-| [adr/0002-python-reference-rust-accelerators.md](adr/0002-python-reference-rust-accelerators.md) | Historical: why Python was the reference engine and Rust an optional accelerator; 0.1.3 makes the bundled Rust extensions required |
+| [adr/0002-python-reference-rust-accelerators.md](adr/0002-python-reference-rust-accelerators.md) | Historical: why Python was the reference engine and Rust an optional accelerator; 0.1.4 makes the bundled Rust extensions required |
 | [adr/0003-hybrid-cost-optimizer.md](adr/0003-hybrid-cost-optimizer.md) | Why request-wide optimization is one cache-aware, preserving controller |
 | [adr/README.md](adr/README.md) | Index of architecture decision records |
 | [../GLOSSARY.md](../GLOSSARY.md) | Shared domain terms: mode, ModePolicy, policy, marker, recovery, adapter and seam |

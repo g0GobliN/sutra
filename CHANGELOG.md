@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.3 (unreleased)
+## 0.1.4 (unreleased)
 
 ### Added
 
@@ -10,6 +10,10 @@
 ### Changed
 
 - Documentation is organized into topic subfolders (`guides/`, `reference/`, `architecture/`, `integrations/`, `development/`) with `docs/README.md` as the index; relative links, code references and workflow paths are updated.
+
+### Fixed
+
+- OpenCode 1.19.6 also calls the plugin's `setup()` with its V1 context (no session hook) while loading; the generated plugin now switches to V2 policy delivery only after the V2 `session.hook("context")` carrier is registered, so `experimental.chat.system.transform` continues to deliver the default-on cost policy exactly once on every main request. Previously only the first (title-generator) request received the policy.
 
 ## 0.1.2 - 2026-12-23
 

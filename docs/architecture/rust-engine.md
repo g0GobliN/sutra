@@ -254,8 +254,8 @@ without a Rust toolchain.
   (`release.yml`, protected `pypi`/`testpypi` environments); no new PyPI
   project or publisher entry is needed.
 - Linux x86_64 proof (CPython 3.13): `scripts/build_native_wheels.sh`
-  built `sutra_agent-0.1.3-cp39-abi3-manylinux_2_34_x86_64.whl` plus
-  `sutra_agent-0.1.3.tar.gz`; a clean venv plain
+  built `sutra_agent-0.1.4-cp39-abi3-manylinux_2_34_x86_64.whl` plus
+  `sutra_agent-0.1.4.tar.gz`; a clean venv plain
   `pip install --no-index --find-links wheelhouse sutra-agent` installed only
   that one wheel (plus `cryptography` and its dependencies) and loaded all four
   extensions from site-packages. No pure `py3-none-any` wheel is built or

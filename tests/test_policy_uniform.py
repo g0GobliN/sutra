@@ -564,6 +564,44 @@ process.stdout.write("opencode off ok")
     assert "opencode off ok" in off.stdout
 
 
+def test_opencode_v1_setup_called_with_v1_context_keeps_system_policy(
+        library, tmp_path, monkeypatch):
+    _set_active(monkeypatch)
+    expected = policy.section()
+    plugin = tmp_path / "plugin.mjs"
+    plugin.write_text(opencode.render(python=sys.executable,
+                                      home=tmp_path / "home"), encoding="utf-8")
+    env = _child_env(
+        tmp_path, SUTRA_MODE="balanced",
+        PYTHONPATH=str(library), EXPECTED=expected)
+    body = f"""
+import assert from "node:assert/strict"
+const plugin = await import({json.dumps(plugin.as_uri())})
+const expected = process.env.EXPECTED
+// OpenCode 1.19.6 calls setup() with its V1 context while also using server().
+const v1ctx = {{
+  options: {{}}, agent: [], aisdk: {{}}, catalog: [], command: {{}},
+  integration: [], plugin: [], reference: {{}}, skill: [],
+}}
+const setupHooks = await plugin.default.setup(v1ctx)
+const hooks = await plugin.default.server()
+for (const sessionID of ["ses_main", "ses_main", "ses_main"]) {{
+  const output = {{ system: ["base"] }}
+  await hooks["experimental.chat.system.transform"]({{ sessionID }}, output)
+  assert.equal(output.system.filter((part) => part.includes("SUTRA cost policy")).length, 1)
+  assert.equal(output.system[1], expected)
+}}
+const setupOutput = {{ system: ["base"] }}
+await setupHooks["experimental.chat.system.transform"]({{ sessionID: "ses_main" }}, setupOutput)
+assert.equal(setupOutput.system.filter((part) => part.includes("SUTRA cost policy")).length, 1)
+assert.equal(setupOutput.system[1], expected)
+process.stdout.write("opencode v1 setup ok")
+"""
+    result = _node_run(body, env, tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "opencode v1 setup ok" in result.stdout
+
+
 def test_openclaw_before_prompt_build_and_manifest_carry_policy(
         library, tmp_path, monkeypatch):
     _set_active(monkeypatch)
