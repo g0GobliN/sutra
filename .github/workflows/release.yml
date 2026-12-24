@@ -248,6 +248,9 @@ jobs:
   smoke:
     name: Install the artifacts (Python ${{ matrix.python }})
     needs: bundle
+    # Explicit status: a promoted artifact skips the build job, and the
+    # implicit success() would otherwise skip the whole chain below it.
+    if: ${{ !cancelled() && needs.bundle.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -327,7 +330,7 @@ jobs:
     # `inputs.target` is the bypass this workflow must not have: production
     # depends on the verification below, so a rehearsal is never optional.
     needs: [bundle, smoke]
-    if: github.ref == 'refs/heads/main' || github.ref == format('refs/tags/{0}', inputs.tag)
+    if: ${{ !cancelled() && needs.bundle.result == 'success' && needs.smoke.result == 'success' && (github.ref == 'refs/heads/main' || github.ref == format('refs/tags/{0}', inputs.tag)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
@@ -358,6 +361,7 @@ jobs:
   verify-testpypi:
     name: Verify the TestPyPI release
     needs: [bundle, publish-testpypi]
+    if: ${{ !cancelled() && needs.bundle.result == 'success' && needs.publish-testpypi.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -475,7 +479,7 @@ jobs:
     # `verify-testpypi` succeeded, it checks out nothing, and it uploads the
     # same `dist` artifact after re-verifying its SHA-256 manifest.
     needs: [bundle, verify-testpypi]
-    if: inputs.target == 'pypi' && (github.ref == 'refs/heads/main' || github.ref == format('refs/tags/{0}', inputs.tag))
+    if: ${{ !cancelled() && needs.bundle.result == 'success' && needs.verify-testpypi.result == 'success' && inputs.target == 'pypi' && (github.ref == 'refs/heads/main' || github.ref == format('refs/tags/{0}', inputs.tag)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
@@ -502,6 +506,7 @@ jobs:
   verify-pypi:
     name: Verify the PyPI release
     needs: [bundle, publish-pypi]
+    if: ${{ !cancelled() && needs.bundle.result == 'success' && needs.publish-pypi.result == 'success' }}
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.bundle.outputs.version }}
