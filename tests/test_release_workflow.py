@@ -75,6 +75,14 @@ def _needs(block: str) -> set[str]:
     return set()
 
 
+def _step_block(job: str, name: str) -> str:
+    """Return the raw block of one named step inside a job."""
+    marker = f"      - name: {name}\n"
+    start = job.index(marker) + len(marker)
+    end = job.find("\n      - ", start)
+    return job[start:] if end == -1 else job[start:end]
+
+
 def test_the_release_jobs_are_present():
     jobs = _job_blocks()
     assert {"build", "bundle", "smoke", "publish-testpypi", "verify-testpypi",
@@ -192,14 +200,22 @@ def test_the_pypi_verification_checks_served_files_and_retries():
 
 def test_the_smoke_sdist_build_finds_rust_when_home_is_overridden():
     smoke = _job_blocks()["smoke"]
-    assert "HOME: ${{ runner.temp }}/home" in smoke, (
-        "the sdist smoke step still isolates HOME")
-    assert smoke.count("RUSTUP_HOME: ${{ runner.temp }}/rustup") == 1, (
-        "smoke must pin one RUSTUP_HOME shared by the install and build steps")
-    assert smoke.count("CARGO_HOME: ${{ runner.temp }}/cargo") == 1, (
-        "smoke must pin one CARGO_HOME shared by the install and build steps")
-    assert "rustup default stable" in smoke
-    assert "pip install --quiet dist/*.tar.gz" in smoke
+    steps = (
+        "Install the Rust toolchain for the sdist build",
+        "Install the sdist and exercise the console scripts",
+        "Install the matching platform wheel without Rust",
+    )
+    for name in steps:
+        block = _step_block(smoke, name)
+        assert "HOME: ${{ runner.temp }}/home" in block, (
+            f"{name} must use the shared isolated HOME")
+    assert "RUSTUP_HOME:" not in smoke and "CARGO_HOME:" not in smoke, (
+        "runner context is only available step-level, so toolchain paths "
+        "must come from the shared step HOME")
+    for name in steps[:2]:
+        assert 'mkdir -p "$HOME"' in _step_block(smoke, name)
+    assert "rustup default stable" in _step_block(smoke, steps[0])
+    assert "pip install --quiet dist/*.tar.gz" in _step_block(smoke, steps[1])
 
 
 def test_post_publish_index_polling_is_bounded_to_twenty_minutes_with_logs():
