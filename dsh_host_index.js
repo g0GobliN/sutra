@@ -115,15 +115,21 @@ function resolvePolicyText(config) {
       ['-m', 'sutra', 'policy', '--json'],
       { env: seamEnvironment(config), encoding: 'utf8', timeout: config.timeoutMs },
     )
-    if (!reply || reply.status !== 0) return ''
-    const parsed = JSON.parse(reply.stdout)
+    if (!reply || reply.status !== 0) return null
+    let parsed
+    try {
+      parsed = JSON.parse(reply.stdout)
+    } catch {
+      return ''
+    }
     if (parsed && parsed.uniform === true && typeof parsed.inject === 'string') {
       return parsed.inject
     }
+    return ''
   } catch {
     // Fail open: a policy probe must never break host startup.
+    return null
   }
-  return ''
 }
 
 function expandHome(value) {
@@ -502,7 +508,11 @@ export function apply(ctx, rawConfig) {
           name: 'sutra:cost-policy',
           order: 995,
           text: () => {
-            if (cachedPolicy === undefined) cachedPolicy = resolvePolicyText(config)
+            if (cachedPolicy === undefined) {
+              const resolved = resolvePolicyText(config)
+              if (resolved === null) return ''
+              cachedPolicy = resolved
+            }
             return cachedPolicy
           },
           interpolate: false,
