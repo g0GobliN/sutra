@@ -2,8 +2,8 @@
 
 This helper reuses the conservative phrase table in ``language.py`` and adds a
 small set of exact, deterministic cleanups (duplicate sentences/lines, filler
-openers, excess whitespace). It never calls a model, never rewrites code-like
-lines or fenced blocks, and accepts a candidate only when
+openers, excess whitespace). It runs in-process with deterministic rules, never
+rewrites code-like lines or fenced blocks, and accepts a candidate only when
 ``preserve.preservation_ok(original, candidate)`` passes.
 """
 

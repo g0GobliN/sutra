@@ -2,7 +2,7 @@ name: Security
 
 # Dependency and workflow-hygiene checks. GitHub's own secret scanning and push
 # protection are repository settings, not workflow configuration; they cannot
-# be enabled from this file. See docs/repository-settings.md for what is on.
+# be enabled from this file. See docs/development/repository-settings.md for what is on.
 #
 # The audit derives its requirement list from pyproject.toml, so a new runtime
 # dependency is audited without editing this workflow. `dev` holds tooling and

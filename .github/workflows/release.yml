@@ -8,7 +8,7 @@ name: Release
 #   TestPyPI  owner g0GobliN · repo sutra · workflow release.yml · env testpypi
 #
 # The environment names are part of the trust decision, so keep them in sync
-# with the publisher entries on the index and with docs/release.md.
+# with the publisher entries on the index and with docs/development/release.md.
 #
 # One platform-matrix build, one artifact, two indexes. `build` compiles the
 # single sutra-agent wheel for each supported platform plus the sdist;

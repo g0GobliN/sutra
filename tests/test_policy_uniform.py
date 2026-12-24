@@ -30,13 +30,18 @@ CODEX_HOOK = ROOT / "scripts" / "sutra-codex-hook.py"
 GENERIC_CLI = ROOT / "scripts" / "sutra-cli.py"
 
 
-def _set_uniform(monkeypatch, *, mode="balanced", flag="1", policy_override=None):
-    monkeypatch.setenv("SUTRA_POLICY_UNIFORM", flag)
+def _set_active(monkeypatch, *, mode="balanced", policy_override=None,
+                variant=None):
+    monkeypatch.delenv("SUTRA_POLICY_UNIFORM", raising=False)
     monkeypatch.setenv("SUTRA_MODE", mode)
     if policy_override is None:
         monkeypatch.delenv("SUTRA_POLICY", raising=False)
     else:
         monkeypatch.setenv("SUTRA_POLICY", policy_override)
+    if variant is None:
+        monkeypatch.delenv("SUTRA_POLICY_VARIANT", raising=False)
+    else:
+        monkeypatch.setenv("SUTRA_POLICY_VARIANT", variant)
 
 
 def _child_env(tmp_path, **overrides):
@@ -69,89 +74,94 @@ def _node_run(script_text, env, cwd):
                           timeout=60, cwd=str(cwd), env=env)
 
 
-def test_uniform_carrier_is_gated_and_follows_mode_mapping(monkeypatch):
+def test_uniform_carrier_defaults_on_and_follows_mode_mapping(monkeypatch):
     monkeypatch.delenv("SUTRA_POLICY_UNIFORM", raising=False)
+    monkeypatch.delenv("SUTRA_POLICY_VARIANT", raising=False)
+    monkeypatch.delenv("SUTRA_POLICY", raising=False)
     monkeypatch.setenv("SUTRA_MODE", "balanced")
-    assert config.resolve().policy_uniform is False
-    assert policy.uniform_enabled() is False
-    assert policy.carrier_text() == ""
-    # Existing single-host section is unchanged when the experiment is off.
-    assert policy.section().startswith("SUTRA cost policy (mode: balanced)")
-
-    _set_uniform(monkeypatch, mode="balanced")
     assert config.resolve().policy_uniform is True
-    balanced = policy.section()
-    assert policy.carrier_text() == balanced
     assert policy.uniform_enabled() is True
+    balanced = policy.section()
+    assert balanced == policy.LEAN_BALANCED_TEXT
+    assert policy.carrier_text() == balanced
 
     for mode, expected_mode in (("aggressive", "aggressive"),
                                 ("beast", "aggressive")):
-        _set_uniform(monkeypatch, mode=mode)
+        _set_active(monkeypatch, mode=mode)
         assert policy.carrier_text().startswith(
             f"SUTRA cost policy (mode: {expected_mode})")
-    # Compact defaults beast to the aggressive tiny text, the held-out winner.
+    # Compact defaults beast to the aggressive tiny text.
     assert policy.carrier_text() == policy.TINY_AGGRESSIVE_TEXT
     monkeypatch.setenv("SUTRA_POLICY_VARIANT", "tiny")
     assert policy.carrier_text() == policy.TINY_AGGRESSIVE_TEXT
     monkeypatch.delenv("SUTRA_POLICY_VARIANT", raising=False)
 
-    _set_uniform(monkeypatch, mode="balanced", policy_override="aggressive")
+    _set_active(monkeypatch, mode="balanced", policy_override="aggressive")
     assert policy.carrier_text().startswith(
         "SUTRA cost policy (mode: aggressive)")
-    _set_uniform(monkeypatch, mode="balanced", policy_override="off")
+    assert policy.carrier_text() == policy.TINY_AGGRESSIVE_TEXT
+    _set_active(monkeypatch, mode="balanced", policy_override="off")
+    assert policy.uniform_enabled() is False
     assert policy.carrier_text() == ""
 
-    for mode in ("off",):
-        _set_uniform(monkeypatch, mode=mode)
-        assert policy.carrier_text() == ""
+    _set_active(monkeypatch, mode="off")
+    assert policy.uniform_enabled() is False
+    assert policy.carrier_text() == ""
     monkeypatch.setenv("SUTRA_MODE", "balanced")
     monkeypatch.setenv("SUTRA_ENABLED", "0")
     assert config.resolve().policy_uniform is False
     assert policy.carrier_text() == ""
+    # The removed experiment flag is ignored: the carrier stays active.
+    monkeypatch.delenv("SUTRA_ENABLED", raising=False)
+    monkeypatch.setenv("SUTRA_POLICY_UNIFORM", "0")
+    assert policy.uniform_enabled() is True
+    assert policy.carrier_text() == policy.LEAN_BALANCED_TEXT
 
 
-def test_compact_variants_are_gated_and_bounded(monkeypatch):
+def test_policy_variants_default_to_compact_and_are_bounded(monkeypatch):
     monkeypatch.setenv("SUTRA_MODE", "balanced")
     monkeypatch.delenv("SUTRA_POLICY_VARIANT", raising=False)
     monkeypatch.delenv("SUTRA_POLICY_UNIFORM", raising=False)
-    assert policy.section().startswith("SUTRA cost policy (mode: balanced)")
-    assert len(policy.section()) == len(policy._BALANCED_TEXT)
-    # Selecting the uniform carrier defaults to the mode-adaptive compact pair.
-    _set_uniform(monkeypatch, mode="balanced")
+    # The compact default is active without any extra switch.
     assert policy.variant() == "compact"
     assert policy.section() == policy.LEAN_BALANCED_TEXT
-    _set_uniform(monkeypatch, mode="aggressive")
+    _set_active(monkeypatch, mode="balanced")
+    assert policy.variant() == "compact"
+    assert policy.section() == policy.LEAN_BALANCED_TEXT
+    _set_active(monkeypatch, mode="aggressive")
     assert policy.section() == policy.TINY_AGGRESSIVE_TEXT
     # Beast uses the aggressive tiny text under compact, including the
     # aggressive policy level that beast maps to.
-    _set_uniform(monkeypatch, mode="beast")
+    _set_active(monkeypatch, mode="beast")
     assert policy.variant() == "compact"
     assert policy.section() == policy.TINY_AGGRESSIVE_TEXT
     # A recognized SUTRA_POLICY override selects its text via compact too.
-    _set_uniform(monkeypatch, mode="beast", policy_override="balanced")
+    _set_active(monkeypatch, mode="beast", policy_override="balanced")
     assert policy.section() == policy.LEAN_BALANCED_TEXT
-    _set_uniform(monkeypatch, mode="beast")
+    _set_active(monkeypatch, mode="beast")
     monkeypatch.setenv("SUTRA_POLICY_VARIANT", "standard")
     assert policy.section().startswith("SUTRA cost policy (mode: aggressive)\nManaged by SUTRA")
+    assert policy.variant() == "standard"
     monkeypatch.setenv("SUTRA_POLICY_VARIANT", "tiny")
     assert policy.section() == policy.TINY_AGGRESSIVE_TEXT
     monkeypatch.setenv("SUTRA_POLICY_VARIANT", "standard")
-    _set_uniform(monkeypatch, mode="balanced")
+    _set_active(monkeypatch, mode="balanced", variant="standard")
     assert policy.section().startswith("SUTRA cost policy (mode: balanced)\nManaged by SUTRA")
     monkeypatch.setenv("SUTRA_POLICY_VARIANT", "lean")
-    monkeypatch.delenv("SUTRA_POLICY_UNIFORM", raising=False)
-    # Variant text only applies when the uniform carrier is selected.
-    assert len(policy.section()) == len(policy._BALANCED_TEXT)
-    _set_uniform(monkeypatch, mode="balanced")
+    _set_active(monkeypatch, mode="balanced", variant="lean")
     assert policy.section() == policy.LEAN_BALANCED_TEXT
     assert policy.variant() == "lean"
-    _set_uniform(monkeypatch, mode="aggressive")
+    _set_active(monkeypatch, mode="aggressive", variant="lean")
     assert policy.section() == policy.LEAN_AGGRESSIVE_TEXT
     monkeypatch.setenv("SUTRA_POLICY_VARIANT", "tiny")
-    _set_uniform(monkeypatch, mode="balanced")
+    _set_active(monkeypatch, mode="balanced", variant="tiny")
     assert policy.section() == policy.TINY_BALANCED_TEXT
-    _set_uniform(monkeypatch, mode="aggressive")
+    _set_active(monkeypatch, mode="aggressive", variant="tiny")
     assert policy.section() == policy.TINY_AGGRESSIVE_TEXT
+    monkeypatch.setenv("SUTRA_POLICY_VARIANT", "bogus")
+    _set_active(monkeypatch, mode="balanced", variant="bogus")
+    assert policy.variant() == "compact"
+    assert policy.section() == policy.LEAN_BALANCED_TEXT
     for name in ("LEAN_BALANCED_TEXT", "LEAN_AGGRESSIVE_TEXT",
                  "TINY_BALANCED_TEXT", "TINY_AGGRESSIVE_TEXT"):
         text = getattr(policy, name)
@@ -159,12 +169,12 @@ def test_compact_variants_are_gated_and_bounded(monkeypatch):
         assert "Always preserve correctness" in text
     assert policy.COMPACT_BALANCED_TEXT is policy.LEAN_BALANCED_TEXT
     assert policy.COMPACT_AGGRESSIVE_TEXT is policy.TINY_AGGRESSIVE_TEXT
-    _set_uniform(monkeypatch, mode="off")
+    _set_active(monkeypatch, mode="off")
     assert policy.section() == ""
 
 
 def test_request_injection_is_once_and_provider_shaped(monkeypatch):
-    _set_uniform(monkeypatch)
+    _set_active(monkeypatch)
     expected = policy.section()
     chat = {"model": "m", "messages": [
         {"role": "system", "content": "base"},
@@ -223,7 +233,7 @@ class _HermesCtx:
 
 
 def test_hermes_section_and_fallback_give_the_same_text_once(sutra, monkeypatch):
-    _set_uniform(monkeypatch)
+    _set_active(monkeypatch)
     expected = policy.section()
     ctx = _HermesCtx()
     sutra.register(ctx)
@@ -249,7 +259,7 @@ def test_hermes_section_and_fallback_give_the_same_text_once(sutra, monkeypatch)
     assert callback(request=result["request"], session_id="h2") is None
 
     off_ctx = _HermesCtx(supports_sections=False)
-    _set_uniform(monkeypatch, mode="off")
+    _set_active(monkeypatch, mode="off")
     sutra.register(off_ctx)
     off_callback = dict(off_ctx.middleware)["llm_request"]
     assert off_callback(request=request, session_id="h3") is None
@@ -257,12 +267,12 @@ def test_hermes_section_and_fallback_give_the_same_text_once(sutra, monkeypatch)
 
 def test_claude_session_start_hook_and_installer_carry_policy(monkeypatch,
                                                                tmp_path):
-    _set_uniform(monkeypatch)
+    _set_active(monkeypatch)
     expected = policy.section()
     payload = json.dumps({"hook_event_name": "SessionStart",
                           "session_id": "claude-1", "source": "startup"})
-    env = _child_env(tmp_path, SUTRA_POLICY_UNIFORM="1",
-                     SUTRA_MODE="balanced", PYTHONPATH=str(tmp_path))
+    env = _child_env(tmp_path, SUTRA_MODE="balanced",
+                     PYTHONPATH=str(tmp_path))
     result = subprocess.run([sys.executable, str(CLAUDE_HOOK)],
                             input=payload, capture_output=True, text=True,
                             cwd=str(ROOT), env=env, timeout=60)
@@ -271,19 +281,18 @@ def test_claude_session_start_hook_and_installer_carry_policy(monkeypatch,
     assert response["hookSpecificOutput"]["hookEventName"] == "SessionStart"
     assert response["hookSpecificOutput"]["additionalContext"] == expected
 
-    off_env = _child_env(tmp_path, SUTRA_POLICY_UNIFORM="1",
-                         SUTRA_MODE="off")
+    off_env = _child_env(tmp_path, SUTRA_MODE="off")
     off = subprocess.run([sys.executable, str(CLAUDE_HOOK)],
                          input=payload, capture_output=True, text=True,
                          cwd=str(ROOT), env=off_env, timeout=60)
     assert json.loads(off.stdout) == {}
 
-    gate_off_env = _child_env(tmp_path, SUTRA_POLICY_UNIFORM="0",
-                              SUTRA_MODE="balanced")
-    gate_off = subprocess.run([sys.executable, str(CLAUDE_HOOK)],
-                              input=payload, capture_output=True, text=True,
-                              cwd=str(ROOT), env=gate_off_env, timeout=60)
-    assert json.loads(gate_off.stdout) == {}
+    policy_off_env = _child_env(tmp_path, SUTRA_MODE="balanced",
+                                SUTRA_POLICY="off")
+    policy_off = subprocess.run([sys.executable, str(CLAUDE_HOOK)],
+                                input=payload, capture_output=True, text=True,
+                                cwd=str(ROOT), env=policy_off_env, timeout=60)
+    assert json.loads(policy_off.stdout) == {}
 
     document = {}
     command, args = "/venv/python", ["-m", "sutra.hook"]
@@ -297,12 +306,11 @@ def test_claude_session_start_hook_and_installer_carry_policy(monkeypatch,
 
 def test_codex_session_start_hook_and_installer_carry_policy(monkeypatch,
                                                               tmp_path):
-    _set_uniform(monkeypatch)
+    _set_active(monkeypatch)
     expected = policy.section()
     payload = json.dumps({"hook_event_name": "SessionStart",
                           "session_id": "codex-1", "source": "startup"})
-    env = _child_env(tmp_path, SUTRA_POLICY_UNIFORM="1",
-                     SUTRA_MODE="balanced")
+    env = _child_env(tmp_path, SUTRA_MODE="balanced")
     result = subprocess.run([sys.executable, str(CODEX_HOOK)],
                             input=payload, capture_output=True, text=True,
                             cwd=str(ROOT), env=env, timeout=60)
@@ -311,15 +319,13 @@ def test_codex_session_start_hook_and_installer_carry_policy(monkeypatch,
     assert response["hookSpecificOutput"]["hookEventName"] == "SessionStart"
     assert response["hookSpecificOutput"]["additionalContext"] == expected
 
-    off_env = _child_env(tmp_path, SUTRA_POLICY_UNIFORM="1",
-                         SUTRA_MODE="off")
+    off_env = _child_env(tmp_path, SUTRA_MODE="off")
     off = subprocess.run([sys.executable, str(CODEX_HOOK)],
                          input=payload, capture_output=True, text=True,
                          cwd=str(ROOT), env=off_env, timeout=60)
     assert json.loads(off.stdout) == {}
 
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
-    monkeypatch.setenv("SUTRA_POLICY_UNIFORM", "1")
     assert codex._install_hook("/venv/python", dry_run=False)[0] == 0
     document = json.loads(codex.hooks_path().read_text(encoding="utf-8"))
     assert any("sutra-codex-hook.py" in handler["command"]
@@ -331,15 +337,9 @@ def test_codex_session_start_hook_and_installer_carry_policy(monkeypatch,
     assert codex._remove_hook(dry_run=False)[0] == 0
     assert not codex.hooks_path().exists()
 
-    monkeypatch.setenv("SUTRA_POLICY_UNIFORM", "0")
-    assert codex._install_hook("/venv/python", dry_run=False)[0] == 0
-    gate_off_doc = json.loads(codex.hooks_path().read_text(encoding="utf-8"))
-    assert "SessionStart" not in gate_off_doc["hooks"]
-    codex._remove_hook(dry_run=False)
-
 
 def test_proxy_appends_identical_policy_once_for_both_shapes(monkeypatch):
-    _set_uniform(monkeypatch)
+    _set_active(monkeypatch)
     cfg = config.resolve()
     expected = policy.section()
     retain = lambda *_args, **_kwargs: None  # noqa: E731 - tiny test double
@@ -369,7 +369,7 @@ def test_proxy_appends_identical_policy_once_for_both_shapes(monkeypatch):
     assert parsed_chat["messages"][0]["content"] == "base\n\n" + expected
     assert parsed_chat["messages"][0]["content"].count("SUTRA cost policy") == 1
 
-    _set_uniform(monkeypatch, mode="off")
+    _set_active(monkeypatch, mode="off")
     off_cfg = config.resolve()
     kept, reason = proxy.rewrite_body(
         anthropic, off_cfg, retain, provider="anthropic")
@@ -377,7 +377,7 @@ def test_proxy_appends_identical_policy_once_for_both_shapes(monkeypatch):
 
 
 def test_proxy_loopback_delivers_the_policy_once(monkeypatch):
-    _set_uniform(monkeypatch)
+    _set_active(monkeypatch)
     expected = policy.section()
     seen: list[bytes] = []
 
@@ -442,10 +442,9 @@ def test_proxy_loopback_delivers_the_policy_once(monkeypatch):
 
 
 def test_cli_and_mcp_policy_visibility(monkeypatch, tmp_path, sutra):
-    _set_uniform(monkeypatch)
+    _set_active(monkeypatch)
     expected = policy.section()
-    env = _child_env(tmp_path, SUTRA_POLICY_UNIFORM="1",
-                     SUTRA_MODE="balanced")
+    env = _child_env(tmp_path, SUTRA_MODE="balanced")
     cli = subprocess.run([sys.executable, "-m", "sutra.cli", "policy", "--json"],
                          capture_output=True, text=True, cwd=str(ROOT),
                          env=env, timeout=60)
@@ -462,8 +461,7 @@ def test_cli_and_mcp_policy_visibility(monkeypatch, tmp_path, sutra):
     assert generic_info["inject"] == expected
     assert generic_info["text"] == expected
 
-    off_env = _child_env(tmp_path, SUTRA_POLICY_UNIFORM="1",
-                         SUTRA_MODE="off")
+    off_env = _child_env(tmp_path, SUTRA_MODE="off")
     off = subprocess.run([sys.executable, "-m", "sutra.cli", "policy", "--json"],
                          capture_output=True, text=True, cwd=str(ROOT),
                          env=off_env, timeout=60)
@@ -482,9 +480,9 @@ def test_cli_and_mcp_policy_visibility(monkeypatch, tmp_path, sutra):
     finally:
         assert session.close() == 0
 
-    gate_off_env = _child_env(tmp_path, SUTRA_POLICY_UNIFORM="0",
-                              SUTRA_MODE="balanced")
-    session = McpSession(env=gate_off_env)
+    policy_off_env = _child_env(tmp_path, SUTRA_MODE="balanced",
+                                SUTRA_POLICY="off")
+    session = McpSession(env=policy_off_env)
     try:
         session.request("initialize", request_id=1)
         tools = session.request("tools/list", request_id=2)["result"]["tools"]
@@ -496,13 +494,13 @@ def test_cli_and_mcp_policy_visibility(monkeypatch, tmp_path, sutra):
 
 def test_opencode_system_transform_and_v2_context_deliver_once(
         library, tmp_path, monkeypatch):
-    _set_uniform(monkeypatch)
+    _set_active(monkeypatch)
     expected = policy.section()
     plugin = tmp_path / "plugin.mjs"
     plugin.write_text(opencode.render(python=sys.executable,
                                       home=tmp_path / "home"), encoding="utf-8")
     env = _child_env(
-        tmp_path, SUTRA_POLICY_UNIFORM="1", SUTRA_MODE="balanced",
+        tmp_path, SUTRA_MODE="balanced",
         PYTHONPATH=str(library), EXPECTED=expected)
     body = f"""
 import assert from "node:assert/strict"
@@ -540,7 +538,7 @@ console.log("opencode uniform ok")
     assert "opencode uniform ok" in result.stdout
 
     gate_off = _child_env(
-        tmp_path, SUTRA_POLICY_UNIFORM="0", SUTRA_MODE="balanced",
+        tmp_path, SUTRA_MODE="balanced", SUTRA_POLICY="off",
         PYTHONPATH=str(library), EXPECTED=expected)
     body_off = f"""
 import assert from "node:assert/strict"
@@ -568,20 +566,16 @@ console.log("opencode off ok")
 
 def test_openclaw_before_prompt_build_and_manifest_carry_policy(
         library, tmp_path, monkeypatch):
-    _set_uniform(monkeypatch)
+    _set_active(monkeypatch)
     expected = policy.section()
     plugin = tmp_path / "sutra-openclaw.js"
     plugin.write_text(openclaw.render(python=sys.executable,
                                       home=tmp_path / "home"), encoding="utf-8")
     manifest = json.loads(openclaw.render_manifest())
     assert manifest["contracts"]["conversationAccess"] == ["read"]
-    monkeypatch.setenv("SUTRA_POLICY_UNIFORM", "0")
-    assert "conversationAccess" not in json.loads(
-        openclaw.render_manifest())["contracts"]
-    _set_uniform(monkeypatch)
 
     env = _child_env(
-        tmp_path, SUTRA_POLICY_UNIFORM="1", SUTRA_MODE="balanced",
+        tmp_path, SUTRA_MODE="balanced",
         PYTHONPATH=str(library), EXPECTED=expected, SUTRA_PLUGIN=str(plugin))
     script = """
 import { createRequire } from "node:module"
@@ -611,7 +605,7 @@ Promise.resolve(hooks["before_prompt_build"](
     assert "openclaw uniform ok" in result.stdout
 
     off_env = _child_env(
-        tmp_path, SUTRA_POLICY_UNIFORM="0", SUTRA_MODE="balanced",
+        tmp_path, SUTRA_MODE="balanced", SUTRA_POLICY="off",
         PYTHONPATH=str(library), EXPECTED=expected, SUTRA_PLUGIN=str(plugin))
     off_script = """
 import { createRequire } from "node:module"
@@ -622,8 +616,12 @@ const hooks = {}
 const api = { on: (name, handler) => { hooks[name] = handler },
               registerTool: () => {}, registerAgentToolResultMiddleware: () => {} }
 plugin.register({ api, logger: { info() {}, warn() {} } })
-assert.equal(hooks["before_prompt_build"], undefined)
-console.log("openclaw off ok")
+Promise.resolve(hooks["before_prompt_build"](
+  { systemPrompt: "base", messages: [] }, { sessionKey: "s1" }
+)).then((result) => {
+  assert.equal(result, undefined)
+  console.log("openclaw off ok")
+}).catch((error) => { console.error(error); process.exit(1) })
 """
     off = _node_run(off_script, off_env, tmp_path)
     assert off.returncode == 0, off.stdout + off.stderr
@@ -632,7 +630,7 @@ console.log("openclaw off ok")
 
 def test_dsh_system_prompt_section_carries_policy_once(library, tmp_path,
                                                        monkeypatch):
-    _set_uniform(monkeypatch)
+    _set_active(monkeypatch)
     expected = policy.section()
     bundle_dir = tmp_path / "bundle"
     bundle_dir.mkdir()
@@ -640,7 +638,7 @@ def test_dsh_system_prompt_section_carries_policy_once(library, tmp_path,
         json.dumps({"type": "module"}), encoding="utf-8")
     shutil.copy(ROOT / "dsh_host_index.js", bundle_dir / "index.js")
     env = _child_env(
-        tmp_path, SUTRA_POLICY_UNIFORM="1", SUTRA_MODE="balanced",
+        tmp_path, SUTRA_MODE="balanced",
         PYTHONPATH=str(library), SUTRA_BUNDLE=str(bundle_dir / "index.js"),
         EXPECTED=expected, DSH_TEST_HOME=str(tmp_path / "dsh-home"))
     script = """
@@ -677,7 +675,7 @@ console.log("dsh uniform ok")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "dsh uniform ok" in result.stdout
 
-    off_env = dict(env, SUTRA_POLICY_UNIFORM="0")
+    off_env = dict(env, SUTRA_MODE="off")
     off_script = """
 import assert from "node:assert/strict"
 import { pathToFileURL } from "node:url"
@@ -706,7 +704,7 @@ console.log("dsh off ok")
 
 
 def test_hybrid_keeps_the_policy_block_byte_identical(monkeypatch, tmp_path):
-    _set_uniform(monkeypatch)
+    _set_active(monkeypatch)
     monkeypatch.setenv("SUTRA_PROMPT_MIN_REQUEST_BYTES", "0")
     monkeypatch.setenv("SUTRA_PROMPT_MIN_MESSAGE_BYTES", "64")
     monkeypatch.setenv("SUTRA_PROMPT_MIN_SAVING_PERCENT", "0")

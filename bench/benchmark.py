@@ -21,7 +21,7 @@ median, the min/max spread, and the environment (Python, platform, CPUs, RAM,
 load, git SHA, timestamp) so the number can be judged.
 
 What is *not* measured here: model input tokens, provider cost and task
-success — those need a live model and a task harness; see docs/benchmark.md.
+success — those need a live model and a task harness; see docs/development/benchmark.md.
 No token number in this repository is derived from a byte count.
 """
 

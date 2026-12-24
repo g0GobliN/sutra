@@ -173,7 +173,7 @@ def test_the_deeper_caps_trim_smaller_results_monotonically(monkeypatch):
         before = _size(request)
         cfg = _resolve_with(monkeypatch, SUTRA_MODE=mode, SUTRA_PROMPT="1",
                             SUTRA_PROMPT_MIN_SAVING_PERCENT="0",
-                            SUTRA_PROMPT_STORE_HOST="0")
+                            SUTRA_PROMPT_STORE_HOST="0", SUTRA_POLICY="off")
         monkeypatch.setattr(sutra_plugin._config, "resolve", lambda: cfg)
         result = sutra_plugin.request_middleware(
             request=request, session_id="s1")
@@ -271,20 +271,20 @@ def test_the_savings_floor_follows_the_mode_and_environment(monkeypatch):
 def test_balanced_default_floor_refuses_a_small_win_and_override_accepts(monkeypatch):
     request = _conversation()
     cfg = _resolve_with(monkeypatch, SUTRA_MODE="balanced",
-                        SUTRA_PROMPT_STORE_HOST="0")
+                        SUTRA_PROMPT_STORE_HOST="0", SUTRA_POLICY="off")
     monkeypatch.setattr(sutra_plugin._config, "resolve", lambda: cfg)
     assert sutra_plugin.request_middleware(request=request, session_id="s1") is None
 
     override = _resolve_with(monkeypatch, SUTRA_MODE="balanced",
                              SUTRA_PROMPT_MIN_SAVING_PERCENT="0",
-                             SUTRA_PROMPT_STORE_HOST="0")
+                             SUTRA_PROMPT_STORE_HOST="0", SUTRA_POLICY="off")
     monkeypatch.setattr(sutra_plugin._config, "resolve", lambda: override)
     result = sutra_plugin.request_middleware(request=request, session_id="s1")
     assert result is not None
     assert _size(result["request"]) < _size(request)
 
     aggressive = _resolve_with(monkeypatch, SUTRA_MODE="aggressive",
-                               SUTRA_PROMPT_STORE_HOST="0")
+                               SUTRA_PROMPT_STORE_HOST="0", SUTRA_POLICY="off")
     monkeypatch.setattr(sutra_plugin._config, "resolve", lambda: aggressive)
     assert sutra_plugin.request_middleware(
         request=_conversation(), session_id="s1") is not None

@@ -535,7 +535,9 @@ if (toolHookMap["execute.after"] && sessionHookMap.context && restoreTool) {
     ],
   }
   await sessionHookMap.context(v2Messages)
-  assert.match(v2Messages.messages[0].content[1].result.value, /\[sutra: request copy/)
+  const v2Assistant = v2Messages.messages.find((message) => message.role === "assistant")
+  assert.ok(v2Assistant, "assistant message must remain after policy delivery")
+  assert.match(v2Assistant.content[1].result.value, /\[sutra: request copy/)
 }
 '''
         script = (script

@@ -516,6 +516,7 @@ def test_doctor_proves_the_real_hook_compresses_and_restores(isolated, monkeypat
     report = claude_code.doctor(hook=(command, args))
     assert report["ok"] is True, report
     assert report["hook"] is True
+    assert report["policy_hook"] is True
     assert report["mcp"] == "verified"
     assert report["recovered"] is True
     assert report["original_bytes"] > 24_576

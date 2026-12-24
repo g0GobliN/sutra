@@ -1,7 +1,7 @@
 """The capability matrix docs must stay in lockstep with their generator.
 
-Anyone who hand-edits ``docs/capability-matrix.md`` or
-``docs/capability-matrix.json`` without running
+Anyone who hand-edits ``docs/reference/capability-matrix.md`` or
+``docs/reference/capability-matrix.json`` without running
 ``scripts/gen_capability_matrix.py`` will fail this test, because the test
 regenerates and then asserts a clean diff on both docs.
 
@@ -18,8 +18,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 GENERATOR = ROOT / "scripts" / "gen_capability_matrix.py"
-MATRIX_JSON = ROOT / "docs" / "capability-matrix.json"
-MATRIX_MD = ROOT / "docs" / "capability-matrix.md"
+MATRIX_JSON = ROOT / "docs" / "reference" / "capability-matrix.json"
+MATRIX_MD = ROOT / "docs" / "reference" / "capability-matrix.md"
 
 VALID_STATUSES = {"full", "partial", "missing", "unverified"}
 
@@ -53,7 +53,7 @@ def regenerated_matrix():
     )
     head = "\n".join(diff.stdout.splitlines()[:40])
     assert diff.returncode == 0, (
-        "docs/capability-matrix.md or docs/capability-matrix.json drifted from "
+        "docs/reference/capability-matrix.md or docs/reference/capability-matrix.json drifted from "
         f"scripts/gen_capability_matrix.py. Diff head:\n{head}"
     )
 

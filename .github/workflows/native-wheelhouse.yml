@@ -1,9 +1,9 @@
-name: Native wheelhouse (draft)
+name: Native wheelhouse
 
-# Manual-only draft for the single-distribution sutra-agent platform wheels,
-# sdist and Node prebuilds. Nothing here publishes to PyPI or npm: every job
-# produces workflow artifacts only and expires them. Publishing uses the
-# existing sutra-agent project and trusted-publisher approval in release.yml.
+# Manual-only workflow for the single-distribution sutra-agent platform
+# wheels, sdist and Node prebuilds. Nothing here publishes to PyPI or npm:
+# every job produces workflow artifacts only and expires them. Publishing uses
+# the existing sutra-agent project and trusted-publisher approval in release.yml.
 #
 # Each platform wheel bundles all four PyO3 extensions (cp39-abi3); there are
 # no separate sutra-agent-native-* PyPI projects. Linux aarch64 uses GitHub's

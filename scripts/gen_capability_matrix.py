@@ -1,4 +1,4 @@
-"""Generate docs/capability-matrix.md and docs/capability-matrix.json from one
+"""Generate docs/reference/capability-matrix.md and docs/reference/capability-matrix.json from one
 shared data structure, so the two renderings can never diverge.
 
 Run: python3 scripts/gen_capability_matrix.py   (from the repo root)
@@ -41,7 +41,7 @@ RUNTIME_ROUTES = [
     "",
     "What differs by host is lifecycle-stage availability: pre-dispatch reuse, request-stage "
     "trimming, post-call compression, message sending and recovery-tool registration "
-    "(`docs/integrations.md`). `missing` for a host capability means the host exposes no "
+    "(`docs/integrations/integrations.md`). `missing` for a host capability means the host exposes no "
     "boundary for it. The `napi` surface is the one case where `partial` also names a "
     "genuine native subset: its fast path reproduces the balanced default and declines the "
     "rest to Python; those cells show what the accelerator handles itself.",
@@ -853,7 +853,7 @@ CAPABILITIES = [
         "id": "hybrid-prose",
         "name": "request-wide prose compaction (instructions / memory)",
         "group": "Request side",
-        "what_full": "Deterministic preserve-gated prose compaction (prose.py) of system/developer instructions (including nested text blocks) and memory entries in active modes; keeps code fences, inline code, markers, quotes, templates and protected spans; accepts only a strictly smaller candidate; no model call and no recovery marker/id; off and legacy profiles disable it.",
+        "what_full": "Deterministic preserve-gated prose compaction (prose.py) of system/developer instructions (including nested text blocks) and memory entries in active modes; keeps code fences, inline code, markers, quotes, templates and protected spans; accepts only a strictly smaller candidate; deterministic in-process compaction without a recovery marker/id; off and legacy profiles disable it.",
         "surfaces": {
             "engine": ("partial",
                        "prose.py:120 compact_text and :165 compact_tool_description require preserve.preservation_ok (prose.py:153/205); hybrid.py:633 _layer_instructions and :2383 _layer_memory invoke them; core.process_result does not call prose.py",
@@ -927,25 +927,37 @@ CAPABILITIES = [
     },
     {
         "id": "policy-guidance",
-        "name": "policy guidance (mode-derived host section / conditional request layer)",
+        "name": "policy guidance (uniform host carrier / conditional request layer)",
         "group": "Request side",
-        "what_full": "Mode-derived bounded cost policy is registered as a Hermes per-session system section (balanced default; aggressive stronger; off empty) and can be appended by the hybrid request policy layer only when explicit expected-output benefit makes it net-positive after added input/cache cost; idempotent `SUTRA cost policy` marker; never overwrites unmodeled system content or host/task/repo precedence.",
+        "what_full": "Mode-derived bounded cost policy is delivered by every supported host while SUTRA is active (default compact: lean balanced, tiny aggressive/beast; off empty): Hermes uses its per-session system section with request middleware fallback, Claude Code and Codex use SessionStart hooks, OpenCode/OpenChamber use system/context hooks, OpenClaw uses before_prompt_build, DeepSeek Harness uses a system-prompt section, and CLI/MCP expose it; the hybrid request policy layer injects only with explicit expected-output benefit and skips requests already carrying the marker; idempotent `SUTRA cost policy` marker; never overwrites unmodeled system content or host/task/repo precedence.",
         "surfaces": {
             "engine": ("partial",
-                       "hybrid.py:2455 _layer_policy and optimize_request gating (hybrid.py:3034); policy.section (policy.py:141); core.process_result does not add policy",
-                       "host session section is registered by Hermes adapter; request policy layer lives in hybrid.py"),
+                       "hybrid.py _layer_policy and optimize_request gating; policy.section (policy.py); core.process_result does not add policy",
+                       "host carriers are adapters; request policy layer lives in hybrid.py"),
             "cli": ("full",
-                    "cli.py:1385 _optimize_request exposes --inject-policy, --expected-output-tokens and --output-saving-fraction; hybrid.optimize_request gates insertion on net benefit",
-                    "tests/test_hybrid.py::test_policy_layer_requires_explicit_output_benefit and ::test_policy_inject_without_output_inputs_does_not_apply"),
-            "mcp": ("missing", "scripts/sutra-mcp-server.py exposes compression/recovery only", "not applicable: no request seam"),
+                    "cli.py _policy_command reports the resolved section/variant/carrier; _optimize_request adds policy once with --inject-policy or expected-output benefit",
+                    "tests/test_policy_uniform.py::test_cli_and_mcp_policy_visibility and tests/test_hybrid.py::test_policy_layer_requires_explicit_output_benefit"),
+            "mcp": ("full",
+                    "scripts/sutra-mcp-server.py exposes sutra_policy while the carrier is active and returns the resolved text",
+                    "tests/test_policy_uniform.py::test_cli_and_mcp_policy_visibility"),
             "hermes": ("full",
-                       "__init__.py:335 policy.register(ctx) registers the bounded session section through register_system_prompt_section; __init__.py:235 request_middleware runs hybrid.optimize_request",
-                       "tests/test_policy.py covers the host section; tests/test_hybrid.py::test_policy_layer_requires_explicit_output_benefit covers the request layer"),
-            "claude_code": ("missing", "PostToolUse hook only; no system-prompt section API or request hook", "host exposes no request hook"),
-            "openclaw": ("missing", "openclaw_plugin.js has no policy-session or request-policy seam", "no request-wide seam"),
-            "opencode": ("missing", "opencode_plugin.js request hook runs without expected-output benefit inputs; no host prompt-section API", "no policy insertion at that seam"),
-            "codex": ("missing", "PostToolUse hook only; no system-prompt section API or request hook", "host exposes no request hook"),
-            "dsh": ("missing", "dsh_host_index.js exposes tool stages, not the outbound request array", "no request-wide seam"),
+                       "__init__.py policy.register(ctx) registers the bounded session section through register_system_prompt_section; request_middleware appends it when the section API is absent",
+                       "tests/test_policy.py and tests/test_policy_uniform.py::test_hermes_section_and_fallback_give_the_same_text_once"),
+            "claude_code": ("full",
+                            "claude_code.py add_hook writes PostToolUse and SessionStart; scripts/sutra-claude-code-hook.py returns additionalContext for SessionStart",
+                            "tests/test_policy_uniform.py::test_claude_session_start_hook_and_installer_carry_policy"),
+            "openclaw": ("full",
+                         "openclaw_plugin.js before_prompt_build returns appendSystemContext; render_manifest declares conversationAccess",
+                         "tests/test_policy_uniform.py::test_openclaw_before_prompt_build_and_manifest_carry_policy"),
+            "opencode": ("full",
+                         "opencode_plugin.js experimental.chat.system.transform and v2 context hook deliver the section once",
+                         "tests/test_policy_uniform.py::test_opencode_system_transform_and_v2_context_deliver_once"),
+            "codex": ("full",
+                      "codex.py _install_hook writes PostToolUse and SessionStart; scripts/sutra-codex-hook.py returns additionalContext for SessionStart",
+                      "tests/test_policy_uniform.py::test_codex_session_start_hook_and_installer_carry_policy"),
+            "dsh": ("full",
+                    "dsh_host_index.js registers a sutra:cost-policy systemPrompt section resolved from the Python policy seam",
+                    "tests/test_policy_uniform.py::test_dsh_system_prompt_section_carries_policy_once"),
             "napi": ("missing", "rust/sutra-node has no policy or prompt-section API", "policy is Python/host-adapter only"),
         },
     },
@@ -1063,7 +1075,7 @@ lines.append("## Gap list")
 lines.append("")
 lines.append("Selected `partial` / `missing` / `unverified` gaps, especially where a status could be "
              "misread as reduced behavior: what the user loses, whether the host makes it impossible "
-             "(citing `docs/universal-integration.md` / `docs/integrations.md`) or SUTRA has simply not "
+             "(citing `docs/guides/universal-integration.md` / `docs/integrations/integrations.md`) or SUTRA has simply not "
              "wired it, and the smallest change that would close it.")
 lines.append("")
 gap_rows = [
@@ -1123,19 +1135,19 @@ lines.append("Every cell cites `file:line` evidence together with the symbol or 
 lines.append("")
 lines.append("## Provenance")
 lines.append("")
-lines.append("This document and `docs/capability-matrix.json` are generated by "
+lines.append("This document and `docs/reference/capability-matrix.json` are generated by "
              "`scripts/gen_capability_matrix.py` from one shared data structure. The generator "
              "embeds the evidence strings and does not recompute line numbers, so verify the cited "
              "symbols when code moves and re-run it rather than editing either output by hand.")
 
 md = "\n".join(lines) + "\n"
 
-with open("docs/capability-matrix.md", "w", encoding="utf-8") as f:
+with open("docs/reference/capability-matrix.md", "w", encoding="utf-8") as f:
     f.write(md)
-with open("docs/capability-matrix.json", "w", encoding="utf-8") as f:
+with open("docs/reference/capability-matrix.json", "w", encoding="utf-8") as f:
     json.dump(json_doc, f, indent=2)
     f.write("\n")
 
-print("Wrote docs/capability-matrix.md and docs/capability-matrix.json")
+print("Wrote docs/reference/capability-matrix.md and docs/reference/capability-matrix.json")
 print(f"Capabilities: {TOTAL}, Surfaces: {N_SURFACES}, Cells: {total_cells}")
 print(f"Counts: full={counts['full']} partial={counts['partial']} missing={counts['missing']} unverified={counts['unverified']}")

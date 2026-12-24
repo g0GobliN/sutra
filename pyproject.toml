@@ -8,7 +8,7 @@ backend-path = ["build_support"]
 # distribution is `sutra-agent`, the import package and commands stay `sutra`.
 name = "sutra-agent"
 dynamic = ["version"]
-description = "Cut your coding agent's token costs by 60–90% — local deterministic optimizer with exact recovery."
+description = "Cut your coding agent's token costs by 60–90% — deterministic in-process optimizer with exact recovery."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"

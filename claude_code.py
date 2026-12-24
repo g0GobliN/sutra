@@ -30,7 +30,6 @@ import subprocess
 import sys
 import tempfile
 
-from . import config as _config
 from .ui import (
     print_error,
     print_success,
@@ -166,21 +165,17 @@ def _add_event_handler(document: dict, event: str, command: str,
 
 
 def add_hook(document: dict, command: str, args: list[str]) -> bool:
-    """Add our PostToolUse handler (and the policy carrier when selected).
+    """Add our PostToolUse and SessionStart handlers.
 
     A malformed ``hooks`` shape is refused rather than overwritten: the file
     is the user's, and guessing at a broken structure risks losing other
     hooks. An existing SUTRA handler is replaced, so upgrading the venv
-    updates the command instead of adding a duplicate.
+    updates the command instead of adding a duplicate. The SessionStart hook
+    delivers the bounded cost policy and stays silent when SUTRA is off.
     """
     changed = _add_event_handler(document, HOOK_EVENT, command, args)
-    try:
-        uniform = bool(_config.resolve().policy_uniform)
-    except Exception:
-        uniform = False
-    if uniform:
-        changed = _add_event_handler(
-            document, SESSION_EVENT, command, args) or changed
+    changed = _add_event_handler(
+        document, SESSION_EVENT, command, args) or changed
     return changed
 
 
@@ -559,6 +554,7 @@ def doctor(*, python: str | None = None,
         "client": "claude",
         "settings": str(settings_path()),
         "hook": False,
+        "policy_hook": False,
         "mcp": "not configured",
         "probe": "not run",
         "ok": False,
@@ -584,6 +580,7 @@ def doctor(*, python: str | None = None,
     else:
         command, args = hook
         report["hook"] = has_hook(document, command, args)
+    report["policy_hook"] = has_hook(document, command, args, SESSION_EVENT)
     entry, mcp_detail = _mcp_entry_readonly()
     if entry is not None:
         report["mcp"] = "configured" if _entry_is_sutra(entry) else "different command"
@@ -660,6 +657,7 @@ def format_doctor(report: dict) -> str:
         probe += (f" ({report.get('original_bytes', 0):,} B -> "
                   f"{report.get('compressed_bytes', 0):,} B)")
     return (f"claude: hook={'yes' if report.get('hook') is True else 'no'} "
+            f"policy_hook={'yes' if report.get('policy_hook') is True else 'no'} "
             f"mcp={report.get('mcp')} automatic={'yes' if report.get('ok') else 'no'} "
             f"status={report.get('status')} probe={probe}")
 
@@ -685,10 +683,11 @@ def install(*, python: str | None = None, dry_run: bool = False) -> int:
         # The Claude CLI creates ~/.claude.json even for `mcp get`, so a dry run
         # must not invoke it. Report the intended action instead.
         if changed:
-            print(f"sutra: dry run, {path} would gain the PostToolUse hook "
-                  f"({command} {' '.join(args)})")
+            print(f"sutra: dry run, {path} would gain the PostToolUse and "
+                  f"SessionStart hooks ({command} {' '.join(args)})")
         else:
-            print_success(f"{path} already has the PostToolUse hook; nothing to do")
+            print_success(f"{path} already has the PostToolUse and SessionStart "
+                          f"hooks; nothing to do")
         print(f"sutra: dry run, would run if absent: claude {' '.join(_mcp_add_args(python))}")
         return 0
 
@@ -721,9 +720,10 @@ def install(*, python: str | None = None, dry_run: bool = False) -> int:
             friendly = format_error("write-error", details=str(exc), step1="Run `sutra doctor` to diagnose", step2="Check file permissions and disk space")
             print_error(friendly)
             return 1
-        print_success(f"PostToolUse hook installed in {path}")
+        print_success(f"PostToolUse and SessionStart hooks installed in {path}")
     else:
-        print_success(f"the PostToolUse hook is already installed in {path}; nothing to do")
+        print_success(f"the PostToolUse and SessionStart hooks are already installed "
+                      f"in {path}; nothing to do")
 
     added_mcp = False
     if not existing:

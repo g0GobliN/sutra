@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render the A/B results into the frozen report shape — see docs/ab-benchmark.md.
+"""Render the A/B results into the frozen report shape — see docs/development/ab-benchmark.md.
 
 Reads the runner's per-arm records (`results-<protocol>-<arm>-pass<n>.jsonl`) and emits a
 markdown report that keeps the three evidence classes apart:
@@ -944,7 +944,7 @@ def main(argv: list[str] | None = None) -> int:
     if dry:
         lines.append("- **contains dry-run records: these are mechanics checks, "
                      "not model results, and must not be read as either arm**")
-    lines.append("- one pass per arm is not a conclusion; per docs/ab-benchmark.md, "
+    lines.append("- one pass per arm is not a conclusion; per docs/development/ab-benchmark.md, "
                  "report sample sizes and prefer the reversed-order second pass.\n")
 
     if protocol == "v3":

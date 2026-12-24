@@ -20,8 +20,8 @@ Skips are honest and name what would run them (napi binding not built, node
 not installed, live host not available). A real divergence is a finding: no
 assertion is weakened to make a surface pass.
 
-Docs used for the surface list: docs/integrations.md and
-docs/capability-matrix.md.
+Docs used for the surface list: docs/integrations/integrations.md and
+docs/reference/capability-matrix.md.
 """
 
 from __future__ import annotations

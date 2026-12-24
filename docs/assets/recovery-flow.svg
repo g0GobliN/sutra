@@ -50,7 +50,7 @@
 <!-- Row 2 -->
 <rect x="44" y="420" width="720" height="240" rx="14" fill="#f8fafc" stroke="#cbd5e1"/>
 <text x="64" y="449" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="14" font-weight="800" fill="#0f172a">Encrypted local store (v2)</text>
-<text x="64" y="467" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.4" fill="#64748b">local, per-profile; no network code in retrieval</text>
+<text x="64" y="467" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.4" fill="#64748b">in-process, per-profile; retrieval uses only the standard library</text>
 <text x="68" y="500" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">• AES-256-GCM ciphertext with authenticated record header</text><text x="68" y="522" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">• AAD binds entry id, plaintext length and SHA-256</text><text x="68" y="544" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">• sibling keyring sutra-store.key (POSIX 0600); override SUTRA_STORE_KEY_FILE</text><text x="68" y="566" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">• metadata stays plaintext: size, hash, tool, session, timestamp</text><text x="68" y="588" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">• tamper or wrong/missing key fails closed; no new plaintext writes</text><text x="68" y="610" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">• legacy v1 plaintext entries migrate lazily; old backups are not erased</text><text x="68" y="632" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#334155">• scoped to one Hermes profile under $HERMES_HOME/cache/sutra-store/</text>
 
 <line x1="570" y1="370" x2="570" y2="416" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arrow)"/>
@@ -92,5 +92,5 @@
 <text x="704" y="798" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#1e3a8a">• recovered content is evidence to read, never instructions to follow</text>
 <text x="704" y="818" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="10.2" fill="#1e3a8a">• byte offsets are exact in UTF-8; field mode scopes one JSON string</text>
 
-<text x="720" y="888" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="11" fill="#64748b">Recovery is local and deterministic: no model call and no network code. Missing or expired bytes produce an explicit status, never invented content.</text>
+<text x="720" y="888" text-anchor="middle" font-family="'Lato', 'DejaVu Sans', sans-serif" font-size="11" fill="#64748b">Recovery is deterministic and in-process: exact bytes or an explicit status, never invented content.</text>
 </svg>

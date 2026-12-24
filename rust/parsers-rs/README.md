@@ -6,24 +6,16 @@ pure-Python detector loop, which re-ran `_strip_ansi` once per parser and
 
 `find(text) -> list[tuple[str, str]]` returns at most one `(parser_name, flag)`
 pair, in the same registration order as `ParserRegistry.find`.
-`word_in(text, word) -> bool` matches `parsers._word_in`, including the ASCII
-`[A-Za-z0-9_]` word-boundary rule. `parser_order()` exposes the detector order the
-Python side checks before trusting the extension.
+`word_in(text, word) -> bool` matches the ASCII `[A-Za-z0-9_]` word-boundary
+rule. `parser_order()` exposes the detector order the Python side checks before
+trusting the extension.
 
 ## Build
 
-Requires Python 3.9+ headers handled by PyO3 abi3, and a Rust toolchain:
+The extension is required: `sutra-agent` bundles it in its platform wheel, and
+a source checkout builds it with `scripts/build_rust_extensions.sh` (a Rust
+toolchain is required). The Python package raises a clear `RuntimeError` at
+import when the compiled extension is missing; it does not silently run a
+second detector implementation.
 
-```sh
-cargo build --release
-mkdir -p python/parsers_rs
-cp target/release/lib_native.so python/parsers_rs/_native.abi3.so   # macOS: lib_native.dylib
-```
-
-The extension is optional. `parsers.py` loads `python/parsers_rs/` through
-`importlib` when it exists and keeps the Python detectors otherwise, so a wheel or
-a checkout without the built library still works. `SUTRA_RUST_FIND=0` forces the
-Python path, which is how the differential tests A/B the two implementations.
-
-Tests: `python3 -m pytest tests/test_parsers_rust.py -q` from the repository root
-(skipped when the extension is not built).
+Tests: `python3 -m pytest tests/test_parsers_rust.py -q` from the repository root.

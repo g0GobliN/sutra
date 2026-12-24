@@ -9,7 +9,7 @@ cover that host.
 Protocol: newline-delimited JSON-RPC 2.0 on stdin/stdout (the MCP stdio
 transport). Implemented against the MCP 2024-11-05 revision using only the
 standard library — no SDK dependency. Two tools, matching the CLI adapter's
-contract exactly (docs/integrations.md):
+contract exactly (docs/integrations/integrations.md):
 
     sutra_compress  {tool?: string, output: string}
         -> {changed, output, marker, id, original_bytes, compressed_bytes}
@@ -82,9 +82,8 @@ def _tool_definitions(sutra) -> list[dict]:
     if policy_mod is not None and policy_mod.uniform_enabled():
         tools.append({
             "name": "sutra_policy",
-            "description": ("Return the bounded SUTRA cost-policy guidance "
-                            "delivered to hosts when the uniform carrier is "
-                            "selected."),
+            "description": ("Return the active bounded SUTRA cost-policy "
+                            "guidance delivered to hosts."),
             "inputSchema": POLICY_SCHEMA,
         })
     return tools

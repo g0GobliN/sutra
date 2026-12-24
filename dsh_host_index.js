@@ -108,13 +108,6 @@ function seamEnabled(config) {
 
 const POLICY_MARKER = 'SUTRA cost policy'
 
-function policyUniformEnabled() {
-  const raw = process.env.SUTRA_POLICY_UNIFORM
-  if (raw === undefined) return false
-  const value = String(raw).trim().toLowerCase()
-  return value !== '' && !OFF_VALUES.has(value)
-}
-
 function resolvePolicyText(config) {
   try {
     const reply = spawnSync(
@@ -496,10 +489,9 @@ export function apply(ctx, rawConfig) {
 
   const readSettings = nativeSettings(config)
 
-  // Experimental uniform carrier: a stable system prompt section whose text
-  // the Python seam resolves from the same mode and policy switch as every
-  // other host. It is registered only when the carrier is explicitly selected.
-  if (policyUniformEnabled() && seamEnabled(config)) {
+  // A stable system prompt section whose text the Python seam resolves from
+  // the same mode, policy and variant settings as every other host.
+  if (seamEnabled(config)) {
     const systemPrompt = typeof ctx.get === 'function'
       ? ctx.get('systemPrompt')
       : ctx.systemPrompt

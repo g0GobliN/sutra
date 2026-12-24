@@ -88,7 +88,7 @@ def _load_rust_scanner():
         sys.modules[spec.name] = module
         try:
             spec.loader.exec_module(module)
-        except Exception as exc:  # pragma: no cover - optional accelerator
+        except Exception as exc:  # pragma: no cover - extension load failure
             sys.modules.pop(spec.name, None)
             raise RuntimeError(
                 "the parsers-rs extension failed to load; rebuild it or "
@@ -304,7 +304,7 @@ class ParserRegistry:
             return
         try:
             order = tuple(scanner.parser_order())
-        except Exception:  # pragma: no cover - optional accelerator
+        except Exception:  # pragma: no cover - fail open to registry detection
             logger.debug("sutra: parsers_rs order check failed", exc_info=True)
             self._rust_ok = False
             return
@@ -390,7 +390,7 @@ class ParserRegistry:
             if self._rust_ok and _RUST_SCANNER is not None and self._is_builtin():
                 try:
                     matches = _RUST_SCANNER.find(text)
-                except Exception:  # pragma: no cover - optional accelerator
+                except Exception:  # pragma: no cover - fail open to registry detection
                     logger.debug("sutra: parsers_rs scan failed; using Python",
                                  exc_info=True)
                     matches = None
@@ -424,7 +424,7 @@ class ParserRegistry:
         if self._rust_ok and _RUST_SCANNER is not None and self._is_builtin():
             try:
                 matches = _RUST_SCANNER.find(text)
-            except Exception:  # pragma: no cover - optional accelerator
+            except Exception:  # pragma: no cover - fail open to registry detection
                 logger.debug("sutra: parsers_rs scan failed; using Python",
                              exc_info=True)
                 matches = None

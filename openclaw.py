@@ -146,13 +146,8 @@ def render_manifest() -> str:
     contracts = {
         "tools": ["sutra_restore"],
         "agentToolResultMiddleware": ["openclaw"],
+        "conversationAccess": ["read"],
     }
-    try:
-        from . import config as _config
-        if _config.resolve().policy_uniform:
-            contracts["conversationAccess"] = ["read"]
-    except Exception:
-        pass
     value = {
         "id": PLUGIN_ID,
         "name": "sutra",

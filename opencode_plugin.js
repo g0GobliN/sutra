@@ -100,24 +100,17 @@ function seamEnabled() {
   return true
 }
 
-// Experimental uniform carrier: off unless explicitly selected. The CLI
-// resolves the mode, SUTRA_POLICY override and off switch; the host only
-// transports the exact text it returns.
+// Every active host receives the same bounded cost policy. The CLI resolves
+// the mode, SUTRA_POLICY and SUTRA_POLICY_VARIANT overrides and the off
+// switch; the host only transports the exact text it returns.
 const POLICY_MARKER = "SUTRA cost policy"
-
-function policyUniformEnabled() {
-  const raw = process.env.SUTRA_POLICY_UNIFORM
-  if (raw === undefined) return false
-  const value = String(raw).trim().toLowerCase()
-  return value !== "" && !OFF_VALUES.has(value)
-}
 
 let v2Setup = false
 const policyCache = new Map()
 
 function policyKey(sessionId) {
   return JSON.stringify([
-    process.env.SUTRA_POLICY_UNIFORM || "",
+    process.env.SUTRA_POLICY_VARIANT || "",
     process.env.SUTRA_POLICY || "",
     process.env.SUTRA_MODE || "",
     process.env.SUTRA_ENABLED || "",
@@ -127,7 +120,7 @@ function policyKey(sessionId) {
 }
 
 function policyTextFor(sessionId) {
-  if (!policyUniformEnabled() || !seamEnabled()) return Promise.resolve("")
+  if (!seamEnabled()) return Promise.resolve("")
   const key = policyKey(sessionId)
   if (policyCache.has(key)) return policyCache.get(key)
   const pending = run(["policy", "--json"], "").then(

@@ -8,7 +8,7 @@ Usage:
 The tag is the authority: `plugin.yaml` and `__init__.py` must declare the same
 version, and `CHANGELOG.md` must already have a heading for it. `--notes`
 prints that section so a release run can record the notes it is publishing;
-docs/release.md describes the convention the heading has to follow.
+docs/development/release.md describes the convention the heading has to follow.
 """
 
 from __future__ import annotations

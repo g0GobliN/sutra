@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measure the Rust paths against the Python implementations they replace.
 
-The numbers in `docs/rust-engine.md` come from this script. It prints one
+The numbers in `docs/architecture/rust-engine.md` come from this script. It prints one
 markdown table per workload and, with `--json`, the raw timings, so a release
 can record what the native paths actually cost on the machine that ran the
 suite. It never builds anything: if an extension is missing, the affected rows

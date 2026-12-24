@@ -83,9 +83,9 @@ Add a request-wide hybrid controller as a separate stage after existing
   ladder. Live behavioral and billing claims require a guarded A/B protocol and
   remain unmeasured.
 
-Implementation note: the controller returns the extended `prompt.Decision` contract, applies each layer at most once per call for idempotence, and reports combined savings as the actual baseline-to-final delta. Offline validation is summarized in the [design specification](../hybrid-optimizer-design.md); live provider billing remains unmeasured.
+Implementation note: the controller returns the extended `prompt.Decision` contract, applies each layer at most once per call for idempotence, and reports combined savings as the actual baseline-to-final delta. Offline validation is summarized in the [design specification](../architecture/hybrid-optimizer-design.md); live provider billing remains unmeasured.
 
-Full design: [hybrid-optimizer-design.md](../hybrid-optimizer-design.md).
+Full design: [hybrid-optimizer-design.md](../architecture/hybrid-optimizer-design.md).
 
 ## Alternatives considered
 

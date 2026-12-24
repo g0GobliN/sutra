@@ -45,7 +45,7 @@ NESTED_TEXT_KEYS = {"file": "content"}
 # Reading or producing SUTRA evidence must never be compressed again: a second
 # pass would hide the bytes the agent just asked for and mint a new id.
 NO_COMPRESS_TOOLS = frozenset({recovery.TOOL_NAME, "sutra_compress"})
-# The ``outcome_json`` payload is an external contract (docs/versioning.md), and
+# The ``outcome_json`` payload is an external contract (docs/development/versioning.md), and
 # no number in the package version describes it: a consumer holds one payload
 # and has to know which shape it is. Bump this in the same change that adds,
 # removes, renames or retypes a key of that payload.

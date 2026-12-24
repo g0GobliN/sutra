@@ -189,7 +189,7 @@ def _install_one(client: str, args, *, required: bool) -> int:
         print_error(
             f"{client} has no SUTRA installer: it is MCP-only and its built-in "
             "tool output cannot be replaced. Add the sutra MCP server by hand "
-            "(see docs/automatic-install.md), or install a supported client: "
+            "(see docs/guides/automatic-install.md), or install a supported client: "
             + ", ".join(installer.CLIENTS))
         return 1
     if client == "claude":
@@ -722,7 +722,7 @@ def _detect(as_json: bool = False, clients: list[str] | None = None) -> int:
             next_steps = ["Run `sutra install --all` to configure detected clients"]
         elif manual:
             next_steps = ["Cursor/Windsurf are MCP-only; add the sutra MCP server "
-                          "by hand (docs/automatic-install.md)"]
+                          "by hand (docs/guides/automatic-install.md)"]
         else:
             next_steps = ["No supported clients detected"]
         detected = [row for row in rows if row.get("installed")]
@@ -844,7 +844,7 @@ def _doctor(as_json: bool = False, clients: list[str] | None = None,
             continue
         if report.get("status") == "manual":
             print(f"{client}: MCP-only (no SUTRA adapter); add the sutra MCP "
-                  "server by hand (docs/automatic-install.md)")
+                  "server by hand (docs/guides/automatic-install.md)")
             continue
         if report.get("error"):
             print(f"{client}: error: {report['error']}")
@@ -874,13 +874,13 @@ def _doctor(as_json: bool = False, clients: list[str] | None = None,
     elif installed_count == 0 and any(
             report.get("status") == "manual" for report in reports):
         next_steps = ["Cursor/Windsurf are MCP-only; add the sutra MCP server "
-                      "by hand (docs/automatic-install.md)"]
+                      "by hand (docs/guides/automatic-install.md)"]
     elif installed_count == 0:
         next_steps = ["No automatic integration is installed; run "
                       "`sutra install --all` or add the sutra MCP server by hand"]
     elif any(report.get("status") == "manual" for report in reports):
         next_steps = ["Cursor/Windsurf are MCP-only; add the sutra MCP server "
-                      "by hand (docs/automatic-install.md)"]
+                      "by hand (docs/guides/automatic-install.md)"]
     else:
         next_steps = ["All probed clients are healthy"]
     print_summary(
@@ -1163,7 +1163,7 @@ def _map(argv: list[str]) -> int:
         prog="sutra map",
         description=("Print a character-budgeted map of the repository's "
                      "top-level definitions, so reuse is cheaper than a "
-                     "search. Read-only; no model call."))
+                     "search. Read-only and deterministic."))
     parser.add_argument("--root", default=".", help="repository root")
     parser.add_argument("--budget", type=int, default=repomap.DEFAULT_BUDGET,
                         help="maximum characters in the map")
@@ -1514,14 +1514,14 @@ def _optimize_request_report(request: dict, decision) -> dict:
 
 
 def _policy_command(argv: list[str]) -> int:
-    """Show the resolved agent policy and its experimental carrier switch."""
+    """Show the resolved agent policy, variant and host carrier state."""
     from . import config as _config
     from . import policy as policy_module
 
     parser = argparse.ArgumentParser(
         prog="sutra policy",
-        description="Show the resolved cost policy and whether the uniform "
-                    "host carrier is selected.")
+        description="Show the resolved cost policy, variant and host carrier "
+                    "state.")
     parser.add_argument("--json", action="store_true", help="machine-readable output")
     parser.add_argument("--text", action="store_true",
                         help="print only the resolved policy text")
@@ -1544,8 +1544,9 @@ def _policy_command(argv: list[str]) -> int:
     if args.text:
         print(info["text"])
         return 0
-    print(f"policy: mode={info['mode']} section={info['section']} "
-          f"chars={info['chars']} uniform={'on' if info['uniform'] else 'off'}")
+    print(f"policy: mode={info['mode']} variant={info['variant']} "
+          f"section={info['section']} chars={info['chars']} "
+          f"carrier={'on' if info['uniform'] else 'off'}")
     return 0
 
 

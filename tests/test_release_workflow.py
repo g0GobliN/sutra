@@ -19,7 +19,7 @@ import re
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
-RELEASE_DOC = ROOT / "docs" / "release.md"
+RELEASE_DOC = ROOT / "docs" / "development" / "release.md"
 
 
 def _indent(line: str) -> int:

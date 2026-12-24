@@ -6,12 +6,12 @@ Run from the repository root:
     python3 bench/modes.py --check     # verify the harness and fixtures only
     python3 bench/modes.py             # write bench/modes.json and print a table
 
-The measurement is local and deterministic in its byte counts: the payloads are
-committed fixtures, the compressor and the store are the real plugin, and no
-network or model is involved. Wall-clock numbers are reported but are not
-stable enough to rank modes; the decision trace, not the timer, explains a
-choice. Byte reduction is *not* provider token savings: no tokenizer or price is
-applied here, and the report says so.
+The measurement is deterministic in its byte counts: the payloads are committed
+fixtures, and the compressor and store are the real plugin running in-process.
+Wall-clock numbers are reported but are not stable enough to rank modes; the
+decision trace, not the timer, explains a choice. Byte reduction is *not*
+provider token savings: no tokenizer or price is applied here, and the report
+says so.
 """
 
 from __future__ import annotations

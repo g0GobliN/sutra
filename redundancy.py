@@ -23,7 +23,7 @@ returns a classification with a reason, and the caller stays responsible.
 
 A tool-result hook cannot observe tool *calls*, so this ledger is usable from
 the CLI and from a host that chooses to ask. That limitation is stated in
-``docs/redundancy.md`` instead of being papered over.
+``docs/architecture/redundancy.md`` instead of being papered over.
 """
 
 from __future__ import annotations

@@ -40,7 +40,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"\nworkloads: {len(selected)}  clues: "
           f"{quality['visible']} visible + {quality['recoverable']} recoverable "
           f"+ {quality['lost']} lost")
-    print("provider cost: unavailable (no model call)")
+    print("provider cost: unavailable (replay runs in-process)")
     print(f"wrote {path}")
     return 0 if quality["lost"] == 0 and quality["exact_restore_failures"] == 0 else 1
 

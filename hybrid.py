@@ -2665,8 +2665,7 @@ def _optimize_request_core(request: dict, *, cfg: config.Config,
                 "memory": lambda req: _layer_memory(req, cfg, hp, retain),
                 "policy": lambda req: _layer_policy(req, cfg, hp),
             }
-            policy_allowed = (not _disable_policy) and not (
-                policy.uniform_enabled(cfg)) and bool(
+            policy_allowed = (not _disable_policy) and bool(
                 inject_policy or hp.policy_inject
                 or (expected_output_tokens > 0
                     and output_saving_fraction > 0))

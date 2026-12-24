@@ -5,7 +5,7 @@ For agent environments that can run a subprocess but have no native plugin
 API. Hermes users do not need this — the plugin's middleware and
 ``sutra_restore`` tool already cover that host.
 
-Tool contract (shared with the MCP adapter; see docs/integrations.md):
+Tool contract (shared with the MCP adapter; see docs/integrations/integrations.md):
 
     compress  stdin (or --file) -> one JSON object on stdout
               {changed, output, marker, id, original_bytes, compressed_bytes}

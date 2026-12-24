@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The frozen A/B task benchmark runner — see docs/ab-benchmark.md.
+"""The frozen A/B task benchmark runner — see docs/development/ab-benchmark.md.
 
 Two arms (SUTRA disabled / enabled), eight tasks with deterministic fixtures
 and objective scorers, provider-reported usage read from each host's own

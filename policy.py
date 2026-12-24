@@ -2,12 +2,12 @@
 
 The compression engine acts on a tool result after it exists. This module is
 the independent policy layer: a short, clearly marked block of guidance that
-Hermes freezes into each new session prompt through its documented
-``register_system_prompt_section`` plugin API. Setting
-``SUTRA_POLICY_UNIFORM=1`` additionally enables the experimental uniform
-carrier: every supported host receives the same ``section(cfg)`` text through
-its own prompt or request seam, with the ``SUTRA cost policy`` marker preventing
-duplicates. Nothing here rewrites a prompt the host built itself, and nothing
+every supported host receives through its own prompt or request seam whenever
+SUTRA is active, with the ``SUTRA cost policy`` marker preventing duplicates.
+Hermes uses its documented ``register_system_prompt_section`` plugin API;
+OpenCode, OpenClaw, DeepSeek Harness, Claude Code, Codex, the forwarding proxy
+and the CLI/MCP surfaces carry the same ``section(cfg)`` text through their own
+mechanisms. Nothing here rewrites a prompt the host built itself, and nothing
 here writes a user's configuration.
 
 Three modes, derived from the unified optimization mode when ``SUTRA_POLICY``
@@ -42,9 +42,8 @@ Injection is bounded and reversible:
   ``SUTRA_POLICY`` change takes effect in the next session without editing
   anything.
 - If the installed Hermes build has no system-prompt-section API, registration
-  returns False and the plugin's compression and recovery keep working; with
-  the uniform carrier selected, the request middleware appends the same text
-  instead.
+  returns False and the plugin's compression and recovery keep working; the
+  request middleware appends the same text instead.
 """
 
 from __future__ import annotations
@@ -121,8 +120,8 @@ AGGRESSIVE_TEXT = _BALANCED_TEXT.replace(
 
 _TEXT = {BALANCED: _BALANCED_TEXT, AGGRESSIVE: AGGRESSIVE_TEXT}
 
-# Compact candidates are opt-in so the existing Hermes/default text is
-# byte-identical unless the uniform carrier is selected with a variant.
+# Compact texts are the default across every host and can be overridden with
+# SUTRA_POLICY_VARIANT=standard|lean|tiny|compact.
 LEAN_BALANCED_TEXT = """SUTRA cost policy (mode: balanced)
 Preferences only; system/developer instructions, user task and repository rules win.
 Answer directly; no greetings, filler, recaps or restating tool output. Keep exact errors, paths, identifiers, numbers and uncertainty; use clear sentences for security warnings, irreversible actions and confused questions.
@@ -152,7 +151,7 @@ Reuse valid context; read the narrowest source or needed omitted range; don't re
 Always preserve correctness: required tests/checks, honest failures, trust-boundary validation, no suppressed data-loss errors, accessibility, required evidence. Saving tokens never excuses skipping safety."""
 
 POLICY_VARIANTS = ("standard", "lean", "tiny", "compact")
-# The combined-mode trials selected lean for balanced and tiny for aggressive/beast.
+# compact maps balanced to lean and aggressive/beast to tiny.
 COMPACT_BALANCED_TEXT = LEAN_BALANCED_TEXT
 COMPACT_AGGRESSIVE_TEXT = TINY_AGGRESSIVE_TEXT
 _VARIANT_TEXT = {
@@ -191,14 +190,13 @@ def mode(cfg: config.Config | None = None) -> str:
 def variant(cfg: config.Config | None = None) -> str:
     """The selected text variant (standard, lean, tiny or compact).
 
-    Variants only affect the text when the uniform carrier is selected, so the
-    default Hermes section stays byte-identical unless the experiment is on.
-    ``compact`` maps balanced to lean and aggressive/beast to tiny, the pairs
-    that passed the combined mode+policy trials.
+    ``compact`` is the default and maps balanced to lean and aggressive/beast to
+    tiny. ``standard``, ``lean`` and ``tiny`` remain explicit overrides;
+    unrecognised values fall back to ``compact``.
     """
     cfg = cfg or config.resolve()
     value = str(getattr(cfg, "policy_variant", "") or "").strip().lower()
-    return value if value in POLICY_VARIANTS else "standard"
+    return value if value in POLICY_VARIANTS else "compact"
 
 
 def section(cfg: config.Config | None = None) -> str:
@@ -208,11 +206,9 @@ def section(cfg: config.Config | None = None) -> str:
     if not current:
         return ""
     text = _TEXT.get(current, "")
-    if uniform_enabled(cfg):
-        chosen = variant(cfg)
-        selected = _VARIANT_TEXT.get(chosen)
-        if selected:
-            text = selected.get(current, text)
+    selected = _VARIANT_TEXT.get(variant(cfg))
+    if selected:
+        text = selected.get(current, text)
     return text
 
 
@@ -268,17 +264,17 @@ def describe(cfg: config.Config | None = None) -> dict[str, Any]:
 
 
 def uniform_enabled(cfg: config.Config | None = None) -> bool:
-    """Whether the experimental uniform carrier is selected for this host."""
+    """True when the host carrier is active for this configuration.
+
+    The carrier follows the resolved policy mode: SUTRA disabled, ``SUTRA_MODE=off``
+    and ``SUTRA_POLICY=off`` all resolve to an inactive carrier.
+    """
     cfg = cfg or config.resolve()
-    if not getattr(cfg, "enabled", False):
-        return False
-    if str(getattr(cfg, "mode", "") or "").strip().lower() == "off":
-        return False
-    return bool(getattr(cfg, "policy_uniform", False))
+    return mode(cfg) != OFF
 
 
 def carrier_text(cfg: config.Config | None = None) -> str:
-    """The exact text a host carrier should add, or empty when not selected."""
+    """The exact text a host carrier should add, or empty when inactive."""
     cfg = cfg or config.resolve()
     if not uniform_enabled(cfg):
         return ""
@@ -355,10 +351,10 @@ def inject_request(request: dict, cfg: config.Config | None = None, *,
                    provider: str = "") -> dict | None:
     """Return a copy of ``request`` carrying the policy once, or None.
 
-    The policy only enters when the uniform experiment is selected and a
-    non-off mode resolves to a non-empty section. A request that already
-    contains the marker is returned as None so repeated turns and a host
-    prompt section can never duplicate it.
+    The policy only enters while SUTRA is active and a non-off policy mode
+    resolves to a non-empty section. A request that already contains the marker
+    is returned as None so repeated turns and a host prompt section can never
+    duplicate it.
     """
     cfg = cfg or config.resolve()
     text = carrier_text(cfg)

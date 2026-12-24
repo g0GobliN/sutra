@@ -450,7 +450,7 @@ class Config:
     recovery_max_matches: int
     policy_mode: str = ""
     policy_uniform: bool = False
-    policy_variant: str = "standard"
+    policy_variant: str = "compact"
     reuse: bool = False
     reuse_min_bytes: int = DEFAULT_REUSE_MIN_BYTES
     max_tokens: int | None = None
@@ -604,11 +604,17 @@ def resolve() -> Config:
     raw_key_file = os.environ.get("SUTRA_STORE_KEY_FILE")
     key_file_override = (os.path.abspath(os.path.expanduser(raw_key_file))
                          if raw_key_file and raw_key_file.strip() else "")
-    policy_uniform = (False if not enabled or mode == "off"
-                      else _flag("SUTRA_POLICY_UNIFORM", False))
+    policy_mode_value = (_policy_mode(mode, profile.policy_level)
+                         if enabled else "off")
+    policy_uniform = bool(
+        enabled and mode != "off" and policy_mode_value != "off")
     policy_variant = (str(os.environ.get("SUTRA_POLICY_VARIANT") or "")
-                      .strip().lower()
-                      or ("compact" if policy_uniform else "standard"))
+                      .strip().lower())
+    if policy_variant not in ("standard", "lean", "tiny", "compact"):
+        if policy_variant:
+            _warn_once("SUTRA_POLICY_VARIANT is not one of standard, lean, "
+                       "tiny or compact; using compact")
+        policy_variant = "compact"
     return Config(
         enabled=enabled,
         max_bytes=_int("SUTRA_MAX_BYTES", DEFAULT_MAX_BYTES),
@@ -640,8 +646,7 @@ def resolve() -> Config:
                                   minimum=1, maximum=HARD_RECOVERY_MAX_MATCHES),
         # Disabling the plugin disables its prompt guidance too: reporting a
         # mode that cannot act would make `sutra config` lie.
-        policy_mode=(_policy_mode(mode, profile.policy_level)
-                     if enabled else "off"),
+        policy_mode=policy_mode_value,
         policy_uniform=policy_uniform,
         policy_variant=policy_variant,
         reuse=_flag("SUTRA_REUSE", True),

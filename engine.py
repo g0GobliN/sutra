@@ -1,7 +1,8 @@
 """Classification and deterministic compression policies.
 
-Pure functions: no storage, no Hermes imports, no model calls. The plugin
-adapter in ``__init__`` adds the original-output store, metrics and wiring.
+Pure functions: no storage and no Hermes imports; compression runs
+deterministically in-process. The plugin adapter in ``__init__`` adds the
+original-output store, metrics and wiring.
 
 Design rules, in priority order:
 
@@ -437,7 +438,7 @@ def _classify_work(work: str) -> Classification:
 
 # --- markers ---------------------------------------------------------------
 
-#: The literal start of every partial marker. Public: `docs/recovery.md`
+#: The literal start of every partial marker. Public: `docs/reference/recovery.md`
 #: documents the grammar, and a test that pins the marker builds its pattern
 #: from this constant rather than re-typing the punctuation.
 MARKER_PREFIX = "[sutra: partial · "

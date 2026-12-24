@@ -12,7 +12,7 @@ stored output, escape the store directory, or make a protected payload
 (diff, patch, traceback) lose content.
 
 Supported versions: the latest published release. At the time of writing that is
-`0.1.2`, available on PyPI as `sutra-agent`. Older lines are not patched.
+`0.1.3`, declared on `main` as `sutra-agent`. Older lines are not patched.
 
 ## What is stored, and where
 
@@ -23,8 +23,8 @@ Supported versions: the latest published release. At the time of writing that is
 | Encryption keyring | sibling `$HERMES_HOME/cache/sutra-store.key` (override `SUTRA_STORE_KEY_FILE`) | version, active key id, 32-byte keys in hex; never inside the store directory by default | until you remove or rotate it |
 | Savings log | `$HERMES_HOME/cache/sutra-stats.jsonl` | rule, byte counts, duration, id, stored flag; rewritten results only | rotated at 5 MiB, one old file kept |
 
-By default, nothing is sent anywhere: there is no network code in the
-compression path, no telemetry, no model call, and no external service. Optional
+Compression in 0.1.3 runs deterministically in-process: it needs no provider
+API key and makes no network requests or model calls by default. Optional
 OpenTelemetry export is off unless you set `SUTRA_TELEMETRY=1`; when enabled it
 sends metrics (rule/status labels, byte counts, ratios and latency) to the
 configured OTLP endpoint, never tool output or stored originals. The stats log

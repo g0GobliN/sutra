@@ -292,15 +292,6 @@ def hook_installed() -> bool:
     return bool(_installed_hook()["installed"])
 
 
-def _policy_uniform_selected() -> bool:
-    if _config is None:
-        return False
-    try:
-        return bool(_config.resolve().policy_uniform)
-    except Exception:
-        return False
-
-
 def _install_hook(python: str, *, dry_run: bool) -> tuple[int, bool]:
     path = hooks_path()
     try:
@@ -309,17 +300,13 @@ def _install_hook(python: str, *, dry_run: bool) -> tuple[int, bool]:
         print_error(f"could not read Codex hooks: {exc}")
         return 1, False
     command = _hook_command(python)
-    events = [HOOK_EVENT]
-    if _policy_uniform_selected():
-        events.append(SESSION_EVENT)
+    events = [HOOK_EVENT, SESSION_EVENT]
     changed = False
     for event in events:
         located = _locate_hook(document, event)
         if located is not None:
             handler = document["hooks"][event][located[0]]["hooks"][located[1]]
             if handler.get("command") == command and handler.get("type") == "command":
-                if len(events) == 1:
-                    print_info(f"Codex already has the SUTRA {event} hook; nothing to do")
                 continue
             if dry_run:
                 print_info(f"sutra: dry run, would update the SUTRA {event} hook in {path}")
@@ -338,8 +325,6 @@ def _install_hook(python: str, *, dry_run: bool) -> tuple[int, bool]:
     if dry_run:
         return 0, False
     if not changed:
-        if len(events) == 1:
-            return 0, False
         print_info("Codex already has the SUTRA hooks; nothing to do")
         return 0, False
     backup = _write_hooks(path, document)
@@ -753,6 +738,14 @@ def _probe(command: str, python: str) -> tuple[bool, str]:
     return True, "hook compressed and restored the synthetic result"
 
 
+def _policy_hook_installed() -> bool:
+    try:
+        document = _load_hooks(hooks_path())
+    except ValueError:
+        return False
+    return _locate_hook(document, SESSION_EVENT) is not None
+
+
 def doctor(*, python: str | None = None) -> dict:
     """Report the real Codex state; trust and a live probe are required."""
     hook = _installed_hook()
@@ -761,6 +754,7 @@ def doctor(*, python: str | None = None) -> dict:
         "binary": binary(),
         "config": str(config_path()),
         "hook": bool(hook["installed"]),
+        "policy_hook": _policy_hook_installed(),
         "trusted": hook.get("trusted"),
         "mcp": "not configured",
         "automatic": False,
@@ -819,6 +813,7 @@ def format_doctor(report: dict) -> str:
         return f"codex: error: {report['error']}"
     hook_trust = report.get("trusted")
     return (f"codex: hook={'yes' if report.get('hook') else 'no'} "
+            f"policy_hook={'yes' if report.get('policy_hook') else 'no'} "
             f"trusted={trust_label(hook_trust)} mcp={report.get('mcp')} "
             f"automatic={'yes' if report.get('automatic') else 'no'} "
             f"status={report.get('status')} probe={report.get('probe')}")
