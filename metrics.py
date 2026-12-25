@@ -70,9 +70,6 @@ _HOST_CHARS = re.compile(r"[^a-z0-9._-]+")
 
 _LOCK = threading.Lock()
 _HOST_CONTEXT: ContextVar[str | None] = ContextVar("sutra_host", default=None)
-_HOST_SCOPE_LOCK = threading.Lock()
-_HOST_SCOPE_ENTRIES: list[dict[str, str | None]] = []
-_HOST_ENV_BASE: str | None = None
 
 
 def normalize_host(value: Any) -> str:
@@ -96,47 +93,20 @@ def current_host() -> str:
 
 @contextmanager
 def host_scope(host: str):
-    """Default the host for an in-process call without overriding the user.
+    """Default the host for an in-process call without mutating the environment.
 
-    The record writers read :func:`current_host`, so a context variable carries
-    the host across concurrent threads in one process. SUTRA_HOST is also set
-    and restored while the scope is active for subprocesses and older readers;
-    an explicit SUTRA_HOST in the environment always wins. Yields ``None``.
+    Record writers read :func:`current_host`, which prefers this context
+    variable, so concurrent in-process calls and threads keep their own host.
+    An explicit non-empty SUTRA_HOST in the environment still wins; child
+    processes receive SUTRA_HOST in their own spawn environment. Yields ``None``.
     """
-    global _HOST_ENV_BASE
-    with _HOST_SCOPE_LOCK:
-        if not _HOST_SCOPE_ENTRIES:
-            raw = os.environ.get("SUTRA_HOST")
-            _HOST_ENV_BASE = raw if raw is not None and str(raw).strip() else None
-        base = _HOST_ENV_BASE
-        effective = normalize_host(base if base is not None else host)
-        written = None
-        if base is None:
-            written = str(host)
-            os.environ["SUTRA_HOST"] = written
-        elif os.environ.get("SUTRA_HOST") != base:
-            os.environ["SUTRA_HOST"] = base
-        entry: dict[str, str | None] = {"written": written}
-        _HOST_SCOPE_ENTRIES.append(entry)
-    token = _HOST_CONTEXT.set(effective)
+    raw = os.environ.get("SUTRA_HOST")
+    explicit = raw if raw is not None and str(raw).strip() else None
+    token = _HOST_CONTEXT.set(normalize_host(explicit if explicit is not None else host))
     try:
         yield None
     finally:
         _HOST_CONTEXT.reset(token)
-        with _HOST_SCOPE_LOCK:
-            if entry in _HOST_SCOPE_ENTRIES:
-                _HOST_SCOPE_ENTRIES.remove(entry)
-            active_default = next(
-                (item["written"] for item in reversed(_HOST_SCOPE_ENTRIES)
-                 if item["written"] is not None), None)
-            if active_default is not None:
-                os.environ["SUTRA_HOST"] = active_default
-            elif _HOST_ENV_BASE is not None:
-                os.environ["SUTRA_HOST"] = _HOST_ENV_BASE
-            else:
-                os.environ.pop("SUTRA_HOST", None)
-            if not _HOST_SCOPE_ENTRIES:
-                _HOST_ENV_BASE = None
 _RESTORES: dict[str, int] = {}
 _CLEANUP = {
     "runs": 0,

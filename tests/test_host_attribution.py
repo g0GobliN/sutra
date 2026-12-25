@@ -77,13 +77,14 @@ def test_normalize_host_is_canonical_bounded_and_safe(raw, expected):
     assert metrics.normalize_host(raw) == expected
 
 
-def test_host_scope_sets_restores_and_honors_explicit_override(monkeypatch):
+def test_host_scope_uses_a_context_and_honors_explicit_override(monkeypatch):
     monkeypatch.delenv("SUTRA_HOST", raising=False)
     with metrics.host_scope("hermes") as scoped:
         assert scoped is None
-        assert os.environ["SUTRA_HOST"] == "hermes"
+        assert "SUTRA_HOST" not in os.environ
         assert metrics.current_host() == "hermes"
     assert "SUTRA_HOST" not in os.environ
+    assert metrics.current_host() == "unknown"
 
     monkeypatch.setenv("SUTRA_HOST", "proxy")
     with metrics.host_scope("hermes"):
@@ -319,7 +320,7 @@ def test_proxy_run_sets_and_restores_host(monkeypatch, capsys):
         server_address = ("127.0.0.1", 4318)
 
         def serve_forever(self):
-            seen["host"] = os.environ.get("SUTRA_HOST")
+            seen["host"] = metrics.current_host()
             raise KeyboardInterrupt
 
         def server_close(self):
@@ -330,3 +331,4 @@ def test_proxy_run_sets_and_restores_host(monkeypatch, capsys):
     assert proxy.run([]) == 0
     assert seen == {"host": "proxy", "closed": True}
     assert "SUTRA_HOST" not in os.environ
+    assert metrics.current_host() == "unknown"
