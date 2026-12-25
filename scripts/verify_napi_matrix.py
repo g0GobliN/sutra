@@ -4,13 +4,13 @@
 The `napi` CLI is not installed in this environment, so instead of
 `napi prepublish --dry-run` this script validates:
 
-  1. `rust/sutra-node/package.json` names `@sutra/core`, has `main`,
-     `files` covering the entry point, the native artifact and prebuilds,
-     and an `napi.triples` block listing exactly the five supported triples
-     (Windows ARM64 excluded because napi8 has no toolchain path there).
-  2. Every triple has an `optionalDependencies` stub in the shape `napi
-     prepublish` generates (`@sutra/core-<os>-<arch>` plus `-gnu`/`-msvc`
-     where the triple carries an ABI).
+  1. `rust/sutra-node/package.json` names `@goblin01/core`, has `main`,
+     `files` covering the entry point and prebuilds (never a root
+     `sutra_node.node` build artifact), a version matching `plugin.yaml`,
+     and an `napi.triples` block listing the five supported triples (Windows
+     ARM64 excluded because napi8 has no toolchain path there).
+  2. The package ships every platform binary in `prebuilds/<triple>/` inside
+     one tarball, so it carries no optional platform dependencies.
   3. `.github/workflows/prebuild.yml` builds exactly the same five triples,
      so the package metadata and the CI matrix cannot drift apart.
 
@@ -21,12 +21,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = ROOT / "rust" / "sutra-node" / "package.json"
+PLUGIN = ROOT / "plugin.yaml"
 WORKFLOW = ROOT / ".github" / "workflows" / "prebuild.yml"
 
 EXPECTED_TRIPLES = [
@@ -36,10 +38,6 @@ EXPECTED_TRIPLES = [
     "x86_64-pc-windows-msvc",
     "aarch64-unknown-linux-gnu",
 ]
-
-ARCH_MAP = {"x86_64": "x64", "aarch64": "arm64"}
-OS_MAP = {"linux": "linux", "darwin": "darwin", "windows": "win32"}
-ABI_SUFFIX = {"gnu": "-gnu", "msvc": "-msvc"}
 
 failures: list[str] = []
 
@@ -52,32 +50,25 @@ def ok(message: str) -> None:
     print(f"OK   {message}")
 
 
-def triple_to_optional_dep(triple: str) -> str:
-    parts = triple.split("-")
-    if len(parts) not in (3, 4):
-        fail(f"unexpected triple shape: {triple!r}")
-        return ""
-    arch = ARCH_MAP.get(parts[0])
-    os_name = OS_MAP.get(parts[2])
-    if arch is None or os_name is None:
-        fail(f"cannot map triple to npm platform arch: {triple!r}")
-        return ""
-    suffix = ABI_SUFFIX.get(parts[3], "") if len(parts) == 4 else ""
-    return f"@sutra/core-{os_name}-{arch}{suffix}"
-
-
 def main() -> int:
     package = json.loads(PACKAGE.read_text(encoding="utf-8"))
 
-    if package.get("name") != "@sutra/core":
-        fail(f"package name is {package.get('name')!r}, expected @sutra/core")
+    if package.get("name") != "@goblin01/core":
+        fail(f"package name is {package.get('name')!r}, expected @goblin01/core")
     else:
-        ok("package name is @sutra/core")
+        ok("package name is @goblin01/core")
 
-    if not package.get("version"):
-        fail("missing version")
+    plugin_text = PLUGIN.read_text(encoding="utf-8")
+    match = re.search(r'^version:\s*["\']?([^"\'\s]+)', plugin_text, re.MULTILINE)
+    if not match:
+        fail("could not read version from plugin.yaml")
+    elif package.get("version") != match.group(1):
+        fail(
+            f"package version {package.get('version')!r} does not match "
+            f"plugin.yaml {match.group(1)!r}"
+        )
     else:
-        ok(f"version declared: {package['version']}")
+        ok(f"version declared matches plugin.yaml: {package['version']}")
 
     if package.get("main") != "index.js":
         fail(f"main is {package.get('main')!r}, expected index.js")
@@ -85,11 +76,13 @@ def main() -> int:
         ok("main is index.js")
 
     files = package.get("files", [])
-    for wanted in ("index.js", "sutra_node.node", "prebuilds/**"):
+    for wanted in ("index.js", "prebuilds/**"):
         if wanted not in files:
             fail(f"files list missing {wanted!r}")
-    if all(w in files for w in ("index.js", "sutra_node.node", "prebuilds/**")):
-        ok("files list covers index.js, sutra_node.node and prebuilds/**")
+    if "sutra_node.node" in files:
+        fail("files must not include a root sutra_node.node build artifact")
+    if all(w in files for w in ("index.js", "prebuilds/**")) and "sutra_node.node" not in files:
+        ok("files list covers index.js and prebuilds/** without root build artifacts")
 
     napi = package.get("napi")
     if not isinstance(napi, dict):
@@ -115,12 +108,11 @@ def main() -> int:
         index_text = (
             ROOT / "rust" / "sutra-node" / "index.js"
         ).read_text(encoding="utf-8")
-        import re as _re
 
         index_triples = sorted(
             {
                 match
-                for match in _re.findall(
+                for match in re.findall(
                     r'"([a-z0-9_]+-[a-z0-9-]+-(?:gnu|msvc|darwin))"', index_text
                 )
             }
@@ -138,16 +130,14 @@ def main() -> int:
                     f"index.js prebuild resolution covers all {len(triples)} package triples"
                 )
 
-    optional = package.get("optionalDependencies", {})
-    expected_deps = {t: triple_to_optional_dep(t) for t in EXPECTED_TRIPLES}
-    for triple, dep in expected_deps.items():
-        if optional.get(dep) != package["version"]:
-            fail(f"optionalDependencies missing stub {dep} == {package['version']}")
-    if all(optional.get(dep) == package["version"] for dep in expected_deps.values()):
-        ok(
-            "optionalDependencies stubs match the five triples "
-            + ", ".join(sorted(expected_deps.values()))
+    optional = package.get("optionalDependencies") or {}
+    if optional:
+        fail(
+            "optionalDependencies must stay empty; the five prebuilds ship in "
+            f"one package, found {sorted(optional)}"
         )
+    else:
+        ok("no optional platform dependencies; prebuilds ship in one package")
 
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     matrix_triples = [
@@ -166,8 +156,6 @@ def main() -> int:
     # copies from target at repo root, every job fails at cp. Parse the two
     # run blocks out of the workflow and assert the stage copy sources live
     # under the build target directory.
-    import re as _re
-
     def step_section(step_name: str, text: str) -> str:
         marker = f"\n      - name: {step_name}"
         start = text.find(marker)
@@ -187,7 +175,7 @@ def main() -> int:
     if not stage_section:
         fail("could not locate 'Stage the artifact' step in prebuild.yml")
     if build_ok:
-        manifest = _re.search(r"--manifest-path\s+(\S+)", build_section)
+        manifest = re.search(r"--manifest-path\s+(\S+)", build_section)
         if not manifest:
             fail("Build step does not pass --manifest-path; cannot verify stage paths")
             build_ok = False
@@ -196,7 +184,7 @@ def main() -> int:
             if "cd " in build_section:
                 fail("Build step changes directory; stage copy source may not match cargo's target dir")
                 build_ok = False
-            artifacts = _re.findall(r'artifact="([^"]+)"', stage_section)
+            artifacts = re.findall(r'artifact="([^"]+)"', stage_section)
             if not artifacts:
                 fail("Stage step defines no artifact= copy source")
                 build_ok = False
@@ -206,7 +194,7 @@ def main() -> int:
                     fail(f"Stage copy sources {bad} are not under build target dir {build_target}")
                     build_ok = False
     if build_ok:
-        manifest = _re.search(r"--manifest-path\s+(\S+)", build_section)
+        manifest = re.search(r"--manifest-path\s+(\S+)", build_section)
         build_target = os.path.join(os.path.dirname(manifest.group(1)), "target")
         ok(
             f"Build target dir {build_target} and Stage copy sources agree: no `cd`, "

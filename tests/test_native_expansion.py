@@ -129,8 +129,12 @@ def test_native_adaptive_balanced_match_python() -> None:
 
 @pytest.mark.skipif(not NODE_HAS_BINDING,
                     reason="node or rust/sutra-node/sutra_node.node is not available")
-def test_openclaw_plugin_loads_a_prebuilt_binding(tmp_path: Path) -> None:
-    """A host plugin finds the binding under prebuilds/<triple>/ when installed."""
+@pytest.mark.parametrize("layout", [
+    ("prebuilds",),
+    ("node_modules", "@goblin01", "core", "prebuilds"),
+])
+def test_openclaw_plugin_loads_a_prebuilt_binding(tmp_path: Path, layout) -> None:
+    """A host plugin finds the binding under prebuilds/<triple>/ or the published package."""
     import platform
     import sys
 
@@ -151,7 +155,7 @@ def test_openclaw_plugin_loads_a_prebuilt_binding(tmp_path: Path) -> None:
                         pythonpath=str(ROOT.parent)),
         encoding="utf-8",
     )
-    prebuild = tmp_path / "prebuilds" / triple / "sutra_node.node"
+    prebuild = tmp_path.joinpath(*layout, triple, "sutra_node.node")
     prebuild.parent.mkdir(parents=True)
     shutil.copy2(NODE_MODULE, prebuild)
     script = (

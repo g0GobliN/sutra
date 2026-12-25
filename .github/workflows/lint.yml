@@ -36,6 +36,8 @@ jobs:
         run: pip install ruff==0.17.2 PyYAML==6.0.3
       - name: Ruff
         run: ruff check .
+      - name: Validate the Node package metadata
+        run: python scripts/verify_napi_matrix.py
       - name: Validate the GitHub configuration
         run: python scripts/check_github_config.py --config
 

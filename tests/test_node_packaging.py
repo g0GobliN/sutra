@@ -1,8 +1,8 @@
-"""The @sutra/core package shape resolves a prebuilt binary when no root build exists.
+"""The @goblin01/core package shape resolves a prebuilt binary when no root build exists.
 
 `index.js` resolves in order: a root `sutra_node.node` (from-source build),
-then `prebuilds/<triple>/sutra_node.node` (tag/dispatch prebuilds) for the
-current platform, and throws otherwise. These tests copy the built artifact
+then `prebuilds/<triple>/sutra_node.node` (prebuilds shipped in the package) for
+the current platform, and throws otherwise. These tests copy the built artifact
 into a temp package so the root build is absent and the prebuild path is
 exercised in isolation.
 """

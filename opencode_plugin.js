@@ -245,12 +245,16 @@ function loadNativeCore() {
     if (triple) {
       candidates.push(
         join(PLUGIN_DIR, "prebuilds", triple, "sutra_node.node"),
-        join(PLUGIN_DIR, "node_modules", "@sutra", "core", "prebuilds", triple, "sutra_node.node"),
+        join(PLUGIN_DIR, "node_modules", "@goblin01", "core", "prebuilds", triple, "sutra_node.node"),
+        join(PLUGIN_DIR, "..", "node_modules", "@goblin01", "core", "prebuilds", triple, "sutra_node.node"),
       )
     }
     const projectRoot = process.env.SUTRA_PROJECT_ROOT
     if (typeof projectRoot === "string" && projectRoot) {
       candidates.push(join(projectRoot, "rust", "sutra-node", "sutra_node.node"))
+      if (triple) {
+        candidates.push(join(projectRoot, "node_modules", "@goblin01", "core", "prebuilds", triple, "sutra_node.node"))
+      }
     }
     for (const candidate of candidates) {
       if (!existsSync(candidate)) continue

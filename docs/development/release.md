@@ -277,6 +277,31 @@ with the built manifest, so a successful upload that cannot be installed, a
 wrong version, or differing bytes fails the workflow instead of passing
 silently.
 
+## npm package
+
+The optional Node binding is published separately from PyPI as
+**`@goblin01/core`**. The package version matches the release tag, and one
+tarball contains the five prebuilt binaries under
+`prebuilds/<triple>/sutra_node.node` (Linux x86_64/aarch64, macOS x86_64/arm64,
+Windows x64).
+
+Publishing is handled by `.github/workflows/npm-publish.yml`:
+
+- it runs when a GitHub Release is published, or manually with
+  `workflow_dispatch`, the release tag and an optional `prebuild_run_id`;
+- it checks out the tag, verifies the tag and declared versions agree with
+  `scripts/check_version.py`, and sets the package version from the tag;
+- it downloads the successful Prebuild workflow run for the tag commit (or the
+  requested `prebuild_run_id`), stages all five artifacts and checks the npm
+  tarball contains every prebuild;
+- it publishes with the `NPM_TOKEN` repository secret through `setup-node`'s
+  `registry-url`, then installs the published version in a clean directory and
+  loads the native binding on Linux x86_64.
+
+The Prebuild workflow itself remains artifact-only and holds no registry
+token. Prebuild artifacts are retained for 90 days, so publish a release before
+they expire; the workflow refuses to republish a version npm already serves.
+
 ## Post-publication verification
 
 - Open <https://pypi.org/project/sutra-agent/> and confirm the long description
@@ -366,4 +391,6 @@ silently.
 - [ ] Production run approved for the `pypi` environment, promoting the same
       `dist` artifact without a rebuild.
 - [ ] PyPI page renders and the published version installs and runs.
+- [ ] `npm view @goblin01/core@X.Y.Z version` reports the release version and a
+      clean `npm install @goblin01/core@X.Y.Z` loads the native binding.
 - [ ] Install instructions in the README updated if they changed.

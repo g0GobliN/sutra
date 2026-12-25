@@ -201,7 +201,8 @@ function loadNativeCore() {
     if (triple) {
       candidates.push(
         join(here, 'prebuilds', triple, 'sutra_node.node'),
-        join(here, 'node_modules', '@sutra', 'core', 'prebuilds', triple, 'sutra_node.node'),
+        join(here, 'node_modules', '@goblin01', 'core', 'prebuilds', triple, 'sutra_node.node'),
+        join(here, '..', 'node_modules', '@goblin01', 'core', 'prebuilds', triple, 'sutra_node.node'),
       )
     }
     for (const candidate of candidates) {

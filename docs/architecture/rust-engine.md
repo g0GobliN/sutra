@@ -119,23 +119,34 @@ binding therefore removes the child process per result, not the Python package:
 OpenCode and OpenClaw still read their limits from `config --json` once per
 process.
 
-The binding has an npm package shape at `rust/sutra-node/package.json`:
-`@sutra/core`, version `0.1.0`, `main: index.js`, an `napi` block listing the
-five build triples (`x86_64-unknown-linux-gnu`, `x86_64-apple-darwin`,
-`aarch64-apple-darwin`, `x86_64-pc-windows-msvc`,
-`aarch64-unknown-linux-gnu`) with `sutra_node.node` and `prebuilds/**` in
-`files`, and optional per-triple dependency stubs exactly as `napi prepublish`
-generates them. The shape is not published: nothing is pushed to npm yet.
+The binding is distributed as the npm package `@goblin01/core`, declared in
+`rust/sutra-node/package.json` at the release version (`0.1.5` currently):
+`main: index.js`, an `napi` block listing the five build triples
+(`x86_64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin`,
+`x86_64-pc-windows-msvc`, `aarch64-unknown-linux-gnu`), and `files` covering
+`index.js` and `prebuilds/**`. The published tarball is one package carrying
+`prebuilds/<triple>/sutra_node.node` for all five triples, so
+`npm install @goblin01/core` needs no compiler and no optional per-platform
+packages. A from-source root `sutra_node.node` stays local and is never packed.
 
 Prebuilt binaries come from `.github/workflows/prebuild.yml`, which builds the
 five triples on `v*` tags and on `workflow_dispatch` and uploads them as
-workflow artifacts. `index.js` resolves the binary in order: a root
-`sutra_node.node` (the from-source build), then
-`prebuilds/<triple>/sutra_node.node` for the current platform (derived from
-`process.platform`/`process.arch`), and throws naming both paths and
-`scripts/build_node_binding.sh` when neither exists. The workflow never runs
-`npm publish` or `napi publish` and needs no registry token; publishing is a
-later, credentialed step.
+workflow artifacts. `.github/workflows/npm-publish.yml` publishes
+`@goblin01/core` when a GitHub Release is published, or on manual
+`workflow_dispatch`: it checks out the tag, downloads the successful Prebuild
+run for that tag commit, stages the five `prebuilds/<triple>/sutra_node.node`
+files, sets the package version from the tag, verifies the npm tarball contains
+every prebuild, and runs `npm publish` using the `NPM_TOKEN` repository secret.
+Prebuild itself never runs `npm publish` or `napi publish` and needs no
+registry token.
+
+`index.js` resolves the binary in order: a root `sutra_node.node` (the
+from-source build), then `prebuilds/<triple>/sutra_node.node` for the current
+platform (derived from `process.platform`/`process.arch`), and throws naming
+both paths and `scripts/build_node_binding.sh` when neither exists. The host
+plugins look for `node_modules/@goblin01/core/prebuilds/<triple>/sutra_node.node`
+beside the plugin and in its parent directory, with OpenCode also checking the
+`SUTRA_PROJECT_ROOT` project's `node_modules`.
 
 ### Process-result latency: in-process vs subprocess
 
@@ -204,18 +215,16 @@ a result that differs from the Python seam for the same config.
 - CI builds the extensions on Linux only. The macOS job is skipped on pull
   requests, and Windows/macOS native wheels are unverified until the manual
   cross-platform wheelhouse workflow runs on those runners.
-- The Node binding has a package shape (`@sutra/core` at
-  `rust/sutra-node/package.json`) and a tag/dispatch prebuild workflow
-  (`.github/workflows/prebuild.yml`), but nothing is published: both bindings
-  are still built from source by end users, and publishing `@sutra/core` to npm
-  needs publishing credentials that are not yet available.
-- The Node binding covers detection, patch classification, the wording passes,
-  and — for reproducible configurations — storage, marker rendering and the
-  publish-after-store guarantee. It still declines `off`, `aggressive`, `beast`
-  and any token budget, so a host in those modes uses the Python seam. The saving
-  is per result, not per process: OpenCode and OpenClaw read their limits through
-  `config --json` once per process, and DSH registers the recovery server and
-  probes `sutra doctor` when the bundle loads.
+- The Node binding is published as `@goblin01/core` (package metadata in
+  `rust/sutra-node/package.json`; prebuilds from `.github/workflows/prebuild.yml`,
+  published by `.github/workflows/npm-publish.yml`). It covers detection, patch
+  classification, the wording passes, and — for reproducible configurations —
+  storage, marker rendering and the publish-after-store guarantee. It still
+  declines `off`, `aggressive`, `beast` and any token budget, so a host in those
+  modes uses the Python seam. The saving is per result, not per process:
+  OpenCode and OpenClaw read their limits through `config --json` once per
+  process, and DSH registers the recovery server and probes `sutra doctor` when
+  the bundle loads.
 - Extensions are stateless. The scanner installs itself under a lock so two
   threads cannot race a rebuild into the same process; after replacing a `.so`
   on disk, restart the process.
@@ -250,9 +259,11 @@ without a Rust toolchain.
   Linux x86_64/aarch64, macOS x86_64/aarch64 and Windows x64 platform wheels,
   with Python 3.11–3.14 smoke installs of the same cp39-abi3 wheel plus the
   five Node prebuild triples. It publishes nothing and uses no credentials.
-- Publishing uses the existing `sutra-agent` PyPI trusted publisher
-  (`release.yml`, protected `pypi`/`testpypi` environments); no new PyPI
-  project or publisher entry is needed.
+- Publishing the Python package uses the existing `sutra-agent` PyPI trusted
+  publisher (`release.yml`, protected `pypi`/`testpypi` environments); no new
+  PyPI project or publisher entry is needed. The Node binding is published
+  separately as `@goblin01/core` by `.github/workflows/npm-publish.yml` using the
+  `NPM_TOKEN` repository secret and the five prebuild artifacts.
 - Linux x86_64 proof (CPython 3.13): `scripts/build_native_wheels.sh`
   built `sutra_agent-0.1.4-cp39-abi3-manylinux_2_34_x86_64.whl` plus
   `sutra_agent-0.1.4.tar.gz`; a clean venv plain

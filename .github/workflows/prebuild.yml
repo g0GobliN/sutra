@@ -1,6 +1,6 @@
 name: Prebuild
 
-# Prebuilt binaries for the @sutra/core napi-rs binding. Builds the five
+# Prebuilt binaries for the @goblin01/core napi-rs binding. Builds the five
 # supported target triples (Windows ARM64 excluded because napi8 has no
 # toolchain path there) on tagged releases and on manual dispatch, and uploads
 # them as workflow artifacts.
