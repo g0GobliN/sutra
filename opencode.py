@@ -115,6 +115,11 @@ def _default_seam_limits(home: pathlib.Path) -> dict:
     return _limits_from_config({}, home)
 
 
+def _probe_cwd() -> str:
+    """Run -m probes from the temp directory so a local `sutra` package cannot shadow the install."""
+    return tempfile.gettempdir()
+
+
 def _resolve_seam_limits(python: str, home: pathlib.Path) -> dict:
     """Snapshot the seam's resolved configuration at install time.
 
@@ -125,13 +130,15 @@ def _resolve_seam_limits(python: str, home: pathlib.Path) -> dict:
     env = {
         **os.environ,
         "HERMES_HOME": str(home),
+        "PYTHONSAFEPATH": "1",
         "PYTHONIOENCODING": "utf-8",
         "PYTHONUTF8": "1",
     }
     try:
         result = subprocess.run(
             [python, "-m", "sutra.cli", "config", "--json"],
-            capture_output=True, text=True, encoding="utf-8", timeout=10, env=env)
+            capture_output=True, text=True, encoding="utf-8", timeout=10, env=env,
+            cwd=_probe_cwd())
         if result.returncode == 0:
             parsed = json.loads(result.stdout)
             if isinstance(parsed, dict):
@@ -328,7 +335,7 @@ def _embedded(text: str, name: str) -> str:
 def _cli_call(python: str, args: list[str], stdin: str, env: dict) -> subprocess.CompletedProcess:
     result = subprocess.run(
         [python, "-m", "sutra.cli", *args], input=stdin.encode("utf-8"),
-        capture_output=True, timeout=30, env=env)
+        capture_output=True, timeout=30, env=env, cwd=_probe_cwd())
     # Byte pipes preserve protected text on Windows; text mode would turn the
     # probe's LF fixture into CRLF before the CLI sees it.
     return subprocess.CompletedProcess(
@@ -669,7 +676,8 @@ def doctor(*, path: str | pathlib.Path | None = None, node: str | None = None,
     try:
         imported = subprocess.run(
             [python, "-c", "import sutra.cli"], stdin=subprocess.DEVNULL,
-            capture_output=True, text=True, encoding="utf-8", timeout=10)
+            capture_output=True, text=True, encoding="utf-8", timeout=10,
+            cwd=_probe_cwd(), env={**os.environ, "PYTHONSAFEPATH": "1"})
     except (OSError, subprocess.SubprocessError) as exc:
         imported = None
         import_detail = str(exc)
@@ -699,6 +707,7 @@ def doctor(*, path: str | pathlib.Path | None = None, node: str | None = None,
             "SUTRA_ENABLED": "1", "SUTRA_STORE": "1",
             "SUTRA_STORE_DIR": str(store),
             "HERMES_HOME": str(probe_home),
+            "PYTHONSAFEPATH": "1",
             "SUTRA_STATS_FILE": str(root / "stats.jsonl"),
             "SUTRA_MODE": "balanced", "SUTRA_PROMPT": "1",
             "SUTRA_PROMPT_KEEP_LAST": "0",

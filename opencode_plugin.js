@@ -636,7 +636,9 @@ function run(args, input) {
     let child
     try {
       child = spawn(PYTHON, ["-m", "sutra.cli", ...args], {
-        env: { ...process.env, HERMES_HOME: SUTRA_HOME, SUTRA_HOST: hostName(), PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" },
+        // Keep the server's cwd off the module search path: a checkout or
+        // home directory with its own `sutra` package must not shadow it.
+        env: { ...process.env, HERMES_HOME: SUTRA_HOME, SUTRA_HOST: hostName(), PYTHONSAFEPATH: "1", PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" },
         stdio: ["pipe", "pipe", "pipe"],
       })
     } catch (error) {
