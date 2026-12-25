@@ -446,6 +446,18 @@ def test_removed_legacy_entry_takes_its_comments_and_leaves_shared_ones():
     }
 
 
+def test_removed_last_entry_with_a_trailing_comma_leaves_no_stray_comma():
+    source = (
+        '{"plugin": ["other", "' + LEGACY_PLUGIN_URI
+        + '", /* legacy note */\n  ]}')
+    updated, changed = jsonc.without_legacy_sutra_plugin(
+        source, LEGACY_CONFIG_PATH)
+    assert changed
+    assert "legacy note" not in updated
+    assert json.loads(updated) == {"plugin": ["other"]}
+    assert ",]" not in updated.replace(" ", "").replace("\n", "")
+
+
 def test_legacy_entry_trailing_same_line_comment_is_removed():
     source = (
         '{"plugin": ["other", "' + LEGACY_PLUGIN_URI

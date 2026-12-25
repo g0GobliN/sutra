@@ -504,10 +504,12 @@ def without_legacy_sutra_plugin(text: str, config_path: str) -> tuple[str, bool]
             if not removed[index]]
     interior = ",".join(kept)
     if last_value >= 0 and removed[last_value]:
-        last_start, last_end = chunks[last_value]
-        value = _chunk_value(text, last_start, last_end)
-        tail = text[value[1]:last_end]
-        interior += tail[len(tail.rstrip()):]
+        # Keep only the original closing whitespace, never trivia or commas
+        # from the removed entry.
+        tail = close
+        while tail > open_index + 1 and text[tail - 1] in " \t\r\n":
+            tail -= 1
+        interior += text[tail:close]
     updated = text[:open_index + 1] + interior + text[close:]
     # Refuse to return a damaged config: the edit must keep a valid array.
     check = _find_plugin_array(updated)
