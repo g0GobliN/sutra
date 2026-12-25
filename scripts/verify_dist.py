@@ -240,8 +240,7 @@ def check_wheel(wheel: pathlib.Path, problems: list[str]) -> str | None:
 
         entry_points = reader(f"{distinfo}/entry_points.txt").decode("utf-8", "replace")
         for line in ("sutra = sutra.cli:main", "sutra-mcp = sutra.mcp:main",
-                     "sutra-hook = sutra.hook:main",
-                     "sutra-tui = sutra.tui:main"):
+                     "sutra-hook = sutra.hook:main"):
             if line not in entry_points:
                 _fail(problems, f"wheel: entry point {line!r} is missing")
 

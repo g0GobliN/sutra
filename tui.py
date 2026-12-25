@@ -7,8 +7,8 @@ resolved configuration, the host integrations, the durable savings logs, the
 recovery store, the mode table, the settings summary and the live Doctor
 report. Keys are the same on every platform.
 
-    sutra-tui              # the interactive dashboard
-    sutra-tui --plain      # print the data panels and exit (pipes, logs)
+    sutra                  # the interactive dashboard
+    sutra --plain          # print the data panels and exit (pipes, logs)
 
 The screen is drawn with plain ANSI escape sequences and keys are read with
 ``msvcrt`` on Windows and ``termios`` elsewhere, so it does not depend on the
@@ -34,12 +34,17 @@ import re
 import shutil
 import stat
 import sys
+import threading
 import time
 from pathlib import Path
 
 from .theme import (
     BORDER,
     PALETTE_256,
+    PALETTE_ANSI,
+    PALETTE_LIGHT_256,
+    PALETTE_LIGHT_TRUE,
+    PALETTE_MONO,
     PALETTE_TRUE,
     Styler,
     colours_allowed,
@@ -101,8 +106,64 @@ SETTINGS_PANEL = PANELS.index("Settings")
 DOCTOR_PANEL = PANELS.index("Doctor")
 HELP_PANEL = PANELS.index("Help")
 
+SUPPORTED_HOSTS = ("claude", "opencode", "openchamber", "hermes",
+                   "codex", "openclaw", "dsh")
+
 #: Set by ``--dry-run`` (and by tests) so the mode picker never writes.
 DRY = False
+#: Set by ``--theme`` (and by tests) to override the environment choice.
+_THEME_CHOICE: str | None = None
+#: Set by ``--ascii`` (and by tests) to render with ASCII glyphs only.
+_ASCII_MODE = False
+
+_ASCII_MAP = str.maketrans({
+    "\u250c": "+", "\u252c": "+", "\u2510": "+", "\u251c": "+",
+    "\u253c": "+", "\u2524": "+", "\u2514": "+", "\u2534": "+",
+    "\u2518": "+", "\u2500": "-", "\u2502": "|",
+    "\u2599": "#", "\u259d": "+", "\u2588": "#", "\u2591": ".",
+    "\u25cf": "*", "\u25c6": "*", "\u25b8": ">", "\u2191": "^",
+    "\u2193": "v", "\u2190": "<", "\u2192": ">", "\u2026": "~",
+    "\u2014": "-", "\u2013": "-", "\u00b7": "-", "\u2022": "*",
+    "\u2713": "+", "\u2717": "x", "\u00d7": "x", "\u2019": "'",
+    "\u2018": "'", "\u201c": '"', "\u201d": '"',
+})
+
+
+def to_ascii(text: str) -> str:
+    """An ASCII-only spelling of rendered text (glyph fallback for --ascii)."""
+    return text.translate(_ASCII_MAP).encode("ascii", "replace").decode("ascii")
+
+
+def resolve_theme(choice: str | None = None) -> str:
+    """Resolve dark/light/ansi/mono; auto uses terminal background hints."""
+    raw = str(choice or _THEME_CHOICE
+              or os.environ.get("SUTRA_TUI_THEME") or "auto").strip().lower()
+    if raw in ("dark", "light", "ansi", "mono"):
+        return raw
+    if raw != "auto":
+        return "dark"
+    colourfgbg = str(os.environ.get("COLORFGBG") or "").strip()
+    if colourfgbg:
+        last = colourfgbg.split(";")[-1].strip()
+        if last.isdigit():
+            return "light" if int(last) in (7, 15) else "dark"
+    background = str(os.environ.get("SUTRA_TUI_BACKGROUND") or "").strip().lower()
+    if background in ("light", "dark"):
+        return background
+    return "dark"
+
+
+def palette(theme: str | None = None) -> dict[str, str]:
+    """The active palette for the resolved theme and console capability."""
+    name = resolve_theme(theme)
+    if name == "ansi":
+        return PALETTE_ANSI
+    if name == "mono":
+        return PALETTE_MONO
+    use_true = truecolour()
+    if name == "light":
+        return PALETTE_LIGHT_TRUE if use_true else PALETTE_LIGHT_256
+    return PALETTE_TRUE if use_true else PALETTE_256
 
 
 # ------------------------------------------------------------ paths and cache
@@ -404,24 +465,51 @@ def next_steps_lines(config_obj, report, request, hosts, info,
     configured = sum(1 for row in hosts if row.get("configured"))
     summary = savings_summary(report, request, savings_error)
     enabled = bool(getattr(config_obj, "enabled", False))
-    hints: list[str] = []
-    if savings_error:
-        hints.append("Savings log could not be read — check the log path.")
-        hints.append("Run `sutra stats` to check the stats file.")
+    mode = str(getattr(config_obj, "mode", "") or "")
+    source = str(getattr(config_obj, "mode_source", "") or "")
+    unreadable_files = _log_unreadable_files(report, request)
+    log_problem = savings_log_problem(report, request, savings_error)
+    hints: list[tuple[str, str]] = []
+
+    if savings_error or unreadable_files or (
+            summary["records"] == 0
+            and _log_unreadable_lines(report, request) > 0):
+        hints.append(("error",
+                      "Savings log could not be read — check the log path and permissions."))
+        hints.append(("error",
+                      "Run `sutra stats` to check the stats file, then press r."))
+
     if not enabled:
-        hints.append("SUTRA_ENABLED=0 disables optimization.")
-        hints.append("Unset it or set it to 1 to process results.")
-    elif configured == 0:
-        hints.append("Next: run `sutra setup` or `sutra install --all`")
-    elif not savings_error and summary["records"] == 0:
-        hints.append("Next: use an agent with SUTRA installed")
-        hints.append("`sutra logs` shows records once a result is rewritten.")
-    if not savings_error:
-        unreadable = (int(report.get("unreadable") or 0)
-                      + int(request.get("unreadable") or 0))
-        if unreadable:
-            hints.append(f"{unreadable} unreadable log line(s) skipped — "
-                         "check the stats files.")
+        env_disabled = str(os.environ.get("SUTRA_ENABLED", "")).strip() == "0"
+        if mode == "off" and source == "file" and not env_disabled:
+            hints.append(("warning", "SUTRA is off — the mode file says off."))
+            hints.append(("warning",
+                          "Press m and pick balanced, aggressive or beast, "
+                          "or run `sutra mode balanced`."))
+        elif mode == "off" and source == "explicit" and not env_disabled:
+            hints.append(("warning", "SUTRA_MODE=off is set in the environment."))
+            hints.append(("warning",
+                          "Unset SUTRA_MODE or run with SUTRA_MODE=balanced, "
+                          "or press m."))
+        elif env_disabled or source in ("", "default"):
+            hints.append(("warning", "SUTRA_ENABLED=0 disables optimization."))
+            hints.append(("warning", "Unset it or set it to 1 to process results."))
+        else:
+            hints.append(("warning", "SUTRA is off — nothing will be optimized."))
+            hints.append(("warning",
+                          "Press m or run `sutra mode balanced` to turn it back on."))
+    elif configured == 0 and not unreadable_files:
+        hints.append(("info", "Next: run `sutra setup` or `sutra install --all`"))
+    elif not log_problem and summary["records"] == 0:
+        hints.append(("info", "Next: use an agent with SUTRA installed"))
+        hints.append(("info", "`sutra logs` shows records once a result is rewritten."))
+
+    if not log_problem:
+        unreadable = _log_unreadable_lines(report, request)
+        if unreadable and summary["records"] > 0:
+            hints.append(("warning",
+                          f"{unreadable} unreadable log line(s) skipped — "
+                          "check the stats files."))
         partial = int(report.get("partial") or 0)
         fail_open = int(report.get("fail_open") or 0)
         if partial or fail_open:
@@ -430,57 +518,94 @@ def next_steps_lines(config_obj, report, request, hosts, info,
                 notes.append(f"partial={partial}")
             if fail_open:
                 notes.append(f"fail_open={fail_open}")
-            hints.append("Log notes: " + " ".join(notes) + " — see Savings.")
+            hints.append(("warning",
+                          "Log notes: " + " ".join(notes) + " — see Savings."))
     if info.get("error"):
-        hints.append("Recovery store is unavailable — check directory permissions.")
+        reason = redact_text(str(info.get("error") or ""))
+        hints.append(("error",
+                      f"Recovery store is unavailable ({reason}) — set "
+                      "SUTRA_STORE_DIR to a writable directory."))
     elif info.get("enabled") is False:
-        hints.append("Store is off (SUTRA_STORE=0): restores are unavailable.")
+        hints.append(("warning",
+                      "Store is off (SUTRA_STORE=0): restores are unavailable."))
     elif _store_near_quota(info):
-        hints.append(
+        hints.append((
+            "warning",
             f"Store nearly full ({int(info.get('entries') or 0):,}/"
-            f"{int(info.get('max_entries') or 0):,} entries); lower TTL or raise limits."
-        )
-    if (not savings_error and enabled and configured > 0
+            f"{int(info.get('max_entries') or 0):,} entries); set "
+            "SUTRA_STORE_MAX_ENTRIES or lower SUTRA_STORE_TTL_HOURS."))
+    if (not log_problem and enabled and configured > 0
             and summary["records"] > 0
-            and str(getattr(config_obj, "mode", "")) == "balanced"
+            and mode == "balanced"
             and summary["saved_pct"] < LOW_SAVINGS_PCT):
-        hints.append(f"Balanced is saving {summary['saved_pct']:.1f}% so far.")
-        hints.append("Press m to try aggressive or beast (deeper, slower).")
+        hints.append(("warning",
+                      f"Balanced is saving {summary['saved_pct']:.1f}% so far."))
+        hints.append(("warning",
+                      "Press m to try aggressive or beast (deeper, slower)."))
     if not hints:
-        hints.append("All good — your next rewrite will show here.")
-    return [f"  • {line}" for line in hints[:3]] + [f"  • {QUICK_KEYS_LINE}"]
+        hints.append(("success", "All good — your next rewrite will show here."))
+    return [f"  • {line}" for _kind, line in hints[:3]]
 
 
-def _dashboard_hero_lines(summary: dict, savings_error: str = "") -> list[str]:
-    """The savings-at-a-glance block at the top of the Dashboard."""
+def _dashboard_hero_lines(summary: dict, savings_error: str = "", *,
+                          request=None, report=None, config_obj=None,
+                          configured: int = 0) -> list[str]:
+    """The savings-at-a-glance hero at the top of the Dashboard."""
     source = "  source: measured log bytes, not provider billing"
-    if savings_error:
-        return [
-            "◆ Savings at a glance — unavailable",
-            "  Savings logs could not be read; see Next steps.",
-            source,
+    request = request or {}
+    report = report or {}
+    unreadable_files = _log_unreadable_files(report, request)
+    log_problem = savings_log_problem(report, request, savings_error)
+    if log_problem:
+        lines = [
+            "◆ Savings at a glance — log unreadable",
+            f"  ! Savings log could not be read ({log_problem}).",
         ]
+        for path in unreadable_files[:2]:
+            lines.append(f"    unreadable: {short_path(path)}")
+        lines.extend([
+            "  Run `sutra stats` to check the stats file, then press r.",
+            source,
+        ])
+        return lines
+    enabled = bool(getattr(config_obj, "enabled", True))
     if summary["records"] == 0:
+        if configured == 0:
+            return [
+                "◆ Welcome to SUTRA",
+                "  No host is configured yet.",
+                "  1. Wire a host: `sutra setup` (or `sutra install --all`)",
+                "  2. Use that agent once so SUTRA rewrites a tool result",
+                "  3. Return here or run `sutra logs`",
+                "  Nothing has been recorded yet.",
+                source,
+            ]
         return [
-            "◆ Savings at a glance",
-            f"  [{progress_bar(0.0)}] 0.0% smaller",
-            "  No measured savings yet — no rewritten results recorded.",
+            "◆ Waiting for your first rewrite",
+            f"  {configured} host(s) configured; no rewritten results recorded yet.",
+            "  Use a configured agent once; `sutra logs` shows records after the first rewrite.",
+            "  Nothing has been recorded yet.",
             source,
         ]
     pct = summary["saved_pct"]
     lines = [
         "◆ Savings at a glance",
-        f"  [{progress_bar(pct)}] {pct:.1f}% smaller",
-        f"  saved {summary['saved']:,} B ({pct:.1f}%): "
-        f"{summary['before']:,} B before → {summary['after']:,} B after",
-        f"  rewrites {summary['records']:,} ({summary['tool_records']:,} tool-result "
-        f"+ {summary['request_records']:,} request-stage)",
+        f"  Saved {format_bytes(summary['saved'])} ({pct:.1f}% smaller)",
+        f"  [{progress_bar(pct)}] {summary['saved']:,} B kept out of context",
+        f"  before {summary['before']:,} B → after {summary['after']:,} B · "
+        f"{_rewrite_count(summary['records'])}",
         f"  request stage {summary['request_saved']:,} B removed "
         f"({summary['request_pct']:.1f}%), {_rewrite_count(summary['request_records'])}",
         f"  token estimate ~{summary['token_estimate']:,} "
         f"({BYTES_PER_TOKEN_ESTIMATE} B/token heuristic; not billing)",
         source,
     ]
+    if not enabled:
+        lines.insert(1, "  ! SUTRA is off — totals below are historical from the logs.")
+    elif (str(getattr(config_obj, "mode", "")) == "balanced"
+          and pct < LOW_SAVINGS_PCT):
+        lines.append(f"  ! Balanced is saving {pct:.1f}% so far — press m for "
+                     "aggressive or beast (deeper, slower).")
     return lines
 
 
@@ -520,6 +645,9 @@ def _host_configured(row: dict) -> bool:
     if row.get("error"):
         return False
     if row.get("manual"):
+        return False
+    if row.get("client") == "openchamber" and not (
+            row.get("evidence") or row.get("binary")):
         return False
     if row.get("client") == "dsh":
         return (row.get("status") == "pass"
@@ -570,8 +698,11 @@ def describe_host(row: dict) -> dict:
                        "evidence": evidence})
         return {"client": client, "state": "manual", "configured": False,
                 "detail": redact_text(detail), "error": False, "fields": fields}
-    configured = _host_configured(row)
-    state = "configured" if configured else "not configured"
+    shared_not_detected = (client == "openchamber"
+                           and not (row.get("evidence") or row.get("binary")))
+    configured = False if shared_not_detected else _host_configured(row)
+    state = ("not detected" if shared_not_detected
+             else ("configured" if configured else "not configured"))
     if client == "claude":
         fields = {"binary": bool(row.get("binary")),
                   "hook": row.get("hook") is True or row.get("hook") == "installed",
@@ -613,14 +744,17 @@ def describe_host(row: dict) -> dict:
         detail = (f"binary={_yes_no(bool(row.get('binary')))} "
                   f"plugin={fields['plugin']} "
                   f"automatic={_yes_no(fields['automatic'])}")
-    elif client == "opencode":
+    elif client in ("opencode", "openchamber"):
         fields = {"binary": bool(row.get("binary")),
                   "plugin": row.get("plugin") or "not installed",
                   "mcp": row.get("mcp") or "unknown",
-                  "automatic": bool(row.get("automatic"))}
+                  "automatic": bool(row.get("automatic")) and not shared_not_detected}
         detail = (f"binary={_yes_no(bool(row.get('binary')))} "
                   f"plugin={fields['plugin']} mcp={fields['mcp']} "
                   f"automatic={_yes_no(fields['automatic'])}")
+        if shared_not_detected:
+            detail = ("OpenCode plugin also used by openchamber (not detected) · "
+                      + detail)
     elif client == "dsh":
         fields = {"binary": bool(row.get("binary")),
                   "status": row.get("status") or "unknown",
@@ -698,8 +832,9 @@ def host_lines(selected: int | None = None) -> list[str]:
     if not configured:
         lines.extend(["", "No host is configured yet. Run `sutra install --all` "
                           "to configure detected clients."])
-    lines.extend(["", "↑↓ select a host; Enter shows its `sutra doctor` command; "
-                      "d runs the live Doctor report."])
+    supported = "claude, opencode, openchamber, hermes, codex, openclaw, dsh"
+    lines.extend(["", f"Supported hosts ({len(SUPPORTED_HOSTS)}): {supported}",
+                  "Run `sutra doctor` to probe every supported host."])
     return lines
 
 
@@ -715,9 +850,51 @@ def savings_reports(config_obj) -> dict:
         request = metrics.read_request_log(config_obj.stats_path)
     except Exception as exc:
         error = redact_text(f"{type(exc).__name__}: {exc}")
-    data = {"report": report, "request": request, "error": error}
+    unreadable_files: list[str] = []
+    for source in (report, request):
+        for path in (source or {}).get("unreadable_files") or []:
+            if path and path not in unreadable_files:
+                unreadable_files.append(path)
+    data = {"report": report, "request": request, "error": error,
+            "unreadable_files": unreadable_files}
     _CACHE["savings"] = data
     return data
+
+
+def _log_unreadable_files(report, request) -> list[str]:
+    files: list[str] = []
+    for source in (report or {}, request or {}):
+        for path in (source or {}).get("unreadable_files") or []:
+            if path and path not in files:
+                files.append(path)
+    return files
+
+
+def _log_unreadable_lines(report, request) -> int:
+    """Unparseable lines across both durable logs."""
+    try:
+        return (int((report or {}).get("unreadable") or 0)
+                + int((request or {}).get("unreadable") or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def savings_log_problem(report, request, savings_error: str = "") -> str:
+    """Why the durable savings logs cannot be trusted as a complete total.
+
+    Returns a short phrase for the status strip/Next steps, or "" when the
+    logs were readable and any zero total is genuinely zero records.
+    """
+    if savings_error:
+        return "could not be read"
+    if _log_unreadable_files(report, request):
+        return "log file unreadable"
+    records = (int((report or {}).get("records") or 0)
+               + int((request or {}).get("records") or 0))
+    unreadable = _log_unreadable_lines(report, request)
+    if records == 0 and unreadable > 0:
+        return f"{unreadable} unreadable log line(s), no valid records"
+    return ""
 
 
 def savings_lines(config_obj=None) -> list[str]:
@@ -740,7 +917,29 @@ def savings_lines(config_obj=None) -> list[str]:
     summary = savings_summary(report, request)
     tool_records = int(report.get("records") or 0)
     request_records = int(request.get("records") or 0)
+    unreadable_files = _log_unreadable_files(report, request)
+    problem = savings_log_problem(report, request)
     lines: list[str] = []
+    if problem and summary["records"] == 0:
+        lines.extend([
+            "◆ Savings — log unreadable",
+            "",
+            f"The durable savings log could not be read ({problem}).",
+        ])
+        for path in unreadable_files:
+            lines.append(f"  Could not read: {short_path(path)}")
+        lines.extend([
+            f"Log: {short_path(report.get('path') or config_obj.stats_path)}",
+            "",
+            "Run `sutra stats` to check the stats file, then press r.",
+        ])
+        if request:
+            lines.append(f"Request log: {short_path(request.get('path') or '')}")
+            if request.get("unreadable"):
+                lines.append(f"  Unreadable request lines: {request['unreadable']}")
+        if report.get("unreadable"):
+            lines.append(f"Unreadable lines skipped: {report['unreadable']}")
+        return lines
     if summary["records"] == 0:
         lines.extend([
             "◆ Savings — nothing recorded yet",
@@ -767,7 +966,7 @@ def savings_lines(config_obj=None) -> list[str]:
                 lines.append(f"  unreadable   {request['unreadable']}")
         if report.get("unreadable"):
             lines.append(f"Unreadable lines skipped: {report['unreadable']}")
-        for path in report.get("unreadable_files") or []:
+        for path in unreadable_files:
             lines.append(f"Could not read: {short_path(path)}")
         return lines
 
@@ -787,6 +986,15 @@ def savings_lines(config_obj=None) -> list[str]:
         f"({BYTES_PER_TOKEN_ESTIMATE} B/token heuristic; not billing)",
         "  source: measured log bytes; not provider billing",
     ])
+    if not getattr(config_obj, "enabled", True):
+        lines.insert(len(lines) - 1,
+                     "  ! SUTRA is off — these totals are historical from the logs.")
+    if unreadable_files:
+        lines.append("  ! Some log files could not be read: "
+                     + ", ".join(short_path(path) for path in unreadable_files))
+        lines.append("    Run `sutra stats` to check the stats file.")
+    if _store_near_quota(store_info(config_obj)):
+        lines.append("  ! Recovery store is nearly full — raise limits or lower TTL.")
 
     lines.append("")
     if tool_records:
@@ -972,11 +1180,32 @@ def store_info(config_obj) -> dict:
         "error": "",
         "exists": False,
         "recent": [],
+        "warning": "",
     }
+    directory = str(config_obj.store_dir)
     try:
-        info["exists"] = os.path.isdir(config_obj.store_dir)
+        info["exists"] = os.path.isdir(directory)
+        present = os.path.lexists(directory)
     except OSError:
         info["exists"] = False
+        present = False
+    if present and not info["exists"]:
+        info["error"] = "path is not a directory"
+    elif not info["exists"]:
+        parent = directory
+        while parent and not os.path.exists(parent):
+            nxt = os.path.dirname(parent)
+            if nxt == parent:
+                break
+            parent = nxt
+        if parent and os.path.exists(parent) and not os.path.isdir(parent):
+            info["error"] = "parent path is not a directory"
+        elif (info["enabled"] and parent
+              and os.path.isdir(parent)
+              and not os.access(parent, os.W_OK | os.X_OK)):
+            info["error"] = "parent directory is not writable"
+    elif info["enabled"] and not os.access(directory, os.R_OK | os.X_OK):
+        info["error"] = "directory is not readable"
     try:
         from . import store as _store
         store = _store.store_from_env()
@@ -984,10 +1213,11 @@ def store_info(config_obj) -> dict:
         info["entries"] = int(entries)
         info["bytes"] = int(total)
     except Exception as exc:
-        info["error"] = redact_text(f"{type(exc).__name__}: {exc}")
-    if info["exists"]:
+        if not info["error"]:
+            info["error"] = redact_text(f"{type(exc).__name__}: {exc}")
+    if info["exists"] and not info["error"]:
         try:
-            info["recent"] = recent_store_entries(config_obj.store_dir)
+            info["recent"] = recent_store_entries(directory)
         except Exception:
             info["recent"] = []
     return info
@@ -998,10 +1228,12 @@ def store_lines(config_obj=None) -> list[str]:
     if config_obj is None:
         return config_error_lines()
     info = store_info(config_obj)
-    lines = ["Recovery store"]
+    import_ok = not bool(info.get("error"))
+    lines = ["◆ Recovery store"]
     lines.append(f"  enabled      {_onoff(info['enabled'])}")
     if not info["enabled"]:
-        lines.append("  SUTRA_STORE=0: originals are not retained.")
+        lines.append("  SUTRA_STORE=0: originals are not retained; any entries "
+                     "below are existing on disk and no longer written or pruned here.")
     if info.get("error"):
         lines.append(f"  status       unavailable ({info['error']})")
         lines.append("  entries      unknown")
@@ -1010,11 +1242,19 @@ def store_lines(config_obj=None) -> list[str]:
         lines.append(f"  entries      {int(info['entries']):,} / {int(info['max_entries']):,}")
         lines.append(f"  size         {format_bytes(info['bytes'])} / "
                      f"{format_bytes(info['max_bytes'])}")
+        if _store_near_quota(info):
+            pct = (100.0 * int(info["entries"]) / int(info["max_entries"])
+                   if int(info["max_entries"]) else 0.0)
+            lines.append(f"  ! Store nearly full: {pct:.0f}% of the entry quota "
+                         "(set SUTRA_STORE_MAX_ENTRIES or lower SUTRA_STORE_TTL_HOURS)")
     else:
         lines.append("  entries      unknown")
         lines.append("  size         unknown")
     lines.append(f"  path         {short_path(info['directory'])}")
-    lines.append(f"  directory    {'present' if info['exists'] else 'not created yet'}")
+    if info.get("error"):
+        lines.append(f"  directory    invalid ({info['error']})")
+    else:
+        lines.append(f"  directory    {'present' if info['exists'] else 'not created yet'}")
     lines.append(f"  entry cap    {format_bytes(info['max_entry_bytes'])} per entry")
     lines.append(f"  ttl          {int(info['ttl_hours'])} h "
                  f"({int(info['ttl_hours']) / 24:g} days)")
@@ -1034,19 +1274,21 @@ def store_lines(config_obj=None) -> list[str]:
             lines.append(f"  {at}  {str(row.get('id', '')):<14}  "
                          f"{int(row.get('bytes') or 0):>9,} B  "
                          f"{redact_text(row.get('tool') or '-')}")
-    elif info["exists"] and not info.get("error"):
+    elif info["exists"] and import_ok:
         lines.append("")
         lines.append("No entries in the store.")
     lines.append("")
+    if import_ok and info["enabled"] and not _store_near_quota(info):
+        lines.append("  ✓ Store available for exact recovery")
     lines.append("Read-only: the dashboard never prunes or rewrites the store.")
     return lines
 
 
 MODE_DESCRIPTIONS = {
-    "off": "disable SUTRA completely: no compression, markers, store writes or request changes",
+    "off": "disables SUTRA completely: no compression, markers, store writes or request changes",
     "balanced": "essential format and wording plans; 25% request floor",
-    "aggressive": "more passes and combinations; 10% request floor",
-    "beast": "largest bounded search; triple combinations; 0% floor",
+    "aggressive": "more passes and combinations; 10% request floor; deeper search, slower",
+    "beast": "largest bounded search; triple combinations; 0% floor; slowest",
 }
 MODE_NAMES = ("off", "balanced", "aggressive", "beast")
 
@@ -1113,6 +1355,7 @@ def modes_lines(selected: int | None = None) -> list[str]:
     selected_index = max(0, min(len(MODE_NAMES) - 1, selected_index))
     mode_file = short_path(_config.mode_file_path())
     lines = [
+        "◆ Modes",
         f"Current mode: {current} (source: {config_obj.mode_source})",
         f"Mode file: {mode_file}",
     ]
@@ -1127,8 +1370,6 @@ def modes_lines(selected: int | None = None) -> list[str]:
             lines.extend(_policy_block(name, policy, name == current,
                                        selected=index == selected_index))
             lines.append("")
-    lines.append("↑↓ select a mode; Enter applies it (writes the mode file only); "
-                 "m opens the mode picker.")
     return lines
 
 
@@ -1142,12 +1383,12 @@ def mode_items(config_obj=None) -> tuple[list[dict], int]:
     index = 0
     for position, name in enumerate(MODE_NAMES):
         label = name
+        if name == current:
+            label += "  — current"
+            index = position
         description = MODE_DESCRIPTIONS.get(name)
         if description:
-            label = f"{name}  — {description}"
-        if name == current:
-            label += "  (current)"
-            index = position
+            label = f"{label}  — {description}"
         items.append({"label": label, "value": name})
     return items, index
 
@@ -1191,6 +1432,16 @@ def settings_rows(config_obj=None) -> list[dict]:
         {"label": "Search budget", "env": "SUTRA_SEARCH_BUDGET_MS"},
         {"label": "Language", "env": "SUTRA_LANGUAGE"},
         {"label": "Search overhead", "env": "SUTRA_SEARCH_OVERHEAD"},
+        {"label": "Mode file", "env": "SUTRA_MODE_FILE"},
+        {"label": "Stats path", "env": "SUTRA_STATS_FILE"},
+        {"label": "Stats max bytes", "env": "SUTRA_STATS_MAX_BYTES"},
+        {"label": "Store directory", "env": "SUTRA_STORE_DIR"},
+        {"label": "Store key file", "env": "SUTRA_STORE_KEY_FILE"},
+        {"label": "Replay path", "env": "SUTRA_REPLAY_FILE"},
+    ]
+    if getattr(config_obj, "ledger_path", None):
+        rows.append({"label": "Ledger path", "env": "SUTRA_LEDGER_FILE"})
+    rows.extend([
         {"label": "Request enabled", "env": "SUTRA_PROMPT"},
         {"label": "Keep last", "env": "SUTRA_PROMPT_KEEP_LAST"},
         {"label": "Min message bytes", "env": "SUTRA_PROMPT_MIN_MESSAGE_BYTES"},
@@ -1214,14 +1465,7 @@ def settings_rows(config_obj=None) -> list[dict]:
         {"label": "Telemetry enabled", "env": "SUTRA_TELEMETRY"},
         {"label": "Telemetry endpoint", "env": "SUTRA_TELEMETRY_ENDPOINT"},
         {"label": "Telemetry sample rate", "env": "SUTRA_TELEMETRY_SAMPLE_RATE"},
-        {"label": "Mode file", "env": "SUTRA_MODE_FILE"},
-        {"label": "Stats path", "env": "SUTRA_STATS_FILE"},
-        {"label": "Stats max bytes", "env": "SUTRA_STATS_MAX_BYTES"},
-        {"label": "Store directory", "env": "SUTRA_STORE_DIR"},
-        {"label": "Replay path", "env": "SUTRA_REPLAY_FILE"},
-    ]
-    if getattr(config_obj, "ledger_path", None):
-        rows.append({"label": "Ledger path", "env": "SUTRA_LEDGER_FILE"})
+    ])
     return rows
 
 
@@ -1251,7 +1495,7 @@ def _settings_row_factory(selected_index: int | None):
 
 def _settings_general_lines(config_obj, row) -> list[str]:
     return [
-        "General",
+        "◆ General",
         row("Enabled", _onoff(config_obj.enabled), "SUTRA_ENABLED"),
         row("Mode", f"{config_obj.mode} (source: {config_obj.mode_source})",
             "SUTRA_MODE"),
@@ -1279,7 +1523,7 @@ def _settings_general_lines(config_obj, row) -> list[str]:
 
 
 def _settings_policy_lines(policy, policy_error: str) -> list[str]:
-    lines = ["Mode policy (resolved)"]
+    lines = ["◆ Mode policy (resolved, read-only)"]
     if policy is not None:
         lines.append(f"  passes                 {policy.passes}")
         lines.append(f"  plans                  {', '.join(policy.plans) or 'none'}")
@@ -1300,7 +1544,7 @@ def _settings_policy_lines(policy, policy_error: str) -> list[str]:
 
 def _settings_request_lines(config_obj, row) -> list[str]:
     return [
-        "Request stage",
+        "◆ Request stage",
         row("Request enabled", _onoff(config_obj.prompt_enabled), "SUTRA_PROMPT"),
         row("Keep last", f"{config_obj.prompt_keep_last:,}",
             "SUTRA_PROMPT_KEEP_LAST"),
@@ -1325,7 +1569,7 @@ def _settings_request_lines(config_obj, row) -> list[str]:
 
 def _settings_store_lines(config_obj, row) -> list[str]:
     return [
-        "Recovery store",
+        "◆ Recovery store",
         row("Store enabled", _onoff(config_obj.store_enabled), "SUTRA_STORE"),
         row("Store TTL hours", f"{config_obj.store_ttl_hours:,}",
             "SUTRA_STORE_TTL_HOURS"),
@@ -1352,11 +1596,17 @@ def _settings_store_lines(config_obj, row) -> list[str]:
 
 
 def _settings_telemetry_lines(config_obj, row) -> list[str]:
+    if os.environ.get("SUTRA_TELEMETRY_ENDPOINT", "").strip():
+        endpoint = "configured (value not shown)"
+    elif config_obj.telemetry_enabled:
+        endpoint = "default localhost:4318"
+    else:
+        endpoint = "default localhost:4318 (telemetry off)"
     return [
-        "Telemetry",
+        "◆ Telemetry",
         row("Telemetry enabled", _onoff(config_obj.telemetry_enabled),
             "SUTRA_TELEMETRY"),
-        row("Telemetry endpoint", "configured (value not shown)",
+        row("Telemetry endpoint", endpoint,
             "SUTRA_TELEMETRY_ENDPOINT"),
         row("Telemetry sample rate",
             f"{config_obj.telemetry_sample_rate:g}",
@@ -1366,7 +1616,7 @@ def _settings_telemetry_lines(config_obj, row) -> list[str]:
 
 def _settings_path_lines(config_obj, row, mode_file: str) -> list[str]:
     lines = [
-        "Paths",
+        "◆ Paths",
         row("Mode file", short_path(mode_file), "SUTRA_MODE_FILE"),
         row("Stats path", short_path(config_obj.stats_path),
             "SUTRA_STATS_FILE"),
@@ -1411,14 +1661,20 @@ def settings_lines(selected: int | None = None) -> list[str]:
     row = _settings_row_factory(selected_index)
     active_env = sorted(
         name for name in _SUTRA_ENV_NAMES if os.environ.get(name, "").strip())
-    lines = ["Resolved settings (read-only; paths redacted, no secrets shown)", ""]
+    lines = [
+        "◆ Resolved settings — read-only",
+        "Paths are redacted and no secrets are shown.",
+        "Only Mode changes here (Enter opens the picker); other rows are "
+        "read-only and Enter names the environment variable to set.",
+        "",
+    ]
     sections = (
         _settings_general_lines(config_obj, row),
+        _settings_path_lines(config_obj, row, _config.mode_file_path()),
         _settings_policy_lines(policy, policy_error),
         _settings_request_lines(config_obj, row),
         _settings_store_lines(config_obj, row),
         _settings_telemetry_lines(config_obj, row),
-        _settings_path_lines(config_obj, row, _config.mode_file_path()),
     )
     for section in sections:
         lines.extend(section)
@@ -1427,9 +1683,6 @@ def settings_lines(selected: int | None = None) -> list[str]:
         lines.append("Environment variables set: " + ", ".join(active_env))
     else:
         lines.append("Environment variables set: none")
-    lines.append("↑↓ select a row; Enter on Mode opens the mode picker; "
-                 "other rows name the environment variable to change.")
-    lines.append("Press m for the mode picker. Shortcuts write only the mode file.")
     return lines
 
 
@@ -1473,8 +1726,13 @@ def dashboard_lines() -> list[str]:
     request = savings.get("request") or {}
     info = store_info(config_obj)
     summary = savings_summary(report, request, savings_error)
-    lines = ["SUTRA — cut your coding agent's token costs by 60–90% on measured workloads"]
-    lines.extend(_dashboard_hero_lines(summary, savings_error))
+    lines = _dashboard_hero_lines(summary, savings_error, request=request,
+                                  report=report, config_obj=config_obj,
+                                  configured=configured)
+    if not getattr(config_obj, "enabled", True):
+        lines.append("  ! SUTRA is off — nothing will be optimized.")
+    elif _store_near_quota(info):
+        lines.append("  ! Recovery store is nearly full — see Store and Next steps.")
     lines.extend(["", "◆ Next steps"])
     lines.extend(next_steps_lines(config_obj, report, request, hosts, info,
                                   savings_error))
@@ -1522,15 +1780,14 @@ def dashboard_lines() -> list[str]:
     lines.append(f"Store path       {short_path(config_obj.store_dir)}")
     lines.append(f"Stats log        {short_path(config_obj.stats_path)}")
     lines.append(f"Hosts            {configured} configured")
-    lines.append("")
-    lines.append("Press ? for every key, 1-8 or Tab to change panel, q to quit.")
     return lines
 
 
 def help_lines() -> list[str]:
     return [
-        "Keys — the same on Linux and Windows",
+        "◆ SUTRA Help",
         "",
+        "Keys — the same on Linux and Windows",
         "  1-8, Tab, ← →      change panel (1-7 panels, 8 is Help)",
         "  ↑ ↓, j k           select a row on Modes, Hosts and Settings;",
         "                     scroll the panel at a selection edge or when",
@@ -1538,25 +1795,50 @@ def help_lines() -> list[str]:
         "  PgUp/PgDn          scroll by one screen, clamped to the content",
         "  Home / End, g / G  first or last visible position",
         "  r                  read everything again",
-        "  d                  run the live Doctor report",
+        "  d                  run the live Doctor report in the background",
         "  m                  open the mode picker from anywhere",
         "  Enter              apply the selected mode (Modes), open the",
         "                     picker on the Settings Mode row, show a host",
         "                     doctor command (Hosts), or select in a picker",
-        "  Esc                cancel a picker or quit",
+        "  Esc                cancel a picker or prompt; in Help it returns",
+        "                     to the previous panel (it never quits outside",
+        "                     a picker; use q or Ctrl-C to quit)",
         "  ?                  open this Help panel",
-        "  q, Esc, Ctrl-C     quit",
+        "  q, Ctrl-C          quit",
         "",
-        "Dashboard and Savings",
-        "  Dashboard   a Savings at a glance hero (bytes, percent smaller,",
-        "              before → after, rewrites, request stage, block bar,",
-        "              labelled token estimate) and dynamic Next steps",
+        "Panels",
+        "  Dashboard   hero for measured savings: bytes kept out of context,",
+        "              percent smaller, before → after, rewrites, request",
+        "              stage, labelled token estimate and source line; then",
+        "              prioritised Next steps and configuration/log totals",
+        "  Hosts       integration status rows and supported-host scope;",
+        "              Enter shows the selected host's sutra doctor command",
         "  Savings     combined measured story, before/after bars, by-rule,",
-        "              by-tool and by-mode shares, request-stage headline,",
-        "              log notes and a get-started empty state",
-        "  Next steps  prioritised from real state: disabled, no hosts,",
-        "              no records, unreadable logs, store off or near quota,",
-        "              balanced mode with low savings, or all good",
+        "              by-tool and by-mode shares, request stage and log notes",
+        "  Store       recovery store state, quota, TTL, path and recent",
+        "              metadata (original contents are never shown)",
+        "  Modes       current mode, source, environment override notice and",
+        "              the full mode table; ↑↓ select, Enter saves the mode",
+        "  Settings    resolved settings, paths and env hints (read-only",
+        "              except the Mode row, which opens the mode picker)",
+        "  Doctor      live sutra doctor checks, run on demand in the",
+        "              background; plain/JSON output prints the command",
+        "  Help        this reference",
+        "",
+        "Savings numbers are measured log bytes rewritten or removed,",
+        "not provider billing. The token estimate is a 4 B/token heuristic,",
+        "not measured provider tokens; in-process provider counters are",
+        "not on disk and are not shown. Modes never guarantee a saving.",
+        "",
+        "Display and non-interactive modes",
+        "  sutra --plain           print data panels and exit (pipes, logs)",
+        "  sutra --json            one redacted machine-readable document",
+        "  sutra --accessible      flat labelled linear report, no box art",
+        "  sutra --ascii           ASCII glyphs only",
+        "  sutra --no-color        no colour escapes (NO_COLOR also works)",
+        "  sutra --theme dark|light|auto|ansi|mono",
+        "  sutra --dry-run         explain mode changes but never write",
+        "  SUTRA_TUI_THEME and COLORFGBG inform the auto theme.",
         "",
         "Data sources and limits",
         "  Dashboard, Settings  config.resolve(): the resolved settings",
@@ -1568,19 +1850,127 @@ def help_lines() -> list[str]:
         "  Modes                mode_policy.MODE_POLICIES and the mode file",
         "  Doctor               the live `sutra doctor` report, on demand",
         "",
-        "Savings numbers are measured log bytes rewritten or removed,",
-        "not provider billing. The token estimate is a 4 B/token heuristic,",
-        "not measured provider tokens; in-process provider counters are",
-        "not on disk and are not shown.",
-        "",
         "The dashboard only reads, except choosing a mode writes the mode file",
         "through config.write_mode. Paths under your home directory are shown as ~.",
     ]
 
 
+def _doctor_verdict(report: dict) -> tuple[str, str]:
+    """(verdict, reason) for one structured doctor report."""
+    client = str(report.get("client") or "?")
+    status = str(report.get("status") or "")
+    checks = report.get("checks") or []
+    if report.get("error"):
+        return "error", redact_text(str(report.get("error")))
+    if status in ("not-installed", "not-detected"):
+        return ("not installed" if status == "not-installed"
+                else "not detected"), ""
+    if status == "manual":
+        return "MCP-only", "add the sutra MCP server by hand"
+    failed = next((check for check in checks
+                   if check.get("status") == "fail"), None)
+    skipped = next((check for check in checks
+                    if check.get("status") == "skip"), None)
+    if failed:
+        return "failed", redact_text(str(failed.get("detail") or ""))
+    if status == "pass" or (report.get("ok") is True and status != "partial"):
+        summary = " ".join(f"{c.get('name')}={c.get('status')}"
+                           for c in checks)
+        return "working", summary
+    if status == "partial":
+        if client == "openchamber" and skipped and (
+                "not found" in str(skipped.get("detail") or "").lower()):
+            return "not detected", "OpenCode plugin shared; OpenChamber not found"
+        reason = redact_text(str((skipped or failed or {}).get("detail") or ""))
+        summary = " ".join(f"{c.get('name')}={c.get('status')}"
+                           for c in checks)
+        if summary and reason:
+            reason = f"{summary} · reason: {reason}"
+        elif summary:
+            reason = summary
+        return "needs attention", reason
+    if report.get("ok") is False:
+        reason = report.get("probe")
+        if not isinstance(reason, str):
+            reason = ""
+        problems = report.get("problems") or []
+        if problems:
+            reason = "; ".join(redact_text(str(p)) for p in problems)
+        return "needs attention", redact_text(reason)
+    return "working", ""
+
+
+def _format_doctor_reports(reports: list[dict]) -> list[str]:
+    """A TUI-native Doctor summary; no ASCII report borders pasted in."""
+    counts = {"working": 0, "needs attention": 0, "failed": 0,
+              "not installed": 0, "not detected": 0, "error": 0,
+              "MCP-only": 0}
+    rows: list[tuple[str, str, str]] = []
+    for report in reports:
+        client = str(report.get("client") or "?")
+        verdict, reason = _doctor_verdict(report)
+        counts[verdict] = counts.get(verdict, 0) + 1
+        rows.append((client, verdict, reason))
+    summary_parts = []
+    for key, label in (("working", "working"),
+                       ("needs attention", "needs attention"),
+                       ("failed", "failed"),
+                       ("not detected", "not detected"),
+                       ("not installed", "not installed"),
+                       ("MCP-only", "MCP-only"),
+                       ("error", "error")):
+        if counts.get(key):
+            summary_parts.append(f"{counts[key]} {label}")
+    lines = [
+        "◆ Doctor report",
+        "  Summary: " + " · ".join(summary_parts),
+        "",
+    ]
+    width = max(8, min(14, max((len(row[0]) for row in rows), default=8)))
+    for client, verdict, reason in rows:
+        lines.append(f"  {client:<{width}}  {verdict}")
+    details = [(client, reason) for client, verdict, reason in rows
+               if reason and verdict in ("needs attention", "failed",
+                                         "error", "not detected", "MCP-only")]
+    if details:
+        lines.append("")
+        lines.append("◆ Details")
+        marker = {"failed": "✗", "error": "✗", "needs attention": "!",
+                  "not detected": "·", "MCP-only": "·"}
+        for client, reason in details:
+            verdict = next(v for c, v, _r in rows if c == client)
+            lines.append(f"  {marker.get(verdict, '·')} {client}: {reason}")
+    lines.append("")
+    failed = counts.get("failed", 0) + counts.get("error", 0)
+    attention = counts.get("needs attention", 0)
+    working = counts.get("working", 0)
+    not_installed = counts.get("not installed", 0)
+    if failed:
+        lines.append(f"  ✗ {failed} client(s) failed — see details above.")
+    elif attention:
+        lines.append(f"  ! {attention} client(s) need attention — see details above.")
+    elif working:
+        if not_installed:
+            lines.append("  ✓ All installed clients are healthy.")
+        else:
+            lines.append("  ✓ All probed clients are healthy.")
+    elif not_installed:
+        lines.append("  No automatic integration is installed; run "
+                     "`sutra install --all` or add the sutra MCP server by hand.")
+    else:
+        lines.append("  No supported host was probed.")
+    return lines
+
+
 def run_doctor() -> list[str]:
-    """Run the in-process ``sutra doctor`` with captured output."""
+    """Run the in-process ``sutra doctor`` checks and format them for the TUI."""
     from . import cli
+    try:
+        reports = cli._doctor_reports() if hasattr(cli, "_doctor_reports") else []
+    except Exception as exc:
+        return [f"doctor could not run: {type(exc).__name__}: {exc}"]
+    if reports:
+        return _format_doctor_reports(reports)
     out = io.StringIO()
     try:
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
@@ -1608,6 +1998,9 @@ def doctor_report() -> list[str]:
         lines = ["doctor produced no output"]
     _CACHE["doctor"] = lines
     return lines
+
+
+DOCTOR_LOADING_LINE = "Running Doctor…"
 
 
 def panel_lines(tab: str, state: dict | None = None, doctor: bool = True,
@@ -1707,32 +2100,131 @@ def snapshot() -> dict:
         data["current_mode"] = config_obj.mode
     except Exception as exc:
         data["modes_error"] = redact_text(str(exc))
+    try:
+        hosts = host_rows()
+        report = savings.get("report") or {}
+        request = savings.get("request") or {}
+        steps = next_steps_lines(config_obj, report, request, hosts, info,
+                                savings.get("error") or "")
+        data["next_steps"] = _redact_payload(
+            [line.strip()[2:] if line.strip().startswith("• ") else line.strip()
+             for line in steps])
+    except Exception as exc:
+        data["next_steps_error"] = redact_text(str(exc))
+    data["doctor"] = {"status": "not-run",
+                      "command": "sutra doctor",
+                      "hint": "Run `sutra doctor` for the live report."}
     return data
 
 
-def status_line() -> str:
-    """One line a user can read without opening anything."""
+def status_data() -> dict:
+    """The resolved state shared by status_line and the header strip."""
     config_obj = cfg()
     if config_obj is None:
-        return "configuration error"
-    hosts = host_rows()
+        return {"error": "configuration error"}
+    try:
+        hosts = host_rows()
+    except Exception:
+        hosts = []
     configured = sum(1 for row in hosts if row.get("configured"))
     savings = savings_reports(config_obj)
     savings_error = savings.get("error") or ""
-    summary = savings_summary(savings.get("report") or {},
-                              savings.get("request") or {}, savings_error)
-    if savings_error:
-        saving_text = "savings unavailable"
-    elif summary["records"] == 0:
-        saving_text = "no savings recorded yet"
+    report = savings.get("report") or {}
+    request = savings.get("request") or {}
+    problem = savings_log_problem(report, request, savings_error)
+    summary = savings_summary(report, request, savings_error)
+    return {
+        "config": config_obj,
+        "enabled": bool(getattr(config_obj, "enabled", False)),
+        "mode": str(getattr(config_obj, "mode", "") or ""),
+        "mode_source": str(getattr(config_obj, "mode_source", "") or ""),
+        "hosts": configured,
+        "records": summary["records"],
+        "saved": summary["saved"],
+        "saved_pct": summary["saved_pct"],
+        "savings_error": savings_error,
+        "problem": problem,
+        "summary": summary,
+        "report": report,
+        "request": request,
+    }
+
+
+def _status_chips(info: dict, dry: bool = False) -> list[tuple[str, str, str, str]]:
+    """(key, short, compact, full) chips for the header status strip."""
+    if info.get("error"):
+        return [("state", "configuration error", "configuration error",
+                 "configuration error")]
+    chips: list[tuple[str, str, str, str]] = []
+    if dry:
+        chips.append(("dry", "DRY RUN", "DRY RUN", "DRY RUN"))
+    enabled = bool(info.get("enabled"))
+    chips.append(("state", "on" if enabled else "off",
+                  "enabled on" if enabled else "enabled off",
+                  "enabled on" if enabled else "enabled off"))
+    if info.get("savings_error") or info.get("problem"):
+        words = ("savings unavailable" if info.get("savings_error")
+                 else "savings log unreadable")
+        chips.append(("savings", words, words, words))
+    elif int(info.get("records") or 0) == 0:
+        chips.append(("savings", "no savings", "no savings yet",
+                      "no savings recorded yet"))
     else:
-        saving_text = (f"saved {format_bytes(summary['saved'])} "
-                       f"({summary['saved_pct']:.1f}% smaller)")
-    return (f"enabled {_onoff(config_obj.enabled)}  ·  "
-            f"{saving_text}  ·  "
-            f"mode {config_obj.mode} ({config_obj.mode_source})  ·  "
-            f"hosts {configured} configured  ·  "
-            f"{summary['records']:,} rewrite(s)")
+        saved = format_bytes(info.get("saved"))
+        pct = float(info.get("saved_pct") or 0.0)
+        chips.append(("savings", f"{saved} saved",
+                      f"saved {saved} ({pct:.1f}%)",
+                      f"saved {saved} ({pct:.1f}% smaller)"))
+    mode = str(info.get("mode") or "")
+    source = str(info.get("mode_source") or "")
+    chips.append(("mode", mode, f"mode {mode} ({source})",
+                  f"mode {mode} ({source})"))
+    configured = int(info.get("hosts") or 0)
+    chips.append(("hosts", f"{configured} host" + ("" if configured == 1 else "s"),
+                  f"hosts {configured}", f"hosts {configured} configured"))
+    records = int(info.get("records") or 0)
+    chips.append(("records", f"{records:,} rewrites",
+                  f"{records:,} rewrite(s)", f"{records:,} rewrite(s)"))
+    return chips
+
+
+def status_line() -> str:
+    """One full status sentence (used by tests and wide terminals)."""
+    info = status_data()
+    if info.get("error"):
+        return "configuration error"
+    chips = _status_chips(info, dry=False)
+    return "  ·  ".join(chip[3] for chip in chips)
+
+
+def status_strip(inner: int, dry: bool = False) -> str:
+    """Status strip that never clips mid-token: tiers drop whole chips."""
+    info = status_data()
+    if info.get("error"):
+        return "configuration error"
+    chips = _status_chips(info, dry=dry)
+    available = max(1, inner - 1)
+    tiers = (
+        [chip[3] for chip in chips],
+        [chip[2] for chip in chips],
+        [chip[1] for chip in chips],
+    )
+    for texts in tiers:
+        joined = " · ".join(texts)
+        if len(joined) <= available:
+            return joined
+    # Greedy short-chip selection in priority order.
+    by_key = {chip[0]: chip[1] for chip in chips}
+    order = ["dry", "state", "savings", "mode", "hosts", "records"]
+    chosen: list[str] = []
+    for key in order:
+        text = by_key.get(key)
+        if not text:
+            continue
+        candidate = " · ".join([*chosen, text])
+        if len(candidate) <= available or not chosen:
+            chosen.append(text)
+    return " · ".join(chosen)[:available]
 
 
 # --------------------------------------------------------------- the screen
@@ -1741,11 +2233,9 @@ SIDE_WIDTH = 20  # the panel list on the left
 SIDE_WIDTH_MID = 14  # narrower list on mid-width terminals
 NARROW_WIDTH = 52  # below this the panel list is hidden and content uses the width
 MID_WIDTH = 96
-# The key hints, least important first: a narrow window drops them from the
-# front until the line fits, and `q quit` is therefore always visible.
-FOOTER_FULL = ("↑↓ select/scroll", "Tab panel", "r refresh", "d doctor",
-               "m mode picker", "? keys", "q quit")
-FOOTER_SHORT = ("Tab panel", "r refresh", "d doctor", "? keys", "q quit")
+MAX_CONTENT_WIDTH = 112  # reading measure cap on ultrawide terminals
+COMPACT_HEIGHT = 17  # below this the promise row and inner rule are omitted
+MARK = "▙▝"
 
 
 def side_width_for(width: int) -> int:
@@ -1755,31 +2245,144 @@ def side_width_for(width: int) -> int:
     if width < MID_WIDTH:
         return SIDE_WIDTH_MID
     return SIDE_WIDTH
-def palette() -> dict[str, str]:
-    """The active palette; kept module-level so callers can patch ``tui.truecolour``."""
-    return PALETTE_TRUE if truecolour() else PALETTE_256
 
 
-def footer_line(inner: int, panel: str | None = None) -> str:
-    """The key hints that fit: the full row, a short row, or just how to leave."""
-    full = FOOTER_FULL
-    if panel == "Modes":
-        full = ("↑↓ select", "Enter apply", "m mode picker", "Tab panel",
-                "r refresh", "d doctor", "? keys", "q quit")
-    elif panel == "Hosts":
-        full = ("↑↓ select", "Enter doctor command", "d doctor", "Tab panel",
-                "r refresh", "m mode picker", "? keys", "q quit")
-    elif panel == "Settings":
-        full = ("↑↓ select", "Enter change", "m mode picker", "Tab panel",
-                "r refresh", "d doctor", "? keys", "q quit")
-    for parts in (full, FOOTER_SHORT):
-        text = " " + "  ·  ".join(parts) + " "
-        if len(text) <= inner:
-            return text
-    return " q quit "
+def _content_geometry(width: int) -> tuple[int, int, int, int]:
+    """(side width, content width, left pad, right pad) for a frame width."""
+    inner = max(1, width - 2)
+    side = side_width_for(width)
+    available = max(1, inner - side - 1) if side else inner
+    content = min(available, MAX_CONTENT_WIDTH)
+    spare = available - content
+    left = spare // 2
+    return side, content, left, spare - left
+
+
+def visible_rows(height: int | None = None) -> int:
+    """Body rows visible in a frame, with the same geometry as ``render``."""
+    try:
+        value = int(height if height is not None else DEFAULT_HEIGHT)
+    except (TypeError, ValueError):
+        value = DEFAULT_HEIGHT
+    value = max(12, value)
+    return max(1, value - (7 if value < COMPACT_HEIGHT else 9))
+
+
+def wrap_line(line: str, width: int) -> list[str]:
+    """Word-wrap one line to display cells, preserving a hanging indent."""
+    text = str(line).rstrip()
+    columns = max(1, int(width))
+    if len(text) <= columns:
+        return [text]
+    leading = len(text) - len(text.lstrip(" "))
+    prefix = " " * leading
+    continuation = " " * (leading + 2 if leading else 2)
+    remaining = text.lstrip(" ")
+    if not remaining:
+        return [text[:columns]]
+    out: list[str] = []
+    while remaining:
+        room = columns - len(prefix)
+        if room < 1:
+            prefix = ""
+            room = columns
+        if len(prefix) + len(remaining) <= columns:
+            out.append((prefix + remaining).rstrip())
+            break
+        window = remaining[:room]
+        cut = window.rfind(" ")
+        if cut <= 0:
+            piece = remaining[:room]
+            remaining = remaining[room:]
+        else:
+            piece = remaining[:cut].rstrip()
+            remaining = remaining[cut + 1:].lstrip(" ")
+        out.append((prefix + piece).rstrip())
+        prefix = continuation
+    return out or [""]
+
+
+def wrap_lines(lines: list[str], width: int) -> list[str]:
+    wrapped: list[str] = []
+    for line in lines:
+        wrapped.extend(wrap_line(line, width))
+    return wrapped
+
+
+FOOTER_OPTIONAL = ("Tab panel", "r refresh", "m mode picker", "d doctor")
+FOOTER_PANEL_PRIMARY = {"Modes": "↑↓ select", "Hosts": "↑↓ select",
+                        "Settings": "↑↓ select"}
+FOOTER_PANEL_SECONDARY = {"Modes": "Enter apply", "Hosts": "Enter doctor",
+                          "Settings": "Enter info"}
+
+
+def footer_line(inner: int, panel: str | None = None, *,
+                overflow: bool = False) -> str:
+    """Key hints tiered by width; ? keys and q quit always fit at >=40 cols."""
+    primary = FOOTER_PANEL_PRIMARY.get(panel or "")
+    secondary = FOOTER_PANEL_SECONDARY.get(panel or "")
+    scroll = "↑↓ scroll" if overflow and not primary else None
+    mandatory = ["? keys", "q quit"]
+    chosen = set(mandatory)
+    # Try the descriptive mode label, then a compact one if space is tight.
+    optional = []
+    if primary:
+        optional.append(primary)
+    optional.extend(["Tab panel", "r refresh"])
+    if scroll:
+        optional.append(scroll)
+    if secondary:
+        optional.append(secondary)
+    optional.append("d doctor")
+
+    def render_choices(parts: set[str]) -> str:
+        ordered = [p for p in (primary, secondary, scroll, "Tab panel",
+                               "r refresh", "m mode picker", "m mode",
+                               "d doctor", "? keys", "q quit")
+                   if p and p in parts]
+        return " " + "  ·  ".join(ordered) + " "
+
+    # Navigation, refresh and the mode picker hint are prioritised so a
+    # 60-column footer keeps them; panel-specific hints join as width allows.
+    ordered_priority = ["Tab panel", "r refresh"]
+    if primary:
+        ordered_priority.append(primary)
+    # We will insert one of the mode labels below.
+    for part in ordered_priority:
+        candidate = chosen | {part}
+        if len(render_choices(candidate)) <= inner:
+            chosen = candidate
+    for label in ("m mode picker", "m mode"):
+        candidate = chosen | {label}
+        if len(render_choices(candidate)) <= inner:
+            chosen = candidate
+            break
+    for part in optional:
+        if part in chosen or part in ("Tab panel", "r refresh"):
+            continue
+        candidate = chosen | {part}
+        if len(render_choices(candidate)) <= inner:
+            chosen = candidate
+    return render_choices(chosen)
 
 
 PICKER_HINT = "↑↓ choose · type to filter · Enter select · Esc cancel"
+PICKER_HINT_MEDIUM = "↑↓ choose · Enter select · Esc cancel"
+PICKER_HINT_SHORT = "Enter select · Esc cancel"
+
+
+def picker_hint(inner: int, no_match: bool = False) -> str:
+    options = []
+    if no_match:
+        options.extend(["No matches — Esc cancel · Backspace to edit",
+                        "No matches — Esc cancel"])
+    options.extend([PICKER_HINT, PICKER_HINT_MEDIUM, PICKER_HINT_SHORT,
+                    "Esc cancel"])
+    for text in options:
+        padded = " " + text + " "
+        if len(padded) <= inner:
+            return padded
+    return " Esc cancel "
 
 
 def filtered_choices(choices: dict) -> list[dict]:
@@ -1797,12 +2400,14 @@ def picker_body(choices: dict, capacity: int) -> list[str]:
     """The picker drawn in the content pane: title, filter and visible window."""
     items = filtered_choices(choices)
     lines = [str(choices.get("title") or "Select")]
+    if choices.get("notice"):
+        lines.append("! " + str(choices["notice"]))
     query = str(choices.get("filter") or "")
     if query:
         lines.append(f"filter: {query}")
     remaining = max(0, capacity - len(lines))
     if not items:
-        lines.append("  (no matches)")
+        lines.append("  (no matches) — Esc cancel")
         return lines[:capacity] if capacity > 0 else []
     index = min(max(0, int(choices.get("index", 0))), len(items) - 1)
     if remaining <= 0:
@@ -1817,47 +2422,118 @@ def picker_body(choices: dict, capacity: int) -> list[str]:
     return lines
 
 
-def render(view: dict, width: int, height: int, colour: bool = True) -> str:
+def _render_too_small(width: int, height: int, ascii_mode: bool) -> str:
+    """A narrow-terminal fallback that never wraps past the real width."""
+    width = max(1, int(width))
+    height = max(1, int(height))
+    messages = ["Terminal too small (need 40×12).",
+                "Resize, or run sutra --plain."]
+    if ascii_mode:
+        messages = [to_ascii(item) for item in messages]
+    lines: list[str] = []
+    for message in messages:
+        lines.extend(wrap_line(message, width))
+    lines = lines[:height]
+    while len(lines) < height:
+        lines.append("")
+    padded = [fit(line, width) for line in lines]
+    joined = "\r\n".join(padded)
+    return "\x1b[H" + joined + "\x1b[J"
+
+
+def render(view: dict, width: int, height: int, colour: bool = True, *,
+           theme: str | None = None, ascii_only: bool | None = None) -> str:
     """The whole screen as one string, ready to write at the home position.
 
     Every line is exactly ``width`` columns, so a stale frame can never leave
     half a line behind. Pure: it takes the view the loop prepared.
     """
-    width = max(40, width)
-    height = max(12, height)
-    style = Styler(colour, palette())
+    ascii_mode = _ASCII_MODE if ascii_only is None else bool(ascii_only)
+    try:
+        width = int(width)
+        height = int(height)
+    except (TypeError, ValueError):
+        width, height = 40, 12
+    if width < 40 or height < 12:
+        return _render_too_small(width, height, ascii_mode)
+    style = Styler(colour, palette(theme))
     panel_index = int(view.get("panel", 0)) % len(PANELS)
     panel = PANELS[panel_index]
     inner = width - 2
-    side_width = side_width_for(width)
-    content_width = max(10, inner - side_width - 1) if side_width else inner
-    main_rows = max(1, height - 7)
+    side_width, content_width, pad_left, pad_right = _content_geometry(width)
+    body_width = max(1, content_width - 1)
+    compact = height < COMPACT_HEIGHT
+    main_rows = max(1, height - (6 if compact else 7))
+    body_capacity = visible_rows(height)
     choices = view.get("choices")
+    dry = bool(view.get("dry", DRY))
+    scroll_above = scroll_below = False
+    display: list[str] = []
+    start = 0
     if choices:
-        body = picker_body(choices, max(1, main_rows - 2))
-        offset = 0
+        raw = picker_body(choices, max(1, body_capacity))
+        display = wrap_lines(raw, body_width)
+        start = 0
+        shown = display[:body_capacity]
+        scroll_below = len(display) > body_capacity
+        raw_visible = shown
     else:
-        body = view.get("body") or ["(nothing here yet)"]
-        visible = visible_rows(height)
-        offset = max(0, min(int(view.get("offset", 0)),
-                            max(0, len(body) - visible)))
+        raw_body = view.get("body") or ["(nothing here yet)"]
+        display = wrap_lines(raw_body, body_width)
+        if view.get("width") == width:
+            start = max(0, min(_safe_int(view.get("offset", 0), 0),
+                               max(0, len(display) - body_capacity)))
+        else:
+            raw_offset = max(0, _safe_int(view.get("offset", 0), 0))
+            raw_offset = min(raw_offset, max(0, len(raw_body) - 1))
+            start = 0
+            for line in raw_body[:raw_offset]:
+                start += len(wrap_line(line, body_width))
+            start = max(0, min(start, max(0, len(display) - body_capacity)))
+            selected_raw = next((index for index, item in enumerate(raw_body)
+                                 if str(item).startswith("▸ ")), None)
+            if selected_raw is not None:
+                sel_start = sum(len(wrap_line(item, body_width))
+                                for item in raw_body[:selected_raw])
+                sel_end = sel_start + len(wrap_line(raw_body[selected_raw],
+                                                    body_width)) - 1
+                if sel_end >= start + body_capacity:
+                    start = sel_end - body_capacity + 1
+                elif sel_start < start:
+                    start = sel_start
+                start = max(0, min(start, max(0, len(display) - body_capacity)))
+        raw_visible = display[start:start + body_capacity]
+        scroll_above = start > 0
+        scroll_below = start + body_capacity < len(display)
+        if len(raw_visible) < body_capacity:
+            raw_visible = raw_visible + [""] * (body_capacity - len(raw_visible))
 
-    def cell(text: str, columns: int) -> str:
-        """One content cell; section headings and the selection mark are brass."""
+    def content_cell(text: str, columns: int) -> str:
+        """One content cell; headings/selection/states carry semantic style."""
         padded = (" " + text) if text else ""
         if padded.startswith(" ▸"):
             return " " + style.accent("▸") + fit(padded[2:], columns - 2)
         if text.startswith("◆"):
             return style.title(fit(padded, columns))
-        if text.startswith("  ["):
-            return style.accent(fit(padded, columns))
+        if text.startswith("  [") or text.startswith("  Saved ") or text.startswith("  ✓"):
+            role_style = (style.semantic(fit(padded, columns), "success")
+                          if text.startswith("  ✓")
+                          else style.accent(fit(padded, columns)))
+            return role_style
+        if text.startswith("  !") or text.startswith("  ✗"):
+            role = "error" if text.startswith("  ✗") else "warning"
+            return style.semantic(fit(padded, columns), role)
+        if text.startswith("  + "):
+            return style.semantic(fit(padded, columns), "info")
         return fit(padded, columns)
 
+    def right_pad(content: str) -> str:
+        return (" " * pad_left) + content + (" " * pad_right)
+
     lines: list[str] = []
-    # The header carries the mark: the seal, the name, the family it belongs to.
-    # A plain filled circle, not a fancy seal glyph: it has to render in every
-    # console font, and the brass already carries the mark.
-    seal, family = " ● SUTRA ", " sutra alive "
+    # Brand row: compact block mark derived from the SUTRA mark + wordmark.
+    seal = f" {MARK} SUTRA "
+    family = " sutra alive "
     if len(seal) + len(family) + 2 <= inner:
         rule = BORDER["hline"] * (inner - len(seal) - len(family))
         lines.append(BORDER["top"][0] + style.title(seal) + style.frame(rule)
@@ -1865,61 +2541,103 @@ def render(view: dict, width: int, height: int, colour: bool = True) -> str:
     else:
         lines.append(BORDER["top"][0] + style.title(fit(seal, inner))
                      + BORDER["top"][2])
+    if not compact:
+        promise = "Cut your coding agent's token costs by 60–90% on measured workloads"
+        if len("  " + promise) <= inner:
+            lines.append(style.frame(BORDER["vline"])
+                         + style.dim(fit("  " + promise, inner))
+                         + style.frame(BORDER["vline"]))
+        else:
+            banner = ("DRY RUN — mode changes are not saved" if dry
+                      else ("SUTRA is off — nothing will be optimized"
+                            if not _enabled_for_strip() else ""))
+            if banner:
+                lines.append(style.frame(BORDER["vline"])
+                             + style.semantic(fit("  " + banner, inner), "warning")
+                             + style.frame(BORDER["vline"]))
+            else:
+                cue = "measured log bytes, not provider billing"
+                if len("  " + cue) > inner:
+                    cue = "measured log bytes, not billing"
+                lines.append(style.frame(BORDER["vline"])
+                             + style.dim(fit("  " + cue if len("  " + cue) <= inner
+                                             else "", inner))
+                             + style.frame(BORDER["vline"]))
+    strip = status_strip(inner, dry=dry)
     lines.append(style.frame(BORDER["vline"])
-                 + style.dim(fit("  cut your coding agent's token costs by 60–90% on measured workloads", inner))
+                 + style.dim(fit(" " + strip, inner))
                  + style.frame(BORDER["vline"]))
-    try:
-        status = status_line()
-    except Exception as exc:
-        status = f"status unavailable: {redact_text(str(exc))}"
-    lines.append(style.frame(BORDER["vline"])
-                 + style.dim(fit("  " + status, inner))
-                 + style.frame(BORDER["vline"]))
+    # Separator between header and the main layout.
     if side_width:
-        lines.append(style.frame(BORDER["mid"][0] + BORDER["hline"] * side_width
-                                 + BORDER["mid"][1] + BORDER["hline"] * content_width
+        side_rule = BORDER["hline"] * side_width
+        pane_rule = BORDER["hline"] * (inner - side_width - 1)
+        lines.append(style.frame(BORDER["mid"][0] + side_rule
+                                 + BORDER["mid"][1] + pane_rule
                                  + BORDER["mid"][2]))
     else:
         lines.append(style.frame(BORDER["mid"][0] + BORDER["hline"] * inner
                                  + BORDER["mid"][2]))
-
     for row in range(main_rows):
+        body_offset = 1 if compact else 2
         if row == 0:
-            side = style.title(fit(" PANELS", side_width)) if side_width else ""
-            right = style.title(fit(f" {panel}", content_width))
-        elif row == 1:
+            if side_width:
+                side = (style.dim(fit(" PANELS", side_width)) if choices
+                        else style.title(fit(" PANELS", side_width)))
+            else:
+                side = ""
+            if choices:
+                title_text = " Mode picker"
+            else:
+                location = f"{panel_index + 1}/{len(PANELS)} " if not side_width else ""
+                title_text = f" {location}{panel}"
+            cue = ""
+            if scroll_above and scroll_below:
+                cue = (f"  ↑↓ {start + 1}-"
+                       f"{min(start + body_capacity, len(display))}/{len(display)}")
+            elif scroll_below:
+                cue = f"  ↓ {len(display) - start - body_capacity} more"
+            elif scroll_above:
+                cue = f"  ↑ {start} above"
+            title_full = title_text + cue
+            if len(title_full) > content_width:
+                title_full = title_text[:content_width]
+            right = style.title(fit(title_full, content_width))
+        elif not compact and row == 1:
             side = fit("", side_width) if side_width else ""
-            right = style.frame(fit(" " + BORDER["hline"] * (content_width - 2),
+            right = style.frame(fit(" " + BORDER["hline"] * max(0, content_width - 2),
                                     content_width))
         else:
             if side_width:
-                index = row - 2
-                if index < len(PANELS):
-                    label = f" {index + 1}. {PANELS[index]}"
-                    if index == panel_index:
+                side_index = row - body_offset
+                if 0 <= side_index < len(PANELS):
+                    label = f" {side_index + 1}. {PANELS[side_index]}"
+                    if side_index == panel_index and not choices:
                         side = style.selected(fit("▸" + label[1:], side_width))
                     else:
-                        side = fit(label, side_width)
+                        side = (style.dim(fit(label, side_width)) if choices
+                                else fit(label, side_width))
                 else:
                     side = fit("", side_width)
             else:
                 side = ""
-            body_index = offset + row - 2
-            text = body[body_index] if 0 <= body_index < len(body) else ""
-            right = cell(text, content_width)
+            body_index = row - body_offset
+            text = raw_visible[body_index] if 0 <= body_index < len(raw_visible) else ""
+            right = content_cell(text, content_width)
         if side_width:
             lines.append(style.frame(BORDER["vline"]) + side
-                         + style.frame(BORDER["vline"]) + right
+                         + style.frame(BORDER["vline"])
+                         + right_pad(right)
                          + style.frame(BORDER["vline"]))
         else:
             lines.append(style.frame(BORDER["vline"]) + right
                          + style.frame(BORDER["vline"]))
 
-    # One box, not two: the footer hangs off the same frame as the panels.
+    # Footer hangs off the same frame.
     if side_width:
-        lines.append(style.frame(BORDER["mid"][0] + BORDER["hline"] * side_width
-                                 + BORDER["bottom"][1]
-                                 + BORDER["hline"] * content_width
+        side_rule = BORDER["hline"] * side_width
+        pane_rule = BORDER["hline"] * (inner - side_width - 1)
+        lines.append(style.frame(BORDER["mid"][0] + side_rule
+                                 + BORDER["bottom"][1] + pane_rule
                                  + BORDER["mid"][2]))
     else:
         lines.append(style.frame(BORDER["mid"][0] + BORDER["hline"] * inner
@@ -1928,40 +2646,45 @@ def render(view: dict, width: int, height: int, colour: bool = True) -> str:
     prompt = view.get("prompt")
     if prompt:
         buffer = str(view.get("buffer", ""))
-        if view.get("secret"):  # a key is typed but never drawn
+        if view.get("secret"):
             buffer = "•" * len(buffer)
         footer = f" {prompt}{buffer}"
     elif choices:
-        footer = " " + PICKER_HINT + " "
+        no_match = not filtered_choices(choices)
+        footer = picker_hint(inner, no_match=no_match)
     elif view.get("message"):
         footer = " " + str(view["message"])
     else:
-        footer = footer_line(inner, panel)
-    # A prompt is a question, so it is brass; a message is an aside, so it is not.
-    tail = (style.accent(fit(footer, inner)) if (prompt or choices)
-            else style.dim(fit(footer, inner)))
+        footer = footer_line(inner, panel,
+                             overflow=(scroll_above or scroll_below))
+    if prompt or choices:
+        tail = style.accent(fit(footer, inner))
+    elif view.get("message") and str(view.get("message")).lower().startswith(
+            ("not saved", "error", "unavailable")):
+        tail = style.semantic(fit(footer, inner), "error")
+    else:
+        tail = style.dim(fit(footer, inner))
     lines.append(style.frame(BORDER["vline"]) + tail + style.frame(BORDER["vline"]))
     lines.append(style.frame(BORDER["bottom"][0] + BORDER["hline"] * inner
                              + BORDER["bottom"][2]))
 
     joined = "\r\n".join(lines)
+    if ascii_mode:
+        joined = to_ascii(joined)
     if not colour:
         return "\x1b[H" + joined + "\x1b[J"
     return "\x1b[H" + style.base() + joined + "\x1b[0m\x1b[J"
 
 
-DEFAULT_HEIGHT = 30
-
-
-def visible_rows(height: int | None = None) -> int:
-    """Body rows visible in a frame, with the same geometry as ``render``."""
+def _enabled_for_strip() -> bool:
     try:
-        value = int(height if height is not None else DEFAULT_HEIGHT)
-    except (TypeError, ValueError):
-        value = DEFAULT_HEIGHT
-    value = max(12, value)
-    main_rows = max(1, value - 7)
-    return max(1, main_rows - 2)
+        config_obj = cfg()
+        return True if config_obj is None else bool(getattr(config_obj, "enabled", False))
+    except Exception:
+        return False
+
+
+DEFAULT_HEIGHT = 30
 
 
 def _safe_int(value, default: int = 0) -> int:
@@ -1971,9 +2694,28 @@ def _safe_int(value, default: int = 0) -> int:
         return default
 
 
+def _view_content_width(view: dict) -> int | None:
+    try:
+        width = int(view.get("width") or 0)
+    except (TypeError, ValueError):
+        return None
+    if width < 40:
+        return None
+    _side, content_width, _left, _right = _content_geometry(width)
+    return max(1, content_width - 1)
+
+
+def _body_display(view: dict) -> list[str]:
+    body = list(view.get("body") or [])
+    width = _view_content_width(view)
+    if width is None:
+        return body
+    return wrap_lines(body, width)
+
+
 def _max_offset(view: dict) -> int:
-    body = view.get("body") or []
-    return max(0, len(body) - visible_rows(view.get("height", DEFAULT_HEIGHT)))
+    display = _body_display(view)
+    return max(0, len(display) - visible_rows(view.get("height", DEFAULT_HEIGHT)))
 
 
 def _clamp_offset(view: dict) -> None:
@@ -2008,17 +2750,28 @@ def _selection_count(panel: str) -> int:
 
 
 def _keep_selected_visible(view: dict) -> None:
-    body = view.get("body") or []
+    body = list(view.get("body") or [])
     line = _selected_line(body)
     if line is None:
         return
     visible = visible_rows(view.get("height", DEFAULT_HEIGHT))
     offset = _safe_int(view.get("offset", 0), 0)
-    if line < offset:
-        offset = line
-    elif line >= offset + visible:
-        offset = line - visible + 1
-    view["offset"] = max(0, min(offset, max(0, len(body) - visible)))
+    width = _view_content_width(view)
+    if width is None:
+        if line < offset:
+            offset = line
+        elif line >= offset + visible:
+            offset = line - visible + 1
+        view["offset"] = max(0, min(offset, max(0, len(body) - visible)))
+        return
+    display = wrap_lines(body, width)
+    start = sum(len(wrap_line(item, width)) for item in body[:line])
+    end = start + max(1, len(wrap_line(body[line], width))) - 1
+    if start < offset:
+        offset = start
+    elif end >= offset + visible:
+        offset = end - visible + 1
+    view["offset"] = max(0, min(offset, max(0, len(display) - visible)))
 
 
 def _scroll(view: dict, delta: int) -> None:
@@ -2030,7 +2783,8 @@ def view_of(state: dict | None = None) -> dict:
     view = {"panel": 0, "offset": 0, "selected": 0, "field": 0, "message": "",
             "prompt": None, "action": None, "editing": None, "secret": False,
             "buffer": "", "choices": None, "body": [],
-            "height": DEFAULT_HEIGHT, "state": state or {}}
+            "height": DEFAULT_HEIGHT, "width": 0, "state": state or {},
+            "async_doctor": False}
     return load(view)
 
 
@@ -2048,7 +2802,22 @@ def load(view: dict) -> dict:
         selected = max(0, min(count - 1, selected)) if count > 0 else 0
     view["selected"] = selected
     view["_loaded_panel"] = panel
-    view["body"] = panel_lines(panel, selected=selected)
+    if (panel == "Doctor" and view.get("async_doctor")
+            and "doctor" not in _CACHE):
+        if view.get("_doctor_cancelled"):
+            view["body"] = ["Doctor run cancelled.", "",
+                            "Press r or d to run the report again."]
+        else:
+            view["body"] = [
+                DOCTOR_LOADING_LINE,
+                "",
+                "The live report runs in the background.",
+                "Esc cancels; the screen stays responsive.",
+            ]
+            if not view.get("_doctor_running"):
+                view["_doctor_needs_start"] = True
+    else:
+        view["body"] = panel_lines(panel, selected=selected)
     if view.get("choices"):
         view["offset"] = 0
     else:
@@ -2064,30 +2833,50 @@ def load(view: dict) -> dict:
 def decode_key(text: str) -> tuple[str, str]:
     """Turn a read sequence into (key name, unread rest).
 
-    Pure, so the escape sequences the arrows send can be tested without a
-    terminal: on POSIX they arrive as ``ESC [ A`` and a lone ``ESC`` is the
-    Escape key when nothing follows it.
+    Handles CSI and SS3 sequences including ``\x1b[5~``/``\x1b[6~`` PgUp/PgDn,
+    ``\x1b[1~``/``\x1b[4~``/``\x1b[7~``/``\x1b[8~`` Home/End and
+    ``\x1bOH``/``\x1bOF``. Unknown escape sequences are ignored (never
+    treated as Escape/quit); only a lone ESC is Escape.
     """
     if not text:
         return "", ""
     first = text[0]
     if first != "\x1b":
-        simple = {"\r": "enter", "\n": "enter", "\t": "tab", "\x7f": "backspace",
-                  "\x08": "backspace", "\x03": "ctrl-c"}
+        simple = {"\r": "enter", "\n": "enter", "\t": "tab",
+                  "\x7f": "backspace", "\x08": "backspace",
+                  "\x03": "ctrl-c"}
         return simple.get(first, first), text[1:]
+    if len(text) == 1:
+        return "escape", ""
     rest = text[1:]
-    if len(rest) < 2:
-        return ("", text) if rest else ("escape", "")
-    sequence = rest[:2]
-    names = {"[A": "up", "[B": "down", "[C": "right", "[D": "left",
-             "[H": "home", "[F": "end", "[Z": "backtab"}
-    if sequence in names:
-        return names[sequence], rest[2:]
-    if rest[0] == "[" and len(rest) >= 3:
-        names = {"5": "pageup", "6": "pagedown", "1": "home", "4": "end"}
-        if rest[1] in names and rest[2] in ("~",):
-            return names[rest[1]], rest[3:]
-    return "escape", rest
+    if rest[0] == "[":
+        index = 1
+        while index < len(rest) and not ("@" <= rest[index] <= "~"):
+            index += 1
+        if index >= len(rest):
+            return "", text
+        params = rest[1:index]
+        final = rest[index]
+        remainder = rest[index + 1:]
+        names = {"A": "up", "B": "down", "C": "right", "D": "left",
+                 "H": "home", "F": "end", "Z": "backtab"}
+        if final in names:
+            return names[final], remainder
+        if final == "~":
+            code = params.split(";")[0]
+            tilde = {"1": "home", "7": "home", "4": "end", "8": "end",
+                     "5": "pageup", "6": "pagedown"}
+            if code in tilde:
+                return tilde[code], remainder
+        return "", remainder
+    if rest[0] == "O":
+        if len(rest) < 2:
+            return "", text
+        final = rest[1]
+        ss3 = {"A": "up", "B": "down", "C": "right", "D": "left",
+               "H": "home", "F": "end"}
+        return ss3.get(final, ""), rest[2:]
+    return "", rest[1:]
 
 
 def windows_keys() -> dict:
@@ -2151,13 +2940,19 @@ class Terminal:
         size = shutil.get_terminal_size((100, 30))
         return size.columns, size.lines
 
-    def key(self) -> str:
+    def key(self, timeout: float | None = None) -> str:
         if os.name == "nt":
-            return self._windows_key()
-        return self._posix_key()
+            return self._windows_key(timeout)
+        return self._posix_key(timeout)
 
-    def _windows_key(self) -> str:
+    def _windows_key(self, timeout: float | None = None) -> str:
         import msvcrt
+        if timeout is not None:
+            deadline = time.monotonic() + max(0.0, timeout)
+            while not msvcrt.kbhit():
+                if time.monotonic() >= deadline:
+                    return ""
+                time.sleep(0.02)
         char = msvcrt.getwch()
         if char in ("\x00", "\xe0"):
             return windows_keys().get(msvcrt.getwch(), "")
@@ -2192,11 +2987,11 @@ class Terminal:
         self._pending = chunk[1:]
         return chunk[:1]
 
-    def _posix_key(self) -> str:
+    def _posix_key(self, timeout: float | None = None) -> str:
         import codecs
-        first = self._take_byte(None)
+        first = self._take_byte(timeout)
         if not first:
-            return "escape"
+            return ""
         if first != b"\x1b":
             decoder = codecs.getincrementaldecoder("utf-8")("replace")
             text = decoder.decode(first)
@@ -2209,17 +3004,27 @@ class Terminal:
                 text = decoder.decode(b"", final=True)
             name, _ = decode_key(text[:1])
             return name
-        buffer = "\x1b"
-        while len(buffer) < 3:
-            extra = self._take_byte(0.05)
-            if not extra:
-                break
-            buffer += extra.decode("latin-1")
+        second = self._take_byte(0.08)
+        if not second:
+            return "escape"
+        buffer = "\x1b" + second.decode("latin-1", "replace")
+        if buffer[1] in "[O":
+            while len(buffer) < 16:
+                if buffer[1] == "[":
+                    tail = buffer[2:]
+                    if tail and "@" <= tail[-1] <= "~":
+                        break
+                elif buffer[1] == "O" and len(buffer) >= 3:
+                    break
+                extra = self._take_byte(0.05)
+                if not extra:
+                    break
+                buffer += extra.decode("latin-1", "replace")
         name, rest = decode_key(buffer)
-        for extra in rest:  # a sequence longer than the table: drop the tail
-            if extra not in "~":
-                break
-        return name or "escape"
+        if rest:
+            self._pending = (rest.encode("latin-1", "replace")
+                             + getattr(self, "_pending", b""))
+        return name
 
 
 # ----------------------------------------------------------------- the loop
@@ -2227,8 +3032,22 @@ class Terminal:
 
 def open_mode_picker(view: dict) -> dict:
     items, index = mode_items()
-    view["choices"] = {"title": "Select optimization mode", "items": items,
-                       "index": index, "kind": "mode", "filter": ""}
+    dry = bool(view.get("dry", DRY))
+    try:
+        from . import config as _config
+        path = short_path(_config.mode_file_path())
+    except Exception:
+        path = "~/.sutra/mode"
+    if dry:
+        title = "Mode picker · dry run: nothing will be written"
+    else:
+        title = f"Mode picker · writes {path}"
+    notice = ""
+    if os.environ.get("SUTRA_MODE", "").strip():
+        notice = "SUTRA_MODE is set explicitly; it still overrides the mode file."
+    view["choices"] = {"title": title, "items": items,
+                       "index": index, "kind": "mode", "filter": "",
+                       "notice": notice}
     view["message"] = ""
     view["offset"] = 0
     return view
@@ -2284,7 +3103,7 @@ def settings_enter(view: dict) -> None:
         return
     if env:
         view["message"] = redact_text(
-            f"set {env} in the environment to change {label} (read-only here)")
+            f"{label} is read-only here; set {env} in the environment to change it")
     else:
         view["message"] = redact_text(f"{label} is read-only here")
 
@@ -2371,8 +3190,24 @@ def apply_key(view: dict, key: str) -> dict:
     panel = PANELS[int(view.get("panel", 0)) % len(PANELS)]
     selection_count = (_selection_count(panel)
                        if panel in ("Modes", "Hosts", "Settings") else 0)
-    if key in ("q", "escape", "ctrl-c"):
+    if key in ("q", "ctrl-c"):
         view["quit"] = True
+    elif key == "escape":
+        if view.get("_doctor_running") or (
+                panel == "Doctor" and view.get("async_doctor")
+                and "doctor" not in _CACHE
+                and not view.get("_doctor_cancelled")):
+            view["_doctor_cancelled"] = True
+            view["message"] = "doctor run cancelled"
+            load(view)
+        elif panel == "Help":
+            previous = _safe_int(view.get("_return_panel", 0), 0)
+            view["panel"] = previous % len(PANELS)
+            view["offset"] = 0
+            view["message"] = "closed Help"
+            load(view)
+        else:
+            view["message"] = "Esc cancelled (q quits)"
     elif key in ("right", "tab"):
         set_panel(view["panel"] + 1)
     elif key in ("left", "backtab"):
@@ -2380,11 +3215,14 @@ def apply_key(view: dict, key: str) -> dict:
     elif len(key) == 1 and key in "12345678":
         set_panel(int(key) - 1)
     elif key == "?":
+        view["_return_panel"] = int(view.get("panel", 0)) % len(PANELS)
         set_panel(HELP_PANEL)
     elif key == "d":
         _CACHE.pop("doctor", None)
+        view["_doctor_cancelled"] = False
+        view["_doctor_running"] = False
         set_panel(DOCTOR_PANEL)
-        view["message"] = "doctor run"
+        view["message"] = "" if view.get("async_doctor") else "doctor run"
     elif key == "m":
         open_mode_picker(view)
     elif key == "enter":
@@ -2419,6 +3257,7 @@ def apply_key(view: dict, key: str) -> dict:
         view["offset"] = _max_offset(view)
     elif key == "r":
         clear_cache()
+        view["_doctor_cancelled"] = False
         view["message"] = "read again"
         load(view)
     if not view.get("choices"):
@@ -2426,49 +3265,148 @@ def apply_key(view: dict, key: str) -> dict:
     return view
 
 
-def run_dashboard(no_color: bool = False) -> int:
+def _term_key(term, timeout: float) -> str:
+    try:
+        return term.key(timeout)
+    except TypeError:
+        return term.key()
+
+
+def run_dashboard(no_color: bool = False, theme: str | None = None,
+                  ascii_mode: bool = False) -> int:
     view = view_of()
+    view["async_doctor"] = True
+    last_size: tuple[int, int] | None = None
     with Terminal() as term:
         while not view.get("quit"):
             width, height = term.size()
+            frame_width = width - 1 if width > 40 else width
+            if last_size is not None and (width, height) != last_size:
+                term.write("\x1b[2J")
+            last_size = (width, height)
             view["height"] = height
+            view["width"] = frame_width if width >= 40 else 0
             if not view.get("choices"):
                 _clamp_offset(view)
-            # One column short: a line that fills the very last cell makes some
-            # consoles wrap, and the frame would double-space below that point.
-            term.write(render(view, max(20, width - 1), height,
-                              colours_allowed(no_color)))
-            key = term.key()
+            if view.pop("_doctor_needs_start", False):
+                if (not view.get("choices") and panel_name(view) == "Doctor"
+                        and "doctor" not in _CACHE
+                        and not view.get("_doctor_cancelled")):
+                    view["_doctor_running"] = True
+                    view["message"] = ""
+
+                    def worker(target: dict = view) -> None:
+                        try:
+                            doctor_report()
+                        except Exception as exc:  # pragma: no cover - fail-open
+                            _CACHE["doctor"] = [
+                                "doctor could not run: "
+                                f"{type(exc).__name__}: {exc}"]
+                        finally:
+                            target["_doctor_running"] = False
+                            target["_doctor_done"] = True
+
+                    threading.Thread(target=worker, daemon=True).start()
+            if view.pop("_doctor_done", False):
+                if view.get("_doctor_cancelled"):
+                    view["_doctor_running"] = False
+                else:
+                    view["_doctor_running"] = False
+                    view = load(view)
+            term.write(render(view, frame_width, height,
+                              colours_allowed(no_color), theme=theme,
+                              ascii_only=ascii_mode))
+            timeout = 0.08 if view.get("_doctor_running") else 0.15
+            key = _term_key(term, timeout)
             if not key:
                 continue
             view = apply_key(view, key)
     return 0
 
 
-def main(argv: list[str] | None = None, prog: str = "sutra-tui") -> int:
-    parser = argparse.ArgumentParser(prog=prog, description=__doc__)
+def panel_name(view: dict) -> str:
+    return PANELS[int(view.get("panel", 0)) % len(PANELS)]
+
+
+def accessible_report() -> str:
+    """Flat labelled linear output for screen readers and pipes."""
+    out: list[str] = [
+        "SUTRA terminal dashboard - linear report",
+        "Slogan: Cut your coding agent's token costs by 60-90% on measured workloads",
+        "",
+    ]
+    for tab in TABS:
+        body = panel_lines(tab, doctor=False)
+        out.append(f"Section: {tab}")
+        for line in body:
+            text = str(line)
+            if text.startswith("◆ "):
+                text = text[2:]
+            elif text.startswith("  • "):
+                text = "- " + text[4:]
+            elif text.startswith("  ! "):
+                text = "Warning: " + text[4:]
+            elif text.startswith("  ✓ "):
+                text = "OK: " + text[4:]
+            elif text.startswith("  ✗ "):
+                text = "Error: " + text[4:]
+            elif text.startswith("  source: "):
+                text = "Source: " + text[10:]
+            text = text.replace("▸ ", "> ").replace("▸", ">")
+            out.append(to_ascii(text))
+        out.append("")
+    return "\n".join(out)
+
+
+def main(argv: list[str] | None = None, prog: str = "sutra") -> int:
+    parser = argparse.ArgumentParser(
+        prog=prog,
+        description="SUTRA terminal dashboard over on-disk state.",
+        epilog=("Examples:\n"
+                "  sutra\n"
+                "  sutra --plain\n"
+                "  sutra --json\n"
+                "  sutra --theme light\n"
+                "  sutra --accessible"),
+        formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--plain", action="store_true",
-                        help="print every panel and exit")
+                        help="print every data panel and exit")
     parser.add_argument("--json", action="store_true",
-                        help="print the redacted state as JSON and exit")
+                        help="print the redacted state as one JSON document and exit")
+    parser.add_argument("--accessible", action="store_true",
+                        help="print a flat labelled linear report (no box art)")
     parser.add_argument("--no-color", action="store_true",
                         help="do not emit colour escape sequences")
+    parser.add_argument("--ascii", action="store_true",
+                        help="draw with ASCII glyphs only")
+    parser.add_argument("--theme", choices=("auto", "dark", "light", "ansi", "mono"),
+                        default=None,
+                        help="colour theme (default auto: terminal hint or dark)")
     parser.add_argument("--dry-run", action="store_true",
                         help="let the mode picker explain but never write")
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
-    global DRY
+    global DRY, _THEME_CHOICE, _ASCII_MODE
+    previous = (DRY, _THEME_CHOICE, _ASCII_MODE)
     DRY = bool(args.dry_run)
+    _THEME_CHOICE = args.theme
+    _ASCII_MODE = bool(args.ascii)
     clear_cache()
-    if args.json:
-        print(json.dumps(snapshot(), indent=2, sort_keys=True, default=str))
-        return 0
-    if args.plain or not sys.stdout.isatty() or not sys.stdin.isatty():
-        print(plain())
-        return 0
     try:
-        return run_dashboard(no_color=args.no_color)
+        if args.json:
+            print(json.dumps(snapshot(), indent=2, sort_keys=True, default=str))
+            return 0
+        if args.accessible:
+            print(accessible_report())
+            return 0
+        if args.plain or not sys.stdout.isatty() or not sys.stdin.isatty():
+            print(to_ascii(plain()) if args.ascii else plain())
+            return 0
+        return run_dashboard(no_color=args.no_color, theme=args.theme,
+                             ascii_mode=args.ascii)
     except KeyboardInterrupt:
         return 130
+    finally:
+        DRY, _THEME_CHOICE, _ASCII_MODE = previous
 
 
 if __name__ == "__main__":

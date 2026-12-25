@@ -97,7 +97,6 @@ def build_platform_wheel(
             "sutra = sutra.cli:main\n"
             "sutra-mcp = sutra.mcp:main\n"
             "sutra-hook = sutra.hook:main\n"
-            "sutra-tui = sutra.tui:main\n"
         )
     return _zip(wheel, entries)
 

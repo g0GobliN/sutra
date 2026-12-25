@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Bare `sutra` now opens the terminal dashboard; `sutra --plain`, `--json`, `--accessible`, `--ascii`, `--no-color`, `--theme dark|light|auto|ansi|mono` and `--dry-run` are dashboard options. Non-TTY or piped invocations print the plain panels and exit without waiting for keys. The `sutra-tui` console script and `sutra tui` subcommand alias were removed; `sutra --help`, `sutra --version` and every existing subcommand are unchanged.
+- The dashboard has a branded redesign: a compact block-mark tile derived from the SUTRA logo with `SUTRA` and `sutra alive`, a qualified brand promise that is hidden whole rather than clipped when narrow, a separate tiered status strip, semantic success/warning/error tokens with non-colour cues, light/auto/ANSI/mono themes, `--ascii` glyph fallback, and a flat labelled `--accessible` linear report for screen readers and pipes. Wide terminals cap the content measure at 112 columns. Muted text is brightened to `#8E89A6` (5.14:1 on the indigo field) and all dark/light true-colour and 256-colour tokens meet WCAG AA 4.5:1.
+- The footer is tiered so `? keys` and `q quit` stay visible at 40 columns and above, restoring `m`/`r` and panel-specific selection hints at larger widths, while a hidden side rail shows the current panel position in the content title.
+- Doctor opens with an immediate static "Running Doctor…" working state, runs its checks in a background thread with `Esc` cancel, formats TUI-native per-client verdicts (working, needs attention, not detected, not installed, failed) with wrapped detail text, and never reports "All probed clients are healthy" beside partial rows. A `--dry-run` badge is shown in the status strip, and mode picker/panel copy marks the current mode and wraps descriptions.
+
+### Changed
+
+- The Dashboard hero now has distinct fresh-install ("Welcome to SUTRA"), waiting-for-first-rewrite, log-unreadable and low-balanced-savings states, one dominant saved figure with the source honesty line and labelled 4 B/token estimate, and no duplicated slogan or Quick keys line. Help is reorganised with complete keys, panels, limits, data sources and display flags.
+- Settings places the read-only Paths section near the top, marks the panel read-only except the Mode action, keeps all rows navigable, and shows the localhost telemetry default rather than "configured" unless `SUTRA_TELEMETRY_ENDPOINT` is actually set.
+- `--plain` prints data panels without interactive key/shortcut hints; `--json` adds `next_steps` and an explicit not-run `doctor` object while keeping redaction and existing keys.
+
+### Fixed
+
+- POSIX key decoding now reads full CSI/SS3 sequences: `PgUp`/`PgDn`, `Home`/`End` (including `OH`/`OF` and modifier variants) scroll instead of being misread as Escape and quitting the dashboard. Unrecognised escape sequences are ignored; `Esc` cancels a picker/prompt, returns from Help to the previous panel, and no longer quits outside a picker (`q` or `Ctrl-C` quits).
+- Unreadable or corrupt savings logs are surfaced as an error with the `sutra stats` check in Dashboard, Savings, status and Next steps instead of claiming "no savings recorded yet" or telling the user to use an agent; `--json` keeps the `unreadable_files` list.
+- Disabled guidance now matches the blocking source: a mode file set to `off` points to `m` / `sutra mode balanced`, `SUTRA_MODE=off` points to the environment override, and only `SUTRA_ENABLED=0` uses the `SUTRA_ENABLED` wording. An invalid store path (regular file, non-directory or unwritable parent) is reported unavailable with the reason instead of healthy "enabled on" / "not created yet"; near-quota and disabled store states are explicit, and off-mode totals are marked historical.
+- Terminal resize redraws and clears the screen immediately without a key press; long prose wraps at word boundaries with a hanging indent and overflow cues instead of clipping mid-word or mid-number; terminals below 40×12 show a sized "Terminal too small" fallback instead of wrapping a clamped 40-column frame.
+- Host counts are consistent: a shared OpenCode plugin is labelled as OpenChamber not detected and is not counted as configured; boolean status fields use `yes`/`no` consistently; Hosts names the 7-host supported scope.
+- Doctor raw ASCII report borders no longer leak into the TUI frame; unreadable log files and errors show exact checks; the `sutra --help` text is a concise usage block with examples instead of a reflowed docstring.
+
 ## 0.1.4 - 2026-12-24
 
 ### Added

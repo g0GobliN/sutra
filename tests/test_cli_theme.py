@@ -24,13 +24,21 @@ TRUE = {
     "bg": "48;2;25;25;47",
     "ink": "38;2;236;229;205",
     "brass": "38;2;214;178;94",
-    "muted": "38;2;128;123;152",
+    "muted": "38;2;142;137;166",
+    "success": "38;2;123;216;143",
+    "warning": "38;2;242;193;78",
+    "error": "38;2;255;123;114",
+    "info": "38;2;139;213;232",
 }
 FALLBACK = {
     "bg": "48;5;17",
     "ink": "38;5;230",
     "brass": "38;5;179",
     "muted": "38;5;103",
+    "success": "38;5;114",
+    "warning": "38;5;221",
+    "error": "38;5;203",
+    "info": "38;5;117",
 }
 
 
@@ -113,7 +121,7 @@ def test_tui_still_renders_with_the_shared_palette():
             drawn = tui.render(view, 80, 20, colour=True)
     assert drawn.startswith(
         "\x1b[H" + theme.Styler(True, TRUE).base())
-    assert "● SUTRA" in plain(drawn)
+    assert "▙▝ SUTRA" in plain(drawn)
     assert TRUE["ink"] in drawn and TRUE["bg"] in drawn
     assert TRUE["brass"] in drawn and TRUE["muted"] in drawn
     assert "\x1b[0m\x1b[J" in drawn
@@ -263,8 +271,8 @@ def test_status_on_a_tty_uses_256_palette_when_truecolour_is_unavailable(
     assert cli.main(["status"]) == 0
 
     rendered = out.getvalue()
-    for code in FALLBACK.values():
-        assert code in rendered
+    for role in ("bg", "ink", "brass", "muted"):
+        assert FALLBACK[role] in rendered
     assert "48;2;" not in rendered
     assert rendered.endswith("\x1b[0m")
 
@@ -306,7 +314,11 @@ def test_no_color_non_tty_and_json_have_no_ansi(monkeypatch, tmp_path, capsys):
 
 
 def test_machine_commands_and_tui_are_not_wrapped_by_the_theme(monkeypatch):
-    assert not cli._theme_enabled(["tui", "--plain"])
+    assert not cli._theme_enabled([])
+    assert not cli._theme_enabled(["--plain"])
+    assert not cli._theme_enabled(["--json"])
+    assert not cli._theme_enabled(["--theme", "light"])
+    assert not cli._theme_enabled(["--accessible"])
     assert not cli._theme_enabled(["compress"])
     assert not cli._theme_enabled(["restore", "--id", "x"])
     assert not cli._theme_enabled(["shorten-results"])

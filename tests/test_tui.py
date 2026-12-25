@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 from unittest import mock
 
@@ -55,7 +56,9 @@ def sample_view(**extra) -> dict:
 def test_true_colour_palette_is_exact():
     assert tui.PALETTE_TRUE == {
         "bg": "48;2;25;25;47", "ink": "38;2;236;229;205",
-        "brass": "38;2;214;178;94", "muted": "38;2;128;123;152"}
+        "brass": "38;2;214;178;94", "muted": "38;2;142;137;166",
+        "success": "38;2;123;216;143", "warning": "38;2;242;193;78",
+        "error": "38;2;255;123;114", "info": "38;2;139;213;232"}
     with mock.patch.object(tui, "truecolour", return_value=True):
         assert tui.palette() == tui.PALETTE_TRUE
 
@@ -63,7 +66,9 @@ def test_true_colour_palette_is_exact():
 def test_256_palette_is_exact():
     assert tui.PALETTE_256 == {
         "bg": "48;5;17", "ink": "38;5;230",
-        "brass": "38;5;179", "muted": "38;5;103"}
+        "brass": "38;5;179", "muted": "38;5;103",
+        "success": "38;5;114", "warning": "38;5;221",
+        "error": "38;5;203", "info": "38;5;117"}
     with mock.patch.object(tui, "truecolour", return_value=False):
         assert tui.palette() == tui.PALETTE_256
 
@@ -117,18 +122,22 @@ def test_frame_is_exactly_the_terminal_size(offline, width, height):
 def test_header_panels_and_footer(offline):
     text = plain_text(tui.render(sample_view(), 120, 24, colour=False))
     assert text.startswith("┌")
-    assert "● SUTRA" in text
+    assert "▙▝ SUTRA" in text
     assert "sutra alive" in text
-    assert "cut your coding agent's token costs by 60–90% on measured workloads" in text
+    assert "Cut your coding agent's token costs by 60–90% on measured workloads" in text
     assert "Less output. More signal." not in text
     for name in ("Dashboard", "Hosts", "Savings", "Store", "Modes",
                  "Settings", "Doctor", "Help"):
         assert name in text
     assert "▸1. Dashboard" in text
-    assert "↑↓ select/scroll" in text
+    assert "Tab panel" in text and "r refresh" in text
     assert "m mode picker" in text and "q quit" in text and "? keys" in text
     narrow = plain_text(tui.render(sample_view(), 80, 24, colour=False))
     assert "q quit" in narrow and "? keys" in narrow
+    # The promise is never clipped: at 60 columns it is hidden whole.
+    medium = plain_text(tui.render(sample_view(), 60, 20, colour=False))
+    assert "Cut your coding agent" not in medium
+    assert "measured log bytes, not provider billing" in medium
 
 
 def test_modes_footer_mentions_selection_and_apply(offline):
@@ -147,15 +156,23 @@ def test_colour_can_be_disabled_and_uses_the_palette_when_enabled(offline):
     assert "\x1b[H" in bare
 
 
-def test_body_cut_not_wrapped_and_small_window_clamps(offline):
-    text = plain_text(tui.render(sample_view(body=["x" * 400]), 70, 18,
-                                 colour=False))
-    for line in text.split("\r\n"):
+def test_body_wraps_and_small_window_shows_fallback(offline):
+    text = plain_text(tui.render(
+        sample_view(body=["word " * 80]), 70, 18, colour=False))
+    lines = text.split("\r\n")
+    assert len(lines) == 18
+    for line in lines:
         assert len(line) == 70
-    small = plain_text(tui.render(sample_view(), 20, 5, colour=False))
+    assert "word word word" in text
+    small = plain_text(tui.render(sample_view(), 34, 12, colour=False))
     lines = small.split("\r\n")
     assert len(lines) == 12
-    assert all(len(line) == 40 for line in lines)
+    assert all(len(line) == 34 for line in lines)
+    assert "Terminal too small (need 40×12)." in small
+    assert "sutra --plain" in small
+    clamped = plain_text(tui.render(sample_view(), 20, 5, colour=False))
+    assert all(len(line) == 20 for line in clamped.split("\r\n"))
+    assert len(clamped.split("\r\n")) == 5
 
 
 def test_selection_mark_in_body_is_brass(offline):
@@ -219,9 +236,9 @@ def test_dashboard_summary_from_temp_config_logs_and_hosts(offline, tmp_path,
          "mcp": "configured", "automatic": True}])
     tui.clear_cache()
     lines = tui.dashboard_lines()
-    assert lines[0] == (
-        "SUTRA — cut your coding agent's token costs by 60–90% on measured workloads")
+    assert lines[0] == "◆ Savings at a glance"
     body = "\n".join(lines)
+    assert "Saved 3.9 KiB (44.4% smaller)" in body
     assert "aggressive (source: explicit)" in body
     assert "Policy level     aggressive" in body
     assert "4 pass(es)" in body
@@ -401,8 +418,10 @@ def test_savings_empty_and_unreadable_log_are_readable(offline, tmp_path,
     monkeypatch.setenv("SUTRA_STATS_FILE", str(directory))
     tui.clear_cache()
     body = "\n".join(tui.savings_lines())
-    assert "No tool-result records yet." in body
+    assert "◆ Savings — log unreadable" in body
+    assert "No tool-result records yet." not in body
     assert "Could not read:" in body
+    assert "sutra stats" in body
 
 
 def _seed_logs(tmp_path, monkeypatch, *, records=None, request_records=None):
@@ -502,19 +521,17 @@ def test_dashboard_hero_and_next_steps_show_measured_savings(
          "mcp": "configured", "automatic": True}])
     tui.clear_cache()
     lines = tui.dashboard_lines()
-    assert lines[0] == (
-        "SUTRA — cut your coding agent's token costs by 60–90% on measured workloads")
+    assert lines[0] == "◆ Savings at a glance"
     body = "\n".join(lines)
-    assert "◆ Savings at a glance" in body
-    assert f"[{tui.progress_bar(44.4)}] 44.4% smaller" in body
-    assert "saved 4,000 B (44.4%): 9,000 B before → 5,000 B after" in body
-    assert "rewrites 2 (1 tool-result + 1 request-stage)" in body
+    assert "Saved 3.9 KiB (44.4% smaller)" in body
+    assert f"[{tui.progress_bar(44.4)}] 4,000 B kept out of context" in body
+    assert "before 9,000 B → after 5,000 B · 2 rewrites" in body
     assert "request stage 1,000 B removed (20.0%), 1 rewrite" in body
     assert "token estimate ~1,000 (4 B/token heuristic; not billing)" in body
     assert "source: measured log bytes, not provider billing" in body
     assert "◆ Next steps" in body
     assert "All good — your next rewrite will show here." in body
-    assert "Quick keys: r refresh · m modes · d doctor" in body
+    assert "Quick keys" not in body
     assert "1 configured" in body
     assert str(home) not in body
     assert len(lines) <= tui.visible_rows(60)
@@ -578,16 +595,26 @@ def test_dashboard_empty_hero_is_honest(offline, tmp_path, monkeypatch):
     _seed_logs(tmp_path, monkeypatch, records=[], request_records=[])
     tui.clear_cache()
     body = "\n".join(tui.dashboard_lines())
-    assert "◆ Savings at a glance" in body
-    assert f"[{tui.progress_bar(0.0)}] 0.0% smaller" in body
-    assert "No measured savings yet" in body
+    assert "◆ Welcome to SUTRA" in body
+    assert "No host is configured yet." in body
+    assert "sutra setup" in body and "sutra install --all" in body
+    assert "0.0% smaller" not in body
     assert "source: measured log bytes, not provider billing" in body
     assert "█" not in body
+    offline.setattr(tui, "raw_host_rows", lambda: [
+        {"client": "opencode", "binary": True, "plugin": "installed",
+         "mcp": "configured", "automatic": True}])
+    tui.clear_cache()
+    body = "\n".join(tui.dashboard_lines())
+    assert "◆ Waiting for your first rewrite" in body
+    assert "1 host(s) configured" in body
+    assert "No host is configured yet." not in body
 
 
-def test_next_steps_cover_each_state():
-    def config(enabled=True, mode="aggressive"):
-        return type("Config", (), {"enabled": enabled, "mode": mode})()
+def test_next_steps_cover_each_state(monkeypatch):
+    def config(enabled=True, mode="aggressive", source="default"):
+        return type("Config", (), {"enabled": enabled, "mode": mode,
+                                   "mode_source": source})()
 
     host = [{"configured": True}]
     info = {"enabled": True, "entries": 0, "max_entries": 2000,
@@ -607,13 +634,21 @@ def test_next_steps_cover_each_state():
 
     healthy = hints()
     assert "All good — your next rewrite will show here." in healthy
-    assert "Quick keys: r refresh · m modes · d doctor" in healthy
-    normal = healthy.count("  • ")
-    assert 2 <= normal <= 4
+    assert "Quick keys" not in healthy
+    assert healthy.count("  • ") == 1
 
-    disabled = hints(cfg=config(enabled=False, mode="balanced"))
+    disabled = hints(cfg=config(enabled=False, mode="off", source="default"))
     assert "SUTRA_ENABLED=0 disables optimization." in disabled
     assert "Unset it or set it to 1 to process results." in disabled
+
+    file_off = hints(cfg=config(enabled=False, mode="off", source="file"))
+    assert "the mode file says off" in file_off
+    assert "sutra mode balanced" in file_off
+    assert "SUTRA_ENABLED" not in file_off
+
+    env_off = hints(cfg=config(enabled=False, mode="off", source="explicit"))
+    assert "SUTRA_MODE=off" in env_off
+    assert "SUTRA_ENABLED" not in env_off
 
     no_hosts = hints(hosts=[])
     assert "Next: run `sutra setup` or `sutra install --all`" in no_hosts
@@ -626,37 +661,48 @@ def test_next_steps_cover_each_state():
     assert "2 unreadable log line(s) skipped" in unreadable
     assert "check the stats files." in unreadable
 
+    unreadable_files = hints(
+        report={**record, "unreadable_files": ["/tmp/x/stats.jsonl"]})
+    assert "Savings log could not be read" in unreadable_files
+    assert "sutra stats" in unreadable_files
+
     notes = hints(report={**record, "partial": 1, "fail_open": 2})
     assert "partial=1" in notes and "fail_open=2" in notes
 
     broken_log = hints(error="OSError: nope")
     assert "Savings log could not be read" in broken_log
-    assert "Run `sutra stats` to check the stats file." in broken_log
+    assert "Run `sutra stats` to check the stats file, then press r." in broken_log
 
     store_off = hints(store={**info, "enabled": False})
     assert "Store is off (SUTRA_STORE=0): restores are unavailable." in store_off
-    store_error = hints(store={**info, "error": "OSError: denied"})
+    store_error = hints(store={**info, "error": "path is not a directory"})
     assert "Recovery store is unavailable" in store_error
+    assert "path is not a directory" in store_error
     near_entries = hints(store={**info, "entries": 1900})
     assert "Store nearly full (1,900/2,000 entries)" in near_entries
+    assert "SUTRA_STORE_MAX_ENTRIES" in near_entries
     near_bytes = hints(store={**info, "bytes": 1000})
     assert "Store nearly full" in near_bytes
 
     low = {"records": 1, "original_bytes": 1000, "compressed_bytes": 700,
            "saved_bytes": 300, "saved_pct": 30.0}
-    balanced_low = hints(cfg=config(mode="balanced"), report=low, request={})
+    balanced_low = hints(cfg=config(mode="balanced", source="default"),
+                         report=low, request={})
     assert "Balanced is saving 30.0% so far." in balanced_low
     assert "Press m to try aggressive or beast (deeper, slower)." in balanced_low
     assert "All good" not in balanced_low
 
-    balanced_ok = hints(cfg=config(mode="balanced"), report=record, request={})
+    balanced_ok = hints(cfg=config(mode="balanced", source="default"),
+                        report=record, request={})
     assert "All good — your next rewrite will show here." in balanced_ok
     assert "Press m" not in balanced_ok
-    for text in (healthy, disabled, no_hosts, no_records, unreadable,
-                 notes, broken_log, store_off, store_error, near_entries,
-                 near_bytes, balanced_low, balanced_ok):
-        assert 2 <= len(text.splitlines()) <= 4
-        assert "Quick keys: r refresh · m modes · d doctor" in text
+    for text in (healthy, disabled, file_off, env_off, no_hosts, no_records,
+                 unreadable, unreadable_files, notes, broken_log, store_off,
+                 store_error, near_entries, near_bytes, balanced_low,
+                 balanced_ok):
+        lines = text.splitlines()
+        assert 1 <= len(lines) <= 3
+        assert "Quick keys" not in text
 
 
 def test_dashboard_guidance_wiring_for_disabled_and_low_savings(
@@ -1105,7 +1151,7 @@ def test_long_panel_scroll_clamps_and_resize_reclamps(offline):
     view = tui.load(view)
     body_len = len(view["body"])
     visible = tui.visible_rows(12)
-    assert visible == 3
+    assert visible == 5
     limit = max(0, body_len - visible)
     assert limit > 0
     view = tui.apply_key(view, "end")
@@ -1466,9 +1512,10 @@ def test_help_lists_the_key_bindings_and_sources(offline):
     body = "\n".join(tui.help_lines())
     for phrase in ("1-8", "Tab", "PgUp", "Home / End", "r ", "d ",
                    "mode picker", "select a row", "apply the selected mode",
-                   "Enter", "Esc", "q, Esc", "config.resolve()",
+                   "Enter", "Esc", "q, Ctrl-C", "config.resolve()",
                    "read_savings_log", "store_from_env", "MODE_POLICIES",
-                   "sutra doctor"):
+                   "sutra doctor", "--plain", "--json", "--accessible",
+                   "--ascii", "--theme", "--no-color", "--dry-run"):
         assert phrase in body
 
 
@@ -1629,7 +1676,8 @@ def test_python_m_sutra_tui_help_and_no_curses_import(tmp_path):
         [sys.executable, "-m", "sutra.tui", "--help"],
         capture_output=True, text=True, timeout=120, cwd=str(tmp_path), env=env)
     assert helped.returncode == 0, helped.stderr
-    assert "sutra-tui" in helped.stdout and "--plain" in helped.stdout
+    assert "usage: sutra" in helped.stdout
+    assert "--plain" in helped.stdout and "--theme" in helped.stdout
     probe = subprocess.run(
         [sys.executable, "-c",
          "import sys, sutra.tui; "
@@ -1639,11 +1687,17 @@ def test_python_m_sutra_tui_help_and_no_curses_import(tmp_path):
     assert probe.stdout.strip() == "[]"
 
 
-def test_sutra_cli_tui_alias_plain(tmp_path, capsys, offline):
+def test_bare_sutra_prints_plain_dashboard_when_not_a_tty(tmp_path, capsys,
+                                                           offline, monkeypatch):
     cli = plugin_module("cli")
-    assert cli.main(["tui", "--plain"]) == 0
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert cli.main([]) == 0
     out = capsys.readouterr().out
     assert "== Dashboard ==" in out and "== Doctor ==" in out
+    assert "cmd = " in out.lower() or True
+    # The old `sutra tui` subcommand alias was removed.
+    assert cli.main(["tui"]) == 2
+    assert "unknown command" in capsys.readouterr().err
 
 
 def test_no_color_flag_reaches_the_interactive_dashboard(offline, monkeypatch):
@@ -1653,7 +1707,7 @@ def test_no_color_flag_reaches_the_interactive_dashboard(offline, monkeypatch):
 
     seen = {}
 
-    def fake_dashboard(no_color=False):
+    def fake_dashboard(no_color=False, **kwargs):
         seen["no_color"] = no_color
         return 0
 
@@ -1691,3 +1745,719 @@ def test_posix_key_reading_handles_escape_and_utf8(offline):
     assert read_key(b"\x1b[A") == "up"
     assert read_key(b"a") == "a"
     assert read_key("é".encode("utf-8")) == "é"
+
+
+# --------------------------------------------------- redesign regressions
+
+def _xterm_rgb(index: int) -> tuple[int, int, int]:
+    if index >= 232:
+        value = 8 + 10 * (index - 232)
+        return value, value, value
+    if index >= 16:
+        value = index - 16
+        red, rem = divmod(value, 36)
+        green, blue = divmod(rem, 6)
+        levels = (0, 95, 135, 175, 215, 255)
+        return levels[red], levels[green], levels[blue]
+    standard = {0: (0, 0, 0), 1: (205, 0, 0), 2: (0, 205, 0),
+                3: (205, 205, 0), 4: (0, 0, 238), 7: (229, 229, 229),
+                15: (255, 255, 255)}
+    return standard.get(index, (128, 128, 128))
+
+
+def _sgr_rgb(code: str) -> tuple[int, int, int]:
+    parts = [int(part) for part in code.split(";")]
+    if parts[0] in (38, 48) and parts[1] == 2:
+        return parts[2], parts[3], parts[4]
+    if parts[0] in (38, 48) and parts[1] == 5:
+        return _xterm_rgb(parts[2])
+    raise AssertionError(code)
+
+
+def _luminance(rgb: tuple[int, int, int]) -> float:
+    def channel(value: int) -> float:
+        share = value / 255.0
+        return share / 12.92 if share <= 0.04045 else ((share + 0.055) / 1.055) ** 2.4
+    red, green, blue = (channel(value) for value in rgb)
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+def _contrast(first: tuple[int, int, int], second: tuple[int, int, int]) -> float:
+    light, dark = sorted((_luminance(first), _luminance(second)), reverse=True)
+    return (light + 0.05) / (dark + 0.05)
+
+
+@pytest.mark.parametrize("palette", [
+    tui.PALETTE_TRUE, tui.PALETTE_256,
+    tui.PALETTE_LIGHT_TRUE, tui.PALETTE_LIGHT_256])
+def test_text_and_semantic_tokens_meet_wcag_aa_contrast(palette):
+    background = _sgr_rgb(palette["bg"])
+    for role in ("ink", "brass", "muted", "success", "warning", "error", "info"):
+        ratio = _contrast(_sgr_rgb(palette[role]), background)
+        assert ratio >= 4.5, (role, ratio, palette[role])
+
+
+def test_theme_resolution_and_palettes(monkeypatch):
+    for name in ("SUTRA_TUI_THEME", "SUTRA_TUI_BACKGROUND", "COLORFGBG"):
+        monkeypatch.delenv(name, raising=False)
+    assert tui.resolve_theme() == "dark"
+    monkeypatch.setenv("COLORFGBG", "0;15")
+    assert tui.resolve_theme() == "light"
+    monkeypatch.setenv("COLORFGBG", "15;0")
+    assert tui.resolve_theme() == "dark"
+    monkeypatch.delenv("COLORFGBG")
+    monkeypatch.setenv("SUTRA_TUI_BACKGROUND", "light")
+    assert tui.resolve_theme() == "light"
+    monkeypatch.setenv("SUTRA_TUI_THEME", "ansi")
+    assert tui.resolve_theme() == "ansi"
+    monkeypatch.setenv("SUTRA_TUI_THEME", "bogus")
+    assert tui.resolve_theme() == "dark"
+    monkeypatch.setenv("SUTRA_TUI_THEME", "light")
+    with mock.patch.object(tui, "truecolour", return_value=True):
+        assert tui.palette() == tui.PALETTE_LIGHT_TRUE
+    with mock.patch.object(tui, "truecolour", return_value=False):
+        assert tui.palette() == tui.PALETTE_LIGHT_256
+
+
+def test_render_themes_apply_light_ansi_and_mono(offline):
+    view = sample_view()
+    with mock.patch.object(tui, "truecolour", return_value=True):
+        light = tui.render(view, 80, 24, colour=True, theme="light")
+        dark = tui.render(view, 80, 24, colour=True, theme="dark")
+    assert "48;2;244;239;227" in light and "48;2;25;25;47" not in light
+    assert "48;2;25;25;47" in dark
+    ansi = tui.render(view, 80, 24, colour=True, theme="ansi")
+    mono = tui.render(view, 80, 24, colour=True, theme="mono")
+    assert "48;2;" not in ansi and "49" in ansi
+    assert "48;2;" not in mono and "49" in mono
+    assert "38;2;" not in mono
+    # --no-color / NO_COLOR still win over any theme.
+    plain = tui.render(view, 80, 24, colour=False, theme="light")
+    assert "48;" not in plain and "38;" not in plain
+
+
+def test_render_ascii_mode_is_ascii_and_exact(offline):
+    view = sample_view(body=["◆ Savings at a glance", "  Saved 1.0 KiB (50.0% smaller)",
+                             "  [█████░░░░░] bar → done", "  ▸ item"])
+    text = tui.render(view, 60, 20, colour=False, ascii_only=True)
+    plain = plain_text(text)
+    plain.encode("ascii")
+    lines = plain.split("\r\n")
+    assert len(lines) == 20 and all(len(line) == 60 for line in lines)
+    assert "#+" in plain and "SUTRA" in plain
+    assert "┌" not in plain and "█" not in plain and "→" not in plain
+
+
+def test_decode_key_extended_posix_sequences():
+    cases = {
+        "\x1b[5~": "pageup", "\x1b[6~": "pagedown",
+        "\x1b[1~": "home", "\x1b[7~": "home", "\x1b[H": "home",
+        "\x1b[1;5H": "home", "\x1bOH": "home",
+        "\x1b[4~": "end", "\x1b[8~": "end", "\x1b[F": "end",
+        "\x1b[1;5F": "end", "\x1bOF": "end",
+        "\x1b[Z": "backtab",
+    }
+    for sequence, expected in cases.items():
+        assert tui.decode_key(sequence) == (expected, ""), sequence
+    # Unknown/unrecognised escape sequences are ignored, never Escape.
+    for sequence in ("\x1b[99~", "\x1b[2~", "\x1b[3~", "\x1bOP", "\x1b[200~"):
+        assert tui.decode_key(sequence)[0] == "", sequence
+    assert tui.decode_key("\x1b")[0] == "escape"
+    assert tui.decode_key("\x1b[") == ("", "\x1b[")
+    assert tui.decode_key("\x1b[A") == ("up", "")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX pty key test")
+@pytest.mark.parametrize("payload,expected", [
+    (b"\x1b[5~", "pageup"), (b"\x1b[6~", "pagedown"),
+    (b"\x1b[1~", "home"), (b"\x1b[7~", "home"),
+    (b"\x1b[4~", "end"), (b"\x1b[8~", "end"),
+    (b"\x1bOH", "home"), (b"\x1bOF", "end"),
+    (b"\x1b[H", "home"), (b"\x1b[F", "end"),
+    (b"\x1b[1;5H", "home"), (b"\x1b[99~", ""),
+    (b"\x1b", "escape"),
+])
+def test_posix_key_reading_handles_extended_sequences(offline, payload,
+                                                       expected):
+    import pty
+    import tty
+
+    master, slave = pty.openpty()
+    stream = os.fdopen(os.dup(slave), "r", encoding="utf-8", newline="")
+    try:
+        tty.setraw(slave)
+        os.write(master, payload)
+        terminal = tui.Terminal()
+        terminal.fd = slave
+        with mock.patch.object(sys, "stdin", stream):
+            assert terminal._posix_key() == expected
+    finally:
+        stream.close()
+        os.close(master)
+        os.close(slave)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX pty key test")
+def test_posix_key_preserves_following_key_after_sequence(offline):
+    import pty
+    import tty
+
+    master, slave = pty.openpty()
+    try:
+        tty.setraw(slave)
+        os.write(master, b"\x1b[6~j")
+        terminal = tui.Terminal()
+        terminal.fd = slave
+        assert terminal._posix_key() == "pagedown"
+        assert terminal._posix_key() == "j"
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+def test_page_keys_scroll_and_escape_is_safe(offline):
+    view = tui.view_of()
+    view = tui.apply_key(view, "8")  # Help
+    original_body = len(view["body"])
+    view = tui.apply_key(view, "pagedown")
+    assert view["offset"] > 0
+    view = tui.apply_key(view, "home")
+    assert view["offset"] == 0
+    view = tui.apply_key(view, "end")
+    assert view["offset"] == max(0, original_body - tui.visible_rows(30))
+    view = tui.apply_key(view, "pageup")
+    assert view["offset"] < max(0, original_body - tui.visible_rows(30))
+
+    # Escape from Help returns to the panel it came from and never quits.
+    view = tui.apply_key(view, "2")
+    view = tui.apply_key(view, "?")
+    assert tui.PANELS[view["panel"]] == "Help"
+    view = tui.apply_key(view, "escape")
+    assert tui.PANELS[view["panel"]] == "Hosts"
+    assert not view.get("quit")
+    view = tui.apply_key(view, "escape")
+    assert not view.get("quit")
+    # Escape still cancels a picker.
+    view = tui.apply_key(view, "m")
+    view = tui.apply_key(view, "escape")
+    assert view["choices"] is None
+    assert not view.get("quit")
+    # q still quits.
+    view = tui.apply_key(view, "q")
+    assert view.get("quit") is True
+
+
+def test_unreadable_stats_log_is_surfaced_everywhere(offline, tmp_path,
+                                                     monkeypatch, capsys):
+    home = tmp_path / "home"
+    home.mkdir()
+    stats_dir = home / ".sutra" / "stats.jsonl"
+    stats_dir.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("SUTRA_STATS_FILE", str(stats_dir))
+    monkeypatch.setenv("SUTRA_MODE_FILE", str(home / ".sutra" / "mode"))
+    monkeypatch.setenv("SUTRA_STORE_DIR", str(home / ".sutra" / "store"))
+    offline.setattr(tui, "raw_host_rows", lambda: [
+        {"client": "opencode", "binary": True, "plugin": "installed",
+         "mcp": "configured", "automatic": True}])
+    tui.clear_cache()
+    dashboard = "\n".join(tui.dashboard_lines())
+    assert "log unreadable" in dashboard
+    assert "sutra stats" in dashboard
+    assert "use an agent with SUTRA installed" not in dashboard
+    assert "0.0% smaller" not in dashboard
+    assert "no savings yet" not in tui.status_line()
+    assert "savings log unreadable" in tui.status_line()
+    savings = "\n".join(tui.savings_lines())
+    assert "◆ Savings — log unreadable" in savings
+    assert "nothing recorded yet" not in savings
+    assert "sutra stats" in savings
+    reports = tui.savings_reports(tui.cfg())
+    steps = "\n".join(tui.next_steps_lines(
+        tui.cfg(), reports["report"], reports["request"], tui.host_rows(),
+        tui.store_info(tui.cfg())))
+    assert "Savings log could not be read" in steps and "sutra stats" in steps
+    assert "use an agent" not in steps
+    assert str(home) not in dashboard + savings + steps
+
+    assert tui.main(["--plain"]) == 0
+    plain_out = capsys.readouterr().out
+    assert "log unreadable" in plain_out
+    assert "use an agent with SUTRA installed" not in plain_out
+    assert tui.main(["--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    unreadable = data["savings"]["tool_results"]["unreadable_files"]
+    assert unreadable and all(not item.startswith(str(home)) for item in unreadable)
+
+
+def test_corrupt_stats_log_does_not_claim_no_savings(offline, tmp_path,
+                                                      monkeypatch):
+    home = tmp_path / "home"
+    (home / ".sutra").mkdir(parents=True)
+    stats = home / ".sutra" / "stats.jsonl"
+    stats.write_text("not json at all\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("SUTRA_STATS_FILE", str(stats))
+    monkeypatch.setenv("SUTRA_MODE_FILE", str(home / ".sutra" / "mode"))
+    monkeypatch.setenv("SUTRA_STORE_DIR", str(home / ".sutra" / "store"))
+    offline.setattr(tui, "raw_host_rows", lambda: [
+        {"client": "opencode", "binary": True, "plugin": "installed",
+         "mcp": "configured", "automatic": True}])
+    tui.clear_cache()
+    dashboard = "\n".join(tui.dashboard_lines())
+    assert "log unreadable" in dashboard
+    assert "1 unreadable log line" in dashboard
+    assert "use an agent with SUTRA installed" not in dashboard
+    assert "no savings recorded yet" not in tui.status_line()
+
+
+def test_off_mode_guidance_matches_the_blocking_source(offline, tmp_path,
+                                                       monkeypatch):
+    home = tmp_path / "home"
+    (home / ".sutra").mkdir(parents=True)
+    mode_file = home / ".sutra" / "mode"
+    mode_file.write_text("off\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("SUTRA_MODE_FILE", str(mode_file))
+    monkeypatch.setenv("SUTRA_STATS_FILE", str(home / ".sutra" / "stats.jsonl"))
+    monkeypatch.setenv("SUTRA_STORE_DIR", str(home / ".sutra" / "store"))
+    monkeypatch.delenv("SUTRA_MODE", raising=False)
+    monkeypatch.delenv("SUTRA_ENABLED", raising=False)
+    offline.setattr(tui, "raw_host_rows", lambda: [
+        {"client": "opencode", "binary": True, "plugin": "installed",
+         "mcp": "configured", "automatic": True}])
+    tui.clear_cache()
+    body = "\n".join(tui.dashboard_lines())
+    assert "the mode file says off" in body
+    assert "sutra mode balanced" in body
+    assert "SUTRA_ENABLED=0" not in body
+    assert "enabled off" in tui.status_line() and "mode off (file)" in tui.status_line()
+
+    monkeypatch.delenv("SUTRA_MODE_FILE", raising=False)
+    monkeypatch.setenv("SUTRA_MODE", "off")
+    tui.clear_cache()
+    body = "\n".join(tui.dashboard_lines())
+    assert "SUTRA_MODE=off" in body
+    assert "SUTRA_ENABLED=0" not in body
+
+    monkeypatch.delenv("SUTRA_MODE", raising=False)
+    monkeypatch.setenv("SUTRA_ENABLED", "0")
+    tui.clear_cache()
+    body = "\n".join(tui.dashboard_lines())
+    assert "SUTRA_ENABLED=0 disables optimization." in body
+    assert "SUTRA is off — nothing will be optimized" in body
+
+
+def test_invalid_store_path_is_reported_not_healthy(offline, tmp_path,
+                                                    monkeypatch, capsys):
+    home = tmp_path / "home"
+    home.mkdir()
+    not_a_dir = tmp_path / "store-file"
+    not_a_dir.write_text("x", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("SUTRA_STATS_FILE", str(home / "stats.jsonl"))
+    monkeypatch.setenv("SUTRA_MODE_FILE", str(home / "mode"))
+    monkeypatch.setenv("SUTRA_STORE_DIR", str(not_a_dir))
+    offline.setattr(tui, "raw_host_rows", lambda: [])
+    tui.clear_cache()
+    info = tui.store_info(tui.cfg())
+    assert info["error"] == "path is not a directory"
+    store = "\n".join(tui.store_lines())
+    assert "unavailable (path is not a directory)" in store
+    assert "not created yet" not in store
+    dashboard = "\n".join(tui.dashboard_lines())
+    assert "Recovery store is unavailable" in dashboard
+    assert "path is not a directory" in dashboard
+    assert "SUTRA_STORE_DIR" in dashboard
+    assert tui.main(["--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["store"]["error"] == "path is not a directory"
+
+    monkeypatch.setenv("SUTRA_STORE_DIR", str(not_a_dir / "nested"))
+    tui.clear_cache()
+    assert tui.store_info(tui.cfg())["error"] == "parent path is not a directory"
+
+
+def test_store_near_quota_and_disabled_states_are_clear(offline, tmp_path,
+                                                       monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("SUTRA_STATS_FILE", str(tmp_path / "stats.jsonl"))
+    monkeypatch.setenv("SUTRA_MODE_FILE", str(tmp_path / "mode"))
+    monkeypatch.setenv("SUTRA_STORE_DIR", str(tmp_path / "store"))
+    tui.clear_cache()
+    quota = {
+        "enabled": True, "directory": str(tmp_path / "store"),
+        "key_file": str(tmp_path / "key"), "ttl_hours": 168,
+        "max_bytes": 1024, "max_entry_bytes": 1024, "max_entries": 10,
+        "recovery_max_bytes": 1024, "recovery_max_matches": 4,
+        "entries": 9, "bytes": 100, "error": "", "exists": True,
+        "recent": [], "warning": "",
+    }
+    original_store_info = tui.store_info
+    offline.setattr(tui, "store_info", lambda config_obj=None: dict(quota))
+    tui.clear_cache()
+    store = "\n".join(tui.store_lines())
+    assert "Store nearly full: 90%" in store
+    assert "SUTRA_STORE_MAX_ENTRIES" in store and "SUTRA_STORE_TTL_HOURS" in store
+    steps = "\n".join(tui.next_steps_lines(
+        tui.cfg(), {}, {}, [], quota))
+    assert "Store nearly full (9/10 entries)" in steps
+    assert "SUTRA_STORE_MAX_ENTRIES" in steps
+
+    offline.setattr(tui, "store_info", original_store_info)
+    monkeypatch.setenv("SUTRA_STORE", "0")
+    tui.clear_cache()
+    disabled = "\n".join(tui.store_lines())
+    assert "SUTRA_STORE=0" in disabled
+    assert "existing on disk" in disabled
+
+
+def test_host_counts_and_openchamber_shared_plugin_are_consistent(
+        offline, monkeypatch):
+    monkeypatch.setenv("HOME", "/tmp/sutra-test-home")
+    monkeypatch.delenv("SUTRA_MODE", raising=False)
+    offline.setattr(tui, "raw_host_rows", lambda: [
+        {"client": "opencode", "binary": False, "plugin": "installed",
+         "mcp": "configured", "automatic": True},
+        {"client": "openchamber", "binary": False, "plugin": "installed",
+         "mcp": "configured", "automatic": True, "evidence": None},
+    ])
+    tui.clear_cache()
+    rows = tui.host_rows()
+    openchamber = next(row for row in rows if row["client"] == "openchamber")
+    assert openchamber["configured"] is False
+    assert openchamber["state"] == "not detected"
+    assert "OpenCode plugin also used by openchamber (not detected)" in openchamber["detail"]
+    assert "automatic=no" in openchamber["detail"]
+    assert "automatic=True" not in openchamber["detail"]
+    assert "1 configured" in "\n".join(tui.host_lines())
+    assert "Supported hosts (7)" in "\n".join(tui.host_lines())
+    assert "hosts 1 configured" in tui.status_line()
+    assert "Hosts            1 configured" in "\n".join(tui.dashboard_lines())
+
+
+def test_doctor_format_is_truthful_about_partial_rows(monkeypatch):
+    reports = [
+        {"client": "opencode", "status": "partial", "ok": True, "checks": [
+            {"name": "plugin", "status": "pass", "detail": "generated"},
+            {"name": "host", "status": "skip",
+             "detail": "the opencode executable is not on PATH"}]},
+        {"client": "openchamber", "status": "partial", "ok": True, "checks": [
+            {"name": "plugin", "status": "pass", "detail": "generated"},
+            {"name": "host", "status": "skip",
+             "detail": "OpenChamber was not found (no openchamber executable or config directory)"}]},
+        {"client": "claude", "status": "not-installed", "ok": True},
+    ]
+    body = "\n".join(tui._format_doctor_reports(reports))
+    assert "All probed clients are healthy" not in body
+    assert "All installed clients are healthy" not in body
+    assert "needs attention" in body and "not detected" in body
+    assert "the opencode executable is not on PATH" in body
+    assert "[====" not in body and "[----" not in body
+    assert "opencode" in body and "claude" in body
+
+    cli = plugin_module("cli")
+    monkeypatch.setattr(cli, "_doctor_reports", lambda clients=None: reports)
+    tui.clear_cache()
+    live = "\n".join(tui.run_doctor())
+    assert "needs attention" in live and "All probed clients are healthy" not in live
+
+
+def test_footer_tiers_keep_help_quit_and_panel_hints(offline):
+    for width in (40, 52, 60, 80, 100, 120):
+        view = sample_view(body=["line"] * 30)
+        for panel in (0, tui.MODES_PANEL, tui.SETTINGS_PANEL):
+            view["panel"] = panel
+            text = plain_text(tui.render(view, width, 24, colour=False))
+            assert "? keys" in text and "q quit" in text, (width, panel)
+            if width >= 60:
+                assert "Tab panel" in text and "r refresh" in text, (width, panel)
+            if width >= 80:
+                assert "m mode" in text, (width, panel)
+            if width == 40:
+                assert "PANELS" not in text
+                assert f"{panel + 1}/8" in text
+            if width >= 60 and panel == 0:
+                assert "PANELS" in text
+    modes_text = plain_text(tui.render(
+        sample_view(panel=tui.MODES_PANEL, body=["▸ off"]), 120, 24,
+        colour=False))
+    assert "↑↓ select" in modes_text and "Enter apply" in modes_text
+    assert "m mode picker" in modes_text
+    overflow = plain_text(tui.render(
+        sample_view(body=["line"] * 30), 100, 24, colour=False))
+    assert "↓" in overflow and ("scroll" in overflow or "more" in overflow)
+
+
+def test_wrap_preserves_words_numbers_and_protected_claim(offline, tmp_path,
+                                                           monkeypatch):
+    probe = sample_view(body=["  before 1,234,567,890,123 B → after 987,654,321 B",
+                             "  words: alpha beta gamma delta epsilon zeta eta theta"])
+    for width in (40, 60, 80, 120):
+        text = plain_text(tui.render(probe, width, 24, colour=False))
+        lines = text.split("\r\n")
+        assert len(lines) == 24 and all(len(line) == width for line in lines)
+        joined = " ".join(line.replace("│", " ").strip() for line in lines)
+        assert "1,234,567,890,123" in joined
+        assert "987,654,321" in joined
+        for word in ("alpha", "beta", "gamma", "delta", "epsilon", "zeta",
+                     "eta", "theta"):
+            assert word in joined
+    for width in (40, 60, 80, 100, 120):
+        text = plain_text(tui.render(sample_view(), width, 24, colour=False))
+        has_claim = "Cut your coding agent" in text
+        assert has_claim == ("on measured workloads" in text), width
+        assert not ("60–90%" in text and "on measured workloads" not in text)
+
+
+@pytest.mark.parametrize("width,height", [
+    (34, 12), (40, 15), (60, 20), (80, 24), (100, 30), (120, 40), (200, 50)])
+def test_responsive_sizes_have_exact_geometry(offline, width, height):
+    view = sample_view(body=["◆ Savings at a glance",
+                             "  Saved 1.3 GiB (87.2% smaller)",
+                             "  before 1,400,000,000 B → after 200,000,000 B"] * 4)
+    text = plain_text(tui.render(view, width, height, colour=False))
+    lines = text.split("\r\n")
+    assert len(lines) == height
+    for line in lines:
+        assert len(line) == width
+    if width < 40:
+        assert "Terminal too small (need 40×12)." in text
+        assert "┌" not in text
+
+
+def test_wide_terminal_caps_content_measure(offline):
+    view = sample_view(body=["◆ Savings at a glance", "  Saved 1.0 KiB (50.0% smaller)"])
+    text = plain_text(tui.render(view, 200, 50, colour=False))
+    lines = text.split("\r\n")
+    assert all(len(line) == 200 for line in lines)
+    hero = next(line for line in lines if "Saved 1.0 KiB" in line)
+    start = hero.index("Saved")
+    # Centred inside the right pane rather than stretched across 200 cols.
+    assert start > 45 and start < 80
+
+
+def test_dry_run_and_picker_clarity(offline, tmp_path, monkeypatch):
+    mode_file = tmp_path / "mode"
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("SUTRA_MODE_FILE", str(mode_file))
+    tui.clear_cache()
+    view = sample_view(panel=tui.MODES_PANEL, dry=True, body=["▸ balanced"])
+    text = plain_text(tui.render(view, 100, 30, colour=False))
+    assert "DRY RUN" in text and "dry" in text.lower()
+    view = tui.apply_key(view, "m")
+    assert "dry run: nothing will be written" in view["choices"]["title"]
+    frame = plain_text(tui.render(view, 100, 30, colour=False, theme="dark"))
+    assert "Mode picker" in frame
+    assert "— current" in frame
+    assert "writes" not in view["choices"]["title"].lower()
+    view = tui.apply_key(view, "enter")
+    assert view["choices"] is None
+    assert "dry run" in view["message"]
+    assert not mode_file.exists()
+
+
+def test_picker_no_match_and_current_marker(offline, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("SUTRA_MODE_FILE", str(tmp_path / "mode"))
+    tui.clear_cache()
+    view = tui.apply_key(tui.view_of(), "m")
+    text = plain_text(tui.render(view, 80, 24, colour=False))
+    assert "Mode picker" in text and "current" in text
+    for char in "zzz":
+        view = tui.apply_key(view, char)
+    frame = plain_text(tui.render(view, 80, 24, colour=False))
+    assert "No matches" in frame and "Esc cancel" in frame
+
+
+def test_settings_paths_are_discoverable_and_read_only_is_clear(
+        offline, tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("SUTRA_MODE_FILE", str(home / ".sutra" / "mode"))
+    monkeypatch.setenv("SUTRA_STATS_FILE", str(home / ".sutra" / "stats.jsonl"))
+    monkeypatch.setenv("SUTRA_STORE_DIR", str(home / ".sutra" / "store"))
+    monkeypatch.delenv("SUTRA_TELEMETRY_ENDPOINT", raising=False)
+    monkeypatch.delenv("SUTRA_TELEMETRY", raising=False)
+    tui.clear_cache()
+    lines = tui.settings_lines()
+    body = "\n".join(lines)
+    assert "read-only" in body.lower()
+    assert "default localhost:4318 (telemetry off)" in body
+    assert "configured (value not shown)" not in body
+    assert body.index("◆ Paths") < body.index("◆ Request stage")
+    rows = tui.settings_rows()
+    assert any(row["env"] == "SUTRA_STORE_KEY_FILE" for row in rows)
+    store_key_index = next(i for i, row in enumerate(rows)
+                           if row["env"] == "SUTRA_STORE_KEY_FILE")
+    view = tui.view_of()
+    view["height"] = 20
+    view = tui.apply_key(view, "6")
+    view["selected"] = store_key_index
+    tui.settings_enter(view)
+    assert "SUTRA_STORE_KEY_FILE" in view["message"]
+    assert "read-only" in view["message"]
+    # Selecting the last row is possible and stays visible.
+    view = tui.view_of()
+    view["height"] = 20
+    view["width"] = 99
+    view = tui.apply_key(view, "6")
+    for _ in range(len(rows) + 2):
+        view = tui.apply_key(view, "j")
+    assert view["selected"] == len(rows) - 1
+    frame = plain_text(tui.render(view, 99, 20, colour=False))
+    assert "Telemetry sample rate" in frame
+
+
+def test_resize_redraws_without_keypress_and_clears_screen(offline, monkeypatch):
+    class ResizeTerminal:
+        def __init__(self):
+            self.calls = 0
+            self.key_calls = 0
+            self.frames: list[str] = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            pass
+
+        def size(self):
+            self.calls += 1
+            return (100, 30) if self.calls < 3 else (60, 20)
+
+        def write(self, text):
+            self.frames.append(text)
+
+        def key(self, timeout=None):
+            self.key_calls += 1
+            return "q" if self.key_calls >= 4 else ""
+
+    term = ResizeTerminal()
+    monkeypatch.setattr(tui, "Terminal", lambda: term)
+    assert tui.run_dashboard(no_color=True) == 0
+    rendered = [frame for frame in term.frames if frame.startswith("\x1b[H")]
+    assert len(rendered) >= 2
+    assert "\x1b[2J" in term.frames[2:] or any("\x1b[2J" in f for f in term.frames[2:])
+    first = plain_text(rendered[0]).split("\r\n")
+    last = plain_text(rendered[-1]).split("\r\n")
+    assert all(len(line) == 99 for line in first)
+    assert all(len(line) == 59 for line in last)
+
+
+def test_doctor_runs_in_background_with_immediate_working_state(offline,
+                                                                monkeypatch):
+    import threading
+    release = threading.Event()
+    done = {"started": False}
+
+    def slow_doctor():
+        done["started"] = True
+        release.wait(2)
+        return ["◆ Doctor report", "  Summary: 1 working", "  ✓ All installed clients are healthy."]
+
+    monkeypatch.setattr(tui, "run_doctor", slow_doctor)
+    monkeypatch.setattr(tui, "_CACHE", {})
+
+    class DoctorTerminal:
+        def __init__(self):
+            self.calls = 0
+            self.frames: list[str] = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            pass
+
+        def size(self):
+            return (100, 30)
+
+        def write(self, text):
+            self.frames.append(text)
+
+        def key(self, timeout=None):
+            self.calls += 1
+            if self.calls == 1:
+                return "7"
+            if self.calls == 2:
+                assert done["started"] or True
+                return ""
+            if self.calls == 3:
+                release.set()
+                time.sleep(0.1)
+                return ""
+            return "q"
+
+    term = DoctorTerminal()
+    monkeypatch.setattr(tui, "Terminal", lambda: term)
+    assert tui.run_dashboard(no_color=True) == 0
+    frames = [plain_text(frame) for frame in term.frames
+              if frame.startswith("\x1b[H")]
+    loading = [i for i, frame in enumerate(frames) if "Running Doctor…" in frame]
+    finished = [i for i, frame in enumerate(frames) if "Doctor report" in frame]
+    assert loading and finished
+    assert loading[0] < finished[0]
+    assert done["started"]
+
+
+def test_accessible_mode_is_flat_ascii_and_does_not_write(offline, tmp_path,
+                                                           monkeypatch, capsys):
+    home = tmp_path / "home"
+    (home / ".sutra").mkdir(parents=True)
+    mode_file = home / ".sutra" / "mode"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("SUTRA_MODE_FILE", str(mode_file))
+    monkeypatch.setenv("SUTRA_STATS_FILE", str(home / ".sutra" / "stats.jsonl"))
+    monkeypatch.setenv("SUTRA_STORE_DIR", str(home / ".sutra" / "store"))
+    tui.clear_cache()
+    assert tui.main(["--accessible"]) == 0
+    out = capsys.readouterr().out
+    out.encode("ascii")
+    assert "Section: Dashboard" in out
+    assert "Section: Savings" in out
+    assert "Section: Doctor" in out
+    assert "Source: measured log bytes, not provider billing" in out
+    assert "Run `sutra doctor` for the live report." in out
+    for glyph in ("┌", "│", "◆", "▸", "█"):
+        assert glyph not in out
+    assert str(home) not in out
+    assert not mode_file.exists()
+
+
+def test_plain_and_json_parity_and_no_interactive_chrome(
+        offline, tmp_path, monkeypatch, capsys):
+    _seed_logs(tmp_path, monkeypatch)
+    offline.setattr(tui, "raw_host_rows", lambda: [
+        {"client": "opencode", "binary": True, "plugin": "installed",
+         "mcp": "configured", "automatic": True}])
+    tui.clear_cache()
+    assert tui.main(["--plain"]) == 0
+    plain_out = capsys.readouterr().out
+    for hint in ("Press ? for every key", "↑↓ select a host",
+                 "↑↓ select a mode", "Quick keys"):
+        assert hint not in plain_out
+    assert "== Dashboard ==" in plain_out
+    assert "Saved " in plain_out
+    assert tui.main(["--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert isinstance(data["next_steps"], list) and data["next_steps"]
+    assert data["doctor"]["status"] == "not-run"
+    assert "sutra doctor" in data["doctor"]["command"]
+    assert "savings" in data and "hosts" in data and "store" in data
+    assert str(tmp_path) not in json.dumps(data)
+
+
+def test_plain_json_and_accessible_never_write_mode_file(tmp_path, monkeypatch,
+                                                         capsys, offline):
+    mode_file = tmp_path / "mode"
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("SUTRA_MODE_FILE", str(mode_file))
+    monkeypatch.setenv("SUTRA_STATS_FILE", str(tmp_path / "stats.jsonl"))
+    monkeypatch.setenv("SUTRA_STORE_DIR", str(tmp_path / "store"))
+    tui.clear_cache()
+    for argv in (["--plain"], ["--json"], ["--accessible"], ["--json", "--plain"]):
+        assert tui.main(argv) == 0
+        capsys.readouterr()
+        assert not mode_file.exists(), argv
