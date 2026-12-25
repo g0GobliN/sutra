@@ -6,7 +6,7 @@ answer links to the document that owns the detail.
 ## 1. What is SUTRA?
 
 SUTRA is a deterministic optimizer that sits between your coding agent and the
-model provider. In 0.1.4 it shrinks what the agent sends — tool outputs, older
+model provider. In 0.1.5 it shrinks what the agent sends — tool outputs, older
 history, instructions and tool catalogs — in-process, and restores removed
 previews byte-for-byte through `sutra_restore` when the agent asks for them. It
 also delivers bounded execution guidance to every supported host while active.
@@ -34,7 +34,7 @@ when it cannot prove a rewrite safe. See
 
 Compression runs deterministically in-process through the Python orchestrator
 and its required native Rust hot-path extensions, with fail-open behavior and
-exact recovery. In 0.1.4 provider API keys are not read or needed for
+exact recovery. In 0.1.5 provider API keys are not read or needed for
 compression, and the agent policy is static text delivered to the host. Network
 activity in this release comes from what you explicitly invoke: optional
 telemetry when you set `SUTRA_TELEMETRY=1`, opt-in Impact collection and upload

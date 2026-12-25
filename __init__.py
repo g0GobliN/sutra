@@ -144,7 +144,7 @@ def __dir__():
 
 logger = logging.getLogger(__name__)
 
-__version__ = "0.1.4"
+__version__ = "0.1.5"
 
 def configuration() -> _config.Config:
     """The resolved configuration every component reads from."""
