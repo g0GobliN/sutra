@@ -378,3 +378,124 @@ def test_cli_install_refreshes_an_older_sutra_entry_and_is_idempotent(
     assert path.read_bytes() == before
     assert "nothing to do" in capsys.readouterr().out
     assert len(list(tmp_path.glob("opencode.jsonc.bak-*"))) == 1
+
+
+LEGACY_CONFIG_PATH = "/home/user/.config/opencode/opencode.jsonc"
+LEGACY_PLUGIN_URI = "file:///home/user/.config/opencode/plugins/sutra.js"
+LEGACY_PLUGIN_CONFIG = f"""{{
+  // user comment
+  "plugin": [
+    "file:///opt/other/plugins/other.js",
+    "{LEGACY_PLUGIN_URI}"
+  ],
+  "theme": "dark"
+}}
+"""
+
+
+def test_install_removes_a_legacy_sutra_plugin_file_entry():
+    updated, changed = jsonc.without_legacy_sutra_plugin(
+        LEGACY_PLUGIN_CONFIG, LEGACY_CONFIG_PATH)
+    assert changed
+    assert "// user comment" in updated
+    document = json.loads(updated.replace("  // user comment\n", ""))
+    assert document["plugin"] == ["file:///opt/other/plugins/other.js"]
+    assert jsonc.legacy_sutra_plugin_entries(
+        LEGACY_PLUGIN_CONFIG, LEGACY_CONFIG_PATH) == [LEGACY_PLUGIN_URI]
+    again, changed_again = jsonc.without_legacy_sutra_plugin(
+        updated, LEGACY_CONFIG_PATH)
+    assert not changed_again and again == updated
+
+
+def test_legacy_plugin_entry_detection_is_limited_to_the_config_plugin_file():
+    source = json.dumps({"plugin": [
+        "opencode-mem@3.1.1",
+        "file:///home/user/.config/opencode/plugins/sutra",
+        "./plugins/other.js",
+        "./plugins/sutra.js",
+        LEGACY_PLUGIN_URI,
+        "/other/project/plugins/sutra.js",
+    ]})
+    assert jsonc.legacy_sutra_plugin_entries(source, LEGACY_CONFIG_PATH) == [
+        "./plugins/sutra.js",
+        LEGACY_PLUGIN_URI,
+    ]
+
+
+def test_removed_legacy_entry_takes_its_comments_and_leaves_shared_ones():
+    source = f"""{{
+  // config note
+  "plugin": [
+    "file:///opt/other/plugins/other.js",
+    // legacy note
+    "{LEGACY_PLUGIN_URI}", // trailing legacy note
+  ],
+  "theme": "dark"
+}}
+"""
+    updated, changed = jsonc.without_legacy_sutra_plugin(
+        source, LEGACY_CONFIG_PATH)
+    assert changed
+    assert "legacy note" not in updated
+    assert "trailing legacy note" not in updated
+    assert "// config note" in updated
+    document = json.loads(updated.replace("  // config note\n", ""))
+    assert document == {
+        "plugin": ["file:///opt/other/plugins/other.js"],
+        "theme": "dark",
+    }
+
+
+def test_removed_last_entry_with_a_trailing_comma_leaves_no_stray_comma():
+    source = (
+        '{"plugin": ["other", "' + LEGACY_PLUGIN_URI
+        + '", /* legacy note */\n  ]}')
+    updated, changed = jsonc.without_legacy_sutra_plugin(
+        source, LEGACY_CONFIG_PATH)
+    assert changed
+    assert "legacy note" not in updated
+    assert json.loads(updated) == {"plugin": ["other"]}
+    assert ",]" not in updated.replace(" ", "").replace("\n", "")
+
+
+def test_legacy_entry_trailing_same_line_comment_is_removed():
+    source = (
+        '{"plugin": ["other", "' + LEGACY_PLUGIN_URI
+        + '", // legacy note\n "next"]}')
+    updated, changed = jsonc.without_legacy_sutra_plugin(
+        source, LEGACY_CONFIG_PATH)
+    assert changed
+    assert "legacy note" not in updated
+    assert json.loads(updated)["plugin"] == ["other", "next"]
+
+
+def test_non_string_plugin_members_are_preserved():
+    source = json.dumps({"plugin": [
+        LEGACY_PLUGIN_URI, {"name": "x"}, ["nested"], 3, "other",
+    ]})
+    updated, changed = jsonc.without_legacy_sutra_plugin(
+        source, LEGACY_CONFIG_PATH)
+    assert changed
+    assert json.loads(updated) == {
+        "plugin": [{"name": "x"}, ["nested"], 3, "other"]}
+
+
+def test_cli_install_repairs_a_legacy_plugin_entry_and_keeps_other_plugins(
+        tmp_path, capsys):
+    path = tmp_path / "opencode.jsonc"
+    legacy = (tmp_path / "plugins" / "sutra.js").as_uri()
+    path.write_text(
+        '{\n  // user comment\n  "plugin": [\n'
+        '    "file:///opt/other/plugins/other.js",\n'
+        f"    {json.dumps(legacy)}\n"
+        '  ],\n  "theme": "dark"\n}\n', encoding="utf-8")
+    assert cli.main(["install", "--config", str(path)]) == 0
+    output = capsys.readouterr().out
+    assert "removed legacy SUTRA file entry" in output
+    assert list(tmp_path.glob("opencode.jsonc.bak-*"))
+    document = json.loads(
+        path.read_text(encoding="utf-8").replace("  // user comment\n", ""))
+    assert document["plugin"] == ["file:///opt/other/plugins/other.js"]
+    assert document["theme"] == "dark"
+    assert document["mcp"]["sutra"]["command"][-1] == "sutra.mcp"
+    assert "// user comment" in path.read_text(encoding="utf-8")

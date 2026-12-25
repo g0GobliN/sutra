@@ -18,6 +18,7 @@ from .ui import (
     print_step,
     print_summary,
     print_error,
+    print_info,
     print_success,
     print_warning,
     emit_json,
@@ -169,8 +170,11 @@ def preflight(path: pathlib.Path, *, installing: bool = True) -> bool:
         print_error(f"could not read {path}: {exc}")
         return False
     try:
-        (jsonc.with_entry(text, _python()) if installing
-         else jsonc.without_entry(text))
+        if installing:
+            updated, _ = jsonc.with_entry(text, _python())
+            jsonc.without_legacy_sutra_plugin(updated, str(path))
+        else:
+            jsonc.without_entry(text)
     except ValueError as exc:
         _report_config_error(path, exc)
         return False
@@ -192,8 +196,13 @@ def _apply(path: pathlib.Path, *, installing: bool, dry_run: bool) -> int:
         print_error(f"could not read {path}: {exc}")
         return 1
     try:
-        updated, changed = (jsonc.with_entry(text, _python()) if installing
-                           else jsonc.without_entry(text))
+        if installing:
+            updated, changed = jsonc.with_entry(text, _python())
+            updated, legacy_changed = jsonc.without_legacy_sutra_plugin(updated, str(path))
+            changed = changed or legacy_changed
+        else:
+            updated, changed = jsonc.without_entry(text)
+            legacy_changed = False
     except ValueError as exc:
         _report_config_error(path, exc)
         return 1
@@ -205,6 +214,9 @@ def _apply(path: pathlib.Path, *, installing: bool, dry_run: bool) -> int:
         print_warning(f"dry run, {path} would change (no file was written)")
         return 0
     _write(path, updated)
+    if legacy_changed:
+        print_info(f"{path}: removed legacy SUTRA file entry from the plugin "
+                   f"array; OpenCode loads plugins/sutra.js automatically")
     # Step 5: Writing the change
     changed_verb = "Registered" if installing else "Removed"
     entry_state = "registered" if installing else "removed"

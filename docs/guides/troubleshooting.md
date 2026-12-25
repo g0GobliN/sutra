@@ -53,6 +53,7 @@ deferral, not timing.
 | `claude` shows `mcp=not configured` after an old install | the MCP entry was written by a different profile, or `.claude.json` was removed | run `sutra install --client claude`; doctor reads `.claude.json` without invoking the Claude CLI |
 | `codex` shows `status=limited` | the hook is installed but Codex has not recorded `/hooks` trust | run `/hooks`, trust the SUTRA `PostToolUse` and `SessionStart` entries, then `sutra doctor --client codex` |
 | `opencode` shows `host=skip` / `status=partial` | the generated plugin is present, but `opencode` is not on `PATH` | install OpenCode or put its binary on `PATH`; the plugin's Python/Node contract can still pass |
+| OpenCode logs `configured plugin path must be a directory` for `plugins/sutra.js` | a legacy `"plugin": ["file://.../plugins/sutra.js"]` entry remains in the config; current OpenCode accepts only plugin directories or package names in that array and loads `plugins/sutra.js` by auto-discovery | run `sutra install --client opencode` to remove the legacy entry; `sutra doctor` reports `config=fail` until repaired |
 | one host reports an error while the rest pass | that host's config or runtime is broken | fix that host; `doctor` continues checking the others |
 
 `doctor` and `status` do not edit host configuration or create backups. Their

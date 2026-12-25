@@ -1,14 +1,17 @@
 """OpenCode host adapter for the A/B runner.
 
 OpenCode has no plugin switch on its command line: the effective arm is
-whether SUTRA will be loaded, which is true when a SUTRA entry is in the
-top-level ``plugin`` array of the OpenCode config
-(``~/.config/opencode/opencode.jsonc`` unless overridden) or when the
-auto-discovered plugin file ``plugins/sutra.js`` beside that config exists.
-``--arm on`` requires one of those, ``--arm off`` requires neither; the config
-and directory are read, never guessed. :func:`set_arm` rewrites only that
-array and moves the auto-discovered file to a non-scanned backup beside the
-config (``sutra.js.disabled``), restoring it when ``on`` is requested again.
+whether SUTRA will be loaded, which is whether the auto-discovered plugin file
+``plugins/sutra.js`` beside the OpenCode config
+(``~/.config/opencode/opencode.jsonc`` unless overridden) exists. Current
+OpenCode rejects a file path in the top-level ``plugin`` array
+(``configured plugin path must be a directory``) and loads the discovered file
+instead, so a legacy SUTRA array entry is removed rather than treated as an
+arm. ``--arm on`` requires the discovered file, ``--arm off`` requires it
+absent; the config and directory are read, never guessed. :func:`set_arm`
+removes legacy SUTRA array entries and moves the auto-discovered file to a
+non-scanned backup beside the config (``sutra.js.disabled``), restoring it
+when ``on`` is requested again.
 
 One session is::
 
@@ -62,6 +65,8 @@ import shlex
 import sqlite3
 import sys
 import tempfile
+import urllib.parse
+import urllib.request
 
 NAME = "opencode"
 USAGE_SOURCE = "opencode-session-store"
@@ -328,9 +333,37 @@ def _load_config(path: pathlib.Path) -> dict | None:
     return config if isinstance(config, dict) else None
 
 
-def _is_sutra(entry: str) -> bool:
-    """Whether one plugin entry names the generated SUTRA plugin file."""
-    return entry.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1] == PLUGIN_NAME
+def _plugin_entry_target(entry: str, args) -> str | None:
+    """The resolved file path one ``plugin`` entry points at, or None."""
+    value = entry.strip()
+    if not value:
+        return None
+    config_dir = config_path(args).parent
+    if "://" in value:
+        if not value.lower().startswith("file://"):
+            return None
+        parsed = urllib.parse.urlparse(value)
+        path = urllib.request.url2pathname(urllib.parse.unquote(parsed.path))
+        if parsed.netloc and parsed.netloc not in ("", "localhost"):
+            path = "//" + parsed.netloc + path
+    elif value.startswith("./") or value.startswith("../"):
+        path = os.path.join(str(config_dir), value)
+    elif os.path.isabs(value):
+        path = value
+    else:
+        return None
+    return os.path.normcase(os.path.normpath(
+        os.path.abspath(os.path.expanduser(path))))
+
+
+def _is_sutra(entry: str, args) -> bool:
+    """Whether one plugin entry names the config tree's own generated plugin."""
+    target = _plugin_entry_target(entry, args)
+    if target is None:
+        return False
+    expected = os.path.normcase(os.path.normpath(
+        os.path.abspath(str(plugin_path(args)))))
+    return target == expected
 
 
 # --- the arm is the plugin entry -------------------------------------------
@@ -338,11 +371,12 @@ def _is_sutra(entry: str) -> bool:
 def arm_state(args) -> dict:
     """The effective arm, without starting OpenCode.
 
-    ``sutra_enabled`` is True when a SUTRA entry is in the ``plugin`` array or
-    the auto-discovered plugin file ``plugins/sutra.js`` exists beside the
-    config, and False when the config is readable and neither is present.
-    A missing, unreadable or malformed config is None, so the runner aborts
-    rather than guessing an arm. ``sources`` names which paths made it true.
+    ``sutra_enabled`` is True when the auto-discovered plugin file
+    ``plugins/sutra.js`` exists beside the config, and False when the config
+    is readable and it is absent. Current OpenCode rejects a file path in the
+    ``plugin`` array and skips it, so a legacy SUTRA array entry (reported in
+    ``plugin``) does not enable SUTRA. A missing, unreadable or malformed
+    config is None, so the runner aborts rather than guessing an arm.
     """
     path = config_path(args)
     auto = plugin_path(args)
@@ -360,11 +394,9 @@ def arm_state(args) -> dict:
     plugins = config.get("plugin", [])
     if not isinstance(plugins, list) or not all(isinstance(entry, str) for entry in plugins):
         return state
-    matching = next((entry for entry in plugins if _is_sutra(entry)), None)
+    matching = next((entry for entry in plugins if _is_sutra(entry, args)), None)
     state["plugin"] = matching
     sources = []
-    if matching is not None:
-        sources.append("config")
     if state["plugin_file_present"]:
         sources.append("auto")
     state["sources"] = sources
@@ -383,7 +415,7 @@ def planned_state(arm: str, args) -> dict:
 
 
 def describe(state: dict) -> str:
-    entry = f" ({state['plugin']})" if state.get("plugin") else ""
+    entry = f" (legacy plugin array entry {state['plugin']})" if state.get("plugin") else ""
     auto = "present" if state.get("plugin_file_present") else "absent"
     backup = "present" if state.get("plugin_backup_present") else "absent"
     return (f"opencode config {state['config']!r} declares the sutra plugin="
@@ -404,26 +436,26 @@ def unknown_hint(state: dict | None = None) -> str:
     where = (state or {}).get("config") or "the OpenCode config"
     return (f"ABORT: could not read {where} (missing, unreadable or malformed "
             f"JSONC). Point --opencode-config at a real config, or open OpenCode "
-            f"once so it writes one; the effective arm is the \"plugin\" array "
-            f"plus auto-discovered plugins/{PLUGIN_NAME}, never a guess.")
+            f"once so it writes one; the effective arm is auto-discovered "
+            f"plugins/{PLUGIN_NAME}, never a guess.")
 
 
 def mismatch_hint(state: dict | None = None) -> str:
     where = (state or {}).get("config") or "the OpenCode config"
     return (f"ABORT: {where} does not declare the sutra plugin as --arm "
-            f"requires (effective state is the \"plugin\" array plus "
-            f"auto-discovered plugins/{PLUGIN_NAME}). Run the printed arm "
-            f"command, which edits that array and parks or restores the plugin "
-            f"file, then restart OpenCode; this runner records the arm, it does "
-            f"not change it.")
+            f"requires (effective state is the auto-discovered "
+            f"plugins/{PLUGIN_NAME} file; legacy plugin array entries are "
+            f"removed). Run the printed arm command, which parks or restores "
+            f"the plugin file, then restart OpenCode; this runner records the "
+            f"arm, it does not change it.")
 
 
 def arm_commands(arm: str, args) -> list[str]:
     adapter = shlex.quote(str(pathlib.Path(__file__).resolve()))
     config = shlex.quote(str(config_path(args)))
     return [f"{shlex.quote(sys.executable)} {adapter} --arm {arm} --config {config}",
-            "restart OpenCode so it reloads the plugin list, including "
-            "auto-discovered plugins"]
+            "restart OpenCode so it reloads the auto-discovered "
+            f"plugins/{PLUGIN_NAME} file"]
 
 
 def _replace_plugin_array(text: str, entries: list[str]) -> str:
@@ -468,17 +500,18 @@ def _write_config(path: pathlib.Path, text: str) -> None:
 def set_arm(arm: str, args) -> dict:
     """Select the effective arm, then read it back.
 
-    ``off`` removes the SUTRA entry from the top-level ``plugin`` array and
-    moves the auto-discovered ``plugins/sutra.js`` file to
-    ``sutra.js.disabled`` beside the config (never deleting it). ``on``
-    restores that parked file, or adds the explicit ``plugin`` array entry
-    when no plugin file exists; it never fabricates a plugin file. The plugin
-    file's bytes and mode survive the move, and comments, the provider block
-    and every other config member keep their bytes on an edit. A plugin file
-    and backup that both exist with different bytes are refused rather than
-    overwritten; identical duplicates are collapsed to the active file.
-    Writes are atomic; raises ``ValueError`` for a missing, unreadable or
-    malformed config instead of writing a guess.
+    ``on`` restores the parked ``plugins/sutra.js`` file OpenCode's directory
+    discovery loads and requires that file to exist; ``off`` moves it to
+    ``sutra.js.disabled`` beside the config (never deleting it). A legacy
+    SUTRA file entry in the top-level ``plugin`` array is removed on either
+    arm because current OpenCode rejects file paths there with
+    ``configured plugin path must be a directory`` and loads the discovered
+    file instead. Other plugin entries, comments, the provider block and every
+    other config member keep their bytes. A plugin file and backup that both
+    exist with different bytes are refused rather than overwritten; identical
+    duplicates are collapsed to the active file. Writes are atomic; raises
+    ``ValueError`` for a missing, unreadable or malformed config instead of
+    writing a guess.
     """
     path = config_path(args)
     if not path.is_file():
@@ -500,23 +533,19 @@ def set_arm(arm: str, args) -> dict:
         raise ValueError(
             f"both {active} and {backup} exist with different contents; "
             f"resolve that conflict before changing the arm")
+    if arm == "on" and not active_exists and not backup_exists:
+        raise ValueError(
+            f"no generated plugin file at {active}; run `sutra install "
+            f"--client opencode` before selecting the on arm")
 
-    if arm == "off":
-        entries = [entry for entry in current if not _is_sutra(entry)]
-    elif active_exists or backup_exists:
-        # The auto-discovered file (restored if parked) loads SUTRA, so keep
-        # the config's existing plugin array unchanged.
-        entries = list(current)
-    else:
-        entries = [entry for entry in current if not _is_sutra(entry)]
-        entries.append(active.as_uri())
-
+    # A file path in the plugin array is a legacy shape current OpenCode
+    # rejects; auto-discovery loads plugins/sutra.js instead.
+    entries = [entry for entry in current if not _is_sutra(entry, args)]
     updated = raw if entries == current else _replace_plugin_array(raw, entries)
     rewritten = json.loads(_strip_jsonc(updated))
     expected = dict(config)
-    expected["plugin"] = entries
-    if "plugin" not in config and not entries:
-        expected.pop("plugin", None)
+    if entries or "plugin" in config:
+        expected["plugin"] = entries
     if rewritten != expected:
         raise ValueError(
             f"{path}: the rewritten config does not parse to the expected object")
@@ -559,16 +588,16 @@ def session_store_hint(args) -> str:
 
 
 def dry_run_note(args) -> str:
-    return (f"NOTE: the effective arm is the SUTRA plugin entry in "
-            f"{config_path(args)} plus the auto-discovered plugin file "
-            f"{plugin_path(args)}: the on arm needs either, the off arm needs "
-            f"neither. The adapter's --arm switch edits the \"plugin\" array and "
-            f"parks the plugin file at {disabled_plugin_path(args)} for off, "
-            f"restoring it for on, then OpenCode must be restarted. "
-            f"The command exports OPENCODE_DB={db_path(args)} so the store read "
-            f"here is the store the session writes. The provider key must already "
-            f"be in the environment (`set -a; . ~/.hermes/.env; set +a`); it is "
-            f"never read or printed by this adapter.")
+    return (f"NOTE: the effective arm is the auto-discovered plugin file "
+            f"{plugin_path(args)}: the on arm needs it present, the off arm "
+            f"needs it absent. The adapter's --arm switch removes legacy SUTRA "
+            f"entries from the \"plugin\" array in {config_path(args)} and parks "
+            f"the plugin file at {disabled_plugin_path(args)} for off, restoring "
+            f"it for on, then OpenCode must be restarted. The command exports "
+            f"OPENCODE_DB={db_path(args)} so the store read here is the store "
+            f"the session writes. The provider key must already be in the "
+            f"environment (`set -a; . ~/.hermes/.env; set +a`); it is never read "
+            f"or printed by this adapter.")
 
 
 # --- reading the SQLite store ----------------------------------------------

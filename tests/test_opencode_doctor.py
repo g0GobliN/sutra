@@ -222,3 +222,34 @@ def test_doctor_fails_when_the_v2_default_definition_is_missing(installed):
         assert "default" in checks["loader"]["detail"].lower()
     finally:
         plugin.write_text(original, encoding="utf-8")
+
+
+def test_doctor_reports_and_install_repairs_a_legacy_plugin_entry(
+        installed, monkeypatch, capsys):
+    root, config, home = installed
+    legacy = opencode.plugin_path(config).as_uri()
+    monkeypatch.setenv("SUTRA_OPENCODE_HOME", str(home))
+    original = config.read_text(encoding="utf-8")
+    config.write_text(original.replace(
+        "{\n", "{\n  \"plugin\": [\"file:///tmp/other.js\", "
+        + json.dumps(legacy) + "],\n", 1), encoding="utf-8")
+
+    report = opencode.doctor()
+    checks = _checks(report)
+    assert report["ok"] is False
+    assert report["status"] == "fail"
+    assert checks["config"]["status"] == "fail"
+    assert "sutra install --client opencode" in checks["config"]["detail"]
+
+    capsys.readouterr()
+    assert cli.main(["install", "--client", "opencode", "--config",
+                     str(config)]) == 0
+    repaired = json.loads(config.read_text(encoding="utf-8"))
+    assert repaired["plugin"] == ["file:///tmp/other.js"]
+    assert "sutra" in repaired["mcp"]
+    assert opencode.plugin_path(config).is_file()
+
+    report = opencode.doctor()
+    checks = _checks(report)
+    assert report["ok"] is True, report
+    assert checks["config"]["status"] == "pass"

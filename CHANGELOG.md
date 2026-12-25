@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- OpenCode 2.6.7 rejects a file path in the top-level `plugin` array (`configured plugin path must be a directory`) and loads `plugins/sutra.js` through config-tree auto-discovery instead. `sutra install --client opencode` now removes a legacy `"plugin": ["file://.../plugins/sutra.js"]` entry while keeping other plugin entries, comments and formatting; `sutra doctor` reports `config=fail` with the repair command until the entry is gone; the A/B OpenCode host treats the discovered plugin file as the only arm switch and stops writing or honoring the legacy file entry.
+
 ## 0.1.5 - 2026-12-25
 
 ### Added
