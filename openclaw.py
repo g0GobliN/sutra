@@ -1045,7 +1045,7 @@ function run(args, input) {
   return new Promise((resolve, reject) => {
     let settled = false
     const child = spawn(PYTHON, ["-m", "sutra.cli", ...args], {
-      env: { ...process.env, PYTHONPATH: __PYTHONPATH__, HERMES_HOME: __HOME__ },
+      env: { ...process.env, PYTHONPATH: __PYTHONPATH__, HERMES_HOME: __HOME__, SUTRA_HOST: "openclaw" },
       stdio: ["pipe", "pipe", "pipe"],
     })
     const timer = setTimeout(() => { if (!settled) { settled = true; child.kill("SIGKILL"); reject(new Error("timeout")) } }, TIMEOUT_MS)

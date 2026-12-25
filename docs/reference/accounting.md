@@ -92,9 +92,15 @@ shapes in [provider-matrix.md](provider-matrix.md)). The project's measured fixt
 
 Every rewritten tool result appends one record to `SUTRA_STATS_FILE`
 (`$HERMES_HOME/cache/sutra-stats.jsonl` by default, rotated once to `.1`).
-The record holds the rule and tool that produced it, the before/after byte
-counts and whether the result was partial or failed open; it never holds the
-content that was removed.
+The record holds the rule and tool that produced it, the host that wrote it
+(`host`, from `SUTRA_HOST`), the before/after byte counts and whether the
+result was partial or failed open; it never holds the content that was removed.
+Each adapter sets its own default host (`opencode` or `openchamber` from the
+OpenCode plugin, `claude-code`, `codex`, `hermes`, `openclaw`, `dsh`, `mcp`,
+`proxy`, `cli`); an explicit `SUTRA_HOST` overrides it. An unknown or empty
+value is stored as `unknown`. Records written before host attribution have no
+`host` field and are aggregated under `unknown`, which the terminal dashboard
+labels `unattributed (older records)`.
 
 `sutra stats` aggregates the current file and its rotated predecessor, so the
 numbers are the same from any process:
@@ -109,6 +115,9 @@ sutra stats: /home/me/.hermes/cache/sutra-stats.jsonl
   by rule:
     traceback: 8 rewrite(s), 940,220 bytes saved
     head-tail: 4 rewrite(s), 64,547 bytes saved
+  by host:
+    hermes: 10 rewrite(s), 992,767 bytes saved
+    unattributed (older records): 2 rewrite(s), 12,000 bytes saved
 request stage: 3 rewrite(s), 41,880 bytes removed (12.4%)
   by mode aggressive: 3 rewrite(s), 41,880 bytes removed
 Counters for restores and observed provider usage live in the host process
@@ -138,11 +147,14 @@ report a saving the log does not contain.
 `SUTRA_STATS_FILE` has a second, narrower log beside it:
 `<stem>-request.jsonl`. One record is appended for each request the request
 stage actually shortened — never for an untouched request — holding the time,
-the mode, the host session id, and the before, after and saved byte counts. It
-holds no message text, so it can be shared like the savings log, and it rotates
-once to `.1` like it. This is what makes a rewrite attributable to a session
-after the fact: the host's own transcript keeps the original tool result, so a
-marker never appears in the session store and an A/B run cannot find one there.
+the mode, the host session id, the host label, and the before, after and saved
+byte counts. It holds no message text, so it can be shared like the savings
+log, and it rotates once to `.1` like it. This is what makes a rewrite
+attributable to a session after the fact: the host's own transcript keeps the
+original tool result, so a marker never appears in the session store and an A/B
+run cannot find one there. `sutra stats --json` reports `by_host` for both the
+tool-result report and `request_stage`; records without a host group under
+`unknown`.
 The A/B runner reads this log and reports `request_rewrites`,
 `request_saved_bytes` and `request_modes` in each session's evidence.
 

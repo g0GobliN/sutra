@@ -479,6 +479,11 @@ def test_default_home_follows_dsh_home_and_keeps_store_and_stats_together(
     registration = report["registrations"][0]["options"]
     assert registration["env"]["SUTRA_STORE_DIR"] == str(expected_home / "store")
     assert registration["env"]["SUTRA_STATS_FILE"] == str(expected_home / "stats.jsonl")
+    assert registration["env"]["SUTRA_HOST"] == "dsh"
+    rows = [json.loads(line) for line in
+            (expected_home / "stats.jsonl").read_text(encoding="utf-8").splitlines()
+            if line.strip()]
+    assert rows and rows[-1]["host"] == "dsh"
     keeper = store_from_home(expected_home)
     found = keeper.get(report["id"])
     assert found.status == "ok" and found.entry is not None

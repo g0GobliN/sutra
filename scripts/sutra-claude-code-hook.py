@@ -152,8 +152,9 @@ def main() -> int:
             original = {key: value for key, value in original.items()
                         if key not in ("persistedOutputPath", "persistedOutputSize")}
             original["stdout"] = full
-        updated = sutra.core.process_result(
-            original, tool_name=tool_name, session_id=session_id)
+        with sutra.metrics.host_scope("claude-code"):
+            updated = sutra.core.process_result(
+                original, tool_name=tool_name, session_id=session_id)
         if updated == original:
             return _noop()
         response = {

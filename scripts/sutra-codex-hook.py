@@ -108,8 +108,9 @@ def main() -> int:
             head_bytes=min(cfg.head_bytes, CODEX_HEAD_BYTES),
             tail_bytes=min(cfg.tail_bytes, CODEX_TAIL_BYTES),
         )
-        outcome = sutra.core.process_text(
-            original, cfg=cfg, tool_name=tool_name, session_id=session_id)
+        with sutra.metrics.host_scope("codex"):
+            outcome = sutra.core.process_text(
+                original, cfg=cfg, tool_name=tool_name, session_id=session_id)
         if not outcome.changed or not outcome.marker:
             return _noop()
         # Serialize before writing: a partial write would corrupt the hook's

@@ -31,14 +31,28 @@ hidden and the content title shows the current position (`1/8 Dashboard`).
 
 | Panel | Shows |
 |---|---|
-| **Dashboard** | A distinct state hero first — "Welcome to SUTRA" on a fresh install (three setup steps), "Waiting for your first rewrite" when hosts are configured but no records exist, "Savings at a glance" with one dominant saved figure, percent smaller, block bar, before-to-after totals, rewrite counts, request-stage savings, a labelled 4 B/token heuristic and the source line "measured log bytes, not provider billing", or a log-unreadable error with the `sutra stats` check — followed by up to three dynamic Next steps, then configuration, request/optimizer details, store state, host count and savings/log paths |
-| **Hosts** | One line per integration status row: binary, hook, plugin, MCP, automatic processing and trust state, plus manual MCP-only clients when detected. OpenChamber is only counted as configured when OpenChamber itself is detected; a shared OpenCode plugin is labelled "OpenCode plugin also used by openchamber (not detected)". Lists the supported host scope (7 clients) |
-| **Savings** | The combined measured story ("You saved X (Y%) across N rewrites"), block bars for before/after/smaller, top rule and top tool, by-rule and by-tool rows with proportional bars and share percentages, a request-stage headline with before/after bars and per-mode bars, and a get-started empty state; an unreadable log shows an error with `sutra stats`, and rotated-log, unreadable, partial, fail-open, latency and span details stay at the bottom |
+| **Dashboard** | A distinct state hero first — "Welcome to SUTRA" on a fresh install (three setup steps), "Waiting for your first rewrite" when hosts are configured but no records exist, "Savings at a glance" with one dominant saved figure, percent smaller, block bar, a top-host summary (top host saved bytes and share plus other hosts' shares when more than one host has records; one compact line for a single host, none with no records), before-to-after totals, rewrite counts, request-stage savings, a labelled 4 B/token heuristic and the source line "measured log bytes, not provider billing", or a log-unreadable error with the `sutra stats` check — followed by up to three dynamic Next steps, then configuration, request/optimizer details, store state, host count and savings/log paths |
+| **Hosts** | One line per integration status row: binary, hook, plugin, MCP, automatic processing and trust state, plus manual MCP-only clients when detected, each followed by that host's saved bytes, share and rewrite count from the savings log or `no savings recorded yet`. Hosts seen only in the savings log (MCP, proxy, CLI, SDK, or hosts with no integration row) are listed in a separate section, as are older records as `unattributed (older records)`. OpenChamber is only counted as configured when OpenChamber itself is detected; a shared OpenCode plugin is labelled "OpenCode plugin also used by openchamber (not detected)". Lists the supported host scope (7 clients) |
+| **Savings** | The combined measured story ("You saved X (Y%) across N rewrites"), block bars for before/after/smaller, top rule and top tool, by-rule, by-tool and by-host rows with proportional bars and share percentages (older records without a host appear as `unattributed (older records)`), a request-stage headline with before/after bars, per-mode bars and by-host shares of removed bytes, and a get-started empty state; an unreadable log shows an error with `sutra stats`, and rotated-log, unreadable, partial, fail-open, latency and span details stay at the bottom |
 | **Store** | Recovery store enabled state, entry count and bytes, quota and TTL bounds, redacted path, and the newest entry metadata (never original contents). A path that exists but is not a directory (or has a non-directory/unwritable parent) reports unavailable with the reason instead of "not created yet"; near-quota shows an explicit warning and the limit/TTL controls; disabled store marks existing entries as historical |
 | **Modes** | Current mode and source, environment-override notice, and the full mode table with plans, passes, reuse, request-stage caps and savings floor, adaptive cap, policy level and enhanced parsers; `off`, `balanced`, `aggressive` and `beast` are selectable rows with the current mode marked `— current` |
 | **Settings** | The resolved configuration fields with environment-variable hints and home-redacted paths. Paths are placed near the top after General and the panel states that it is read-only: only Mode is an action (Enter opens the mode picker); other rows name the environment variable to change. Telemetry shows the default localhost endpoint unless `SUTRA_TELEMETRY_ENDPOINT` is set, in which case only "configured (value not shown)" appears |
 | **Doctor** | The live `sutra doctor` checks, run on demand in the background; opening Doctor or pressing `d` shows an immediate static "Running Doctor…" state with `Esc` cancel and stays responsive. Reports use TUI-native rows with per-client verdicts (working, needs attention, not detected, not installed, failed), wrapped detail text (no raw ASCII report borders), and an overall verdict that never claims healthy beside a partial row |
 | **Help** | Every key, panel summary, savings and data-source limits, and all display/non-interactive options |
+
+## Per-host savings
+
+New savings records carry the host that wrote them (`SUTRA_HOST`). The
+Dashboard hero summarises the leading host (its saved bytes and share) and
+lists other hosts' shares; the Savings panel shows a `By host` section for
+tool results and for request-stage rewrites, ordered by saved bytes with
+proportional bars; the Hosts panel shows each integration's saved bytes and
+rewrite count beside its status, plus a `Seen in the savings log` section for
+hosts without an integration row. Records written before host attribution
+have no host field and are grouped under `unknown`, displayed as
+`unattributed (older records)`. `--plain`, `--json` (`savings.by_host`,
+`savings.tool_results.by_host` and `savings.request_stage.by_host`) and
+`--accessible` include the same breakdown.
 
 ## Savings at a glance and Next steps
 

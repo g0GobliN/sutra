@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Savings records now include the host that produced them (`SUTRA_HOST`), and `sutra stats` reports `by_host` beside `by_rule` and `by_tool` in text and `--json` output. Entry points set their own default host while an explicit `SUTRA_HOST` wins: OpenCode, OpenChamber (detected from `OPENCHAMBER_*` environment variables in the shared OpenCode plugin), Claude Code, Codex CLI, Hermes, OpenClaw, DeepSeek Harness, MCP, the proxy and CLI subcommands. Values are normalised to lowercase `[a-z0-9._-]` and bounded to 32 characters; records written before host attribution are grouped as `unknown`, shown in the TUI as `unattributed (older records)`. The dashboard adds a top-host summary, the Savings panel adds by-host shares for tool results and request-stage rewrites, the Hosts panel shows saved bytes and rewrite counts beside each integration plus hosts seen only in the savings log, and `--plain`, `--json` and `--accessible` include the host breakdown.
+
 ### Fixed
 
 - OpenCode 2.6.7 rejects a file path in the top-level `plugin` array (`configured plugin path must be a directory`) and loads `plugins/sutra.js` through config-tree auto-discovery instead. `sutra install --client opencode` now removes a legacy `"plugin": ["file://.../plugins/sutra.js"]` entry while keeping other plugin entries, comments and formatting; `sutra doctor` reports `config=fail` with the repair command until the entry is gone; the A/B OpenCode host treats the discovered plugin file as the only arm switch and stops writing or honoring the legacy file entry.

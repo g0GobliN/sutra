@@ -138,12 +138,23 @@ function expandHome(value) {
   return value === '~' ? homedir() : join(homedir(), value.slice(2))
 }
 
+function hostName() {
+  const configured = process.env.SUTRA_HOST
+  return configured && String(configured).trim() !== ''
+    ? String(configured).trim()
+    : 'dsh'
+}
+if (!process.env.SUTRA_HOST || String(process.env.SUTRA_HOST).trim() === '') {
+  process.env.SUTRA_HOST = hostName()
+}
+
 function seamEnvironment(config) {
   const env = {
     ...process.env,
     PYTHONPATH: config.pythonPath || process.env.PYTHONPATH || '',
     PYTHONIOENCODING: 'utf-8',
     PYTHONUTF8: '1',
+    SUTRA_HOST: hostName(),
     SUTRA_STORE_DIR: join(config.home, 'store'),
     SUTRA_STATS_FILE: join(config.home, 'stats.jsonl'),
   }
@@ -625,7 +636,7 @@ export function apply(ctx, rawConfig) {
 
   // Report the wiring once, so a user can tell "installed" from "loaded".
   const probe = spawnSync(config.python, ['-m', 'sutra', 'doctor'], {
-    env: { ...process.env, PYTHONPATH: config.pythonPath || '', PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" },
+    env: { ...process.env, PYTHONPATH: config.pythonPath || '', SUTRA_HOST: hostName(), PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" },
     encoding: 'utf8',
     timeout: config.timeoutMs,
   })
