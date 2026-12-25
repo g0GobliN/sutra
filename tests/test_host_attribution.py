@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import types
 from pathlib import Path
 
@@ -78,7 +79,8 @@ def test_normalize_host_is_canonical_bounded_and_safe(raw, expected):
 
 def test_host_scope_sets_restores_and_honors_explicit_override(monkeypatch):
     monkeypatch.delenv("SUTRA_HOST", raising=False)
-    with metrics.host_scope("hermes"):
+    with metrics.host_scope("hermes") as scoped:
+        assert scoped is None
         assert os.environ["SUTRA_HOST"] == "hermes"
         assert metrics.current_host() == "hermes"
     assert "SUTRA_HOST" not in os.environ
@@ -88,6 +90,36 @@ def test_host_scope_sets_restores_and_honors_explicit_override(monkeypatch):
         assert os.environ["SUTRA_HOST"] == "proxy"
         assert metrics.current_host() == "proxy"
     assert os.environ["SUTRA_HOST"] == "proxy"
+
+
+def test_concurrent_host_scopes_attribute_records_by_thread(
+        tmp_path, monkeypatch):
+    monkeypatch.delenv("SUTRA_HOST", raising=False)
+    barrier = threading.Barrier(2)
+    errors = []
+    paths = {"hermes": tmp_path / "hermes.jsonl",
+             "codex": tmp_path / "codex.jsonl"}
+
+    def worker(host):
+        try:
+            with metrics.host_scope(host):
+                barrier.wait(timeout=5)
+                metrics.record_compression(_stats_record(),
+                                           _cfg(paths[host]))
+        except Exception as exc:  # noqa: BLE001 - surfaced by the assertion
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(host,))
+               for host in paths]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+    assert not errors
+    for host, path in paths.items():
+        assert _lines(path)[-1]["host"] == host
+    assert "SUTRA_HOST" not in os.environ
+    assert metrics.current_host() == "unknown"
 
 
 def test_record_compression_writes_host_and_old_records_group_unknown(

@@ -237,17 +237,6 @@ def tool_execution(*, next_call, tool_name: str | None = None, args: Any = None,
 def request_middleware(*, request: Any = None, session_id: str | None = None,
                        _policy_section_registered: bool | None = None,
                        **_context: Any) -> dict[str, Any] | None:
-    """Hermes entry point for the request stage; attributes records to hermes."""
-    with metrics.host_scope("hermes"):
-        return _request_middleware_impl(
-            request=request, session_id=session_id,
-            _policy_section_registered=_policy_section_registered,
-            **_context)
-
-
-def _request_middleware_impl(*, request: Any = None, session_id: str | None = None,
-                             _policy_section_registered: bool | None = None,
-                             **_context: Any) -> dict[str, Any] | None:
     """The ``llm_request`` frame: trim recoverable bytes from the outbound copy.
 
     The request the host is about to send is the only place where SUTRA can
@@ -339,8 +328,9 @@ def _request_middleware_impl(*, request: Any = None, session_id: str | None = No
                 "reason": "appended policy guidance",
             }
         return None
-    metrics.record_request_rewrite(
-        decision, mode=cfg.mode, session_id=session_id or "", config=cfg)
+    with metrics.host_scope("hermes"):
+        metrics.record_request_rewrite(
+            decision, mode=cfg.mode, session_id=session_id or "", config=cfg)
     if not decision.changed:
         if injected_request is not None:
             return {

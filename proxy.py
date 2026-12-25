@@ -315,7 +315,8 @@ def rewrite_body(body: bytes, cfg: Any, retain: Callable[[str], str | None],
         pass
     if decision is not None:
         try:
-            metrics.record_request_rewrite(decision, mode=cfg.mode)
+            metrics.record_request_rewrite(decision, mode=cfg.mode,
+                                           host="proxy")
         except Exception:
             pass
     if not changed:
@@ -614,7 +615,7 @@ def run(argv: list[str] | None = None) -> int:
         try:
             server.serve_forever()
         except KeyboardInterrupt:
-            pass
+            print("sutra proxy: stopped", flush=True)
         finally:
             server.server_close()
     return 0

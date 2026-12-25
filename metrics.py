@@ -21,6 +21,7 @@ import stat
 import threading
 import time
 from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from . import impact
@@ -68,6 +69,10 @@ _HOST_ALIASES = {
 _HOST_CHARS = re.compile(r"[^a-z0-9._-]+")
 
 _LOCK = threading.Lock()
+_HOST_CONTEXT: ContextVar[str | None] = ContextVar("sutra_host", default=None)
+_HOST_SCOPE_LOCK = threading.Lock()
+_HOST_SCOPE_ENTRIES: list[dict[str, str | None]] = []
+_HOST_ENV_BASE: str | None = None
 
 
 def normalize_host(value: Any) -> str:
@@ -83,29 +88,57 @@ def normalize_host(value: Any) -> str:
 
 def current_host() -> str:
     """The host label for records written by this call."""
+    scoped = _HOST_CONTEXT.get()
+    if scoped:
+        return normalize_host(scoped)
     return normalize_host(os.environ.get("SUTRA_HOST"))
 
 
 @contextmanager
 def host_scope(host: str):
-    """Default SUTRA_HOST for an in-process call without overriding the user.
+    """Default the host for an in-process call without overriding the user.
 
-    An explicit SUTRA_HOST always wins. Otherwise the host is set for the
-    duration of the block and restored, so one adapter in a shared process
-    cannot attribute another adapter's records to itself.
+    The record writers read :func:`current_host`, so a context variable carries
+    the host across concurrent threads in one process. SUTRA_HOST is also set
+    and restored while the scope is active for subprocesses and older readers;
+    an explicit SUTRA_HOST in the environment always wins. Yields ``None``.
     """
-    existing = os.environ.get("SUTRA_HOST")
-    if existing is not None and str(existing).strip() != "":
-        yield normalize_host(existing)
-        return
-    os.environ["SUTRA_HOST"] = str(host)
+    global _HOST_ENV_BASE
+    with _HOST_SCOPE_LOCK:
+        if not _HOST_SCOPE_ENTRIES:
+            raw = os.environ.get("SUTRA_HOST")
+            _HOST_ENV_BASE = raw if raw is not None and str(raw).strip() else None
+        base = _HOST_ENV_BASE
+        effective = normalize_host(base if base is not None else host)
+        written = None
+        if base is None:
+            written = str(host)
+            os.environ["SUTRA_HOST"] = written
+        elif os.environ.get("SUTRA_HOST") != base:
+            os.environ["SUTRA_HOST"] = base
+        entry: dict[str, str | None] = {"written": written}
+        _HOST_SCOPE_ENTRIES.append(entry)
+    token = _HOST_CONTEXT.set(effective)
     try:
-        yield normalize_host(host)
+        yield None
     finally:
-        if existing is None:
-            os.environ.pop("SUTRA_HOST", None)
-        else:
-            os.environ["SUTRA_HOST"] = existing
+        _HOST_CONTEXT.reset(token)
+        with _HOST_SCOPE_LOCK:
+            try:
+                _HOST_SCOPE_ENTRIES.remove(entry)
+            except ValueError:
+                pass
+            active_default = next(
+                (item["written"] for item in reversed(_HOST_SCOPE_ENTRIES)
+                 if item["written"] is not None), None)
+            if active_default is not None:
+                os.environ["SUTRA_HOST"] = active_default
+            elif _HOST_ENV_BASE is not None:
+                os.environ["SUTRA_HOST"] = _HOST_ENV_BASE
+            else:
+                os.environ.pop("SUTRA_HOST", None)
+            if not _HOST_SCOPE_ENTRIES:
+                _HOST_ENV_BASE = None
 _RESTORES: dict[str, int] = {}
 _CLEANUP = {
     "runs": 0,
@@ -180,7 +213,7 @@ def _request_record(decision: Any, mode: str, session_id: str,
         "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "mode": str(mode or "unknown")[:24],
         "session": str(session_id or "")[:128],
-        "host": normalize_host(host if host is not None else os.environ.get("SUTRA_HOST")),
+        "host": (normalize_host(host) if host is not None else current_host()),
         "before": before,
         "after": after,
         "saved": max(0, before - after),
@@ -201,7 +234,8 @@ def _append_request_record(path: str, record: dict[str, Any], *, limit: int = 0)
 
 
 def record_request_rewrite(decision: Any, *, mode: str = "",
-                           session_id: str = "", config: Any = None) -> None:
+                           session_id: str = "", config: Any = None,
+                           host: str | None = None) -> None:
     """Count one request-stage decision; append a rewrite to its durable log.
 
     The in-memory counters carry every decision, so the depth a mode reaches is
@@ -233,8 +267,9 @@ def record_request_rewrite(decision: Any, *, mode: str = "",
         path = getattr(config, "stats_path", "") if config is not None else ""
         if changed and path:
             _append_request_record(
-                path, _request_record(decision, mode, session_id,
-                                      os.environ.get("SUTRA_HOST")),
+                path, _request_record(
+                    decision, mode, session_id,
+                    host if host is not None else current_host()),
                 limit=int(getattr(config, "stats_max_bytes", 0) or 0))
     except Exception:  # a metric must never break the request path
         logger.debug("sutra: could not record the request rewrite metric",
@@ -381,8 +416,8 @@ def _compression_record(stats: dict[str, Any]) -> dict[str, Any]:
         "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "tool": str(stats.get("tool") or "")[:64],
         "rule": str(stats.get("rule") or "unknown")[:64],
-        "host": normalize_host(stats.get("host") if stats.get("host") is not None
-                               else os.environ.get("SUTRA_HOST")),
+        "host": (normalize_host(stats.get("host"))
+                 if stats.get("host") is not None else current_host()),
         "changed": bool(stats.get("changed")),
         "original_bytes": original,
         "compressed_bytes": compressed,
