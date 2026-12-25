@@ -110,8 +110,9 @@ jobs:
             echo "prebuild_run_id is required when source_ref is set" >&2
             exit 1
           fi
-          head_sha="$TAG_SHA"
-          export HEAD_SHA="$head_sha"
+          # Prebuilds must come from the tagged commit, not from source_ref HEAD.
+          expected_sha="$TAG_SHA"
+          export EXPECTED_SHA="$expected_sha"
           if [ -n "$REQUESTED_RUN_ID" ]; then
             run_id="$REQUESTED_RUN_ID"
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" > run.json
@@ -120,26 +121,26 @@ jobs:
           run = json.load(open("run.json", encoding="utf-8"))
           if run.get("path") != ".github/workflows/prebuild.yml":
               sys.exit(f"run {run.get('id')} is {run.get('path')!r}, not prebuild.yml")
-          if run.get("head_sha") != os.environ["HEAD_SHA"]:
+          if run.get("head_sha") != os.environ["EXPECTED_SHA"]:
               sys.exit(
                   f"run {run.get('id')} built {run.get('head_sha')}, "
-                  f"tag {os.environ['TAG']} is {os.environ['HEAD_SHA']}"
+                  f"tag {os.environ['TAG']} is {os.environ['EXPECTED_SHA']}"
               )
           if run.get("conclusion") != "success":
               sys.exit(f"run {run.get('id')} conclusion is {run.get('conclusion')!r}, not success")
           PY
           else
-            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/prebuild.yml/runs?head_sha=$head_sha&event=push&per_page=50" > runs.json
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/prebuild.yml/runs?head_sha=$expected_sha&event=push&per_page=50" > runs.json
             run_id=$(python3 - <<'PY'
           import json, os, sys
           runs = json.load(open("runs.json", encoding="utf-8")).get("workflow_runs", [])
           matches = [
               run for run in runs
-              if run.get("head_sha") == os.environ["HEAD_SHA"]
+              if run.get("head_sha") == os.environ["EXPECTED_SHA"]
               and run.get("conclusion") == "success"
           ]
           if not matches:
-              sys.exit(f"no successful Prebuild run found for {os.environ['TAG']} ({os.environ['HEAD_SHA']})")
+              sys.exit(f"no successful Prebuild run found for {os.environ['TAG']} ({os.environ['EXPECTED_SHA']})")
           print(max(matches, key=lambda run: run["id"])["id"])
           PY
           )

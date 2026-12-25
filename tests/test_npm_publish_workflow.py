@@ -98,7 +98,8 @@ def test_publish_workflow_can_publish_from_a_ref_newer_than_the_tag() -> None:
     assert 'echo "tag_sha=$tag_sha" >> "$GITHUB_OUTPUT"' in body
     assert 'if [ -n "$SOURCE_REF" ] && [ -z "$REQUESTED_RUN_ID" ]; then' in body
     assert "prebuild_run_id is required when source_ref is set" in body
-    assert 'head_sha="$TAG_SHA"' in body
+    assert 'expected_sha="$TAG_SHA"' in body
+    assert "Prebuilds must come from the tagged commit" in body
     assert "check_version.py \"$TAG\"" in body
     assert 'pkg.name !== "@goblin01/core"' in body
 
