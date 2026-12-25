@@ -124,10 +124,8 @@ def host_scope(host: str):
     finally:
         _HOST_CONTEXT.reset(token)
         with _HOST_SCOPE_LOCK:
-            try:
+            if entry in _HOST_SCOPE_ENTRIES:
                 _HOST_SCOPE_ENTRIES.remove(entry)
-            except ValueError:
-                pass
             active_default = next(
                 (item["written"] for item in reversed(_HOST_SCOPE_ENTRIES)
                  if item["written"] is not None), None)
