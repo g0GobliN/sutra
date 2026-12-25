@@ -235,7 +235,8 @@ second Python implementation. The Python layer still owns orchestration,
 structured parsers, JSON field budgeting, prose compaction orchestration and
 preservation diagnostics. A source sdist build requires a Rust toolchain
 (`cargo`) with a clear error when missing; prebuilt platform wheels need no
-Rust. The Node binding is built from source too and is not published to npm.
+Rust. The optional Node binding is published to npm as `@goblin01/core`, with
+prebuilt binaries for Linux x86_64/aarch64, macOS x86_64/arm64 and Windows x64.
 
 There is no `[native]` extra and the old `SUTRA_RUST_*` diagnostic switches are
 gone. Linux x86_64/aarch64, macOS x86_64/aarch64 and Windows x64 platform

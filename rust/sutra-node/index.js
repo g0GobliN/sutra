@@ -4,7 +4,8 @@
 //
 // Resolution order:
 //   1. ./sutra_node.node          the from-source build dropped beside index.js
-//   2. ./prebuilds/<triple>/sutra_node.node   a prebuilt binary (tag/dispatch prebuilds)
+//   2. ./prebuilds/<triple>/sutra_node.node   a prebuilt binary shipped in the
+//      @goblin01/core package or staged from Prebuild workflow artifacts
 //      triple is derived from process.platform/process.arch:
 //        linux/x64  -> x86_64-unknown-linux-gnu
 //        linux/arm64 -> aarch64-unknown-linux-gnu
@@ -54,8 +55,8 @@ if (!artifact) {
   const checked = [ROOT_ARTIFACT, prebuildArtifact()].filter(Boolean).join(" and ");
   throw new Error(
     `sutra-node is not built (checked ${checked}); ` +
-    "run scripts/build_node_binding.sh first, or install a prebuilt binary " +
-    "for your platform from a release artifact",
+    "run scripts/build_node_binding.sh first, or install the prebuilt " +
+    "@goblin01/core package for your platform",
   );
 }
 

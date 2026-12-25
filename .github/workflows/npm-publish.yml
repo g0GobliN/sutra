@@ -1,0 +1,252 @@
+name: Publish npm
+
+# Publishes the @goblin01/core Node binding when a GitHub Release is published.
+# The prebuilt binaries come from the Prebuild workflow run for the tag commit;
+# this workflow never rebuilds them. Publishing uses the NPM_TOKEN repository
+# secret. Manual dispatch is for retrying a release whose Prebuild artifacts
+# already exist.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish, e.g. v0.1.5"
+        required: true
+        type: string
+      prebuild_run_id:
+        description: "Optional Prebuild workflow run id (defaults to the successful run for the tag commit)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: npm-publish-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "20"
+          registry-url: "https://registry.npmjs.org"
+      - name: Install the metadata validator
+        run: python -m pip install --quiet PyYAML==6.0.3
+      - name: Resolve and verify the release
+        id: release
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TAG" ]; then
+            echo "a release tag is required" >&2
+            exit 1
+          fi
+          python3 scripts/check_version.py "$TAG"
+          version="${TAG#v}"
+          export VERSION="$version"
+          node - <<'JS'
+          const fs = require("node:fs");
+          const path = "rust/sutra-node/package.json";
+          const pkg = JSON.parse(fs.readFileSync(path, "utf8"));
+          if (pkg.name !== "@goblin01/core") {
+            throw new Error(`unexpected package name ${pkg.name}`);
+          }
+          pkg.version = process.env.VERSION;
+          fs.writeFileSync(path, JSON.stringify(pkg, null, 2) + "\n");
+          JS
+          python3 scripts/verify_napi_matrix.py
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Find the Prebuild run
+        id: prebuild
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_RUN_ID: ${{ inputs.prebuild_run_id }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          head_sha=$(git rev-parse HEAD)
+          export HEAD_SHA="$head_sha"
+          if [ -n "$REQUESTED_RUN_ID" ]; then
+            run_id="$REQUESTED_RUN_ID"
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" > run.json
+            python3 - <<'PY'
+          import json, os, sys
+          run = json.load(open("run.json", encoding="utf-8"))
+          if run.get("path") != ".github/workflows/prebuild.yml":
+              sys.exit(f"run {run.get('id')} is {run.get('path')!r}, not prebuild.yml")
+          if run.get("head_sha") != os.environ["HEAD_SHA"]:
+              sys.exit(
+                  f"run {run.get('id')} built {run.get('head_sha')}, "
+                  f"tag {os.environ['TAG']} is {os.environ['HEAD_SHA']}"
+              )
+          if run.get("conclusion") != "success":
+              sys.exit(f"run {run.get('id')} conclusion is {run.get('conclusion')!r}, not success")
+          PY
+          else
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/prebuild.yml/runs?head_sha=$head_sha&event=push&per_page=50" > runs.json
+            run_id=$(python3 - <<'PY'
+          import json, os, sys
+          runs = json.load(open("runs.json", encoding="utf-8")).get("workflow_runs", [])
+          matches = [
+              run for run in runs
+              if run.get("head_sha") == os.environ["HEAD_SHA"]
+              and run.get("conclusion") == "success"
+          ]
+          if not matches:
+              sys.exit(f"no successful Prebuild run found for {os.environ['TAG']} ({os.environ['HEAD_SHA']})")
+          print(max(matches, key=lambda run: run["id"])["id"])
+          PY
+          )
+          fi
+          case "$run_id" in
+            ''|*[!0-9]*) echo "invalid prebuild run id: $run_id" >&2; exit 1 ;;
+          esac
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+      - name: Download and stage the prebuild artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ steps.prebuild.outputs.run_id }}
+        run: |
+          set -euo pipefail
+          rm -rf staging
+          mkdir -p staging
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'prebuild-*' --dir staging
+          python3 - <<'PY'
+          from pathlib import Path
+          import shutil
+          import sys
+
+          triples = [
+              "x86_64-unknown-linux-gnu",
+              "aarch64-unknown-linux-gnu",
+              "x86_64-apple-darwin",
+              "aarch64-apple-darwin",
+              "x86_64-pc-windows-msvc",
+          ]
+          staging = Path("staging")
+          expected = {f"prebuild-{triple}" for triple in triples}
+          found = {path.name for path in staging.iterdir() if path.is_dir()}
+          if found != expected:
+              sys.exit(f"expected artifacts {sorted(expected)}, found {sorted(found)}")
+          package = Path("rust/sutra-node")
+          for triple in triples:
+              files = [
+                  path
+                  for path in (staging / f"prebuild-{triple}").rglob("sutra_node.node")
+                  if path.is_file()
+              ]
+              if len(files) != 1:
+                  sys.exit(f"prebuild-{triple}: expected one sutra_node.node, found {len(files)}")
+              if files[0].stat().st_size == 0:
+                  sys.exit(f"prebuild-{triple}: sutra_node.node is empty")
+              destination = package / "prebuilds" / triple / "sutra_node.node"
+              destination.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copy2(files[0], destination)
+          print(f"staged {len(triples)} prebuilds for {package}")
+          PY
+      - name: Verify the npm tarball contains every prebuild
+        working-directory: rust/sutra-node
+        run: |
+          set -euo pipefail
+          npm pack --dry-run --json > "$RUNNER_TEMP/pack.json"
+          node - <<'JS'
+          const fs = require("node:fs");
+          const report = JSON.parse(fs.readFileSync(`${process.env.RUNNER_TEMP}/pack.json`, "utf8"));
+          const files = new Set(report[0].files.map((entry) => entry.path));
+          const triples = [
+            "x86_64-unknown-linux-gnu",
+            "aarch64-unknown-linux-gnu",
+            "x86_64-apple-darwin",
+            "aarch64-apple-darwin",
+            "x86_64-pc-windows-msvc",
+          ];
+          const required = [
+            "index.js",
+            ...triples.map((triple) => `prebuilds/${triple}/sutra_node.node`),
+          ];
+          const missing = required.filter((file) => !files.has(file));
+          if (missing.length) {
+            console.error(`npm tarball is missing: ${missing.join(", ")}`);
+            process.exit(1);
+          }
+          if (files.has("sutra_node.node")) {
+            console.error("npm tarball must not include a root sutra_node.node build artifact");
+            process.exit(1);
+          }
+          console.log(`npm tarball contains ${required.length} required files`);
+          JS
+      - name: Refuse to republish an existing version
+        working-directory: rust/sutra-node
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          if npm view "@goblin01/core@${VERSION}" version >/dev/null 2>&1; then
+            echo "@goblin01/core@${VERSION} is already published" >&2
+            exit 1
+          fi
+      - name: Publish @goblin01/core
+        working-directory: rust/sutra-node
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --access public
+      - name: Install the published package in a clean directory
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/npm-smoke"
+          rm -rf "$work"
+          mkdir -p "$work"
+          cd "$work"
+          npm init -y > /dev/null
+          installed=0
+          deadline=$((SECONDS + 600))
+          attempt=0
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            attempt=$((attempt + 1))
+            if npm install --no-audit --no-fund "@goblin01/core@${VERSION}"; then
+              installed=1
+              break
+            fi
+            remaining=$((deadline - SECONDS))
+            if [ "$remaining" -le 0 ]; then
+              break
+            fi
+            pause=10
+            if [ "$pause" -gt "$remaining" ]; then
+              pause="$remaining"
+            fi
+            echo "npm install attempt ${attempt}: @goblin01/core@${VERSION} is not resolvable yet; retrying in ${pause}s (${remaining}s left)"
+            sleep "$pause"
+          done
+          if [ "$installed" != 1 ]; then
+            echo "could not install @goblin01/core@${VERSION} within 10 minutes" >&2
+            exit 1
+          fi
+          node - <<'JS'
+          const assert = require("node:assert/strict");
+          const core = require("@goblin01/core");
+          assert.equal(typeof core.find, "function");
+          assert.equal(typeof core.processResult, "function");
+          assert.ok(core.processResultArity() >= 21);
+          const found = core.find("npm ERR! 401 Unauthorized\n");
+          assert.ok(Array.isArray(found));
+          console.log(`loaded @goblin01/core: processResult arity ${core.processResultArity()}, find ${JSON.stringify(found)}`);
+          JS

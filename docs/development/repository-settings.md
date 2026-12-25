@@ -21,6 +21,7 @@ GitHub state changes outside this repository.
 | `.github/workflows/dependency-review.yml` | pull request that changes a dependency manifest or lock file | fails a pull request that introduces a high or critical advisory; requires the repository dependency graph to compare manifests |
 | `.github/workflows/release.yml` | manual dispatch only | tests the tagged commit, builds once, publishes checksums, rehearses on TestPyPI, then promotes the same artifact to PyPI behind the `pypi` environment |
 | `.github/workflows/prebuild.yml` | `v*` tag, manual | builds the five Node binding triples and uploads workflow artifacts; publishes nothing |
+| `.github/workflows/npm-publish.yml` | GitHub Release published, manual | downloads the Prebuild artifacts for the tag, stages the five prebuilds and publishes `@goblin01/core` to npm with the `NPM_TOKEN` repository secret |
 | `.github/workflows/benchmark.yml` | pull request, push to `main`, manual | path-classified: code changes measure the fixtures on 3.11–3.14 and upload benchmark artifacts |
 | `.github/workflows/stale.yml` | weekly | marks inactive issues after 180 days, closes after 45 more, and exempts assigned, milestone, security and pinned items |
 | `.github/dependabot.yml` | weekly | grouped action and telemetry updates |
@@ -183,5 +184,6 @@ python scripts/check_github_config.py
 - No public security issue form: `SECURITY.md` and the issue chooser both point
   at the private advisory page, and a form that collects vulnerability details
   in public would contradict them.
-- No GitHub release artifacts: publishing is Trusted Publishing from a tagged
-  build, and the changelog is the release record.
+- No GitHub release artifacts: Python publishing is Trusted Publishing from a
+  tagged build, and the changelog is the release record. The npm workflow uses
+  the GitHub Release event as its publication trigger and uploads no assets.
