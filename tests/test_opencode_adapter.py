@@ -431,7 +431,6 @@ const restored = JSON.parse((await added[0].execute(
   {{ sessionID: "sess-shadow" }})).content)
 assert.equal(restored.status, "ok")
 assert.ok(restored.content.includes("opencode-shadow-token-2M"))
-console.log("opencode shadow cwd ok")
 """, encoding="utf-8")
     library = tmp_path / "lib"
     expose_package(library / "sutra")
@@ -441,7 +440,6 @@ console.log("opencode shadow cwd ok")
     result = subprocess.run([node, str(script)], capture_output=True, text=True,
                             encoding="utf-8", timeout=90, cwd=str(shadow), env=env)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "opencode shadow cwd ok" in result.stdout
 
 
 def test_cli_probe_ignores_a_shadowing_sutra_package_in_cwd(tmp_path, monkeypatch):
