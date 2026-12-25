@@ -378,3 +378,56 @@ def test_cli_install_refreshes_an_older_sutra_entry_and_is_idempotent(
     assert path.read_bytes() == before
     assert "nothing to do" in capsys.readouterr().out
     assert len(list(tmp_path.glob("opencode.jsonc.bak-*"))) == 1
+
+
+LEGACY_PLUGIN_CONFIG = """{
+  // user comment
+  "plugin": [
+    "file:///opt/other/plugins/other.js",
+    "file:///home/user/.config/opencode/plugins/sutra.js"
+  ],
+  "theme": "dark"
+}
+"""
+
+
+def test_install_removes_a_legacy_sutra_plugin_file_entry():
+    updated, changed = jsonc.without_legacy_sutra_plugin(LEGACY_PLUGIN_CONFIG)
+    assert changed
+    assert "// user comment" in updated
+    document = json.loads(updated.replace("  // user comment\n", ""))
+    assert document["plugin"] == ["file:///opt/other/plugins/other.js"]
+    assert jsonc.legacy_sutra_plugin_entries(LEGACY_PLUGIN_CONFIG) == [
+        "file:///home/user/.config/opencode/plugins/sutra.js"]
+    again, changed_again = jsonc.without_legacy_sutra_plugin(updated)
+    assert not changed_again and again == updated
+
+
+def test_legacy_plugin_entry_detection_keeps_directories_and_packages():
+    source = json.dumps({"plugin": [
+        "opencode-mem@3.1.1",
+        "file:///home/user/.config/opencode/plugins/sutra",
+        "./plugins/other.js",
+        "./plugins/sutra.js",
+        "/home/user/.config/opencode/plugins/sutra.js",
+    ]})
+    assert jsonc.legacy_sutra_plugin_entries(source) == [
+        "./plugins/sutra.js",
+        "/home/user/.config/opencode/plugins/sutra.js",
+    ]
+
+
+def test_cli_install_repairs_a_legacy_plugin_entry_and_keeps_other_plugins(
+        tmp_path, capsys):
+    path = tmp_path / "opencode.jsonc"
+    path.write_text(LEGACY_PLUGIN_CONFIG, encoding="utf-8")
+    assert cli.main(["install", "--config", str(path)]) == 0
+    output = capsys.readouterr().out
+    assert "removed legacy SUTRA file entry" in output
+    assert list(tmp_path.glob("opencode.jsonc.bak-*"))
+    document = json.loads(
+        path.read_text(encoding="utf-8").replace("  // user comment\n", ""))
+    assert document["plugin"] == ["file:///opt/other/plugins/other.js"]
+    assert document["theme"] == "dark"
+    assert document["mcp"]["sutra"]["command"][-1] == "sutra.mcp"
+    assert "// user comment" in path.read_text(encoding="utf-8")

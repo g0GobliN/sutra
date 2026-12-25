@@ -10,6 +10,7 @@ where it was. It never touches the filesystem.
 from __future__ import annotations
 
 import json
+import urllib.parse
 
 SERVER_ARGS = ("-m", "sutra.mcp")
 
@@ -316,3 +317,111 @@ def without_entry(text: str) -> tuple[str, bool]:
         if comma < len(text) and text[comma] == ",":
             start = comma
     return text[:start] + text[end:], True
+
+
+def _is_legacy_sutra_plugin_entry(entry: str) -> bool:
+    """Whether one top-level ``plugin`` entry names SUTRA's generated file.
+
+    Current OpenCode only accepts plugin directories or package names in the
+    array; a file URL or path to ``plugins/sutra.js`` is rejected with
+    ``configured plugin path must be a directory`` and loaded through the
+    config tree's ``plugins`` directory instead.
+    """
+    value = entry.strip()
+    if not value:
+        return False
+    if "://" in value:
+        if not value.lower().startswith("file://"):
+            return False
+        path = urllib.parse.unquote(urllib.parse.urlparse(value).path)
+    else:
+        path = value
+    normalized = path.replace("\\", "/").rstrip("/")
+    return normalized == "plugins/sutra.js" or normalized.endswith("/plugins/sutra.js")
+
+
+def _array_items(text: str, open_index: int) -> tuple[list[tuple[int, int]], int]:
+    """(start, end) per string element in the array, and its closing ``]``."""
+    items: list[tuple[int, int]] = []
+    index = open_index + 1
+    while True:
+        index = _skip_trivia(text, index)
+        if index >= len(text):
+            raise ValueError("unterminated array")
+        if text[index] == "]":
+            return items, index
+        if text[index] == ",":
+            index += 1
+            continue
+        start = index
+        end = _value_end(text, index)
+        if text[start] != '"':
+            raise ValueError("the plugin array entries must be strings")
+        items.append((start, end))
+        index = end
+
+
+def legacy_sutra_plugin_entries(text: str) -> list[str]:
+    """Legacy file entries for SUTRA's generated plugin in ``plugin``."""
+    root = _root_object(text)
+    root_members, _ = _members(text, root)
+    plugin = _find(text, root_members, "plugin")
+    if plugin is None:
+        return []
+    value_start = plugin[2]
+    if text[value_start] != "[":
+        raise ValueError('the "plugin" value is not an array')
+    items, _ = _array_items(text, value_start)
+    entries: list[str] = []
+    for start, end in items:
+        entry = json.loads(text[start:end])
+        if _is_legacy_sutra_plugin_entry(entry):
+            entries.append(entry)
+    return entries
+
+
+def without_legacy_sutra_plugin(text: str) -> tuple[str, bool]:
+    """The config without legacy SUTRA file entries in ``plugin``.
+
+    Returns ``(text, changed)``. Only the removed entries and their adjoining
+    separators are cut out; other plugin entries, comments and every other
+    byte of the config stay where they were. The array keeps an empty ``[]``
+    when SUTRA's entry was its only member.
+    """
+    root = _root_object(text)
+    root_members, _ = _members(text, root)
+    plugin = _find(text, root_members, "plugin")
+    if plugin is None:
+        return text, False
+    value_start, _ = plugin[2], plugin[3]
+    if text[value_start] != "[":
+        raise ValueError('the "plugin" value is not an array')
+    items, _ = _array_items(text, value_start)
+    spans: list[tuple[int, int]] = []
+    for start, end in items:
+        entry = json.loads(text[start:end])
+        if not _is_legacy_sutra_plugin_entry(entry):
+            continue
+        comma = _skip_trivia(text, end)
+        if comma < len(text) and text[comma] == ",":
+            spans.append((start, comma + 1))
+            continue
+        previous = start
+        while previous > value_start and text[previous - 1] in " \t\r\n":
+            previous -= 1
+        if text[previous - 1:previous] == ",":
+            spans.append((previous - 1, end))
+        else:
+            spans.append((start, end))
+    if not spans:
+        return text, False
+    merged: list[list[int]] = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    updated = text
+    for start, end in reversed(merged):
+        updated = updated[:start] + updated[end:]
+    return updated, True

@@ -237,8 +237,14 @@ billing measurement.
 OpenCode loads that directory automatically, so the installer does not add a
 `plugin` array entry; the A/B host adapter treats the auto-discovered file as
 the on arm and, for the off arm, parks it at `<config dir>/sutra.js.disabled`
-beside the config so it is not discovered, restoring it for the on arm. The
-plugin runs the installed
+beside the config so it is not discovered, restoring it for the on arm. A
+legacy `"plugin": ["file://.../plugins/sutra.js"]` entry is not a valid local
+plugin shape in current OpenCode: it logs `configured plugin path must be a
+directory` and skips the entry while directory auto-discovery loads the same
+file. `sutra install --client opencode` and the A/B arm switch remove that
+legacy entry while keeping other plugin entries, comments and formatting, and
+`sutra doctor` reports `config=fail` with the repair command until it is
+removed. The plugin runs the installed
 Python core as a short-lived subprocess for each string tool result above the
 threshold and mutates `output.output` in place. Its request-stage hook sends
 older tool results with message order and roles to `sutra shorten-results`

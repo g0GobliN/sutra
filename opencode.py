@@ -28,7 +28,7 @@ import subprocess
 import sys
 import tempfile
 
-from . import installer
+from . import installer, jsonc
 from .ui import print_error, print_info, print_success
 
 PLUGIN_NAME = "sutra.js"
@@ -293,6 +293,26 @@ DOCTOR_ID_RE = re.compile(r"id=(su_[0-9a-f]{32})")
 
 def _check(name: str, status: str, detail: str) -> dict:
     return {"name": name, "status": status, "detail": detail}
+
+
+def _config_check() -> dict:
+    path = installer.opencode_config()
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return _check("config", "pass", "no OpenCode config file; no legacy plugin entry")
+    try:
+        entries = jsonc.legacy_sutra_plugin_entries(text)
+    except (ValueError, IndexError) as exc:
+        return _check("config", "skip", f"{path} could not be inspected: {exc}")
+    if entries:
+        return _check(
+            "config", "fail",
+            f"{path} lists {entries[0]} in its plugin array; current OpenCode "
+            f"rejects file paths there and loads plugins/sutra.js automatically. "
+            f"Run `sutra install --client opencode` to remove the legacy entry")
+    return _check("config", "pass",
+                  f"{path} has no legacy SUTRA plugin file entry")
 
 
 def _embedded(text: str, name: str) -> str:
@@ -609,6 +629,7 @@ def doctor(*, path: str | pathlib.Path | None = None, node: str | None = None,
         report["probe"] = "foreign plugin; refusing to execute it"
         return report
     checks.append(_check("plugin", "pass", f"generated plugin at {plugin}"))
+    checks.append(_config_check())
     if client == "openchamber":
         host = openchamber_evidence()
         checks.append(_check("host", "pass" if host else "skip",
