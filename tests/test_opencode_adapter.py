@@ -374,6 +374,93 @@ console.log("opencode v2 hooks ok")
     assert "opencode v2 hooks ok" in result.stdout
 
 
+def test_plugin_ignores_a_shadowing_sutra_package_in_process_cwd(paths, tmp_path):
+    """A home/project ``sutra`` package must not shadow the installed CLI."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    _, config = paths
+    home = tmp_path / "home"
+    plugin_dir = tmp_path / "plugin"
+    plugin_dir.mkdir()
+    plugin = plugin_dir / "shadow-plugin.mjs"
+    plugin.write_text(opencode.render(python=sys.executable, home=home),
+                      encoding="utf-8")
+    shadow = tmp_path / "shadow"
+    package = shadow / "sutra"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text(
+        "raise RuntimeError('shadow sutra package must not be imported')\n",
+        encoding="utf-8")
+    (package / "cli.py").write_text(
+        "raise SystemExit('shadow sutra.cli must not run')\n",
+        encoding="utf-8")
+    script = plugin_dir / "shadow-hook.mjs"
+    script.write_text(f"""
+import assert from "node:assert/strict"
+const plugin = await import({json.dumps(plugin.as_uri())})
+const added = []
+const toolHooks = {{}}
+const ctx = {{
+  tool: {{
+    transform: async (cb) => {{
+      cb({{ add: (tool) => added.push(tool) }})
+      return {{ dispose() {{}} }}
+    }},
+    hook: async (name, cb) => {{
+      toolHooks[name] = cb
+      return {{ dispose() {{}} }}
+    }},
+  }},
+  session: {{ hook: async () => ({{ dispose() {{}} }}) }},
+}}
+await plugin.default.setup(ctx)
+const lines = Array.from({{length: 3000}}, (_, i) => `line ${{i}} padding padding`)
+lines[1500] = "CLUE: opencode-shadow-token-2M"
+const event = {{
+  tool: "read", sessionID: "sess-shadow", status: "completed",
+  result: {{ content: [{{ type: "text", text: lines.join("\\n") }}] }},
+}}
+await toolHooks["execute.after"](event)
+assert.match(event.result.content[0].text, /\\[sutra:/)
+assert.ok(!event.result.content[0].text.includes("opencode-shadow-token-2M"))
+const match = event.result.content[0].text.match(/id=(su_[0-9a-f]{{32}})/)
+assert.ok(match, "marker must carry an id")
+const restored = JSON.parse((await added[0].execute(
+  {{ id: match[1], mode: "search", query: "opencode-shadow-token-2M", context: 1 }},
+  {{ sessionID: "sess-shadow" }})).content)
+assert.equal(restored.status, "ok")
+assert.ok(restored.content.includes("opencode-shadow-token-2M"))
+console.log("opencode shadow cwd ok")
+""", encoding="utf-8")
+    library = tmp_path / "lib"
+    expose_package(library / "sutra")
+    env = dict(os.environ, PYTHONPATH=str(library), HERMES_HOME=str(home),
+               SUTRA_STATS_FILE=str(tmp_path / "stats.jsonl"))
+    env.pop("SUTRA_PROJECT_ROOT", None)
+    result = subprocess.run([node, str(script)], capture_output=True, text=True,
+                            encoding="utf-8", timeout=90, cwd=str(shadow), env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "opencode shadow cwd ok" in result.stdout
+
+
+def test_cli_probe_ignores_a_shadowing_sutra_package_in_cwd(tmp_path, monkeypatch):
+    """Render/doctor probes must not import a local ``sutra`` package."""
+    shadow = tmp_path / "shadow"
+    package = shadow / "sutra"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text(
+        "raise RuntimeError('shadow sutra package must not be imported')\n",
+        encoding="utf-8")
+    library = tmp_path / "lib"
+    expose_package(library / "sutra")
+    monkeypatch.setenv("PYTHONPATH", str(library))
+    monkeypatch.setenv("SUTRA_MAX_BYTES", "4096")
+    monkeypatch.chdir(shadow)
+    limits = opencode._resolve_seam_limits(sys.executable, tmp_path / "home")
+    assert limits["max_bytes"] == 4096
+
+
 def test_plugin_hook_compresses_and_recovers_through_the_real_cli(paths, tmp_path):
     """Node loads the generated plugin; the plugin spawns the real CLI."""
     node = shutil.which("node")

@@ -115,6 +115,13 @@ def _default_seam_limits(home: pathlib.Path) -> dict:
     return _limits_from_config({}, home)
 
 
+def _probe_cwd(python: str) -> str:
+    """Run -m probes from a safe directory so a local `sutra` package cannot shadow the install."""
+    resolved = shutil.which(python) or python
+    parent = pathlib.Path(resolved).expanduser().resolve().parent
+    return str(parent) if parent.is_dir() else tempfile.gettempdir()
+
+
 def _resolve_seam_limits(python: str, home: pathlib.Path) -> dict:
     """Snapshot the seam's resolved configuration at install time.
 
@@ -131,7 +138,8 @@ def _resolve_seam_limits(python: str, home: pathlib.Path) -> dict:
     try:
         result = subprocess.run(
             [python, "-m", "sutra.cli", "config", "--json"],
-            capture_output=True, text=True, encoding="utf-8", timeout=10, env=env)
+            capture_output=True, text=True, encoding="utf-8", timeout=10, env=env,
+            cwd=_probe_cwd(python))
         if result.returncode == 0:
             parsed = json.loads(result.stdout)
             if isinstance(parsed, dict):
@@ -328,7 +336,7 @@ def _embedded(text: str, name: str) -> str:
 def _cli_call(python: str, args: list[str], stdin: str, env: dict) -> subprocess.CompletedProcess:
     result = subprocess.run(
         [python, "-m", "sutra.cli", *args], input=stdin.encode("utf-8"),
-        capture_output=True, timeout=30, env=env)
+        capture_output=True, timeout=30, env=env, cwd=_probe_cwd(python))
     # Byte pipes preserve protected text on Windows; text mode would turn the
     # probe's LF fixture into CRLF before the CLI sees it.
     return subprocess.CompletedProcess(
@@ -669,7 +677,8 @@ def doctor(*, path: str | pathlib.Path | None = None, node: str | None = None,
     try:
         imported = subprocess.run(
             [python, "-c", "import sutra.cli"], stdin=subprocess.DEVNULL,
-            capture_output=True, text=True, encoding="utf-8", timeout=10)
+            capture_output=True, text=True, encoding="utf-8", timeout=10,
+            cwd=_probe_cwd(python))
     except (OSError, subprocess.SubprocessError) as exc:
         imported = None
         import_detail = str(exc)
