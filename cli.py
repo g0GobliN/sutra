@@ -1454,14 +1454,17 @@ def _stats(argv: list[str]) -> int:
                   f"unreadable lines: {report['unreadable']}")
         if report["first_at"]:
             print(f"  from {report['first_at']} to {report['last_at']}")
-        for title, key in (("rule", "by_rule"), ("tool", "by_tool")):
+        for title, key in (("rule", "by_rule"), ("tool", "by_tool"),
+                           ("host", "by_host")):
             rows = sorted(report[key].items(),
                           key=lambda item: (-item[1]["saved_bytes"], item[0]))
             if not rows:
                 continue
             print(f"  by {title}:")
             for name, row in rows[:8]:
-                print(f"    {name}: {row['records']} rewrite(s), "
+                label = ("unattributed (older records)" if name == "unknown"
+                         else name)
+                print(f"    {label}: {row['records']} rewrite(s), "
                       f"{row['saved_bytes']:,} bytes saved")
     if request_report["records"]:
         print(f"request stage: {request_report['records']} rewrite(s), "
@@ -2794,6 +2797,10 @@ def _main(argv: list[str]) -> int:
         return _run_script(argv)
     handler = _command_handler(command)
     if handler is not None:
+        if command in ("process-result", "shorten-results", "optimize-request"):
+            from . import metrics as _metrics
+            with _metrics.host_scope("cli"):
+                return handler(rest)
         return handler(rest)
     print_error(f"unknown command {command!r}; run `sutra --help`")
     return 2

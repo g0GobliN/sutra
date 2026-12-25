@@ -2461,3 +2461,156 @@ def test_plain_json_and_accessible_never_write_mode_file(tmp_path, monkeypatch,
         assert tui.main(argv) == 0
         capsys.readouterr()
         assert not mode_file.exists(), argv
+
+
+# ------------------------------------------------------- per-host savings
+
+def _seed_host_logs(tmp_path, monkeypatch, request_records=None):
+    records = [
+        {"at": "2026-12-21T08:30:00Z", "tool": "terminal", "rule": "elide",
+         "host": "openchamber", "changed": True, "original_bytes": 10000,
+         "compressed_bytes": 2000, "saved_bytes": 8000, "duration_ms": 2.0},
+        {"at": "2026-12-21T08:31:00Z", "tool": "read_file", "rule": "format",
+         "host": "opencode", "changed": True, "original_bytes": 5000,
+         "compressed_bytes": 2000, "saved_bytes": 3000, "duration_ms": 1.0},
+        {"at": "2026-12-03T08:30:00Z", "tool": "Bash", "rule": "head-tail",
+         "changed": True, "original_bytes": 3000, "compressed_bytes": 1000,
+         "saved_bytes": 2000, "duration_ms": 1.0},
+    ]
+    if request_records is None:
+        request_records = [
+            {"at": "2026-12-21T09:20:00Z", "mode": "aggressive",
+             "session": "s1", "host": "openchamber", "before": 10000,
+             "after": 6000, "saved": 4000},
+            {"at": "2026-12-21T10:05:00Z", "mode": "aggressive",
+             "session": "s2", "host": "opencode", "before": 5000,
+             "after": 4000, "saved": 1000},
+        ]
+    return _seed_logs(tmp_path, monkeypatch, records=records,
+                      request_records=request_records)
+
+
+def test_savings_panel_by_host_share_and_old_records_unattributed(
+        offline, tmp_path, monkeypatch):
+    home, _stats, _request = _seed_host_logs(tmp_path, monkeypatch)
+    body = "\n".join(tui.savings_lines())
+    assert "By host (share of saved bytes)" in body
+    assert "By host (share of removed bytes)" in body
+    assert str(home) not in body
+    openchamber_row = next(line for line in body.splitlines()
+                           if "openchamber" in line and "1 rewrite" in line
+                           and "%" in line and "8,000 B" in line)
+    assert "61.5%" in openchamber_row
+    opencode_row = next(line for line in body.splitlines()
+                        if "opencode" in line and "3,000 B" in line
+                        and "23.1%" in line)
+    assert "1 rewrite" in opencode_row
+    old_row = next(line for line in body.splitlines()
+                   if "unattributed (older records)" in line)
+    assert "2,000 B" in old_row and "15.4%" in old_row
+    request_row = next(line for line in body.splitlines()
+                       if "openchamber" in line and "4,000 B removed" in line)
+    assert "80.0%" in request_row
+
+
+def test_savings_panel_single_host_has_no_empty_or_clutter_rows(
+        offline, tmp_path, monkeypatch):
+    _seed_logs(tmp_path, monkeypatch, records=[
+        {"at": "2026-12-21T08:30:00Z", "tool": "terminal", "rule": "elide",
+         "host": "opencode", "changed": True, "original_bytes": 4000,
+         "compressed_bytes": 1000, "saved_bytes": 3000, "duration_ms": 2.0}],
+        request_records=[])
+    body = "\n".join(tui.savings_lines())
+    assert "By host (share of saved bytes)" in body
+    assert "opencode" in body and "100.0%" in body
+    assert "unattributed" not in body
+    assert "By host (share of removed bytes)" not in body
+
+
+@pytest.mark.parametrize("width,height", [(120, 40), (80, 24), (60, 20)])
+@pytest.mark.parametrize("colour,theme,ascii_only", [
+    (False, "dark", False), (True, "light", False), (False, "dark", True)])
+def test_dashboard_host_breakdown_fits_narrow_frames(
+        offline, tmp_path, monkeypatch, width, height, colour, theme, ascii_only):
+    home, _stats, _request = _seed_host_logs(tmp_path, monkeypatch)
+    offline.setattr(tui, "raw_host_rows", lambda: [
+        {"client": "opencode", "binary": True, "plugin": "installed",
+         "mcp": "configured", "automatic": True}])
+    tui.clear_cache()
+    view = tui.view_of()
+    text = tui.render(view, width, height, colour=colour, theme=theme,
+                      ascii_only=ascii_only)
+    plain = plain_text(text)
+    lines = plain.split("\r\n")
+    assert len(lines) == height
+    assert all(len(line) == width for line in lines)
+    assert str(home) not in plain
+    assert "Savings at a glance" in plain
+    assert "openchamber" in plain
+    if ascii_only:
+        plain.encode("ascii")
+    if width >= 80:
+        assert "top host" in plain
+        assert "7.8 KiB" in plain
+    if width >= 120:
+        assert "opencode" in plain
+
+
+def test_dashboard_host_breakdown_single_and_unattributed(offline, tmp_path,
+                                                          monkeypatch):
+    _seed_logs(tmp_path, monkeypatch, records=[
+        {"at": "2026-12-03T08:30:00Z", "tool": "Bash", "rule": "head-tail",
+         "changed": True, "original_bytes": 3000, "compressed_bytes": 1000,
+         "saved_bytes": 2000, "duration_ms": 1.0}], request_records=[])
+    body = "\n".join(tui.dashboard_lines())
+    assert "host: unattributed (older records) — 2.0 KiB" in body
+    assert "top host:" not in body
+    assert "hosts:" not in body
+
+
+def test_hosts_panel_savings_per_host_seen_and_no_savings_states(
+        offline, tmp_path, monkeypatch):
+    _seed_host_logs(tmp_path, monkeypatch)
+    offline.setattr(tui, "raw_host_rows", lambda: [
+        {"client": "opencode", "binary": True, "plugin": "installed",
+         "mcp": "configured", "automatic": True},
+        {"client": "hermes", "binary": True, "installed": False,
+         "enabled": False, "automatic": False}])
+    tui.clear_cache()
+    body = "\n".join(tui.host_lines())
+    assert "opencode" in body
+    assert "savings: 3,000 B saved (23.1%) · 1 rewrite" in body
+    assert "savings: no savings recorded yet" in body
+    assert "Seen in the savings log (no integration row):" in body
+    seen = "\n".join(line for line in body.splitlines()
+                     if "openchamber" in line)
+    assert "8,000 B saved (61.5%) · 1 rewrite" in seen
+    assert "unattributed (older records)" in body
+    assert "2,000 B saved (15.4%) · 1 rewrite" in body
+
+
+def test_plain_json_and_accessible_include_host_breakdown(
+        offline, tmp_path, monkeypatch, capsys):
+    _seed_host_logs(tmp_path, monkeypatch)
+    offline.setattr(tui, "raw_host_rows", lambda: [
+        {"client": "opencode", "binary": True, "plugin": "installed",
+         "mcp": "configured", "automatic": True}])
+    tui.clear_cache()
+    assert tui.main(["--plain"]) == 0
+    plain_out = capsys.readouterr().out
+    assert "By host (share of saved bytes)" in plain_out
+    assert "openchamber" in plain_out
+    assert "unattributed (older records)" in plain_out
+    assert tui.main(["--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    by_host = data["savings"]["tool_results"]["by_host"]
+    assert by_host["openchamber"] == {"records": 1, "saved_bytes": 8000}
+    assert by_host["unknown"] == {"records": 1, "saved_bytes": 2000}
+    assert data["savings"]["by_host"]["opencode"]["records"] == 1
+    assert data["savings"]["request_stage"]["by_host"]["openchamber"]["saved"] == 4000
+    assert tui.main(["--accessible"]) == 0
+    accessible = capsys.readouterr().out
+    accessible.encode("ascii")
+    assert "By host (share of saved bytes)" in accessible
+    assert "openchamber" in accessible
+    assert "unattributed (older records)" in accessible

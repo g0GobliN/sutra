@@ -884,3 +884,67 @@ def test_config_write_failure_rolls_back_a_fresh_opencode_plugin(
     assert config.read_text(encoding="utf-8") == '{"theme": "dark"}\n'
     plugin = tmp_path / "opencode" / "plugins" / "sutra.js"
     assert not plugin.exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the recording wrapper is a POSIX shell script")
+def test_generated_plugin_passes_host_env_for_opencode_openchamber_and_override(
+        tmp_path):
+    """The spawn env attributes OpenCode vs OpenChamber, and SUTRA_HOST wins."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    home = tmp_path / "home"
+    record = tmp_path / "hosts.jsonl"
+    recorder = tmp_path / "recorder.py"
+    recorder.write_text(
+        "import json, os, sys\n"
+        "with open(os.environ['SUTRA_HOST_RECORD'], 'a', encoding='utf-8') as handle:\n"
+        "    handle.write(json.dumps({"
+        "'host': os.environ.get('SUTRA_HOST'), 'argv': sys.argv[1:]}) + '\\n')\n"
+        f"os.execv({sys.executable!r}, [{sys.executable!r}, *sys.argv[1:]])\n",
+        encoding="utf-8")
+    wrapper = tmp_path / "record-python"
+    wrapper.write_text(
+        "#!/bin/sh\n"
+        f"exec {shlex.quote(sys.executable)} {shlex.quote(str(recorder))} \"$@\"\n",
+        encoding="utf-8")
+    wrapper.chmod(0o755)
+    plugin = tmp_path / "host-plugin.mjs"
+    plugin.write_text(opencode.render(python=str(wrapper), home=home),
+                      encoding="utf-8")
+    prose = (
+        "Note that this is due to the fact that it is cold. "
+        "In order to make the change, you must first run the build. "
+        "The build is slow and it takes a long time. "
+    ) * 700
+    script = tmp_path / "host-hook.mjs"
+    script.write_text(f"""
+const plugin = await import({json.dumps(plugin.as_uri())})
+const hooks = await plugin.Sutra({{}})
+const output = {{ title: "bash", output: {json.dumps(prose)}, metadata: {{ exit: 0 }} }}
+await hooks["tool.execute.after"]({{ tool: "bash" }}, output)
+if (!output.output.includes("[sutra:")) process.exit(2)
+""", encoding="utf-8")
+    library = tmp_path / "lib"
+    expose_package(library / "sutra")
+    base = dict(os.environ, PYTHONPATH=str(library), HERMES_HOME=str(home),
+                SUTRA_HOST_RECORD=str(record))
+    for key in list(base):
+        if key.startswith("OPENCHAMBER_") or key in ("SUTRA_HOST", "SUTRA_PROJECT_ROOT"):
+            base.pop(key)
+    cases = [
+        ({}, "opencode"),
+        ({"OPENCHAMBER_HOST": "desktop"}, "openchamber"),
+        ({"OPENCHAMBER_HOST": "desktop", "SUTRA_HOST": "custom-host"}, "custom-host"),
+    ]
+    for extra, expected in cases:
+        env = dict(base, **extra)
+        result = subprocess.run([node, str(script)], capture_output=True,
+                                text=True, encoding="utf-8", timeout=90,
+                                cwd=str(tmp_path), env=env)
+        assert result.returncode == 0, result.stdout + result.stderr
+        rows = [json.loads(line) for line in
+                record.read_text(encoding="utf-8").splitlines()]
+        compress = [row for row in rows if "compress" in row["argv"]]
+        assert compress and compress[-1]["host"] == expected, (extra, rows)
+        record.write_text("", encoding="utf-8")

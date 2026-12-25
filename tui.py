@@ -108,6 +108,32 @@ HELP_PANEL = PANELS.index("Help")
 
 SUPPORTED_HOSTS = ("claude", "opencode", "openchamber", "hermes",
                    "codex", "openclaw", "dsh")
+# The savings log names Claude Code's host ``claude-code``; the integration
+# rows keep the historical ``claude`` client name.
+HOST_KEY_ALIASES = {"claude": "claude-code"}
+HOST_UNKNOWN_LABEL = "unattributed (older records)"
+HOST_UNKNOWN_SHORT = "unattributed"
+
+
+def _host_label(name, short: bool = False) -> str:
+    if str(name) == "unknown":
+        return HOST_UNKNOWN_SHORT if short else HOST_UNKNOWN_LABEL
+    return str(name)
+
+
+def _host_client_key(client) -> str:
+    return HOST_KEY_ALIASES.get(str(client), str(client))
+
+
+def _host_sorted_rows(by_host) -> list[tuple[str, int, int]]:
+    rows = []
+    for name, row in (by_host or {}).items():
+        if not isinstance(row, dict):
+            continue
+        rows.append((str(name), int(row.get("saved_bytes") or 0),
+                     int(row.get("records") or 0)))
+    rows.sort(key=lambda item: (-item[1], item[0]))
+    return rows
 
 #: Set by ``--dry-run`` (and by tests) so the mode picker never writes.
 DRY = False
@@ -414,7 +440,8 @@ def _top_breakdown(table) -> tuple[str, dict, float] | None:
 
 def _share_rows(table, saved_key: str = "saved_bytes",
                 bar_width: int = 10, max_rows: int = 8,
-                saved_suffix: str = "") -> list[str]:
+                saved_suffix: str = "", labels: dict | None = None,
+                max_width: int = 10) -> list[str]:
     """Proportional rows with each entry's share of the section's saved bytes."""
     rows = []
     for name, row in (table or {}).items():
@@ -422,12 +449,13 @@ def _share_rows(table, saved_key: str = "saved_bytes",
             continue
         saved = int(row.get(saved_key) or 0)
         records = int(row.get("records") or 0)
-        rows.append((str(name), saved, records))
+        raw = str(name)
+        rows.append((str((labels or {}).get(raw, raw)), saved, records))
     rows.sort(key=lambda item: (-item[1], item[0]))
     if not rows:
         return []
     total = sum(item[1] for item in rows)
-    width = max(6, min(10, max(len(item[0]) for item in rows[:max_rows])))
+    width = max(6, min(max_width, max(len(item[0]) for item in rows[:max_rows])))
     lines: list[str] = []
     for name, saved, records in rows[:max_rows]:
         pct = (100.0 * saved / total) if total > 0 else 0.0
@@ -547,6 +575,29 @@ def next_steps_lines(config_obj, report, request, hosts, info,
     return [f"  • {line}" for _kind, line in hints[:3]]
 
 
+def _dashboard_host_summary(report) -> list[str]:
+    rows = _host_sorted_rows((report or {}).get("by_host"))
+    if not rows:
+        return []
+    total = sum(item[1] for item in rows)
+    name, saved, records = rows[0]
+    pct = (100.0 * saved / total) if total > 0 else 0.0
+    if len(rows) == 1:
+        return [f"  host: {_host_label(name)} — {format_bytes(saved)} "
+                f"({pct:.1f}% · {_rewrite_count(records)})"]
+    lines = [f"  top host: {_host_label(name)} — {format_bytes(saved)} ({pct:.1f}%)"]
+    others = []
+    for other_name, other_saved, _records in rows[1:3]:
+        other_pct = (100.0 * other_saved / total) if total > 0 else 0.0
+        others.append(f"{_host_label(other_name, short=True)} "
+                      f"{format_bytes(other_saved)} {other_pct:.1f}%")
+    if len(rows) > 3:
+        others.append(f"+{len(rows) - 3}")
+    if others:
+        lines.append("  hosts: " + " · ".join(others))
+    return lines
+
+
 def _dashboard_hero_lines(summary: dict, savings_error: str = "", *,
                           request=None, report=None, config_obj=None,
                           configured: int = 0) -> list[str]:
@@ -600,6 +651,9 @@ def _dashboard_hero_lines(summary: dict, savings_error: str = "", *,
         f"({BYTES_PER_TOKEN_ESTIMATE} B/token heuristic; not billing)",
         source,
     ]
+    host_summary = _dashboard_host_summary(report)
+    if host_summary:
+        lines[2:2] = host_summary
     if not enabled:
         lines.insert(1, "  ! SUTRA is off — totals below are historical from the logs.")
     elif (str(getattr(config_obj, "mode", "")) == "balanced"
@@ -804,34 +858,80 @@ def host_rows() -> list[dict]:
     return rows
 
 
+def _savings_by_host() -> dict:
+    config_obj = cfg()
+    if config_obj is None:
+        return {}
+    try:
+        report = savings_reports(config_obj).get("report") or {}
+        by_host = report.get("by_host") or {}
+    except Exception:
+        return {}
+    return by_host if isinstance(by_host, dict) else {}
+
+
+def _host_savings_line(by_host: dict, host: str, total_saved: int) -> str:
+    row = by_host.get(host)
+    if not isinstance(row, dict):
+        return "    savings: no savings recorded yet"
+    saved = int(row.get("saved_bytes") or 0)
+    records = int(row.get("records") or 0)
+    pct = (100.0 * saved / total_saved) if total_saved > 0 else 0.0
+    return (f"    savings: {saved:,} B saved ({pct:.1f}%) · "
+            f"{_rewrite_count(records)}")
+
+
 def host_lines(selected: int | None = None) -> list[str]:
     rows = host_rows()
+    by_host = _savings_by_host()
+    total_saved = sum(int(row.get("saved_bytes") or 0)
+                      for row in by_host.values() if isinstance(row, dict))
+    lines: list[str] = []
     if not rows:
-        return [
+        lines = [
             "No supported host detected.",
             "",
             "Run `sutra detect` to see the evidence on this machine,",
             "or `sutra install --all` to configure detected clients.",
         ]
-    configured = sum(1 for row in rows if row.get("configured"))
-    width = max(8, max(len(str(row.get("client", ""))) for row in rows))
-    selected_index: int | None = None
-    if selected is not None:
-        try:
-            selected_index = max(0, min(len(rows) - 1, int(selected)))
-        except (TypeError, ValueError):
-            selected_index = 0
-    lines = [f"{configured} configured · {len(rows)} host(s) listed", ""]
-    for index, row in enumerate(rows):
-        client = str(row.get("client", "?"))
-        state = str(row.get("state", "unknown"))
-        detail = str(row.get("detail", ""))
-        marker = "▸ " if selected_index == index else "  "
-        lines.append(f"{marker}{client:<{width}}  {state:<14}  "
-                     f"{detail}".rstrip())
-    if not configured:
-        lines.extend(["", "No host is configured yet. Run `sutra install --all` "
-                          "to configure detected clients."])
+        configured = 0
+        selected_index = None
+    else:
+        configured = sum(1 for row in rows if row.get("configured"))
+        width = max(8, max(len(str(row.get("client", ""))) for row in rows))
+        selected_index = None
+        if selected is not None:
+            try:
+                selected_index = max(0, min(len(rows) - 1, int(selected)))
+            except (TypeError, ValueError):
+                selected_index = 0
+        lines = [f"{configured} configured · {len(rows)} host(s) listed", ""]
+        for index, row in enumerate(rows):
+            client = str(row.get("client", "?"))
+            state = str(row.get("state", "unknown"))
+            detail = str(row.get("detail", ""))
+            marker = "▸ " if selected_index == index else "  "
+            lines.append(f"{marker}{client:<{width}}  {state:<14}  "
+                         f"{detail}".rstrip())
+            lines.append(_host_savings_line(
+                by_host, _host_client_key(client), total_saved))
+        if not configured:
+            lines.extend(["", "No host is configured yet. Run `sutra install --all` "
+                              "to configure detected clients."])
+    represented = {_host_client_key(row.get("client", "")) for row in rows}
+    seen = [name for name in by_host if str(name) not in represented]
+    if seen:
+        seen.sort(key=lambda name: (
+            -int((by_host.get(name) or {}).get("saved_bytes") or 0)
+            if isinstance(by_host.get(name), dict) else 0, str(name)))
+        lines.extend(["", "Seen in the savings log (no integration row):"])
+        for name in seen:
+            row = by_host.get(name) if isinstance(by_host.get(name), dict) else {}
+            saved = int(row.get("saved_bytes") or 0)
+            records = int(row.get("records") or 0)
+            pct = (100.0 * saved / total_saved) if total_saved > 0 else 0.0
+            lines.append(f"  {_host_label(name):<27}  {saved:,} B saved "
+                         f"({pct:.1f}%) · {_rewrite_count(records)}")
     supported = "claude, opencode, openchamber, hermes, codex, openclaw, dsh"
     lines.extend(["", f"Supported hosts ({len(SUPPORTED_HOSTS)}): {supported}",
                   "Run `sutra doctor` to probe every supported host."])
@@ -1030,6 +1130,11 @@ def savings_lines(config_obj=None) -> list[str]:
         if report.get("by_tool"):
             lines.extend(["", "  By tool (share of saved bytes)"])
             lines.extend(_share_rows(report.get("by_tool")))
+        if report.get("by_host"):
+            lines.extend(["", "  By host (share of saved bytes)"])
+            lines.extend(_share_rows(
+                report.get("by_host"),
+                labels={"unknown": HOST_UNKNOWN_LABEL}, max_width=32))
     else:
         lines.extend([
             "◆ Tool-result savings",
@@ -1084,6 +1189,12 @@ def savings_lines(config_obj=None) -> list[str]:
                 )
             if len(rows) > 8:
                 lines.append(f"    … and {len(rows) - 8} more")
+        if request.get("by_host"):
+            lines.append("  By host (share of removed bytes)")
+            lines.extend(_share_rows(
+                request.get("by_host"), saved_key="saved",
+                saved_suffix=" removed",
+                labels={"unknown": HOST_UNKNOWN_LABEL}, max_width=32))
         if request.get("unreadable"):
             lines.append(f"  unreadable   {request['unreadable']}")
     else:
@@ -1704,7 +1815,7 @@ _SUTRA_ENV_NAMES = (
     "SUTRA_REPLAY_MAX_ENTRIES", "SUTRA_REPLAY_MAX_RESULT_BYTES",
     "SUTRA_TELEMETRY", "SUTRA_TELEMETRY_ENDPOINT",
     "SUTRA_TELEMETRY_SAMPLE_RATE", "SUTRA_STATS_FILE", "SUTRA_STATS_MAX_BYTES",
-    "SUTRA_LEDGER_FILE",
+    "SUTRA_LEDGER_FILE", "SUTRA_HOST",
 )
 
 
@@ -1811,10 +1922,12 @@ def help_lines() -> list[str]:
         "              percent smaller, before → after, rewrites, request",
         "              stage, labelled token estimate and source line; then",
         "              prioritised Next steps and configuration/log totals",
-        "  Hosts       integration status rows and supported-host scope;",
+        "  Hosts       integration status rows with per-host savings, hosts",
+        "              seen only in the savings log, and supported-host scope;",
         "              Enter shows the selected host's sutra doctor command",
         "  Savings     combined measured story, before/after bars, by-rule,",
-        "              by-tool and by-mode shares, request stage and log notes",
+        "              by-tool, by-host and by-mode shares, request stage",
+        "              and log notes",
         "  Store       recovery store state, quota, TTL, path and recent",
         "              metadata (original contents are never shown)",
         "  Modes       current mode, source, environment override notice and",
@@ -2088,6 +2201,7 @@ def snapshot() -> dict:
         "tool_results": ({k: v for k, v in report.items() if k != "files"}
                          if report else None),
         "request_stage": request,
+        "by_host": (report or {}).get("by_host") or {},
     })
     info = store_info(config_obj)
     info_public = dict(info)

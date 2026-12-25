@@ -39,6 +39,23 @@ const PLUGIN_DIR = fileURLToPath(new URL(".", import.meta.url))
 const PYTHON = __SUTRA_PYTHON__
 const SUTRA_HOME = __SUTRA_HOME__
 const EMBEDDED_LIMITS = __SUTRA_LIMITS__
+
+// OpenChamber's bundled OpenCode server inherits the desktop app's
+// OPENCHAMBER_* variables, so the same generated plugin attributes records to
+// openchamber there and to opencode elsewhere. An explicit SUTRA_HOST wins.
+function hostName() {
+  const configured = process.env.SUTRA_HOST
+  if (configured && String(configured).trim() !== "") return String(configured).trim()
+  for (const key of Object.keys(process.env)) {
+    if (key.startsWith("OPENCHAMBER_") && String(process.env[key] || "").trim() !== "") {
+      return "openchamber"
+    }
+  }
+  return "opencode"
+}
+if (!process.env.SUTRA_HOST || String(process.env.SUTRA_HOST).trim() === "") {
+  process.env.SUTRA_HOST = hostName()
+}
 const TIMEOUT_MS = 15000
 const MAX_BUFFER = 8 * 1024 * 1024
 // The compiled binding is synchronous N-API, so it runs in a worker thread
@@ -619,7 +636,7 @@ function run(args, input) {
     let child
     try {
       child = spawn(PYTHON, ["-m", "sutra.cli", ...args], {
-        env: { ...process.env, HERMES_HOME: SUTRA_HOME, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" },
+        env: { ...process.env, HERMES_HOME: SUTRA_HOME, SUTRA_HOST: hostName(), PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" },
         stdio: ["pipe", "pipe", "pipe"],
       })
     } catch (error) {

@@ -217,11 +217,12 @@ def tool_execution(*, next_call, tool_name: str | None = None, args: Any = None,
             return decision.value
     result = next_call(args)
     try:
-        # Resolved here, not as a bare global: a module-level __getattr__ answers
-        # attribute access, not a name looked up inside a function frame.
-        from .core import process_result as _process_result
+        with metrics.host_scope("hermes"):
+            # Resolved here, not as a bare global: a module-level __getattr__ answers
+            # attribute access, not a name looked up inside a function frame.
+            from .core import process_result as _process_result
 
-        served = _process_result(result, tool_name=tool_name, session_id=session_id)
+            served = _process_result(result, tool_name=tool_name, session_id=session_id)
     except Exception:  # fail open: an exotic result shape is never worth a broken call
         served = result
     if store is not None:
@@ -327,8 +328,9 @@ def request_middleware(*, request: Any = None, session_id: str | None = None,
                 "reason": "appended policy guidance",
             }
         return None
-    metrics.record_request_rewrite(
-        decision, mode=cfg.mode, session_id=session_id or "", config=cfg)
+    with metrics.host_scope("hermes"):
+        metrics.record_request_rewrite(
+            decision, mode=cfg.mode, session_id=session_id or "", config=cfg)
     if not decision.changed:
         if injected_request is not None:
             return {

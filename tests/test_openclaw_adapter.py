@@ -364,10 +364,15 @@ console.log("openclaw plugin ok")
     library = tmp_path / "lib"
     expose_package(library / "sutra")
     env = dict(os.environ, PYTHONPATH=str(library), HERMES_HOME=str(home))
+    env.pop("SUTRA_HOST", None)
     result = subprocess.run([node, str(script)], capture_output=True, text=True,
                             timeout=90, cwd=str(tmp_path), env=env)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "openclaw plugin ok" in result.stdout
+    stats = home / "cache" / "sutra-stats.jsonl"
+    rows = [json.loads(line) for line in
+            stats.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert rows and rows[-1]["host"] == "openclaw"
 
 
 NODE_HOOK_PRELUDE = """

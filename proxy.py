@@ -315,7 +315,8 @@ def rewrite_body(body: bytes, cfg: Any, retain: Callable[[str], str | None],
         pass
     if decision is not None:
         try:
-            metrics.record_request_rewrite(decision, mode=cfg.mode)
+            metrics.record_request_rewrite(decision, mode=cfg.mode,
+                                           host="proxy")
         except Exception:
             pass
     if not changed:
@@ -599,21 +600,24 @@ def run(argv: list[str] | None = None) -> int:
             continue
         print(f"sutra proxy: unknown argument {flag!r}", file=sys.stderr)
         return 2
-    try:
-        server = make_server(host=host, port=port, upstream=upstream, verbose=verbose)
-    except (OSError, ValueError) as exc:
-        print(f"sutra proxy: cannot listen on {host}:{port}: {type(exc).__name__}", file=sys.stderr)
-        return 1
-    bound = server.server_address
-    print(f"sutra proxy: listening on http://{bound[0]}:{bound[1]} -> {upstream}", flush=True)
-    print("point the host at that address, for example "
-          f"ANTHROPIC_BASE_URL=http://{bound[0]}:{bound[1]}", flush=True)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.server_close()
+    from . import metrics as _metrics
+
+    with _metrics.host_scope("proxy"):
+        try:
+            server = make_server(host=host, port=port, upstream=upstream, verbose=verbose)
+        except (OSError, ValueError) as exc:
+            print(f"sutra proxy: cannot listen on {host}:{port}: {type(exc).__name__}", file=sys.stderr)
+            return 1
+        bound = server.server_address
+        print(f"sutra proxy: listening on http://{bound[0]}:{bound[1]} -> {upstream}", flush=True)
+        print("point the host at that address, for example "
+              f"ANTHROPIC_BASE_URL=http://{bound[0]}:{bound[1]}", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            print("sutra proxy: stopped", flush=True)
+        finally:
+            server.server_close()
     return 0
 
 

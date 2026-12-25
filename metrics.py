@@ -16,9 +16,12 @@ import json
 import logging
 import math
 import os
+import re
 import stat
 import threading
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from . import impact
@@ -33,7 +36,77 @@ _SCOPE_NOTE = ("Counters cover this Hermes plugin-host process only; they reset 
 # writes to whatever it points at.
 _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 
+# Canonical host labels for the durable logs. Known aliases are folded so one
+# integration is one row; an unfamiliar value is kept only as a short label.
+HOST_UNKNOWN = "unknown"
+HOSTS = ("claude-code", "codex", "opencode", "openchamber", "hermes",
+         "openclaw", "dsh", "mcp", "proxy", "cli", "sdk")
+_HOST_ALIASES = {
+    "claude": "claude-code",
+    "claude_code": "claude-code",
+    "claude-code": "claude-code",
+    "claudecode": "claude-code",
+    "codex": "codex",
+    "codex-cli": "codex",
+    "codex_cli": "codex",
+    "opencode": "opencode",
+    "openchamber": "openchamber",
+    "open-chamber": "openchamber",
+    "openchamber-desktop": "openchamber",
+    "hermes": "hermes",
+    "openclaw": "openclaw",
+    "dsh": "dsh",
+    "deepseek-harness": "dsh",
+    "deepseek_harness": "dsh",
+    "mcp": "mcp",
+    "sutra-mcp": "mcp",
+    "proxy": "proxy",
+    "sutra-proxy": "proxy",
+    "cli": "cli",
+    "sutra-cli": "cli",
+    "sdk": "sdk",
+}
+_HOST_CHARS = re.compile(r"[^a-z0-9._-]+")
+
 _LOCK = threading.Lock()
+_HOST_CONTEXT: ContextVar[str | None] = ContextVar("sutra_host", default=None)
+
+
+def normalize_host(value: Any) -> str:
+    """One canonical, bounded host label; missing or unusable values are unknown."""
+    if value is None:
+        return HOST_UNKNOWN
+    label = _HOST_CHARS.sub("-", str(value).strip().lower())
+    label = re.sub(r"-+", "-", label).strip("-._")[:32].strip("-._")
+    if not label:
+        return HOST_UNKNOWN
+    return _HOST_ALIASES.get(label, label)
+
+
+def current_host() -> str:
+    """The host label for records written by this call."""
+    scoped = _HOST_CONTEXT.get()
+    if scoped:
+        return normalize_host(scoped)
+    return normalize_host(os.environ.get("SUTRA_HOST"))
+
+
+@contextmanager
+def host_scope(host: str):
+    """Default the host for an in-process call without mutating the environment.
+
+    Record writers read :func:`current_host`, which prefers this context
+    variable, so concurrent in-process calls and threads keep their own host.
+    An explicit non-empty SUTRA_HOST in the environment still wins; child
+    processes receive SUTRA_HOST in their own spawn environment. Yields ``None``.
+    """
+    raw = os.environ.get("SUTRA_HOST")
+    explicit = raw if raw is not None and str(raw).strip() else None
+    token = _HOST_CONTEXT.set(normalize_host(explicit if explicit is not None else host))
+    try:
+        yield None
+    finally:
+        _HOST_CONTEXT.reset(token)
 _RESTORES: dict[str, int] = {}
 _CLEANUP = {
     "runs": 0,
@@ -99,7 +172,8 @@ def request_log_path(stats_path: str) -> str:
     return stem + "-request.jsonl"
 
 
-def _request_record(decision: Any, mode: str, session_id: str) -> dict[str, Any]:
+def _request_record(decision: Any, mode: str, session_id: str,
+                    host: Any = None) -> dict[str, Any]:
     """One durable request-stage record; content-free by construction."""
     before = _token(getattr(decision, "bytes_before", 0))
     after = _token(getattr(decision, "bytes_after", 0))
@@ -107,6 +181,7 @@ def _request_record(decision: Any, mode: str, session_id: str) -> dict[str, Any]
         "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "mode": str(mode or "unknown")[:24],
         "session": str(session_id or "")[:128],
+        "host": (normalize_host(host) if host is not None else current_host()),
         "before": before,
         "after": after,
         "saved": max(0, before - after),
@@ -127,7 +202,8 @@ def _append_request_record(path: str, record: dict[str, Any], *, limit: int = 0)
 
 
 def record_request_rewrite(decision: Any, *, mode: str = "",
-                           session_id: str = "", config: Any = None) -> None:
+                           session_id: str = "", config: Any = None,
+                           host: str | None = None) -> None:
     """Count one request-stage decision; append a rewrite to its durable log.
 
     The in-memory counters carry every decision, so the depth a mode reaches is
@@ -159,7 +235,9 @@ def record_request_rewrite(decision: Any, *, mode: str = "",
         path = getattr(config, "stats_path", "") if config is not None else ""
         if changed and path:
             _append_request_record(
-                path, _request_record(decision, mode, session_id),
+                path, _request_record(
+                    decision, mode, session_id,
+                    host if host is not None else current_host()),
                 limit=int(getattr(config, "stats_max_bytes", 0) or 0))
     except Exception:  # a metric must never break the request path
         logger.debug("sutra: could not record the request rewrite metric",
@@ -306,6 +384,8 @@ def _compression_record(stats: dict[str, Any]) -> dict[str, Any]:
         "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "tool": str(stats.get("tool") or "")[:64],
         "rule": str(stats.get("rule") or "unknown")[:64],
+        "host": (normalize_host(stats.get("host"))
+                 if stats.get("host") is not None else current_host()),
         "changed": bool(stats.get("changed")),
         "original_bytes": original,
         "compressed_bytes": compressed,
@@ -390,7 +470,7 @@ def read_request_log(path: str) -> dict[str, Any]:
     report: dict[str, Any] = {
         "path": target, "files": [], "records": 0, "before": 0, "after": 0,
         "saved": 0, "saved_pct": 0.0, "unreadable": 0, "first_at": "",
-        "last_at": "", "by_mode": {}, "by_session": {},
+        "last_at": "", "by_mode": {}, "by_session": {}, "by_host": {},
     }
     for candidate in (target + ".1", target):
         try:
@@ -416,6 +496,7 @@ def read_request_log(path: str) -> dict[str, Any]:
                 saved = max(0, int(record.get("saved") or 0))
                 mode = str(record.get("mode") or "unknown")[:24]
                 session = str(record.get("session") or "")[:128]
+                host = normalize_host(record.get("host"))
                 at = str(record.get("at") or "")
             except (TypeError, ValueError):
                 report["unreadable"] += 1
@@ -427,7 +508,9 @@ def read_request_log(path: str) -> dict[str, Any]:
             if at:
                 report["first_at"] = report["first_at"] or at
                 report["last_at"] = at
-            for table, key in ((report["by_mode"], mode), (report["by_session"], session)):
+            for table, key in ((report["by_mode"], mode),
+                               (report["by_session"], session),
+                               (report["by_host"], host)):
                 row = table.get(key)
                 if row is None:
                     row = {"records": 0, "saved": 0}
@@ -476,6 +559,7 @@ def read_savings_log(path: str) -> dict[str, Any]:
         "last_at": "",
         "by_rule": {},
         "by_tool": {},
+        "by_host": {},
         "duration_ms_p50": 0.0,
         "duration_ms_p95": 0.0,
         "duration_ms_samples": 0,
@@ -542,6 +626,10 @@ def read_savings_log(path: str) -> dict[str, Any]:
                 row = report[key].setdefault(label, {"records": 0, "saved_bytes": 0})
                 row["records"] += 1
                 row["saved_bytes"] += saved
+            host = normalize_host(record.get("host"))
+            row = report["by_host"].setdefault(host, {"records": 0, "saved_bytes": 0})
+            row["records"] += 1
+            row["saved_bytes"] += saved
     report["duration_ms_samples"] = len(durations)
     if durations:
         report["duration_ms_p50"] = _percentile(durations, 0.50)

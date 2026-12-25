@@ -110,8 +110,9 @@ def _compress(sutra, arguments: dict) -> str:
     text = arguments.get("output")
     if not isinstance(text, str):
         return json.dumps({"error": "output must be a string"})
-    outcome = sutra.core.process_text(
-        text, tool_name=str(arguments.get("tool") or "")[:64])
+    with sutra.metrics.host_scope("mcp"):
+        outcome = sutra.core.process_text(
+            text, tool_name=str(arguments.get("tool") or "")[:64])
     return json.dumps(sutra.core.outcome_json(outcome), ensure_ascii=True)
 
 

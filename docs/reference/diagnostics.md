@@ -44,7 +44,7 @@ home directory is replaced by `~` here too.
 |---|---|
 | Which clients are installed and configured | `sutra status` |
 | Whether an installed integration actually works | `sutra doctor` |
-| How many results were rewritten and what was saved | `sutra stats` |
+| How many results were rewritten and what was saved (by rule, tool and host) | `sutra stats` |
 | Which engine each mode turns on | `sutra mode` |
 | The effective configuration, resolved | `sutra config` |
 | The resolved agent policy, variant and carrier state | `sutra policy [--json]` |

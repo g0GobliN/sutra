@@ -41,6 +41,18 @@ const { spawn, spawnSync } = require("node:child_process")
 const PYTHON = __SUTRA_PYTHON__
 const SUTRA_HOME = __SUTRA_HOME__
 const PYTHONPATH = __PYTHONPATH__
+
+// Attribute every record written by this plugin to openclaw; an explicit
+// SUTRA_HOST from the operator still wins.
+function hostName() {
+  const configured = process.env.SUTRA_HOST
+  return configured && String(configured).trim() !== ""
+    ? String(configured).trim()
+    : "openclaw"
+}
+if (!process.env.SUTRA_HOST || String(process.env.SUTRA_HOST).trim() === "") {
+  process.env.SUTRA_HOST = hostName()
+}
 const TIMEOUT_MS = 15000
 const MAX_BUFFER = 8 * 1024 * 1024
 // The compiled binding is synchronous N-API, so it runs in a worker thread
@@ -579,7 +591,7 @@ function run(args, input) {
   return new Promise((resolve, reject) => {
     let child
     try {
-      const env = { ...process.env, HERMES_HOME: SUTRA_HOME, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" }
+      const env = { ...process.env, HERMES_HOME: SUTRA_HOME, SUTRA_HOST: hostName(), PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" }
       if (PYTHONPATH) env.PYTHONPATH = PYTHONPATH
       child = spawn(PYTHON, ["-m", "sutra.cli", ...args], {
         env,
@@ -648,7 +660,7 @@ function decodeStdout(chunks) {
 // Synchronous CLI call for the synchronous persistence hook. The child gets
 // the same environment and bounds as `run`, including a hard timeout.
 function runSync(args, input) {
-  const env = { ...process.env, HERMES_HOME: SUTRA_HOME, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" }
+  const env = { ...process.env, HERMES_HOME: SUTRA_HOME, SUTRA_HOST: hostName(), PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" }
   if (PYTHONPATH) env.PYTHONPATH = PYTHONPATH
   const result = spawnSync(PYTHON, ["-m", "sutra.cli", ...args], {
     env,
