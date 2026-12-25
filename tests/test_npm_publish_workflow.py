@@ -87,6 +87,22 @@ def test_publish_workflow_verifies_the_installed_package() -> None:
     assert 'npm view "@goblin01/core@${VERSION}"' in text
 
 
+def test_publish_workflow_can_publish_from_a_ref_newer_than_the_tag() -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    triggers, body = text.split("\njobs:", 1)
+    assert "      source_ref:\n" in triggers
+    assert "source_ref:" in triggers
+    assert "ref: ${{ inputs.source_ref || github.event.release.tag_name || inputs.tag }}" in body
+    assert 'git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}"' in body
+    assert 'git merge-base --is-ancestor "$tag_sha" HEAD' in body
+    assert 'echo "tag_sha=$tag_sha" >> "$GITHUB_OUTPUT"' in body
+    assert 'if [ -n "$SOURCE_REF" ] && [ -z "$REQUESTED_RUN_ID" ]; then' in body
+    assert "prebuild_run_id is required when source_ref is set" in body
+    assert 'head_sha="$TAG_SHA"' in body
+    assert "check_version.py \"$TAG\"" in body
+    assert 'pkg.name !== "@goblin01/core"' in body
+
+
 def test_plugin_loaders_look_for_the_published_package_name() -> None:
     for name in ("opencode_plugin.js", "openclaw_plugin.js", "dsh_host_index.js"):
         text = (ROOT / name).read_text(encoding="utf-8")
