@@ -659,6 +659,17 @@ def test_opencode_stats_cross_check_names_the_absent_log(tmp_path):
     assert str(tmp_path / "absent.jsonl") in evidence["stats_note"]
 
 
+def test_opencode_set_arm_keeps_an_unrelated_sutra_named_plugin(tmp_path):
+    path = write_oc_config(tmp_path, plugins=[
+        "/other/project/plugins/sutra.js"], comments=True)
+    write_oc_plugin(tmp_path)
+    before = path.read_bytes()
+    opencode.set_arm("on", oc_args(opencode_config=str(path)))
+    assert path.read_bytes() == before
+    opencode.set_arm("off", oc_args(opencode_config=str(path)))
+    assert path.read_bytes() == before
+
+
 def test_opencode_set_arm_keeps_a_commented_config_parsable(tmp_path):
     config = write_oc_config(tmp_path, plugins=[
         "file:///x/other.js",

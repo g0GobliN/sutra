@@ -302,7 +302,7 @@ def _config_check() -> dict:
     except OSError:
         return _check("config", "pass", "no OpenCode config file; no legacy plugin entry")
     try:
-        entries = jsonc.legacy_sutra_plugin_entries(text)
+        entries = jsonc.legacy_sutra_plugin_entries(text, str(path))
     except (ValueError, IndexError) as exc:
         return _check("config", "skip", f"{path} could not be inspected: {exc}")
     if entries:

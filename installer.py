@@ -172,7 +172,7 @@ def preflight(path: pathlib.Path, *, installing: bool = True) -> bool:
     try:
         if installing:
             updated, _ = jsonc.with_entry(text, _python())
-            jsonc.without_legacy_sutra_plugin(updated)
+            jsonc.without_legacy_sutra_plugin(updated, str(path))
         else:
             jsonc.without_entry(text)
     except ValueError as exc:
@@ -198,7 +198,7 @@ def _apply(path: pathlib.Path, *, installing: bool, dry_run: bool) -> int:
     try:
         if installing:
             updated, changed = jsonc.with_entry(text, _python())
-            updated, legacy_changed = jsonc.without_legacy_sutra_plugin(updated)
+            updated, legacy_changed = jsonc.without_legacy_sutra_plugin(updated, str(path))
             changed = changed or legacy_changed
         else:
             updated, changed = jsonc.without_entry(text)

@@ -10,7 +10,9 @@ where it was. It never touches the filesystem.
 from __future__ import annotations
 
 import json
+import os
 import urllib.parse
+import urllib.request
 
 SERVER_ARGS = ("-m", "sutra.mcp")
 
@@ -319,109 +321,196 @@ def without_entry(text: str) -> tuple[str, bool]:
     return text[:start] + text[end:], True
 
 
-def _is_legacy_sutra_plugin_entry(entry: str) -> bool:
-    """Whether one top-level ``plugin`` entry names SUTRA's generated file.
-
-    Current OpenCode only accepts plugin directories or package names in the
-    array; a file URL or path to ``plugins/sutra.js`` is rejected with
-    ``configured plugin path must be a directory`` and loaded through the
-    config tree's ``plugins`` directory instead.
-    """
+def _plugin_entry_target(entry: str, config_path: str) -> str | None:
+    """The resolved file path a ``plugin`` entry points at, or None for a package."""
     value = entry.strip()
     if not value:
-        return False
+        return None
+    config_file = os.path.abspath(os.path.expanduser(config_path))
+    config_dir = os.path.dirname(config_file)
     if "://" in value:
         if not value.lower().startswith("file://"):
-            return False
-        path = urllib.parse.unquote(urllib.parse.urlparse(value).path)
-    else:
+            return None
+        parsed = urllib.parse.urlparse(value)
+        path = urllib.request.url2pathname(urllib.parse.unquote(parsed.path))
+        if parsed.netloc and parsed.netloc not in ("", "localhost"):
+            path = "//" + parsed.netloc + path
+    elif value.startswith("./") or value.startswith("../"):
+        path = os.path.join(config_dir, value)
+    elif os.path.isabs(value):
         path = value
-    normalized = path.replace("\\", "/").rstrip("/")
-    return normalized == "plugins/sutra.js" or normalized.endswith("/plugins/sutra.js")
+    else:
+        return None
+    return os.path.normcase(os.path.normpath(
+        os.path.abspath(os.path.join(config_dir, os.path.expanduser(path)))))
 
 
-def _array_items(text: str, open_index: int) -> tuple[list[tuple[int, int]], int]:
-    """(start, end) per string element in the array, and its closing ``]``."""
-    items: list[tuple[int, int]] = []
-    index = open_index + 1
-    while True:
-        index = _skip_trivia(text, index)
-        if index >= len(text):
-            raise ValueError("unterminated array")
-        if text[index] == "]":
-            return items, index
-        if text[index] == ",":
+def _is_legacy_sutra_plugin_entry(entry: str, config_path: str) -> bool:
+    """Whether one ``plugin`` entry names the generated plugin beside ``config_path``.
+
+    Current OpenCode only accepts plugin directories or package names in the
+    array; a file URL or path to the config directory's own
+    ``plugins/sutra.js`` is rejected with ``configured plugin path must be a
+    directory`` and loaded through directory auto-discovery instead.
+    """
+    target = _plugin_entry_target(entry, config_path)
+    if target is None:
+        return False
+    config_file = os.path.abspath(os.path.expanduser(config_path))
+    expected = os.path.normcase(os.path.normpath(
+        os.path.join(os.path.dirname(config_file), "plugins", "sutra.js")))
+    return target == expected
+
+
+def _array_chunks(text: str, open_index: int) -> tuple[list[tuple[int, int]], int]:
+    """(start, end) per top-level comma-separated chunk and the closing ``]``.
+
+    Comments and strings are skipped while looking for separators, and nested
+    objects/arrays are balanced so their commas do not split a chunk.
+    """
+    chunks: list[tuple[int, int]] = []
+    start = open_index + 1
+    index = start
+    depth = 0
+    while index < len(text):
+        char = text[index]
+        if char == '"':
+            index = _skip_string(text, index)
+            continue
+        if char == "/":
+            after = _skip_comment(text, index)
+            if after != index:
+                index = after
+                continue
+        if char in "{[":
+            depth += 1
             index += 1
             continue
-        start = index
-        end = _value_end(text, index)
-        if text[start] != '"':
-            raise ValueError("the plugin array entries must be strings")
-        items.append((start, end))
-        index = end
+        if char in "}]":
+            if depth:
+                depth -= 1
+                index += 1
+                continue
+            if char == "]":
+                chunks.append((start, index))
+                return chunks, index
+            raise ValueError("unbalanced array element")
+        if char == "," and depth == 0:
+            chunks.append((start, index))
+            start = index + 1
+            index += 1
+            continue
+        index += 1
+    raise ValueError("unterminated array")
 
 
-def legacy_sutra_plugin_entries(text: str) -> list[str]:
-    """Legacy file entries for SUTRA's generated plugin in ``plugin``."""
+def _chunk_value(text: str, start: int, end: int) -> tuple[int, int] | None:
+    """The value span inside one array chunk, or None for trivia-only chunks."""
+    value_start = _skip_trivia(text, start)
+    if value_start >= end:
+        return None
+    value_end = _value_end(text, value_start)
+    if value_end > end:
+        raise ValueError("array element crosses a separator")
+    return value_start, value_end
+
+
+def _find_plugin_array(text: str) -> tuple[int, list[tuple[int, int]], int] | None:
     root = _root_object(text)
     root_members, _ = _members(text, root)
     plugin = _find(text, root_members, "plugin")
     if plugin is None:
-        return []
-    value_start = plugin[2]
-    if text[value_start] != "[":
+        return None
+    open_index = plugin[2]
+    if text[open_index] != "[":
         raise ValueError('the "plugin" value is not an array')
-    items, _ = _array_items(text, value_start)
+    chunks, close = _array_chunks(text, open_index)
+    return open_index, chunks, close
+
+
+def legacy_sutra_plugin_entries(text: str, config_path: str) -> list[str]:
+    """Legacy file entries for SUTRA's generated plugin in ``plugin``."""
+    found = _find_plugin_array(text)
+    if found is None:
+        return []
+    _, chunks, _ = found
     entries: list[str] = []
-    for start, end in items:
-        entry = json.loads(text[start:end])
-        if _is_legacy_sutra_plugin_entry(entry):
+    for start, end in chunks:
+        value = _chunk_value(text, start, end)
+        if value is None or text[value[0]] != '"':
+            continue
+        entry = json.loads(text[value[0]:value[1]])
+        if _is_legacy_sutra_plugin_entry(entry, config_path):
             entries.append(entry)
     return entries
 
 
-def without_legacy_sutra_plugin(text: str) -> tuple[str, bool]:
+def _same_line_comment_end(text: str, index: int) -> int:
+    """Index past a comment that starts on the same line as ``index``."""
+    probe = index
+    while probe < len(text) and text[probe] in " \t":
+        probe += 1
+    if text.startswith("//", probe):
+        end = text.find("\n", probe)
+        return len(text) if end < 0 else end + 1
+    if text.startswith("/*", probe):
+        end = text.find("*/", probe + 2)
+        if end < 0:
+            return index
+        end += 2
+        line_end = text.find("\n", end)
+        if line_end != -1 and not text[end:line_end].strip(" \t\r"):
+            return line_end + 1
+        return end
+    return index
+
+
+def without_legacy_sutra_plugin(text: str, config_path: str) -> tuple[str, bool]:
     """The config without legacy SUTRA file entries in ``plugin``.
 
-    Returns ``(text, changed)``. Only the removed entries and their adjoining
-    separators are cut out; other plugin entries, comments and every other
-    byte of the config stay where they were. The array keeps an empty ``[]``
-    when SUTRA's entry was its only member.
+    Returns ``(text, changed)``. The removed entries and their comments go;
+    other plugin entries, non-string elements, comments and every other byte
+    stay where they were. The array keeps an empty ``[]`` when SUTRA's entry
+    was its only member.
     """
-    root = _root_object(text)
-    root_members, _ = _members(text, root)
-    plugin = _find(text, root_members, "plugin")
-    if plugin is None:
+    found = _find_plugin_array(text)
+    if found is None:
         return text, False
-    value_start, _ = plugin[2], plugin[3]
-    if text[value_start] != "[":
-        raise ValueError('the "plugin" value is not an array')
-    items, _ = _array_items(text, value_start)
-    spans: list[tuple[int, int]] = []
-    for start, end in items:
-        entry = json.loads(text[start:end])
-        if not _is_legacy_sutra_plugin_entry(entry):
+    open_index, chunks, close = found
+    has_value = [_chunk_value(text, start, end) is not None
+                 for start, end in chunks]
+    removed = [False] * len(chunks)
+    trim_start: dict[int, int] = {}
+    for index, (start, end) in enumerate(chunks):
+        value = _chunk_value(text, start, end)
+        if value is None or text[value[0]] != '"':
             continue
-        comma = _skip_trivia(text, end)
-        if comma < len(text) and text[comma] == ",":
-            spans.append((start, comma + 1))
-            continue
-        previous = start
-        while previous > value_start and text[previous - 1] in " \t\r\n":
-            previous -= 1
-        if text[previous - 1:previous] == ",":
-            spans.append((previous - 1, end))
-        else:
-            spans.append((start, end))
-    if not spans:
+        entry = json.loads(text[value[0]:value[1]])
+        if _is_legacy_sutra_plugin_entry(entry, config_path):
+            removed[index] = True
+            if index + 1 < len(chunks):
+                after = _same_line_comment_end(text, chunks[index + 1][0])
+                if after > chunks[index + 1][0]:
+                    trim_start[index + 1] = after
+    if not any(removed):
         return text, False
-    merged: list[list[int]] = []
-    for start, end in sorted(spans):
-        if merged and start <= merged[-1][1]:
-            merged[-1][1] = max(merged[-1][1], end)
-        else:
-            merged.append([start, end])
-    updated = text
-    for start, end in reversed(merged):
-        updated = updated[:start] + updated[end:]
+    last_value = max((index for index, present in enumerate(has_value) if present),
+                     default=-1)
+    if last_value >= 0 and removed[last_value]:
+        for index in range(last_value + 1, len(chunks)):
+            removed[index] = True
+    kept = [text[max(start, trim_start.get(index, start)):end]
+            for index, (start, end) in enumerate(chunks)
+            if not removed[index]]
+    interior = ",".join(kept)
+    if last_value >= 0 and removed[last_value]:
+        last_start, last_end = chunks[last_value]
+        value = _chunk_value(text, last_start, last_end)
+        tail = text[value[1]:last_end]
+        interior += tail[len(tail.rstrip()):]
+    updated = text[:open_index + 1] + interior + text[close:]
+    # Refuse to return a damaged config: the edit must keep a valid array.
+    check = _find_plugin_array(updated)
+    if check is None:
+        raise ValueError("the plugin array edit did not keep a valid plugin key")
     return updated, True

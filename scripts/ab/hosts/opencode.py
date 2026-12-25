@@ -65,6 +65,8 @@ import shlex
 import sqlite3
 import sys
 import tempfile
+import urllib.parse
+import urllib.request
 
 NAME = "opencode"
 USAGE_SOURCE = "opencode-session-store"
@@ -331,9 +333,37 @@ def _load_config(path: pathlib.Path) -> dict | None:
     return config if isinstance(config, dict) else None
 
 
-def _is_sutra(entry: str) -> bool:
-    """Whether one plugin entry names the generated SUTRA plugin file."""
-    return entry.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1] == PLUGIN_NAME
+def _plugin_entry_target(entry: str, args) -> str | None:
+    """The resolved file path one ``plugin`` entry points at, or None."""
+    value = entry.strip()
+    if not value:
+        return None
+    config_dir = config_path(args).parent
+    if "://" in value:
+        if not value.lower().startswith("file://"):
+            return None
+        parsed = urllib.parse.urlparse(value)
+        path = urllib.request.url2pathname(urllib.parse.unquote(parsed.path))
+        if parsed.netloc and parsed.netloc not in ("", "localhost"):
+            path = "//" + parsed.netloc + path
+    elif value.startswith("./") or value.startswith("../"):
+        path = os.path.join(str(config_dir), value)
+    elif os.path.isabs(value):
+        path = value
+    else:
+        return None
+    return os.path.normcase(os.path.normpath(
+        os.path.abspath(os.path.expanduser(path))))
+
+
+def _is_sutra(entry: str, args) -> bool:
+    """Whether one plugin entry names the config tree's own generated plugin."""
+    target = _plugin_entry_target(entry, args)
+    if target is None:
+        return False
+    expected = os.path.normcase(os.path.normpath(
+        os.path.abspath(str(plugin_path(args)))))
+    return target == expected
 
 
 # --- the arm is the plugin entry -------------------------------------------
@@ -364,7 +394,7 @@ def arm_state(args) -> dict:
     plugins = config.get("plugin", [])
     if not isinstance(plugins, list) or not all(isinstance(entry, str) for entry in plugins):
         return state
-    matching = next((entry for entry in plugins if _is_sutra(entry)), None)
+    matching = next((entry for entry in plugins if _is_sutra(entry, args)), None)
     state["plugin"] = matching
     sources = []
     if state["plugin_file_present"]:
@@ -510,7 +540,7 @@ def set_arm(arm: str, args) -> dict:
 
     # A file path in the plugin array is a legacy shape current OpenCode
     # rejects; auto-discovery loads plugins/sutra.js instead.
-    entries = [entry for entry in current if not _is_sutra(entry)]
+    entries = [entry for entry in current if not _is_sutra(entry, args)]
     updated = raw if entries == current else _replace_plugin_array(raw, entries)
     rewritten = json.loads(_strip_jsonc(updated))
     expected = dict(config)
