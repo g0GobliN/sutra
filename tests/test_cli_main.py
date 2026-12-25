@@ -127,11 +127,15 @@ def test_bare_sutra_routes_tui_flags_and_removed_tui_subcommand(capsys,
                         lambda argv=None, prog="sutra": seen.append(
                             (list(argv or []), prog)) or 0)
     for argv in ([], ["--plain"], ["--json"], ["--no-color"],
-                 ["--dry-run"], ["--theme", "light"], ["--ascii"],
-                 ["--accessible"]):
+                 ["--dry-run"], ["--theme", "light"], ["--theme=light"],
+                 ["--ascii"], ["--accessible"]):
         assert cli.main(argv) == 0
         assert seen[-1] == (list(argv), "sutra")
     assert cli.main(["tui"]) == 2
+    assert "unknown command" in capsys.readouterr().err
+    assert cli.main(["--bogus"]) == 2
+    assert "unknown command" in capsys.readouterr().err
+    assert cli.main(["--json", "status"]) == 2
     assert "unknown command" in capsys.readouterr().err
     assert cli.main(["--version"]) == 0
     assert "sutra" in capsys.readouterr().out

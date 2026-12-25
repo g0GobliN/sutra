@@ -2644,6 +2644,23 @@ _TUI_FLAGS = frozenset({"--plain", "--json", "--no-color", "--dry-run",
                         "--theme", "--ascii", "--accessible"})
 
 
+def _is_tui_invocation(argv: list[str]) -> bool:
+    if not argv or not argv[0].startswith("-"):
+        return False
+    index = 0
+    while index < len(argv):
+        token = argv[index]
+        if token == "--theme":
+            index += 2
+            if index > len(argv):
+                return False
+        elif token.startswith("--theme=") or token in _TUI_FLAGS:
+            index += 1
+        else:
+            return False
+    return True
+
+
 def _theme_enabled(argv: list[str]) -> bool:
     """Theme human-facing output when colours are appropriate."""
     if (not argv or _json_env() or "--json" in argv
@@ -2768,7 +2785,7 @@ def _main(argv: list[str]) -> int:
     if command in _VERSION_COMMANDS:
         print(f"sutra {__version__}")
         return 0
-    if command.startswith("-"):
+    if _is_tui_invocation(argv):
         from . import tui
         return tui.main(argv, prog="sutra")
     if command in ("install", "uninstall"):
